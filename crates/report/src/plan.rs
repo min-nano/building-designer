@@ -17,8 +17,10 @@ const PAGE: [f64; 2] = [174.0, 225.0];
 const PLAN: [f64; 2] = [96.0, 120.0];
 /// 左と下の、通り名を書く余白
 const LABEL: f64 = 10.0;
-/// 平面と集計表の間。通りと行を結ぶ線を引く
-const GAP: f64 = 8.0;
+/// 平面と集計表の間。引き出し線を通す
+const GAP: f64 = 10.0;
+/// 引き出し線を折る範囲(集計表の始まりからの距離)。ここまでは通りと平行に引く
+const BEND: [f64; 2] = [4.0, 0.5];
 /// 集計表の欄の幅: 通り、倍率 × 長さ、壁量
 const FIELDS: [f64; 3] = [15.0, 24.0, 15.0];
 const TABLE: f64 = FIELDS[0] + FIELDS[1] + FIELDS[2];
@@ -29,7 +31,7 @@ const PADDING: f64 = 1.3;
 const TOTAL: f64 = 14.5;
 
 const THIN: &str = "0.3pt + rgb(\"#aaaaaa\")";
-const RULE: &str = "0.4pt + rgb(\"#999999\")";
+const LEADER: &str = "0.5pt + rgb(\"#777777\")";
 
 type At = (f64, f64);
 
@@ -84,6 +86,19 @@ impl Canvas<'_> {
         )
     }
 
+    /// 折れ線
+    fn path(&mut self, points: &[At], stroke: &str) -> Result {
+        let parts: Vec<String> = points
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let to = if i == 0 { "move" } else { "line" };
+                format!("curve.{to}(({:.3}mm, {:.3}mm))", p.0, p.1)
+            })
+            .collect();
+        writeln!(self.s, "place(curve(stroke: {stroke}, {}))", parts.join(", "))
+    }
+
     /// `center` を中心とする枠に文字を置く。`up` なら下から上へ読む向きにする。
     fn cell(&mut self, center: At, size: [f64; 2], align: &str, up: bool, body: &str) -> Result {
         let [w, h] = size;
@@ -102,6 +117,8 @@ fn plain(size: f64, t: &str) -> String {
 struct Frame {
     /// 表が始まる位置(平面の側)
     start: f64,
+    /// 平面の端から表の始まりまでの距離
+    reach: f64,
     up: bool,
 }
 
@@ -169,6 +186,12 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     for (i, p) in floor.outline.iter().enumerate() {
         c.line(at(*p), at(floor.outline[(i + 1) % floor.outline.len()]), "0.8pt + black")?;
     }
+    // 引き出し線が壁の文字に重ならないように、文字の背景より先に描く
+    let frame = Frame { start: right, reach: right - left - width, up: false };
+    table(&mut c, frame, &rows, &ys, |v| top + v, |l| top + (y1 - l.position.0) * k)?;
+    let frame = Frame { start: top - GAP, reach: GAP, up: true };
+    table(&mut c, frame, &columns, &xs, |v| left + v, |l| left + (l.position.0 - x0) * k)?;
+
     let mut labels = Vec::new();
     for (wall, row) in floor.walls.iter().zip(&w.walls[storey]) {
         let (from, to) = (at(wall.from), at(wall.to));
@@ -205,25 +228,18 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         c.cell(center, [20.0, 3.0], "center", up, &t)?;
     }
 
-    let frame = Frame { start: right, up: false };
-    let edge = left + width + 2.0;
-    table(&mut c, frame, &rows, &ys, |v| top + v, edge, |l| top + (y1 - l.position.0) * k)?;
-    let frame = Frame { start: top - GAP, up: true };
-    table(&mut c, frame, &columns, &xs, |v| left + v, top - 2.0, |l| left + (l.position.0 - x0) * k)?;
-
     total(&mut c, w, storey, Direction::Y, (right, top - GAP - TABLE))?;
     total(&mut c, w, storey, Direction::X, (right, total_top))?;
     writeln!(c.s, "}}))")
 }
 
-/// 集計表。`edge` は平面の側の線の端、`origin` は通りの位置を返す。
+/// 集計表。通りから平行に引き出した線を折り、行の下線につなぐ。`origin` は通りの位置を返す。
 fn table(
     c: &mut Canvas,
     f: Frame,
     lines: &[&WallLine],
     centers: &[f64],
     shift: impl Fn(f64) -> f64,
-    edge: f64,
     origin: impl Fn(&WallLine) -> f64,
 ) -> Result {
     let Some((first, line)) = centers.first().zip(lines.first()) else { return Ok(()) };
@@ -240,8 +256,6 @@ fn table(
     let bold = |t: &str| format!("strong({})", plain(6.5, t));
     let heads = [("left", bold("通り")), ("left", bold("倍率 × 長さ cm")), ("right", bold("壁量 cm"))];
     cells(c, top - header / 2.0, header, heads)?;
-    c.line(f.at(0.0, top - header), f.at(TABLE, top - header), RULE)?;
-    let mut bottom = top;
     for (l, center) in lines.iter().zip(centers) {
         let (v, h) = (shift(*center), row_height(l));
         let groups: Vec<String> = l
@@ -252,16 +266,9 @@ fn table(
         let formula = format!("{{ set par(leading: 0.45em); {} }}", groups.join(" + linebreak() + "));
         let sum = format!("strong({})", plain(7.5, &floor_text(l.quantity.0, 1)));
         cells(c, v, h, [("left", plain(7.5, &l.label)), ("left", formula), ("right", sum)])?;
-        // 通りと行を結ぶ
-        let from = if f.up { (origin(l), edge) } else { (edge, origin(l)) };
-        c.line(from, f.at(-1.0, v), THIN)?;
-        for edge in [v - h / 2.0, v + h / 2.0] {
-            c.line(f.at(0.0, edge), f.at(TABLE, edge), RULE)?;
-        }
-        bottom = v + h / 2.0;
-    }
-    for u in [0.0, TABLE] {
-        c.line(f.at(u, top - header), f.at(u, bottom), RULE)?;
+        let (line, under) = (origin(l), v + h / 2.0);
+        let points = [(-f.reach, line), (-BEND[0], line), (-BEND[1], under), (TABLE, under)];
+        c.path(&points.map(|(u, v)| f.at(u, v)), LEADER)?;
     }
     Ok(())
 }
