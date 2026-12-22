@@ -19,6 +19,8 @@ const PLAN: [f64; 2] = [96.0, 120.0];
 const LABEL: f64 = 10.0;
 /// 平面と集計表の間。引き出し線を通す
 const GAP: f64 = 10.0;
+/// 上の集計表と、右の集計表の見出しの間
+const CLEAR: f64 = 6.0;
 /// 引き出し線を折る範囲(集計表の始まりからの距離)。ここまでは通りと平行に引く
 const BEND: [f64; 2] = [4.0, 0.5];
 /// 集計表の欄の幅: 通り、倍率 × 長さ、壁量
@@ -170,7 +172,9 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
 
     let left = LABEL.max(header - xs_first);
     let right = left + width.max(xs_last) + GAP;
-    let top = TABLE + GAP + (header - ys_first - GAP).max(0.0);
+    // 右の集計表の見出しは平面より上に出るので、上の集計表をその分だけ離す
+    let gap_above = GAP.max(header - ys_first + CLEAR);
+    let top = TABLE + gap_above;
     // 合計の行は、平面と集計表のどちらからもはみ出した所に置く
     let totals: f64 = TOTALS.iter().sum();
     let (total_x, total_y) = (left + width.max(xs_last) + TOTAL_GAP, top + height.max(ys_last) + TOTAL_GAP);
@@ -203,7 +207,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     // 引き出し線が壁の文字に重ならないように、文字の背景より先に描く
     let beside = Frame { start: right, reach: right - left - width, up: false };
     table(&mut c, beside, &rows, &ys, |v| top + v, |l| top + (y1 - l.position.0) * k)?;
-    let above = Frame { start: top - GAP, reach: GAP, up: true };
+    let above = Frame { start: top - gap_above, reach: gap_above, up: true };
     table(&mut c, above, &columns, &xs, |v| left + v, |l| left + (l.position.0 - x0) * k)?;
 
     let mut labels = Vec::new();
