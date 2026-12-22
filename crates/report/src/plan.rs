@@ -197,19 +197,16 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         let (from, to) = (at(wall.from), at(wall.to));
         let (x, y) = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
         let up = wall.direction == Direction::Y;
-        // 短い壁では、隣の壁の文字と重ならないように小さくする
-        let short = (to.0 - from.0).hypot(to.1 - from.1) < 10.0;
-        let t = format!("{} {}", wall.id, floor_text(row.multiplier, 2));
-        let t = plain(if short { 4.8 } else { 6.0 }, &t);
+        let t = format!("strong({})", plain(7.0, &row.symbol));
         // 平面の端にある壁では外側、ほかでは平面の中央に近い側に添える
         let beside = |v: f64, start: f64, length: f64| {
             let (low, high) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
-            v + if low == high { -2.3 } else { 2.3 }
+            v + if low == high { -2.4 } else { 2.4 }
         };
         let center = if up { (beside(x, left, width), y) } else { (x, beside(y, top, height)) };
         // 通り芯は隠してよいが、近くの壁を隠さないように、背景だけを先に描く
-        c.cell(center, [20.0, 3.0], "center", up, &format!("box(fill: white, inset: 0.6pt, hide({t}))"))?;
-        labels.push((center, up, t));
+        c.cell(center, [8.0, 3.0], "center", false, &format!("box(fill: white, inset: 0.6pt, hide({t}))"))?;
+        labels.push((center, t));
     }
     for wall in &floor.walls {
         c.line(at(wall.from), at(wall.to), "2.6pt + rgb(\"#2563a8\")")?;
@@ -224,8 +221,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
             y - h / 2.0
         )?;
     }
-    for (center, up, t) in labels {
-        c.cell(center, [20.0, 3.0], "center", up, &t)?;
+    for (center, t) in labels {
+        c.cell(center, [8.0, 3.0], "center", false, &t)?;
     }
 
     total(&mut c, w, storey, Direction::Y, (right, top - GAP - TABLE))?;

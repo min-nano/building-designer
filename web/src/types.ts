@@ -17,8 +17,9 @@ export interface Source { title: string; checked_on: string; unverified: string 
 export interface Step {
   id: string; title: string; formula: string; substitution: string; value: number; result: string; source: Source;
 }
+export interface WallSpec { symbol: string; spec: string; multiplier: number }
 export interface WallRow {
-  id: string; direction: 'x' | 'y'; length_mm: number; spec: string; multiplier: number; quantity: number;
+  id: string; symbol: string; direction: 'x' | 'y'; length_mm: number; spec: string; multiplier: number; quantity: number;
 }
 export interface WallLine {
   direction: 'x' | 'y'; label: string; position: number;
@@ -29,7 +30,7 @@ export interface Judgement {
   ratio: number | null; ratio_text: string; ok: boolean;
 }
 export interface WallQuantity {
-  steps: Step[]; walls: [WallRow[], WallRow[]]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
+  steps: Step[]; walls: [WallRow[], WallRow[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
   sources: Source[]; assumptions: string[]; ok: boolean;
 }
 export interface GridLine { label: string; position: number }

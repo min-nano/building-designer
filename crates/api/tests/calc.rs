@@ -57,6 +57,19 @@ fn sums_walls_on_each_grid_line() {
 }
 
 #[test]
+fn walls_of_the_same_spec_share_a_symbol() {
+    let w = ok(&sample());
+    let specs: Vec<_> = w.specs.iter().map(|s| (s.symbol.as_str(), s.multiplier)).collect();
+    assert_eq!(specs, [("A", 2.5), ("B", 4.5), ("C", 4.0)]);
+    for row in w.walls.iter().flatten() {
+        let s = w.specs.iter().find(|s| s.symbol == row.symbol).unwrap();
+        assert_eq!((&s.spec, s.multiplier), (&row.spec, row.multiplier));
+    }
+    // 2階の壁はすべて、1階と同じ合板だけの壁
+    assert!(w.walls[1].iter().all(|r| r.symbol == "A"));
+}
+
+#[test]
 fn smaller_second_floor() {
     let mut f = sample();
     for (name, text) in f.iter_mut() {

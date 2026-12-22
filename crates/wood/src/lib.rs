@@ -64,9 +64,21 @@ pub struct Step {
     pub source: Source,
 }
 
+/// 壁の仕様と倍率。同じ仕様の壁は、階によらず同じ記号にする
+#[derive(Debug, Clone, Serialize)]
+pub struct WallSpec {
+    /// A、B、…。1階から順に、初めて出てきた順に付ける
+    pub symbol: String,
+    /// 仕様と、倍率の内訳
+    pub spec: String,
+    pub multiplier: f64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct WallRow {
     pub id: String,
+    /// [`WallSpec`] の記号
+    pub symbol: String,
     pub direction: Direction,
     pub length_mm: f64,
     /// 仕様と、倍率の内訳
@@ -118,6 +130,8 @@ pub struct WallQuantity {
     pub steps: Vec<Step>,
     /// 1階、2階の耐力壁
     pub walls: [Vec<WallRow>; 2],
+    /// 使った壁の仕様。記号の順
+    pub specs: Vec<WallSpec>,
     /// 1階、2階の、通りごとの集計。位置の小さい順
     pub lines: [Vec<WallLine>; 2],
     pub judgements: Vec<Judgement>,
@@ -223,8 +237,42 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         }
     }
     let ok = judgements.iter().all(|j| j.ok);
+    let specs = name_specs(&mut walls);
     let lines = [0, 1].map(|storey| wall_lines(b, storey, &walls[storey]));
-    Ok(WallQuantity { steps, walls, lines, judgements, sources, assumptions: assumptions(b), ok })
+    Ok(WallQuantity { steps, walls, specs, lines, judgements, sources, assumptions: assumptions(b), ok })
+}
+
+/// 仕様と倍率が同じ壁に、同じ記号を付ける
+fn name_specs(walls: &mut [Vec<WallRow>; 2]) -> Vec<WallSpec> {
+    let mut specs: Vec<WallSpec> = Vec::new();
+    for row in walls.iter_mut().flatten() {
+        let same = |s: &&WallSpec| s.spec == row.spec && (s.multiplier - row.multiplier).abs() < TOLERANCE;
+        row.symbol = match specs.iter().find(same) {
+            Some(s) => s.symbol.clone(),
+            None => {
+                let symbol = letters(specs.len());
+                specs.push(WallSpec {
+                    symbol: symbol.clone(),
+                    spec: row.spec.clone(),
+                    multiplier: row.multiplier,
+                });
+                symbol
+            }
+        };
+    }
+    specs
+}
+
+/// 0 → A、25 → Z、26 → AA
+fn letters(mut n: usize) -> String {
+    let mut out = String::new();
+    loop {
+        out.insert(0, char::from(b'A' + (n % 26) as u8));
+        if n < 26 {
+            return out;
+        }
+        n = n / 26 - 1;
+    }
 }
 
 /// 耐力壁を通りごとに集計する。`rows` は `walls` と同じ並び
@@ -435,6 +483,7 @@ fn wall_row(b: &Building, storey: usize, w: &Wall, used: &mut Vec<Source>) -> Re
     let multiplier = total.min(MAX_MULTIPLIER);
     Ok(WallRow {
         id: w.id.clone(),
+        symbol: String::new(),
         direction: w.direction,
         length_mm: w.length().0,
         spec: parts.join(" + "),
@@ -483,6 +532,11 @@ mod tests {
         assert_eq!(floor_text(2.4999999999999996, 1), "2.5");
         assert_eq!(floor_text(2.49, 1), "2.4");
         assert_eq!(ceil_text(0.0, 1), "0.0");
+    }
+
+    #[test]
+    fn symbols_go_on_after_z() {
+        assert_eq!([0, 25, 26, 51, 52, 701, 702].map(letters), ["A", "Z", "AA", "AZ", "BA", "ZZ", "AAA"]);
     }
 
     #[test]

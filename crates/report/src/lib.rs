@@ -6,7 +6,7 @@ mod typeset;
 pub use typeset::Error;
 
 use bd_model::{Building, Direction, input_hash};
-use bd_wood::{Judgement, Step, WallQuantity, WallRow, floor_text};
+use bd_wood::{Judgement, Step, WallQuantity, floor_text};
 use std::fmt::Write;
 use typeset::text;
 
@@ -139,17 +139,12 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> s
     writeln!(
         s,
         "壁量 = 倍率 × 壁の長さ。X方向の壁は Y通りごとに図の右へ、Y方向の壁は X通りごとに図の上へ集計します。\
-         太い線が耐力壁、四角が柱で、壁には ID と倍率を添えています。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
+         太い線が耐力壁、四角が柱で、文字は下の表の記号です。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
     )?;
+    specs(s, w)?;
     for i in [0, 1] {
         writeln!(s, "#block(breakable: false)[*{}階* #v(1mm) #{}]\n", i + 1, plan::plan(b, w, i))?;
     }
-    writeln!(s, "== 壁ごとの仕様\n")?;
-    writeln!(s, "筋かいの αh は、階高が 3.2 m を超えるときの低減です。\n")?;
-    for (i, rows) in w.walls.iter().enumerate() {
-        walls(s, i, rows, w)?;
-    }
-
     writeln!(s, "= 根拠\n")?;
     writeln!(
         s,
@@ -200,32 +195,16 @@ fn step(s: &mut String, x: &Step, sources: &[bd_catalog::Source]) -> std::fmt::R
     )
 }
 
-fn walls(s: &mut String, storey: usize, rows: &[WallRow], w: &WallQuantity) -> std::fmt::Result {
-    for d in [Direction::X, Direction::Y] {
-        let name = direction(d);
-        writeln!(s, "#block(sticky: true)[*{}階 {name}方向*]", storey + 1)?;
-        writeln!(
-            s,
-            "#table(columns: (auto, 1fr, auto, auto, auto), align: (left, left, right, right, right),"
-        )?;
-        writeln!(s, "table.header([壁], [仕様と倍率], [長さ mm], [倍率], [壁量 cm]),")?;
-        for r in rows.iter().filter(|r| r.direction == d) {
-            writeln!(
-                s,
-                "[#{}], [#{}], [{}], [{}], [{}],",
-                text(&r.id),
-                text(&r.spec),
-                floor_text(r.length_mm, 0),
-                floor_text(r.multiplier, 2),
-                floor_text(r.quantity.0, 1)
-            )?;
-        }
-        let sum = w
-            .judgements
-            .iter()
-            .find(|j| j.storey == storey + 1 && j.direction == d)
-            .map_or(0.0, |j| j.existing.0);
-        writeln!(s, "table.cell(colspan: 4)[合計], [*{}*],)\n", floor_text(sum, 1))?;
+fn specs(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
+    writeln!(s, "#table(columns: (auto, 1fr, auto), align: (center, left, right),")?;
+    writeln!(s, "table.header([記号], [壁の仕様と倍率の内訳], [倍率]),")?;
+    for x in &w.specs {
+        let multiplier = floor_text(x.multiplier, 2);
+        writeln!(s, "[*#{}*], [#{}], [{multiplier}],", text(&x.symbol), text(&x.spec))?;
+    }
+    writeln!(s, ")\n")?;
+    if w.specs.iter().any(|x| x.spec.contains("αh")) {
+        writeln!(s, "αh は、階高が 3.2 m を超える筋かいの低減です。\n")?;
     }
     Ok(())
 }
