@@ -1,0 +1,32 @@
+// Rust の crates/api が返す JSON の型
+export type Files = Record<string, string>;
+export type Vec3 = [number, number, number];
+export type Kind = 'column' | 'beam' | 'panel' | 'brace' | 'slab';
+
+export interface Diagnostic { file: string; line: number; message: string }
+export interface Stop { file: string; item: string; message: string }
+export interface Bar {
+  file: string; path: [string, string]; kind: Kind; level: number;
+  start: Vec3; end: Vec3; width: number; depth: number; up: Vec3;
+}
+export interface Source { title: string; checked_on: string; unverified: string }
+export interface Step {
+  id: string; title: string; formula: string; substitution: string; value: number; result: string; source: Source;
+}
+export interface WallRow {
+  id: string; direction: 'x' | 'y'; length_mm: number; spec: string; multiplier: number; quantity: number;
+}
+export interface Judgement {
+  storey: number; direction: 'x' | 'y'; seismic: number; wind: number; required: number; existing: number;
+  ratio: number | null; ratio_text: string; ok: boolean;
+}
+export interface WallQuantity {
+  steps: Step[]; walls: [WallRow[], WallRow[]]; judgements: Judgement[];
+  sources: Source[]; assumptions: string[]; ok: boolean;
+}
+export interface GridLine { label: string; position: number }
+export interface Building { name: string; grid_x: GridLine[]; grid_y: GridLine[] }
+export interface Analysis {
+  version: string; input_hash: string; diagnostics: Diagnostic[]; stops: Stop[];
+  building: Building | null; bars: Bar[]; wall_quantity: WallQuantity | null;
+}

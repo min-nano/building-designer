@@ -1,0 +1,16 @@
+[package]
+name = "bd-wood"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "木造の仕様規定の計算と計算過程"
+
+[lints]
+workspace = true
+
+[dependencies]
+bd-catalog.workspace = true
+bd-model.workspace = true
+serde.workspace = true

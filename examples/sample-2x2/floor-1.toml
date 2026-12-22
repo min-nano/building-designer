@@ -1,0 +1,34 @@
+outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
+
+# 見付面積 m²(床から1.35 m以下を除き、上の階を含む)
+wind_area = { x = 17.6, y = 17.6 }
+
+[columns]
+C1 = { at = "X1 Y1", size = [120, 120], through = true }
+C2 = { at = "X5 Y1", size = [120, 120], through = true }
+C3 = { at = "X5 Y5", size = [120, 120], through = true }
+C4 = { at = "X1 Y5", size = [120, 120], through = true }
+C5 = { at = "X2 Y1", size = [120, 120] }
+C6 = { at = "X4 Y1", size = [120, 120] }
+C7 = { at = "X2 Y5", size = [120, 120] }
+C8 = { at = "X4 Y5", size = [120, 120] }
+C9 = { at = "X1 Y3", size = [120, 120] }
+C10 = { at = "X5 Y2", size = [120, 120] }
+C11 = { at = "X5 Y4", size = [120, 120] }
+
+[walls]
+W1 = { from = "X1 Y1", to = "X2 Y1", outer = "plywood-9-n50" }
+W2 = { from = "X4 Y1", to = "X5 Y1", outer = "plywood-9-n50" }
+W3 = { from = "X1 Y5", to = "X2 Y5", outer = "plywood-9-n50", brace = { kind = "45x90", foot = "to" } }
+W4 = { from = "X4 Y5", to = "X5 Y5", outer = "plywood-9-n50" }
+W5 = { from = "X1 Y1", to = "X1 Y3", outer = "plywood-9-n50" }
+W6 = { from = "X1 Y3", to = "X1 Y5", outer = "plywood-9-n50" }
+W7 = { from = "X5 Y1", to = "X5 Y2", outer = "plywood-9-n50" }
+W8 = { from = "X5 Y4", to = "X5 Y5", brace = { kind = "45x90", foot = "both" } }  # たすき掛け
+
+# 土台
+[beams]
+D1 = { kind = "土台", from = "X1 Y1", to = "X5 Y1", size = [120, 120] }
+D2 = { kind = "土台", from = "X5 Y1", to = "X5 Y5", size = [120, 120] }
+D3 = { kind = "土台", from = "X1 Y5", to = "X5 Y5", size = [120, 120] }
+D4 = { kind = "土台", from = "X1 Y1", to = "X1 Y5", size = [120, 120] }

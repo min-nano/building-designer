@@ -1,0 +1,19 @@
+[package]
+name = "bd-report"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "計算書PDF"
+
+[lints]
+workspace = true
+
+[dependencies]
+bd-catalog.workspace = true
+bd-model.workspace = true
+bd-wood.workspace = true
+typst = "0.15"
+typst-layout = "0.15"
+typst-pdf = "0.15"

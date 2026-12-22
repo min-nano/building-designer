@@ -1,0 +1,19 @@
+[package]
+name = "bd-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "画面・コマンド・AIが共通で呼ぶ入口"
+
+[lints]
+workspace = true
+
+[dependencies]
+bd-catalog.workspace = true
+bd-ifc.workspace = true
+bd-model.workspace = true
+bd-wood.workspace = true
+serde.workspace = true
+serde_json.workspace = true

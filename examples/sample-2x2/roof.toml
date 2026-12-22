@@ -1,0 +1,7 @@
+# 小屋の横架材
+[beams]
+R1 = { kind = "軒桁", from = "X1 Y1", to = "X5 Y1", size = [120, 180] }
+R2 = { kind = "小屋梁", from = "X5 Y1", to = "X5 Y5", size = [120, 180] }
+R3 = { kind = "軒桁", from = "X1 Y5", to = "X5 Y5", size = [120, 180] }
+R4 = { kind = "小屋梁", from = "X1 Y1", to = "X1 Y5", size = [120, 180] }
+R5 = { kind = "小屋梁", from = "X3 Y1", to = "X3 Y5", size = [120, 210] }

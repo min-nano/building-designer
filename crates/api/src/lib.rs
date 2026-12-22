@@ -1,0 +1,62 @@
+//! 画面・コマンド・AI が共通で呼ぶ入口。結果は JSON にできる型で返す。
+
+pub use bd_ifc::Timestamp;
+pub use bd_model::edit::set_value;
+pub use bd_model::{Building, Diagnostic, Direction, FILE_NAMES, Files, input_hash};
+pub use bd_wood::{Stop, WallQuantity, ceil_text, floor_text};
+
+use bd_model::shape::Bar;
+use serde::Serialize;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// 入力1式を調べた結果。入力に誤りがあれば `diagnostics`、計算できなければ `stops` に理由が入る。
+#[derive(Debug, Serialize)]
+pub struct Analysis {
+    pub version: &'static str,
+    pub input_hash: String,
+    pub diagnostics: Vec<Diagnostic>,
+    pub stops: Vec<Stop>,
+    pub building: Option<Building>,
+    pub bars: Vec<Bar>,
+    pub wall_quantity: Option<WallQuantity>,
+}
+
+pub fn analyze(files: &Files) -> Analysis {
+    let mut out = Analysis {
+        version: VERSION,
+        input_hash: input_hash(files),
+        diagnostics: Vec::new(),
+        stops: Vec::new(),
+        building: None,
+        bars: Vec::new(),
+        wall_quantity: None,
+    };
+    match bd_model::parse(files) {
+        Err(e) => out.diagnostics = e,
+        Ok(b) => {
+            match bd_wood::wall_quantity(&b) {
+                Ok(w) => out.wall_quantity = Some(w),
+                Err(s) => out.stops = s,
+            }
+            out.bars = bd_ifc::building_bars(&b);
+            out.building = Some(b);
+        }
+    }
+    out
+}
+
+/// 書き出しができない理由
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Refused {
+    Diagnostics(Vec<Diagnostic>),
+    Stops(Vec<Stop>),
+}
+
+/// 計算できる入力だけを書き出す。判定が NG でも書き出す(作図は検討の途中でも使うため)。
+pub fn ifc(files: &Files, now: Timestamp) -> Result<String, Refused> {
+    let b = bd_model::parse(files).map_err(Refused::Diagnostics)?;
+    bd_wood::wall_quantity(&b).map_err(Refused::Stops)?;
+    Ok(bd_ifc::write(&b, now))
+}

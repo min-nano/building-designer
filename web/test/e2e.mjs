@@ -1,0 +1,120 @@
+// 本物のブラウザで、画面・計算・3D・書き出しが通ることを確かめる。
+// 使い方: npm run build のあと node test/e2e.mjs [画像の保存先]
+import assert from 'node:assert/strict';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { extname } from 'node:path';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const dist = `${import.meta.dirname}/../dist`;
+const shots = process.argv[2];
+const TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
+const server = createServer((q, r) => {
+  const path = `${dist}${q.url === '/' ? '/index.html' : new URL(q.url, 'http://x').pathname}`;
+  if (path.includes('..') && !path.startsWith(dist) || !existsSync(path)) { r.writeHead(404).end(); return; }
+  r.writeHead(200, { 'content-type': TYPE[extname(path)] ?? 'application/octet-stream' });
+  createReadStream(path).pipe(r);
+});
+await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+const url = `http://127.0.0.1:${server.address().port}/`;
+// 日本語のファイル名を受け取るには UTF-8 の環境が要る
+const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' }, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+
+async function open(options) {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('favicon')) errors.push(m.text()); });
+  await page.goto(url);
+  await page.waitForFunction(() => window.app?.analysis().wall_quantity);
+  return { page, errors };
+}
+const shot = async (page, name) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
+const settle = (page) => page.waitForTimeout(500);
+
+try {
+  const { page, errors } = await open({ viewport: { width: 1280, height: 800 } });
+  await settle(page);
+  await shot(page, 'desktop');
+  assert.match(await page.textContent('#result h2'), /足りています/);
+  assert.match(await page.textContent('#result table'), /880\.0/);
+
+  // 描いた画面が背景だけではないこと
+  const colors = await page.evaluate(() => {
+    const c = document.getElementById('canvas'), x = new OffscreenCanvas(c.width, c.height).getContext('2d');
+    window.app.viewer.draw();
+    return new Promise((ok) => requestAnimationFrame(() => {
+      x.drawImage(c, 0, 0);
+      const d = x.getImageData(0, 0, c.width, c.height).data, s = new Set();
+      for (let i = 0; i < d.length; i += 400) s.add(`${d[i] >> 4},${d[i + 1] >> 4},${d[i + 2] >> 4}`);
+      ok(s.size);
+    }));
+  });
+  assert.ok(colors > 8, `色の数 ${colors}`);
+
+  // 3Dで梁を選び、せいを変えると、入力の該当行だけが変わる
+  const canvas = await page.locator('#canvas').boundingBox();
+  await page.click('button[data-angle=top]');
+  await settle(page);
+  const at = await page.evaluate(() => window.app.viewer.locate(window.app.analysis().bars.find((b) => b.path[1] === 'R5')));
+  await page.mouse.click(canvas.x + at[0], canvas.y + at[1]);
+  assert.match(await page.textContent('#member h2'), /横架材 R5/);
+  await page.fill('#size1', '240');
+  await page.press('#size1', 'Tab');
+  const roof = await page.evaluate(() => window.app.files()['roof.toml']);
+  assert.match(roof, /R5 = .*size = \[120, 240\]/);
+  assert.match(roof, /# 小屋の横架材/);
+  await shot(page, 'selected');
+  await page.click('#undo');
+  assert.match(await page.evaluate(() => window.app.files()['roof.toml']), /R5 = .*size = \[120, 210\]/);
+
+  // 誤りを書くと行を示し、計算と書き出しを止める。直すと戻る
+  await page.click('#tabs button:has-text("floor-1")');
+  const good = await page.inputValue('#text');
+  await page.fill('#text', good.replace('W2 = { from = "X4 Y1"', 'W2 = { from = "X9 Y1"'));
+  assert.match(await page.textContent('#problems'), /floor-1\.toml 21行目.*X9/);
+  assert.ok(await page.isDisabled('#ifc') && await page.isDisabled('#pdf') && await page.isVisible('#stale'));
+  await page.click('#problems button');
+  assert.match(await page.evaluate(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart, t.selectionEnd); }), /^W2 = .*X9/);
+  await shot(page, 'error');
+  await page.fill('#text', good.replace(/^W[1-4] = .*\n/gm, ''));
+  assert.match(await page.textContent('#result h2'), /足りません\(1階X方向\)/);
+  await page.fill('#text', good);
+
+  // 再読み込みしても書きかけが残る
+  await page.fill('#text', `${good}# 書きかけ\n`);
+  await page.reload();
+  await page.waitForFunction(() => window.app?.analysis().wall_quantity);
+  assert.match(await page.evaluate(() => window.app.files()['floor-1.toml']), /# 書きかけ/);
+
+  // 書き出し
+  const download = async (id) => {
+    const [d] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), page.click(id)]);
+    return { name: d.suggestedFilename(), data: readFileSync(await d.path()) };
+  };
+  const ifc = await download('#ifc');
+  assert.ok(ifc.name.endsWith('.ifc') && ifc.data.includes("FILE_SCHEMA(('IFC2X3'))"));
+  for (const n of [1, 2]) {
+    const t = Date.now(), pdf = await download('#pdf');
+    assert.ok(pdf.name.endsWith('.pdf') && pdf.data.subarray(0, 5).toString() === '%PDF-' && pdf.data.length > 50_000);
+    console.log(`計算書PDF ${n}回目 ${Date.now() - t} ms、${pdf.data.length} バイト`);
+  }
+  assert.deepEqual(errors, []);
+
+  const phone = await open({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true, colorScheme: 'dark' });
+  await settle(phone.page);
+  await shot(phone.page, 'phone-model');
+  for (const v of ['input', 'result']) {
+    await phone.page.click(`#views button[data-to=${v}]`);
+    assert.ok(await phone.page.isVisible(`#${v}`) && !(await phone.page.isVisible('#model')));
+    assert.ok(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '横にはみ出さない');
+    await shot(phone.page, `phone-${v}`);
+  }
+  assert.deepEqual(phone.errors, []);
+  console.log('画面の確認はすべて通りました');
+} finally {
+  await browser.close();
+  server.close();
+}

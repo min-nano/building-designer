@@ -1,0 +1,14 @@
+[package]
+name = "bd-catalog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "壁などの仕様と値。出典と確認状態を持つ"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true

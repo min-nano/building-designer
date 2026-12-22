@@ -1,0 +1,222 @@
+//! 建物データの型と、TOML からの読み取り・検査。
+//!
+//! 入力は「ファイル名 → 本文」の組で受け取る。ファイルを読む処理はここに置かない
+//! (ブラウザでも同じ処理を使うため)。
+
+mod diag;
+pub mod edit;
+mod geometry;
+mod parse;
+pub mod shape;
+pub mod units;
+
+pub use diag::Diagnostic;
+pub use geometry::{Point, area, contains_region, on_edge, on_segment};
+pub use parse::parse;
+
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use units::{KnPerM2, Meter, Mm, SquareMeter};
+
+/// 長さの一致とみなす許容差 mm
+pub const EPS_MM: f64 = 0.01;
+
+/// この版が読める入力形式
+pub const FORMAT: i64 = 1;
+
+/// 物件1件の入力ファイル(ファイル名 → 本文)
+pub type Files = BTreeMap<String, String>;
+
+/// 読み込むファイル。すべて必須。
+pub const FILE_NAMES: [&str; 5] = ["project.toml", "frame.toml", "floor-1.toml", "floor-2.toml", "roof.toml"];
+
+/// 入力全体の SHA-256。計算書に印字し、どの入力の結果かを後から確かめられるようにする。
+pub fn input_hash(files: &Files) -> String {
+    let mut h = Sha256::new();
+    for name in FILE_NAMES {
+        if let Some(text) = files.get(name) {
+            h.update((name.len() as u64).to_le_bytes());
+            h.update(name);
+            h.update((text.len() as u64).to_le_bytes());
+            h.update(text);
+        }
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Building {
+    /// IFC の番号(GUID)の元になる。物件ごとに変え、途中で変えない。
+    pub id: String,
+    pub name: String,
+    /// 標準せん断力係数 Co
+    pub co: f64,
+    /// 見付面積に乗じる値 cm/m²
+    pub wind_factor: f64,
+    /// 建築物の高さ
+    pub height: Meter,
+    pub loads: Loads,
+    pub grid_x: Vec<GridLine>,
+    pub grid_y: Vec<GridLine>,
+    pub levels: Levels,
+    /// 1階、2階の順
+    pub floors: [Floor; 2],
+    pub roof_beams: Vec<Beam>,
+}
+
+/// 床面積あたりの重さ。記号は国土交通省の補足資料に合わせる。
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Loads {
+    /// G1 屋根
+    pub roof: KnPerM2,
+    /// D1 天井(屋根)断熱材
+    pub ceiling_insulation: KnPerM2,
+    /// D2 太陽光発電設備等
+    pub solar: KnPerM2,
+    /// G2 外壁
+    pub outer_wall: KnPerM2,
+    /// G3 内壁
+    pub inner_wall: KnPerM2,
+    /// D3 外壁断熱材
+    pub wall_insulation: KnPerM2,
+    /// D4 高断熱窓
+    pub window: KnPerM2,
+    /// G4 床
+    pub floor: KnPerM2,
+    /// P1 積載(地震用)
+    pub live: KnPerM2,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GridLine {
+    pub label: String,
+    pub position: Mm,
+}
+
+/// 設計GLからの高さ
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Levels {
+    pub floor_1: Mm,
+    pub floor_2: Mm,
+    /// 軒高(小屋の横架材の天端)
+    pub eaves: Mm,
+    /// 床の仕上げ面から横架材の天端までの下がり
+    pub beam_top_drop: Mm,
+}
+
+impl Levels {
+    /// 横架材の天端の高さ。0 = 土台、1 = 2階の床梁、2 = 小屋梁
+    pub fn beam_top(&self, level: usize) -> Mm {
+        match level {
+            0 => self.floor_1 - self.beam_top_drop,
+            1 => self.floor_2 - self.beam_top_drop,
+            _ => self.eaves,
+        }
+    }
+    /// 横架材の天端どうしの垂直距離。0 = 1階、1 = 2階
+    pub fn storey_height(&self, storey: usize) -> Mm {
+        self.beam_top(storey + 1) - self.beam_top(storey)
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Floor {
+    /// 床の外形(閉じる点は書かない)
+    pub outline: Vec<Point>,
+    pub wind_area: WindArea,
+    pub columns: Vec<Column>,
+    pub walls: Vec<Wall>,
+    /// この階の床の高さにある横架材(1階は土台)
+    pub beams: Vec<Beam>,
+}
+
+/// 見付面積。この階の床から 1.35 m 以下の部分を除き、上の階を含む。
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct WindArea {
+    /// X方向の壁で受ける風に対するもの
+    pub x: SquareMeter,
+    /// Y方向の壁で受ける風に対するもの
+    pub y: SquareMeter,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Column {
+    pub id: String,
+    pub at: Point,
+    /// X方向、Y方向の寸法
+    pub size: [Mm; 2],
+    /// 通し柱(1階のファイルに書く)
+    pub through: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    X,
+    Y,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BraceFoot {
+    From,
+    To,
+    /// たすき掛け
+    Both,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Brace {
+    /// 仕様の名前(例 "45x90")
+    pub kind: String,
+    /// 筋かいの下端がある側
+    pub foot: BraceFoot,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Wall {
+    pub id: String,
+    pub from: Point,
+    pub to: Point,
+    pub direction: Direction,
+    /// 外周の壁の屋外側の面材
+    pub outer: Option<String>,
+    /// 屋内側の面材
+    pub inner: Option<String>,
+    pub brace: Option<Brace>,
+}
+
+impl Wall {
+    pub fn length(&self) -> Mm {
+        Mm((self.to.x.0 - self.from.x.0).hypot(self.to.y.0 - self.from.y.0))
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Beam {
+    pub id: String,
+    /// 土台、大引、胴差、床大梁、床小梁、軒桁、小屋梁
+    pub kind: String,
+    pub from: Point,
+    pub to: Point,
+    /// 幅、せい
+    pub size: [Mm; 2],
+}
+
+pub const BEAM_KINDS: [&str; 7] = ["土台", "大引", "胴差", "床大梁", "床小梁", "軒桁", "小屋梁"];
+
+impl Building {
+    /// その階に立つ柱(2階は1階からの通し柱を含む)
+    pub fn columns_on(&self, storey: usize) -> impl Iterator<Item = &Column> {
+        let through = self.floors[0].columns.iter().filter(move |c| storey == 1 && c.through);
+        self.floors[storey].columns.iter().chain(through)
+    }
+    /// 横架材。0 = 土台、1 = 2階の床梁、2 = 小屋梁
+    pub fn beams_at(&self, level: usize) -> &[Beam] {
+        match level {
+            0 | 1 => &self.floors[level].beams,
+            _ => &self.roof_beams,
+        }
+    }
+}

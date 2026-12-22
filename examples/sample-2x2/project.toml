@@ -1,0 +1,20 @@
+# 見本。実在の建物ではなく、荷重も見本の値です。
+format = 1
+id = "sample-2x2"          # IFCの番号の元。物件ごとに変え、途中で変えない
+name = "見本 総2階 2間×2間"
+
+co = 0.2                   # 標準せん断力係数。指定された軟弱地盤の区域では 0.3
+wind_factor = 50           # 見付面積に乗じる値 cm/m²。強風の指定区域では規則の値
+height = 7.2               # 建築物の高さ m
+
+# 床面積あたりに直した重さ kN/m²
+[loads]
+roof = 0.95                # G1 屋根
+ceiling_insulation = 0.05  # D1 天井断熱材
+solar = 0.0                # D2 太陽光発電設備等
+outer_wall = 1.20          # G2 外壁
+inner_wall = 0.20          # G3 内壁
+wall_insulation = 0.07     # D3 外壁断熱材
+window = 0.05              # D4 高断熱窓
+floor = 0.60               # G4 床
+live = 0.60                # P1 積載(地震用)

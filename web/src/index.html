@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>みんなの建築設計</title>
+<meta name="claude:search" content="木造2階建ての壁量計算を行うアプリの試作。テキストの入力を編集すると、3Dの軸組と壁量の判定がすぐに変わり、部材を選んで寸法を変えることもできる。計算過程と根拠を一覧でき、計算書PDFとIFCを書き出せる。左に入力、右に3Dと結果が並ぶ作業画面。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-view="model">
+<header>
+  <h1>みんなの建築設計</h1>
+  <p id="name"></p>
+  <div class="actions">
+    <button id="open">開く</button>
+    <button id="undo" disabled>元に戻す</button>
+    <button id="ifc">IFC</button>
+    <button id="pdf" class="main">計算書PDF</button>
+  </div>
+  <input id="files" type="file" multiple accept=".toml" hidden>
+</header>
+<nav id="views" aria-label="表示の切り替え">
+  <button data-to="input">入力</button><button data-to="model">3D</button><button data-to="result">結果</button>
+</nav>
+<main>
+  <section id="input" aria-label="入力">
+    <div id="tabs" role="tablist" aria-label="入力ファイル"></div>
+    <div id="editor"><pre id="lines" aria-hidden="true"></pre><textarea id="text" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="入力の本文"></textarea></div>
+    <div id="problems" aria-live="polite"></div>
+  </section>
+  <section id="model" aria-label="3D表示">
+    <canvas id="canvas" tabindex="0" aria-label="軸組の3D表示。ドラッグで回転、ホイールかピンチで拡大、タップで部材を選択"></canvas>
+    <div id="labels" aria-hidden="true"></div>
+    <p id="stale" hidden>入力に誤りがあるため、直前の状態を表示しています</p>
+    <div id="angles" role="group" aria-label="見る向き"><button data-angle="all">全体</button><button data-angle="top">平面</button><button data-angle="front">正面</button><button data-angle="side">側面</button></div>
+    <div id="low"><div id="member" hidden></div><div id="layers" role="group" aria-label="表示する部材"></div></div>
+  </section>
+  <section id="result" aria-label="結果"></section>
+</main>
+<p id="toast" role="status" hidden></p>
+<script type="module" src="main.js"></script>
+</body>
+</html>
