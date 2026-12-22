@@ -1,10 +1,10 @@
 //! 耐力壁の図と、図のまわりの集計表。Typst の図形で描く。
 //!
 //! X方向の壁は Y通りの並びで図の右に、Y方向の壁は X通りの並びで図の上に、横向きで集計する。
-//! 右下に X方向、右上に Y方向の合計を置く。値は [`bd_wood::WallLine`] のもので、ここでは計算しない。
+//! 最後の行の先に方向ごとの合計を置き、壁量の列にそろえる。値は [`bd_wood::WallLine`] のもので、ここでは計算しない。
 
+use crate::direction;
 use crate::typeset::text;
-use crate::{direction, verdict};
 use bd_model::units::Mm;
 use bd_model::{Building, Direction, Point};
 use bd_wood::{WallLine, WallQuantity, ceil_text, floor_text};
@@ -27,8 +27,10 @@ const TABLE: f64 = FIELDS[0] + FIELDS[1] + FIELDS[2];
 /// 集計表の1行の高さと、行の上下の余白
 const LINE: f64 = 3.1;
 const PADDING: f64 = 1.3;
-/// 合計欄の高さ
-const TOTAL: f64 = 14.5;
+/// 合計、必要壁量、必要/存在の行の高さ
+const TOTALS: [f64; 3] = [5.4, 4.4, 4.4];
+/// 最後の行と合計の間
+const TOTAL_GAP: f64 = 2.0;
 
 const THIN: &str = "0.3pt + rgb(\"#aaaaaa\")";
 const LEADER: &str = "0.5pt + rgb(\"#777777\")";
@@ -106,6 +108,16 @@ impl Canvas<'_> {
         let boxed = if up { format!("rotate(-90deg, {boxed})") } else { boxed };
         writeln!(self.s, "place(dx: {:.3}mm, dy: {:.3}mm, {boxed})", center.0 - w / 2.0, center.1 - h / 2.0)
     }
+
+    /// 集計表の1行。`v` は行の中心
+    fn row(&mut self, f: Frame, v: f64, h: f64, bodies: [(&str, String); 3]) -> Result {
+        let mut u = 0.0;
+        for (width, (align, body)) in FIELDS.into_iter().zip(bodies) {
+            self.cell(f.at(u + width / 2.0, v), [width - 2.0, h], align, f.up, &body)?;
+            u += width;
+        }
+        Ok(())
+    }
 }
 
 fn plain(size: f64, t: &str) -> String {
@@ -159,8 +171,10 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     let left = LABEL.max(header - xs_first);
     let right = left + width.max(xs_last) + GAP;
     let top = TABLE + GAP + (header - ys_first - GAP).max(0.0);
-    let total_top = top + ys_last.max(height) + 2.0;
-    let size = [right + TABLE, (top + height + LABEL).max(total_top + TOTAL)];
+    // 合計の行は、平面と集計表のどちらからもはみ出した所に置く
+    let totals: f64 = TOTALS.iter().sum();
+    let (total_x, total_y) = (left + width.max(xs_last) + TOTAL_GAP, top + height.max(ys_last) + TOTAL_GAP);
+    let size = [(right + TABLE).max(total_x + totals), (top + height + LABEL).max(total_y + totals)];
     let at = |p: Point| (left + (p.x.0 - x0) * k, top + (y1 - p.y.0) * k);
 
     let fit = (PAGE[0] / size[0]).min(PAGE[1] / size[1]).min(1.0);
@@ -187,10 +201,10 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         c.line(at(*p), at(floor.outline[(i + 1) % floor.outline.len()]), "0.8pt + black")?;
     }
     // 引き出し線が壁の文字に重ならないように、文字の背景より先に描く
-    let frame = Frame { start: right, reach: right - left - width, up: false };
-    table(&mut c, frame, &rows, &ys, |v| top + v, |l| top + (y1 - l.position.0) * k)?;
-    let frame = Frame { start: top - GAP, reach: GAP, up: true };
-    table(&mut c, frame, &columns, &xs, |v| left + v, |l| left + (l.position.0 - x0) * k)?;
+    let beside = Frame { start: right, reach: right - left - width, up: false };
+    table(&mut c, beside, &rows, &ys, |v| top + v, |l| top + (y1 - l.position.0) * k)?;
+    let above = Frame { start: top - GAP, reach: GAP, up: true };
+    table(&mut c, above, &columns, &xs, |v| left + v, |l| left + (l.position.0 - x0) * k)?;
 
     let mut labels = Vec::new();
     for (wall, row) in floor.walls.iter().zip(&w.walls[storey]) {
@@ -199,11 +213,11 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         let up = wall.direction == Direction::Y;
         let t = format!("strong({})", plain(7.0, &row.symbol));
         // 平面の端にある壁では外側、ほかでは平面の中央に近い側に添える
-        let beside = |v: f64, start: f64, length: f64| {
+        let label_at = |v: f64, start: f64, length: f64| {
             let (low, high) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
             v + if low == high { -2.4 } else { 2.4 }
         };
-        let center = if up { (beside(x, left, width), y) } else { (x, beside(y, top, height)) };
+        let center = if up { (label_at(x, left, width), y) } else { (x, label_at(y, top, height)) };
         // 通り芯は隠してよいが、近くの壁を隠さないように、背景だけを先に描く
         c.cell(center, [8.0, 3.0], "center", false, &format!("box(fill: white, inset: 0.6pt, hide({t}))"))?;
         labels.push((center, t));
@@ -225,8 +239,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         c.cell(center, [8.0, 3.0], "center", false, &t)?;
     }
 
-    total(&mut c, w, storey, Direction::Y, (right, top - GAP - TABLE))?;
-    total(&mut c, w, storey, Direction::X, (right, total_top))?;
+    total(&mut c, w, storey, Direction::Y, above, total_x)?;
+    total(&mut c, w, storey, Direction::X, beside, total_y)?;
     writeln!(c.s, "}}))")
 }
 
@@ -242,17 +256,9 @@ fn table(
     let Some((first, line)) = centers.first().zip(lines.first()) else { return Ok(()) };
     let header = LINE + PADDING;
     let top = shift(*first) - row_height(line) / 2.0;
-    let cells = |c: &mut Canvas, v: f64, h: f64, bodies: [(&str, String); 3]| -> Result {
-        let mut u = 0.0;
-        for (width, (align, body)) in FIELDS.into_iter().zip(bodies) {
-            c.cell(f.at(u + width / 2.0, v), [width - 2.0, h], align, f.up, &body)?;
-            u += width;
-        }
-        Ok(())
-    };
     let bold = |t: &str| format!("strong({})", plain(6.5, t));
-    let heads = [("left", bold("通り")), ("left", bold("倍率 × 長さ cm")), ("right", bold("壁量 cm"))];
-    cells(c, top - header / 2.0, header, heads)?;
+    let heads = [("left", bold("通り")), ("left", bold("倍率 × 長さ [cm]")), ("right", bold("壁量 [cm]"))];
+    c.row(f, top - header / 2.0, header, heads)?;
     for (l, center) in lines.iter().zip(centers) {
         let (v, h) = (shift(*center), row_height(l));
         let groups: Vec<String> = l
@@ -262,7 +268,7 @@ fn table(
             .collect();
         let formula = format!("{{ set par(leading: 0.45em); {} }}", groups.join(" + linebreak() + "));
         let sum = format!("strong({})", plain(7.5, &floor_text(l.quantity.0, 1)));
-        cells(c, v, h, [("left", plain(7.5, &l.label)), ("left", formula), ("right", sum)])?;
+        c.row(f, v, h, [("left", plain(7.5, &l.label)), ("left", formula), ("right", sum)])?;
         let (line, under) = (origin(l), v + h / 2.0);
         let points = [(-f.reach, line), (-BEND[0], line), (-BEND[1], under), (TABLE, under)];
         c.path(&points.map(|(u, v)| f.at(u, v)), LEADER)?;
@@ -270,24 +276,29 @@ fn table(
     Ok(())
 }
 
-/// 方向ごとの合計と判定。`at` は左上
-fn total(c: &mut Canvas, w: &WallQuantity, storey: usize, d: Direction, at: At) -> Result {
+/// 方向ごとの合計と判定。値を壁量の列にそろえる。`top` は合計の行の始まり
+fn total(c: &mut Canvas, w: &WallQuantity, storey: usize, d: Direction, f: Frame, top: f64) -> Result {
     let Some(j) = w.judgements.iter().find(|j| j.storey == storey + 1 && j.direction == d) else {
         return Ok(());
     };
-    writeln!(
-        c.s,
-        "place(dx: {:.3}mm, dy: {:.3}mm, block(width: {TABLE}mm, height: {TOTAL}mm, inset: 2mm, stroke: 0.8pt + black)[\
-         #set text(size: 7.5pt)\n#set par(leading: 0.55em)\n{}方向の存在壁量 #h(1fr) #text(size: 11pt, weight: \"bold\")[{}] cm \\\n\
-         必要壁量 #h(1fr) {} cm \\\n必要/存在 {} #h(1fr) *{}*])",
-        at.0,
-        at.1,
-        direction(d),
-        floor_text(j.existing.0, 1),
-        ceil_text(j.required.0, 1),
-        j.ratio_text,
-        verdict(j.ok)
-    )
+    c.line(f.at(-BEND[1], top), f.at(TABLE, top), "0.9pt + black")?;
+    let strong = |size: f64, t: &str| format!("strong({})", plain(size, t));
+    let verdict = if j.ok { strong(7.5, "OK") } else { format!("text(fill: ng, {})", strong(7.5, "NG")) };
+    let rows = [
+        [
+            strong(7.5, "合計"),
+            plain(6.5, &format!("{}方向の存在壁量", direction(d))),
+            strong(9.0, &floor_text(j.existing.0, 1)),
+        ],
+        [plain(7.0, "必要壁量"), String::from("[]"), plain(7.5, &ceil_text(j.required.0, 1))],
+        [plain(7.0, "必要/存在"), verdict, plain(7.5, &j.ratio_text)],
+    ];
+    let mut v = top;
+    for ([name, note, value], h) in rows.into_iter().zip(TOTALS) {
+        c.row(f, v + h / 2.0, h, [("left", name), ("left", note), ("right", value)])?;
+        v += h;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

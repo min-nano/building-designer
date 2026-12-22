@@ -148,7 +148,7 @@ function drawResult() {
   const nodes: Node[] = [
     el('h2', { className: w.ok ? 'ok' : 'ng' }, w.ok ? '壁量は足りています' : `壁量が足りません(${ng.map((j) => `${j.storey}階${j.direction.toUpperCase()}方向`).join('、')})`),
     el('p', {}, '確かめたのは壁量だけです。壁の配置や柱、接合部、基礎は計算していません。'),
-    table(['階・方向', '必要 cm', '存在 cm', '必要/存在', '判定'], w.judgements.map((j) => [
+    table(['階・方向', '必要 [cm]', '存在 [cm]', '必要/存在', '判定'], w.judgements.map((j) => [
       `${j.storey}階 ${j.direction.toUpperCase()}`, up(j.required), down(j.existing), j.ratio_text,
       el('span', { className: j.ok ? 'ok' : 'ng' }, j.ok ? 'OK' : 'NG')])),
     el('h3', {}, '必要壁量の計算過程'),
@@ -157,7 +157,7 @@ function drawResult() {
       el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
       el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`))),
     el('h3', {}, '存在壁量'),
-    ...w.walls.flatMap((rows, i) => [table([`${i + 1}階`, '向き', '仕様と倍率', '長さ mm', '壁量 cm'], rows.map((r) => [
+    ...w.walls.flatMap((rows, i) => [table([`${i + 1}階`, '向き', '仕様と倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
       r.id, r.direction.toUpperCase(), el('td', { className: 'wrap' }, r.spec), down(r.length_mm), down(r.quantity)])), el('br')]),
     el('h3', {}, '前提と、確かめていないこと'),
     el('ul', {}, ...w.assumptions.map((a) => el('li', {}, a))),

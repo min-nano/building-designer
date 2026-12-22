@@ -220,9 +220,9 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
                 format!("wind-{}{}", storey + 1, name.to_lowercase()),
                 format!("{}階{name}方向 風圧力に対する必要壁量", storey + 1),
                 "見付面積 × 見付面積に乗じる値",
-                format!("{} m² × {} cm/m²", area.0, b.wind_factor),
+                format!("{} [m²] × {} [cm/m²]", area.0, b.wind_factor),
                 wind.0,
-                format!("{} cm", ceil_text(wind.0, 1)),
+                format!("{} [cm]", ceil_text(wind.0, 1)),
                 WIND,
             ));
             let existing =
@@ -355,7 +355,7 @@ fn seismic(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
             "床の外形で囲む面積",
             format!("floors.{}.outline による", i + 1),
             a.0,
-            format!("{:.2} m²", a.0),
+            format!("{:.2} [m²]", a.0),
             LW,
         ));
     }
@@ -366,7 +366,7 @@ fn seismic(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
         "(G1+D1+D2)·Af2 + 0.5·(G2+G3+D3+D4)·Af2",
         format!("{:.3}×{:.3} + 0.5×{:.3}×{:.3}", roof.0, af[1].0, wall.0, af[1].0),
         w2.0,
-        format!("{} kN", ceil_text(w2.0, 2)),
+        format!("{} [kN]", ceil_text(w2.0, 2)),
         WEIGHT,
     ));
     let w1: KiloNewton =
@@ -388,7 +388,7 @@ fn seismic(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
             w2.0
         ),
         w1.0,
-        format!("{} kN", ceil_text(w1.0, 2)),
+        format!("{} [kN]", ceil_text(w1.0, 2)),
         WEIGHT,
     ));
 
@@ -399,7 +399,7 @@ fn seismic(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
         "h·(0.02+0.01α) = 0.03·h",
         format!("0.03×{}", b.height.0),
         t,
-        format!("{t:.3} 秒"),
+        format!("{t:.3} [秒]"),
         PERIOD,
     ));
     let mut lw_af = [WallCm(0.0); 2];
@@ -423,7 +423,7 @@ fn seismic(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
             "Lw = Ai·Co·Σwi/(0.0196·Afi)",
             format!("{ai:.4}×{}×{:.3}/(0.0196×{:.3})", b.co, w.0, af[i].0),
             lw,
-            format!("{} cm/m²", ceil_text(lw, 2)),
+            format!("{} [cm/m²]", ceil_text(lw, 2)),
             LW,
         ));
         lw_af[i] = WallCm(lw * af[i].0);
@@ -433,7 +433,7 @@ fn seismic(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
             "Lw·Afi",
             format!("{lw:.3}×{:.3}", af[i].0),
             lw_af[i].0,
-            format!("{} cm", ceil_text(lw_af[i].0, 1)),
+            format!("{} [cm]", ceil_text(lw_af[i].0, 1)),
             LW,
         ));
     }

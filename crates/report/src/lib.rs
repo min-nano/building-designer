@@ -86,7 +86,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> s
     )?;
     writeln!(
         s,
-        "table.header([階], [方向], [地震力 cm], [風圧力 cm], [必要壁量 cm], [存在壁量 cm], [必要/存在], [判定]),"
+        "table.header([階], [方向], [地震力 \\[cm\\]], [風圧力 \\[cm\\]], [必要壁量 \\[cm\\]], [存在壁量 \\[cm\\]], [必要/存在], [判定]),"
     )?;
     for j in &w.judgements {
         judgement(s, j)?;
@@ -98,19 +98,19 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> s
     let h = |i| b.levels.storey_height(i).0;
     let rows: Vec<(&str, String)> = vec![
         ("構造・階数", "木造軸組構法 2階建て".into()),
-        ("建築物の高さ h", format!("{} m", b.height.0)),
-        ("階高(横架材の天端の間)", format!("1階 {} mm、2階 {} mm", h(0), h(1))),
+        ("建築物の高さ h", format!("{} [m]", b.height.0)),
+        ("階高(横架材の天端の間)", format!("1階 {} [mm]、2階 {} [mm]", h(0), h(1))),
         ("標準せん断力係数 Co", b.co.to_string()),
-        ("見付面積に乗じる値", format!("{} cm/m²", b.wind_factor)),
-        ("屋根 G1", format!("{} kN/m²", l.roof.0)),
-        ("外壁 G2", format!("{} kN/m²", l.outer_wall.0)),
-        ("内壁 G3", format!("{} kN/m²", l.inner_wall.0)),
-        ("床 G4", format!("{} kN/m²", l.floor.0)),
-        ("積載(地震用) P1", format!("{} kN/m²", l.live.0)),
-        ("天井(屋根)断熱材 D1", format!("{} kN/m²", l.ceiling_insulation.0)),
-        ("太陽光発電設備等 D2", format!("{} kN/m²", l.solar.0)),
-        ("外壁断熱材 D3", format!("{} kN/m²", l.wall_insulation.0)),
-        ("高断熱窓 D4", format!("{} kN/m²", l.window.0)),
+        ("見付面積に乗じる値", format!("{} [cm/m²]", b.wind_factor)),
+        ("屋根 G1", format!("{} [kN/m²]", l.roof.0)),
+        ("外壁 G2", format!("{} [kN/m²]", l.outer_wall.0)),
+        ("内壁 G3", format!("{} [kN/m²]", l.inner_wall.0)),
+        ("床 G4", format!("{} [kN/m²]", l.floor.0)),
+        ("積載(地震用) P1", format!("{} [kN/m²]", l.live.0)),
+        ("天井(屋根)断熱材 D1", format!("{} [kN/m²]", l.ceiling_insulation.0)),
+        ("太陽光発電設備等 D2", format!("{} [kN/m²]", l.solar.0)),
+        ("外壁断熱材 D3", format!("{} [kN/m²]", l.wall_insulation.0)),
+        ("高断熱窓 D4", format!("{} [kN/m²]", l.window.0)),
     ];
     writeln!(s, "#columns(2, gutter: 6mm)[")?;
     for (i, half) in rows.chunks(rows.len().div_ceil(2)).enumerate() {
