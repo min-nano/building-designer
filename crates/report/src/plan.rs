@@ -29,8 +29,9 @@ const TABLE: f64 = FIELDS[0] + FIELDS[1] + FIELDS[2];
 /// 集計表の1行の高さと、行の上下の余白
 const LINE: f64 = 3.1;
 const PADDING: f64 = 1.3;
-/// 合計、必要壁量、必要/存在の行の高さ
-const TOTALS: [f64; 3] = [4.4, 3.7, 3.7];
+/// 合計欄(合計、必要壁量、必要/存在)の1行の高さと全体の高さ
+const TOTAL_LINE: f64 = 3.9;
+const TOTAL: f64 = TOTAL_LINE * 3.0;
 /// 最後の行と合計の間
 const TOTAL_GAP: f64 = 1.0;
 
@@ -176,9 +177,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     let gap_above = GAP.max(header - ys_first + CLEAR);
     let top = TABLE + gap_above;
     // 合計の行は、平面と集計表のどちらからもはみ出した所に置く
-    let totals: f64 = TOTALS.iter().sum();
     let (total_x, total_y) = (left + width.max(xs_last) + TOTAL_GAP, top + height.max(ys_last) + TOTAL_GAP);
-    let size = [(right + TABLE).max(total_x + totals), (top + height + LABEL).max(total_y + totals)];
+    let size = [(right + TABLE).max(total_x + TOTAL), (top + height + LABEL).max(total_y + TOTAL)];
     let at = |p: Point| (left + (p.x.0 - x0) * k, top + (y1 - p.y.0) * k);
 
     let fit = (PAGE[0] / size[0]).min(PAGE[1] / size[1]).min(1.0);
@@ -290,23 +290,22 @@ fn total(c: &mut Canvas, w: &WallQuantity, storey: usize, d: Direction, f: Frame
     let Some(j) = w.judgements.iter().find(|j| j.storey == storey + 1 && j.direction == d) else {
         return Ok(());
     };
-    let strong = |size: f64, t: &str| format!("strong({})", plain(size, t));
-    let verdict = if j.ok { strong(7.5, "OK") } else { format!("text(fill: ng, {})", strong(7.5, "NG")) };
-    let rows = [
-        [
-            strong(7.5, "合計"),
-            plain(6.5, &format!("{}方向の存在壁量", direction(d))),
-            strong(9.0, &floor_text(j.existing.0, 1)),
-        ],
-        [plain(7.0, "必要壁量"), String::from("[]"), plain(7.5, &ceil_text(j.required.0, 1))],
-        [plain(7.0, "必要/存在"), verdict, plain(7.5, &j.ratio_text)],
+    let strong = |t: &str| format!("strong({})", plain(8.0, t));
+    let verdict = if j.ok { strong("OK") } else { format!("text(fill: ng, {})", strong("NG")) };
+    // 見出しは数値のすぐ左に寄せる。間隔は一番長い数値に合わせて決まる
+    let cells = [
+        strong(&format!("{}方向の存在壁量合計", direction(d))),
+        strong(&floor_text(j.existing.0, 1)),
+        strong("必要壁量"),
+        strong(&ceil_text(j.required.0, 1)),
+        format!("{} + h(1.5mm) + {verdict}", strong("必要/存在")),
+        strong(&j.ratio_text),
     ];
-    let mut v = top;
-    for ([name, note, value], h) in rows.into_iter().zip(TOTALS) {
-        c.row(f, v + h / 2.0, h, [("left", name), ("left", note), ("right", value)])?;
-        v += h;
-    }
-    Ok(())
+    let body = format!(
+        "grid(columns: 2, rows: {TOTAL_LINE}mm, column-gutter: 2.5mm, align: right + horizon, {})",
+        cells.join(", ")
+    );
+    c.cell(f.at(TABLE / 2.0, top + TOTAL / 2.0), [TABLE - 2.0, TOTAL], "right", f.up, &body)
 }
 
 #[cfg(test)]
