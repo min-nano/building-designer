@@ -32,8 +32,8 @@ const PADDING: f64 = 1.3;
 /// 合計欄(合計、必要壁量、必要/存在)の1行の高さと全体の高さ
 const TOTAL_LINE: f64 = 3.9;
 const TOTAL: f64 = TOTAL_LINE * 3.0;
-/// 最後の行と合計の間
-const TOTAL_GAP: f64 = 1.0;
+/// 最後の行の下線と合計欄の間。文字どうしの空きが、見出しと最初の行の間と同じになる値
+const TOTAL_GAP: f64 = 1.75;
 
 const THIN: &str = "0.3pt + rgb(\"#aaaaaa\")";
 const LEADER: &str = "0.5pt + rgb(\"#777777\")";
