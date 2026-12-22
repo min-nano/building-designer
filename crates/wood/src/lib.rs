@@ -436,7 +436,8 @@ struct Rate<'a> {
     sources: Vec<Source>,
 }
 
-/// 倍率は入力値を使う。登録済みの仕様だけなら、告示の値の合計を超えていないことを確かめる。
+/// 入力した倍率を確かめる。小さい倍率も壁の釣り合い(偏心)の検討では安全側と言えないので、
+/// 登録済みの仕様だけなら告示の値との一致を求め、登録のない仕様なら入力値をそのまま使う。
 fn rate(spec: &WallSpec) -> Result<Rate<'_>, String> {
     let mut parts: Vec<String> = spec.name.iter().cloned().collect();
     let mut sources = Vec::new();
@@ -470,19 +471,15 @@ fn rate(spec: &WallSpec) -> Result<Rate<'_>, String> {
         sources.clear();
     } else {
         let sum = panels + brace;
-        let limit = sum.min(MAX_MULTIPLIER);
-        if spec.multiplier > limit + TOLERANCE {
-            let why = if sum > MAX_MULTIPLIER { "併用の上限" } else { "この仕様の告示の値" };
+        let total = sum.min(MAX_MULTIPLIER);
+        if (spec.multiplier - total).abs() > TOLERANCE {
             return Err(format!(
-                "倍率 {} が、{why} {limit:.1} を超えています。登録のない仕様なら name に名前を書いてください",
+                "倍率 {} が、この仕様の告示の値 {total:.1} と違います。登録のない仕様なら name に名前を書いてください",
                 spec.multiplier
             ));
         }
         if sum > MAX_MULTIPLIER {
             text += &format!("(合計 {sum:.1}、上限 {MAX_MULTIPLIER:.0})");
-        }
-        if spec.multiplier < limit - TOLERANCE {
-            text += "(これより小さい倍率を入力)";
         }
     }
     Ok(Rate { spec, text, panels, brace, sources })
@@ -490,18 +487,15 @@ fn rate(spec: &WallSpec) -> Result<Rate<'_>, String> {
 
 fn wall_row(height: f64, w: &Wall, rate: &Rate, used: &mut Vec<Source>) -> WallRow {
     used.extend(&rate.sources);
-    let reduced = rate.brace > 0.0 && height > BRACE_REDUCTION_HEIGHT + EPS_MM;
+    // 登録のない仕様は、低減の扱いも設計者が決める
+    let reduced = rate.spec.name.is_none() && rate.brace > 0.0 && height > BRACE_REDUCTION_HEIGHT + EPS_MM;
     let alpha = reduced.then(|| brace_reduction(w.length().0, height));
-    let input = rate.spec.multiplier;
     let multiplier = match alpha {
-        None => input,
+        None => rate.spec.multiplier,
+        // 筋かいだけを低減してから足し、最後に上限をかける(第二第十三号)
         Some(alpha) => {
             used.push(REDUCTION);
-            if rate.spec.name.is_some() {
-                (input - rate.brace * (1.0 - alpha)).max(0.0)
-            } else {
-                input.min(rate.panels + rate.brace * alpha)
-            }
+            (rate.panels + rate.brace * alpha).min(MAX_MULTIPLIER)
         }
     };
     WallRow {
@@ -526,7 +520,7 @@ fn assumptions(b: &Building, specs: &[Rate]) -> Vec<String> {
         "床面積は outline で囲む面積です。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "見付面積は入力値です。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。",
         "荷重は床面積あたりに直した入力値です。仕様に合う値かどうかは設計者が確かめてください。",
-        "壁の倍率は入力値です。登録済みの面材と筋かいは、告示の値の合計(上限 7)を超えていないことを確かめました。その組み合わせを併用できるか、くぎ・受材・最小寸法などの構造方法を満たすかは確かめていません。",
+        "壁の倍率は入力値です。登録済みの面材と筋かいは、告示の値の合計(上限 7)と一致することを確かめました。その組み合わせを併用できるか、くぎ・受材・最小寸法などの構造方法を満たすかは確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",
         "積雪荷重は、地震時の重さに含めていません。",
         "構造計算の認定や評定を受けたプログラムではありません。確認申請に使う前に、別の方法で照合してください。",
@@ -546,6 +540,13 @@ fn assumptions(b: &Building, specs: &[Rate]) -> Vec<String> {
             "壁の仕様 {} は登録のない仕様です。倍率の根拠(大臣認定など)は設計者が示してください。",
             named.join("、")
         ));
+        let tall = [0, 1].iter().any(|s| b.levels.storey_height(*s).0 > BRACE_REDUCTION_HEIGHT + EPS_MM);
+        if tall && specs.iter().any(|r| r.spec.name.is_some() && r.brace > 0.0) {
+            v.push(
+                "登録のない仕様では、階高が 3.2 m を超える筋かいの低減を行わず、入力した倍率をそのまま使いました。"
+                    .into(),
+            );
+        }
     }
     v
 }

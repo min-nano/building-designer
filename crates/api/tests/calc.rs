@@ -58,13 +58,13 @@ fn sums_walls_on_each_grid_line() {
 
 #[test]
 fn uses_the_symbols_and_multipliers_of_the_input() {
-    let f = edited("project.toml", "A = { multiplier = 2.5,", "K1 = { multiplier = 2.0,");
+    let f =
+        edited("project.toml", "A = { multiplier = 2.5,", "K1 = { name = \"認定の壁\", multiplier = 2.0,");
     let f: bd_api::Files =
         f.into_iter().map(|(n, t)| (n, t.replace("spec = \"A\"", "spec = \"K1\""))).collect();
     let w = ok(&f);
     let specs: Vec<_> = w.specs.iter().map(|s| (s.symbol.as_str(), s.multiplier)).collect();
     assert_eq!(specs, [("K1", 2.0), ("B", 4.5), ("C", 4.0)]);
-    assert!(w.specs[0].spec.contains("これより小さい倍率"));
     assert!(w.walls[1].iter().all(|r| r.symbol == "K1" && r.multiplier == 2.0));
     // 2階X: 91×2.0×4
     near(w.judgements[2].existing.0, 728.0);
@@ -107,10 +107,11 @@ fn b_spec(to: &str) -> bd_api::Files {
 }
 
 #[test]
-fn multiplier_above_the_notification_stops() {
+fn multiplier_different_from_the_notification_stops() {
     let three = r#"outer = "plywood-9-cn50", inner = "plywood-9-n50", brace = "45x90""#;
     for (to, message) in [
         (r#"multiplier = 4.6, outer = "plywood-9-n50", brace = "45x90""#, "告示の値 4.5"),
+        (r#"multiplier = 4.4, outer = "plywood-9-n50", brace = "45x90""#, "告示の値 4.5"),
         (r#"multiplier = 2.0, brace = "30x90""#, "登録されていません"),
         (r#"multiplier = 2.5, inner = "plywood", brace = "45x90""#, "登録されていません"),
     ] {
@@ -157,13 +158,14 @@ fn tall_storey_reduces_braces() {
     };
     near(multiplier(sample(), "W8"), 4.0 * alpha);
     near(multiplier(sample(), "W3"), 2.5 + 2.0 * alpha);
-    // 入力が告示の値より小さければ、低減後の値と比べて小さい方
-    near(multiplier(b_spec(r#"multiplier = 3.0, outer = "plywood-9-n50", brace = "45x90""#), "W3"), 3.0);
-    // 登録のない仕様では、筋かいの分だけを入力値から引く
-    near(
-        multiplier(b_spec(r#"multiplier = 4.9, name = "N", brace = "45x90""#), "W3"),
-        4.9 - 2.0 * (1.0 - alpha),
-    );
+    // 合計が上限を超える壁は、低減してから足して上限をかける: 3.7 + 2.5 + 2.0×αh = 8.07 → 7
+    let three = r#"multiplier = 7.0, outer = "plywood-9-cn50", inner = "plywood-9-n50", brace = "45x90""#;
+    near(multiplier(b_spec(three), "W3"), 7.0);
+    // 登録のない仕様の倍率は変えず、そのことを前提に書く
+    let w = ok(&tall(b_spec(r#"multiplier = 4.9, name = "N", brace = "45x90""#)));
+    let row = w.walls[0].iter().find(|r| r.id == "W3").unwrap();
+    assert_eq!((row.multiplier, row.alpha), (4.9, None));
+    assert!(w.assumptions.iter().any(|a| a.contains("低減を行わず")));
 }
 
 #[test]
