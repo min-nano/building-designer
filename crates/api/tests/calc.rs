@@ -40,6 +40,23 @@ fn sample_matches_hand_calculation() {
 }
 
 #[test]
+fn sums_walls_on_each_grid_line() {
+    use bd_api::Direction::{X, Y};
+    let w = ok(&sample());
+    let lines: Vec<_> = w.lines[0].iter().map(|l| (l.direction, l.label.as_str(), l.quantity.0)).collect();
+    // 手計算: Y1 = 2×91×2.5、Y5 = 91×4.5 + 91×2.5、X1 = 2×182×2.5、X5 = 91×2.5 + 91×4
+    for (d, label, expected) in [(X, "Y1", 455.0), (X, "Y5", 637.0), (Y, "X1", 910.0), (Y, "X5", 591.5)] {
+        let l = lines.iter().find(|l| (l.0, l.1) == (d, label)).unwrap();
+        near(l.2, expected);
+    }
+    assert_eq!(lines.len(), 4);
+    for j in &w.judgements {
+        let of = w.lines[j.storey - 1].iter().filter(|l| l.direction == j.direction);
+        near(of.map(|l| l.quantity.0).sum(), j.existing.0);
+    }
+}
+
+#[test]
 fn smaller_second_floor() {
     let mut f = sample();
     for (name, text) in f.iter_mut() {

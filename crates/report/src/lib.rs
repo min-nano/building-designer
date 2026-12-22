@@ -63,6 +63,8 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> s
 #set heading(numbering: "1.")
 #show heading.where(level: 1): set text(size: 12pt)
 #show heading.where(level: 1): set block(above: 1.6em, below: 0.8em)
+#show heading.where(level: 2): set text(size: 10pt)
+#show heading.where(level: 2): set block(above: 1.4em, below: 0.8em)
 #text(size: 18pt, weight: "bold")[壁量計算書]
 #v(2mm)
 #text(size: 11pt)[#{name}]
@@ -128,20 +130,22 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> s
         writeln!(s, "- #{}", text(a))?;
     }
 
-    writeln!(s, "\n#block(breakable: false)[\n= 耐力壁の位置\n")?;
-    writeln!(s, "#grid(columns: (1fr, 1fr), gutter: 6mm,")?;
-    for storey in [0, 1] {
-        writeln!(s, "[*{}階* #v(1mm) #{}],", storey + 1, plan::plan(b, storey))?;
-    }
-    writeln!(s, ")\n#text(size: 8pt, fill: sub)[太い線が耐力壁、四角が柱です。文字は壁のIDです。]\n]\n")?;
-
-    writeln!(s, "= 必要壁量\n")?;
+    writeln!(s, "\n= 必要壁量\n")?;
     for x in &w.steps {
         step(s, x, &w.sources)?;
     }
 
-    writeln!(s, "= 存在壁量\n")?;
-    writeln!(s, "壁量 = 壁の長さ × 倍率。筋かいの αh は、階高が 3.2 m を超えるときの低減です。\n")?;
+    writeln!(s, "#pagebreak(weak: true)\n= 存在壁量\n")?;
+    writeln!(
+        s,
+        "壁量 = 倍率 × 壁の長さ。X方向の壁は Y通りごとに図の右へ、Y方向の壁は X通りごとに図の上へ集計します。\
+         太い線が耐力壁、四角が柱で、壁には ID と倍率を添えています。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
+    )?;
+    for i in [0, 1] {
+        writeln!(s, "#block(breakable: false)[*{}階* #v(1mm) #{}]\n", i + 1, plan::plan(b, w, i))?;
+    }
+    writeln!(s, "== 壁ごとの仕様\n")?;
+    writeln!(s, "筋かいの αh は、階高が 3.2 m を超えるときの低減です。\n")?;
     for (i, rows) in w.walls.iter().enumerate() {
         walls(s, i, rows, w)?;
     }
@@ -199,7 +203,7 @@ fn step(s: &mut String, x: &Step, sources: &[bd_catalog::Source]) -> std::fmt::R
 fn walls(s: &mut String, storey: usize, rows: &[WallRow], w: &WallQuantity) -> std::fmt::Result {
     for d in [Direction::X, Direction::Y] {
         let name = direction(d);
-        writeln!(s, "#block(breakable: true)[*{}階 {name}方向*", storey + 1)?;
+        writeln!(s, "#block(sticky: true)[*{}階 {name}方向*]", storey + 1)?;
         writeln!(
             s,
             "#table(columns: (auto, 1fr, auto, auto, auto), align: (left, left, right, right, right),"
@@ -221,7 +225,7 @@ fn walls(s: &mut String, storey: usize, rows: &[WallRow], w: &WallQuantity) -> s
             .iter()
             .find(|j| j.storey == storey + 1 && j.direction == d)
             .map_or(0.0, |j| j.existing.0);
-        writeln!(s, "table.cell(colspan: 4)[合計], [*{}*],)]\n", floor_text(sum, 1))?;
+        writeln!(s, "table.cell(colspan: 4)[合計], [*{}*],)\n", floor_text(sum, 1))?;
     }
     Ok(())
 }
@@ -247,6 +251,33 @@ mod tests {
         let (doc, warnings) = typeset::typeset(body(&sample())).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!((2..=8).contains(&doc.pages().len()));
+    }
+
+    #[test]
+    fn crowded_lines_fit_on_the_page() {
+        // 近い位置に壁の列が何本もあり、行をずらして並べる建物
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let (mut columns, mut walls) = (String::new(), String::new());
+        for i in 0..24 {
+            let x = 200 + i * 130;
+            for (n, y) in [(0, "Y2"), (1, "Y3")] {
+                columns += &format!("P{i}_{n} = {{ at = \"X1+{x} {y}\", size = [105, 105] }}\n");
+            }
+            let brace = "brace = { kind = \"45x90\", foot = \"both\" }";
+            walls += &format!("P{i} = {{ from = \"X1+{x} Y2\", to = \"X1+{x} Y3\", {brace} }}\n");
+        }
+        *t = t
+            .replace("[floors.1.columns]\n", &format!("[floors.1.columns]\n{columns}"))
+            .replace("[floors.1.walls]\n", &format!("[floors.1.walls]\n{walls}"));
+        let (_, warnings) = typeset::typeset(body(&f)).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let b = bd_model::parse(&f).unwrap();
+        let w = bd_wood::wall_quantity(&b).unwrap();
+        assert_eq!(w.lines[0].iter().filter(|l| l.direction == Direction::Y).count(), 26);
+        // 紙に収まらない分は図全体を縮める
+        assert!(!plan::plan(&b, &w, 0).starts_with("scale(100.00%"));
+        assert!(plan::plan(&b, &w, 1).starts_with("scale(100.00%"));
     }
 
     #[test]

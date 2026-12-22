@@ -1,80 +1,310 @@
-//! 耐力壁の位置を示す略図。Typst の図形で描く。
+//! 耐力壁の図と、図のまわりの集計表。Typst の図形で描く。
+//!
+//! X方向の壁は Y通りの並びで図の右に、Y方向の壁は X通りの並びで図の上に、横向きで集計する。
+//! 右下に X方向、右上に Y方向の合計を置く。値は [`bd_wood::WallLine`] のもので、ここでは計算しない。
 
 use crate::typeset::text;
-use bd_model::{Building, Point};
-use std::fmt::Write;
+use crate::{direction, verdict};
+use bd_model::units::Mm;
+use bd_model::{Building, Direction, Point};
+use bd_wood::{WallLine, WallQuantity, ceil_text, floor_text};
+use std::fmt::{Result, Write};
 
-/// 図の幅 mm(紙の上)
-const WIDTH: f64 = 82.0;
-/// 通り名を書く余白 mm(紙の上)
-const MARGIN: f64 = 9.0;
+// 紙の上の寸法 mm
+/// 使える幅と高さ。はみ出すときは図全体を縮める
+const PAGE: [f64; 2] = [174.0, 225.0];
+/// 平面の大きさの上限
+const PLAN: [f64; 2] = [96.0, 120.0];
+/// 左と下の、通り名を書く余白
+const LABEL: f64 = 10.0;
+/// 平面と集計表の間。通りと行を結ぶ線を引く
+const GAP: f64 = 8.0;
+/// 集計表の欄の幅: 通り、倍率 × 長さ、壁量
+const FIELDS: [f64; 3] = [15.0, 24.0, 15.0];
+const TABLE: f64 = FIELDS[0] + FIELDS[1] + FIELDS[2];
+/// 集計表の1行の高さと、行の上下の余白
+const LINE: f64 = 3.1;
+const PADDING: f64 = 1.3;
+/// 合計欄の高さ
+const TOTAL: f64 = 14.5;
 
-pub fn plan(b: &Building, storey: usize) -> String {
+const THIN: &str = "0.3pt + rgb(\"#aaaaaa\")";
+const RULE: &str = "0.4pt + rgb(\"#999999\")";
+
+type At = (f64, f64);
+
+pub fn plan(b: &Building, w: &WallQuantity, storey: usize) -> String {
     let mut s = String::new();
     // String への書き込みは失敗しない
-    let _ = draw(&mut s, b, storey);
+    let _ = draw(&mut s, b, w, storey);
     s
 }
 
-fn draw(s: &mut String, b: &Building, storey: usize) -> std::fmt::Result {
-    let end = |g: &[bd_model::GridLine]| {
-        (g.first().map_or(0.0, |l| l.position.0), g.last().map_or(1.0, |l| l.position.0))
-    };
-    let ((x0, x1), (y0, y1)) = (end(&b.grid_x), end(&b.grid_y));
-    let k = (WIDTH - 2.0 * MARGIN) / (x1 - x0).max(y1 - y0);
-    let height = (y1 - y0) * k + 2.0 * MARGIN;
-    // 紙の上の位置 mm。図の上が Y の大きい側
-    let at = |p: Point| (MARGIN + (p.x.0 - x0) * k, height - MARGIN - (p.y.0 - y0) * k);
-    let line = |s: &mut String, a: (f64, f64), b: (f64, f64), stroke: &str| {
+fn row_height(l: &WallLine) -> f64 {
+    l.groups.len() as f64 * LINE + PADDING
+}
+
+/// 行の中心を、元の位置になるべく近く、重ならないように並べる。`wanted` は小さい順。
+fn spread(wanted: &[f64], sizes: &[f64]) -> Vec<f64> {
+    // かたまりごとに (先頭からのずれを引いた位置の合計, 件数, 全体の長さ) を持つ
+    let mut groups: Vec<(f64, usize, f64)> = Vec::new();
+    for (p, h) in wanted.iter().zip(sizes) {
+        let mut g = (p - h / 2.0, 1, *h);
+        while let Some(last) = groups.last().copied() {
+            if last.0 / last.1 as f64 + last.2 <= g.0 / g.1 as f64 {
+                break;
+            }
+            groups.pop();
+            g = (last.0 + g.0 - last.2 * g.1 as f64, last.1 + g.1, last.2 + g.2);
+        }
+        groups.push(g);
+    }
+    let mut out = Vec::new();
+    for (sum, n, _) in groups {
+        let mut top = sum / n as f64;
+        for _ in 0..n {
+            let h = sizes[out.len()];
+            out.push(top + h / 2.0);
+            top += h;
+        }
+    }
+    out
+}
+
+struct Canvas<'s> {
+    s: &'s mut String,
+}
+
+impl Canvas<'_> {
+    fn line(&mut self, a: At, b: At, stroke: &str) -> Result {
         writeln!(
-            s,
+            self.s,
             "place(line(start: ({:.3}mm, {:.3}mm), end: ({:.3}mm, {:.3}mm), stroke: {stroke}))",
             a.0, a.1, b.0, b.1
         )
-    };
-    let label = |s: &mut String, (x, y): (f64, f64), size: f64, fill: &str, t: &str| {
-        // 幅10mmの枠の中央に置く
-        writeln!(
-            s,
-            "place(dx: {:.3}mm, dy: {:.3}mm, box(width: 10mm, height: 4mm, align(center + horizon, box(fill: {fill}, inset: 0.6pt, text(size: {size}pt, {})))))",
-            x - 5.0,
-            y - 2.0,
-            text(t)
-        )
-    };
+    }
 
-    writeln!(s, "box(width: {WIDTH}mm, height: {height:.3}mm, {{")?;
-    let thin = "0.3pt + rgb(\"#aaaaaa\")";
+    /// `center` を中心とする枠に文字を置く。`up` なら下から上へ読む向きにする。
+    fn cell(&mut self, center: At, size: [f64; 2], align: &str, up: bool, body: &str) -> Result {
+        let [w, h] = size;
+        let boxed = format!("box(width: {w:.3}mm, height: {h:.3}mm, align({align} + horizon, {body}))");
+        let boxed = if up { format!("rotate(-90deg, {boxed})") } else { boxed };
+        writeln!(self.s, "place(dx: {:.3}mm, dy: {:.3}mm, {boxed})", center.0 - w / 2.0, center.1 - h / 2.0)
+    }
+}
+
+fn plain(size: f64, t: &str) -> String {
+    format!("text(size: {size}pt, {})", text(t))
+}
+
+/// 集計表の向き。表の中の位置(読む向きに沿って `u`、行の並ぶ向きに `v`)を紙の上に直す。
+#[derive(Clone, Copy)]
+struct Frame {
+    /// 表が始まる位置(平面の側)
+    start: f64,
+    up: bool,
+}
+
+impl Frame {
+    fn at(self, u: f64, v: f64) -> At {
+        if self.up { (v, self.start - u) } else { (self.start + u, v) }
+    }
+}
+
+fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result {
+    let floor = &b.floors[storey];
+    // 通り芯と床がすべて入る範囲
+    let range = |grid: &[bd_model::GridLine], of: fn(&Point) -> f64| {
+        let all = grid.iter().map(|g| g.position.0).chain(floor.outline.iter().map(of));
+        all.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)))
+    };
+    let ((x0, x1), (y0, y1)) = (range(&b.grid_x, |p| p.x.0), range(&b.grid_y, |p| p.y.0));
+    let k = (PLAN[0] / (x1 - x0)).min(PLAN[1] / (y1 - y0));
+    let (width, height) = ((x1 - x0) * k, (y1 - y0) * k);
+
+    // 平面の左上を原点として行の位置を決め、あとで全体をずらす
+    let of = |d| w.lines[storey].iter().filter(move |l| l.direction == d);
+    let columns: Vec<&WallLine> = of(Direction::Y).collect();
+    // 紙の上では Y の大きい通りが上に来る
+    let rows: Vec<&WallLine> = of(Direction::X).rev().collect();
+    let place = |lines: &[&WallLine], to: &dyn Fn(f64) -> f64| {
+        let wanted: Vec<f64> = lines.iter().map(|l| to(l.position.0)).collect();
+        let sizes: Vec<f64> = lines.iter().map(|l| row_height(l)).collect();
+        let centers = spread(&wanted, &sizes);
+        let first = centers.first().map_or(0.0, |c| c - sizes[0] / 2.0);
+        let last = centers.last().map_or(0.0, |c| c + sizes[sizes.len() - 1] / 2.0);
+        (centers, first, last)
+    };
+    let header = LINE + PADDING;
+    let (xs, xs_first, xs_last) = place(&columns, &|v| (v - x0) * k);
+    let (ys, ys_first, ys_last) = place(&rows, &|v| (y1 - v) * k);
+
+    let left = LABEL.max(header - xs_first);
+    let right = left + width.max(xs_last) + GAP;
+    let top = TABLE + GAP + (header - ys_first - GAP).max(0.0);
+    let total_top = top + ys_last.max(height) + 2.0;
+    let size = [right + TABLE, (top + height + LABEL).max(total_top + TOTAL)];
+    let at = |p: Point| (left + (p.x.0 - x0) * k, top + (y1 - p.y.0) * k);
+
+    let fit = (PAGE[0] / size[0]).min(PAGE[1] / size[1]).min(1.0);
+    writeln!(
+        s,
+        "scale({:.2}%, reflow: true, box(width: {:.3}mm, height: {:.3}mm, {{",
+        fit * 100.0,
+        size[0],
+        size[1]
+    )?;
+    let mut c = Canvas { s };
+
     for l in &b.grid_x {
-        let x = at(Point { x: l.position, y: bd_model::units::Mm(y0) }).0;
-        line(s, (x, MARGIN - 4.0), (x, height - MARGIN + 4.0), thin)?;
-        label(s, (x, height - 2.5), 6.5, "white", &l.label)?;
+        let x = at(Point { x: l.position, y: Mm(y0) }).0;
+        c.line((x, top - 2.0), (x, top + height + 4.0), THIN)?;
+        c.cell((x, top + height + 6.0), [12.0, 4.0], "center", false, &plain(6.5, &l.label))?;
     }
     for l in &b.grid_y {
-        let y = at(Point { x: bd_model::units::Mm(x0), y: l.position }).1;
-        line(s, (MARGIN - 4.0, y), (WIDTH - MARGIN + 4.0, y), thin)?;
-        label(s, (2.5, y), 6.5, "white", &l.label)?;
+        let y = at(Point { x: Mm(x0), y: l.position }).1;
+        c.line((left - 4.0, y), (left + width + 2.0, y), THIN)?;
+        c.cell((left - 7.0, y), [6.0, 4.0], "center", false, &plain(6.5, &l.label))?;
     }
-    let floor = &b.floors[storey];
     for (i, p) in floor.outline.iter().enumerate() {
-        line(s, at(*p), at(floor.outline[(i + 1) % floor.outline.len()]), "0.8pt + black")?;
+        c.line(at(*p), at(floor.outline[(i + 1) % floor.outline.len()]), "0.8pt + black")?;
     }
-    for w in &floor.walls {
-        line(s, at(w.from), at(w.to), "2.6pt + rgb(\"#2563a8\")")?;
+    let mut labels = Vec::new();
+    for (wall, row) in floor.walls.iter().zip(&w.walls[storey]) {
+        let (from, to) = (at(wall.from), at(wall.to));
+        let (x, y) = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+        let up = wall.direction == Direction::Y;
+        // 短い壁では、隣の壁の文字と重ならないように小さくする
+        let short = (to.0 - from.0).hypot(to.1 - from.1) < 10.0;
+        let t = format!("{} {}", wall.id, floor_text(row.multiplier, 2));
+        let t = plain(if short { 4.8 } else { 6.0 }, &t);
+        // 平面の端にある壁では外側、ほかでは平面の中央に近い側に添える
+        let beside = |v: f64, start: f64, length: f64| {
+            let (low, high) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
+            v + if low == high { -2.3 } else { 2.3 }
+        };
+        let center = if up { (beside(x, left, width), y) } else { (x, beside(y, top, height)) };
+        // 通り芯は隠してよいが、近くの壁を隠さないように、背景だけを先に描く
+        c.cell(center, [20.0, 3.0], "center", up, &format!("box(fill: white, inset: 0.6pt, hide({t}))"))?;
+        labels.push((center, up, t));
     }
-    for c in b.columns_on(storey) {
-        let (x, y) = at(c.at);
-        let (w, h) = ((c.size[0].0 * k).max(1.6), (c.size[1].0 * k).max(1.6));
+    for wall in &floor.walls {
+        c.line(at(wall.from), at(wall.to), "2.6pt + rgb(\"#2563a8\")")?;
+    }
+    for column in b.columns_on(storey) {
+        let (x, y) = at(column.at);
+        let (w, h) = ((column.size[0].0 * k).max(1.6), (column.size[1].0 * k).max(1.6));
         writeln!(
-            s,
+            c.s,
             "place(dx: {:.3}mm, dy: {:.3}mm, rect(width: {w:.3}mm, height: {h:.3}mm, fill: black, stroke: none))",
             x - w / 2.0,
             y - h / 2.0
         )?;
     }
-    for w in &floor.walls {
-        let (a, c) = (at(w.from), at(w.to));
-        label(s, ((a.0 + c.0) / 2.0, (a.1 + c.1) / 2.0), 6.0, "white", &w.id)?;
+    for (center, up, t) in labels {
+        c.cell(center, [20.0, 3.0], "center", up, &t)?;
     }
-    writeln!(s, "}})")
+
+    let frame = Frame { start: right, up: false };
+    let edge = left + width + 2.0;
+    table(&mut c, frame, &rows, &ys, |v| top + v, edge, |l| top + (y1 - l.position.0) * k)?;
+    let frame = Frame { start: top - GAP, up: true };
+    table(&mut c, frame, &columns, &xs, |v| left + v, top - 2.0, |l| left + (l.position.0 - x0) * k)?;
+
+    total(&mut c, w, storey, Direction::Y, (right, top - GAP - TABLE))?;
+    total(&mut c, w, storey, Direction::X, (right, total_top))?;
+    writeln!(c.s, "}}))")
+}
+
+/// 集計表。`edge` は平面の側の線の端、`origin` は通りの位置を返す。
+fn table(
+    c: &mut Canvas,
+    f: Frame,
+    lines: &[&WallLine],
+    centers: &[f64],
+    shift: impl Fn(f64) -> f64,
+    edge: f64,
+    origin: impl Fn(&WallLine) -> f64,
+) -> Result {
+    let Some((first, line)) = centers.first().zip(lines.first()) else { return Ok(()) };
+    let header = LINE + PADDING;
+    let top = shift(*first) - row_height(line) / 2.0;
+    let cells = |c: &mut Canvas, v: f64, h: f64, bodies: [(&str, String); 3]| -> Result {
+        let mut u = 0.0;
+        for (width, (align, body)) in FIELDS.into_iter().zip(bodies) {
+            c.cell(f.at(u + width / 2.0, v), [width - 2.0, h], align, f.up, &body)?;
+            u += width;
+        }
+        Ok(())
+    };
+    let bold = |t: &str| format!("strong({})", plain(6.5, t));
+    let heads = [("left", bold("通り")), ("left", bold("倍率 × 長さ cm")), ("right", bold("壁量 cm"))];
+    cells(c, top - header / 2.0, header, heads)?;
+    c.line(f.at(0.0, top - header), f.at(TABLE, top - header), RULE)?;
+    let mut bottom = top;
+    for (l, center) in lines.iter().zip(centers) {
+        let (v, h) = (shift(*center), row_height(l));
+        let groups: Vec<String> = l
+            .groups
+            .iter()
+            .map(|g| plain(6.5, &format!("{} × {}", floor_text(g.multiplier, 2), floor_text(g.length_cm, 1))))
+            .collect();
+        let formula = format!("{{ set par(leading: 0.45em); {} }}", groups.join(" + linebreak() + "));
+        let sum = format!("strong({})", plain(7.5, &floor_text(l.quantity.0, 1)));
+        cells(c, v, h, [("left", plain(7.5, &l.label)), ("left", formula), ("right", sum)])?;
+        // 通りと行を結ぶ
+        let from = if f.up { (origin(l), edge) } else { (edge, origin(l)) };
+        c.line(from, f.at(-1.0, v), THIN)?;
+        for edge in [v - h / 2.0, v + h / 2.0] {
+            c.line(f.at(0.0, edge), f.at(TABLE, edge), RULE)?;
+        }
+        bottom = v + h / 2.0;
+    }
+    for u in [0.0, TABLE] {
+        c.line(f.at(u, top - header), f.at(u, bottom), RULE)?;
+    }
+    Ok(())
+}
+
+/// 方向ごとの合計と判定。`at` は左上
+fn total(c: &mut Canvas, w: &WallQuantity, storey: usize, d: Direction, at: At) -> Result {
+    let Some(j) = w.judgements.iter().find(|j| j.storey == storey + 1 && j.direction == d) else {
+        return Ok(());
+    };
+    writeln!(
+        c.s,
+        "place(dx: {:.3}mm, dy: {:.3}mm, block(width: {TABLE}mm, height: {TOTAL}mm, inset: 2mm, stroke: 0.8pt + black)[\
+         #set text(size: 7.5pt)\n#set par(leading: 0.55em)\n{}方向の存在壁量 #h(1fr) #text(size: 11pt, weight: \"bold\")[{}] cm \\\n\
+         必要壁量 #h(1fr) {} cm \\\n必要/存在 {} #h(1fr) *{}*])",
+        at.0,
+        at.1,
+        direction(d),
+        floor_text(j.existing.0, 1),
+        ceil_text(j.required.0, 1),
+        j.ratio_text,
+        verdict(j.ok)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_stay_in_place_when_there_is_room() {
+        assert_eq!(spread(&[0.0, 10.0, 30.0], &[4.0, 4.0, 8.0]), [0.0, 10.0, 30.0]);
+        assert!(spread(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn crowded_rows_never_overlap() {
+        let (wanted, sizes) = ([0.0, 1.0, 2.0, 9.0, 40.0], [4.0, 8.0, 4.0, 4.0, 4.0]);
+        let c = spread(&wanted, &sizes);
+        for i in 1..c.len() {
+            assert!(c[i] - c[i - 1] >= (sizes[i] + sizes[i - 1]) / 2.0 - 1e-9, "{c:?}");
+        }
+        assert_eq!(c[4], 40.0);
+        // 集まった行は、元の位置の平均のまわりに並ぶ
+        assert!(c[0] < 0.0 && c[3] > 9.0);
+    }
 }

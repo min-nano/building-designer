@@ -20,12 +20,16 @@ export interface Step {
 export interface WallRow {
   id: string; direction: 'x' | 'y'; length_mm: number; spec: string; multiplier: number; quantity: number;
 }
+export interface WallLine {
+  direction: 'x' | 'y'; label: string; position: number;
+  groups: { multiplier: number; length_cm: number }[]; quantity: number;
+}
 export interface Judgement {
   storey: number; direction: 'x' | 'y'; seismic: number; wind: number; required: number; existing: number;
   ratio: number | null; ratio_text: string; ok: boolean;
 }
 export interface WallQuantity {
-  steps: Step[]; walls: [WallRow[], WallRow[]]; judgements: Judgement[];
+  steps: Step[]; walls: [WallRow[], WallRow[]]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
   sources: Source[]; assumptions: string[]; ok: boolean;
 }
 export interface GridLine { label: string; position: number }

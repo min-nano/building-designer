@@ -4,8 +4,8 @@
 //! 途中の値は丸めない。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
 
 use bd_catalog::Source;
-use bd_model::units::{KiloNewton, SquareMeter, WallCm};
-use bd_model::{BraceFoot, Building, Direction, Wall, area, contains_region, floor_item};
+use bd_model::units::{KiloNewton, Mm, SquareMeter, WallCm};
+use bd_model::{BraceFoot, Building, Direction, EPS_MM, GridLine, Wall, area, contains_region, floor_item};
 use serde::Serialize;
 
 /// 判定と切り上げで使う、計算機の丸めに対する許容の割合
@@ -75,6 +75,27 @@ pub struct WallRow {
     pub quantity: WallCm,
 }
 
+/// 同じ倍率の壁の長さの合計
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MultiplierGroup {
+    pub multiplier: f64,
+    pub length_cm: f64,
+}
+
+/// 通り1本の上にある耐力壁の集計
+#[derive(Debug, Clone, Serialize)]
+pub struct WallLine {
+    /// 壁の向き。X方向の壁は Y通りごと、Y方向の壁は X通りごとに集計する
+    pub direction: Direction,
+    /// 通りの名前。通りからずれていれば "Y3+455" のように書く
+    pub label: String,
+    /// 通りに直交する向きの位置
+    pub position: Mm,
+    /// 倍率の大きい順
+    pub groups: Vec<MultiplierGroup>,
+    pub quantity: WallCm,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Judgement {
     /// 1 か 2
@@ -97,6 +118,8 @@ pub struct WallQuantity {
     pub steps: Vec<Step>,
     /// 1階、2階の耐力壁
     pub walls: [Vec<WallRow>; 2],
+    /// 1階、2階の、通りごとの集計。位置の小さい順
+    pub lines: [Vec<WallLine>; 2],
     pub judgements: Vec<Judgement>,
     /// 使った根拠(重複なし)
     pub sources: Vec<Source>,
@@ -200,7 +223,56 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         }
     }
     let ok = judgements.iter().all(|j| j.ok);
-    Ok(WallQuantity { steps, walls, judgements, sources, assumptions: assumptions(b), ok })
+    let lines = [0, 1].map(|storey| wall_lines(b, storey, &walls[storey]));
+    Ok(WallQuantity { steps, walls, lines, judgements, sources, assumptions: assumptions(b), ok })
+}
+
+/// 耐力壁を通りごとに集計する。`rows` は `walls` と同じ並び
+fn wall_lines(b: &Building, storey: usize, rows: &[WallRow]) -> Vec<WallLine> {
+    let mut lines: Vec<WallLine> = Vec::new();
+    for (w, row) in b.floors[storey].walls.iter().zip(rows) {
+        let (position, grid) = match w.direction {
+            Direction::X => (w.from.y, &b.grid_y),
+            Direction::Y => (w.from.x, &b.grid_x),
+        };
+        let found = lines
+            .iter()
+            .position(|l| l.direction == w.direction && (l.position.0 - position.0).abs() < EPS_MM);
+        let i = found.unwrap_or_else(|| {
+            lines.push(WallLine {
+                direction: w.direction,
+                label: line_label(grid, position),
+                position,
+                groups: Vec::new(),
+                quantity: WallCm(0.0),
+            });
+            lines.len() - 1
+        });
+        let line = &mut lines[i];
+        line.quantity = WallCm(line.quantity.0 + row.quantity.0);
+        let length_cm = row.length_mm / 10.0;
+        match line.groups.iter_mut().find(|g| (g.multiplier - row.multiplier).abs() < TOLERANCE) {
+            Some(g) => g.length_cm += length_cm,
+            None => line.groups.push(MultiplierGroup { multiplier: row.multiplier, length_cm }),
+        }
+    }
+    for l in &mut lines {
+        l.groups.sort_by(|a, b| b.multiplier.total_cmp(&a.multiplier));
+    }
+    lines.sort_by(|a, b| a.position.0.total_cmp(&b.position.0));
+    lines
+}
+
+/// 位置を通りの名前で表す。ずれていれば、手前の通り(なければ最初の通り)からの mm を付ける。
+fn line_label(grid: &[GridLine], position: Mm) -> String {
+    let before = grid.iter().rfind(|g| g.position.0 <= position.0 + EPS_MM).or(grid.first());
+    let Some(line) = before else { return String::new() };
+    let offset = position.0 - line.position.0;
+    if offset.abs() < EPS_MM {
+        line.label.clone()
+    } else {
+        format!("{}{:+}", line.label, (offset * 100.0).round() / 100.0)
+    }
 }
 
 fn judge(storey: usize, direction: Direction, seismic: WallCm, wind: WallCm, existing: WallCm) -> Judgement {
@@ -411,6 +483,17 @@ mod tests {
         assert_eq!(floor_text(2.4999999999999996, 1), "2.5");
         assert_eq!(floor_text(2.49, 1), "2.4");
         assert_eq!(ceil_text(0.0, 1), "0.0");
+    }
+
+    #[test]
+    fn names_positions_between_grid_lines() {
+        let line = |label: &str, v| GridLine { label: label.into(), position: Mm(v) };
+        let grid = [line("X1", 0.0), line("X2", 910.0)];
+        for (v, name) in
+            [(0.0, "X1"), (910.0, "X2"), (455.0, "X1+455"), (1000.5, "X2+90.5"), (-300.0, "X1-300")]
+        {
+            assert_eq!(line_label(&grid, Mm(v)), name);
+        }
     }
 
     #[test]
