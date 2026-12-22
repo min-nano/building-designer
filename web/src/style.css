@@ -20,6 +20,9 @@ main{display:grid;grid-template:minmax(0,1.25fr) minmax(0,1fr)/minmax(320px,38%)
 #tabs{display:flex;overflow-x:auto;border-bottom:1px solid var(--line)}
 #tabs button{border:0;border-radius:0;flex:none;font-size:14px}
 #tabs button.bad::after{content:"●";color:var(--ng);font-size:9px;margin-left:5px;vertical-align:2px}
+#tabs button.unused{color:var(--sub);text-decoration:line-through}
+#problems p{margin:0;padding:10px 16px;border-top:1px solid var(--line);font-size:14px}
+#problems p button{display:block;width:auto;margin-top:8px;border:1px solid var(--line);border-radius:6px}
 #editor{display:grid;grid-template-columns:auto minmax(0,1fr);overflow:hidden}
 #editor pre,#editor textarea{margin:0;font:13px/20px ui-monospace,"SF Mono",Menlo,Consolas,"BIZ UDGothic",monospace;padding:10px 0;tab-size:2}
 #lines{color:var(--sub);text-align:right;padding-inline:12px 10px!important;overflow:hidden;user-select:none}

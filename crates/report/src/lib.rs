@@ -233,10 +233,7 @@ mod tests {
 
     fn sample() -> Files {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sample-2x2");
-        bd_model::FILE_NAMES
-            .iter()
-            .map(|n| (n.to_string(), std::fs::read_to_string(format!("{dir}/{n}")).unwrap()))
-            .collect()
+        bd_model::load(|n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap()
     }
 
     fn body(files: &Files) -> String {
@@ -270,7 +267,7 @@ mod tests {
     #[test]
     fn refuses_wrong_input() {
         let mut f = sample();
-        f.remove("roof.toml");
+        f.clear();
         assert!(matches!(pdf(&f), Err(Error::Input(_))));
     }
 }

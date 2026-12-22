@@ -4,9 +4,13 @@ export type Vec3 = [number, number, number];
 export type Kind = 'column' | 'beam' | 'panel' | 'brace' | 'slab';
 
 export interface Diagnostic { file: string; line: number; message: string }
-export interface Stop { file: string; item: string; message: string }
+export interface Stop { file: string; line: number; item: string; message: string }
 export interface Bar {
-  file: string; path: [string, string]; kind: Kind; level: number;
+  /** 入力での場所(例 "floors.1.columns.C1") */
+  item: string;
+  /** 書かれたファイルと行、その中での場所 */
+  file: string; line: number; path: string[];
+  table: 'columns' | 'walls' | 'beams'; id: string; kind: Kind; level: number;
   start: Vec3; end: Vec3; width: number; depth: number; up: Vec3;
 }
 export interface Source { title: string; checked_on: string; unverified: string }
@@ -27,6 +31,6 @@ export interface WallQuantity {
 export interface GridLine { label: string; position: number }
 export interface Building { name: string; grid_x: GridLine[]; grid_y: GridLine[] }
 export interface Analysis {
-  version: string; input_hash: string; diagnostics: Diagnostic[]; stops: Stop[];
+  version: string; input_hash: string; files: string[]; diagnostics: Diagnostic[]; stops: Stop[];
   building: Building | null; bars: Bar[]; wall_quantity: WallQuantity | null;
 }

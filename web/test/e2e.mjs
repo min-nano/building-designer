@@ -1,7 +1,7 @@
 // 本物のブラウザで、画面・計算・3D・書き出しが通ることを確かめる。
 // 使い方: npm run build のあと node test/e2e.mjs [画像の保存先]
 import assert from 'node:assert/strict';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname } from 'node:path';
@@ -58,28 +58,27 @@ try {
   const canvas = await page.locator('#canvas').boundingBox();
   await page.click('button[data-angle=top]');
   await settle(page);
-  const at = await page.evaluate(() => window.app.viewer.locate(window.app.analysis().bars.find((b) => b.path[1] === 'R5')));
+  const at = await page.evaluate(() => window.app.viewer.locate(window.app.analysis().bars.find((b) => b.id === 'R5')));
   await page.mouse.click(canvas.x + at[0], canvas.y + at[1]);
   assert.match(await page.textContent('#member h2'), /横架材 R5/);
   await page.fill('#size1', '240');
   await page.press('#size1', 'Tab');
-  const roof = await page.evaluate(() => window.app.files()['roof.toml']);
+  const roof = await page.evaluate(() => window.app.files()['project.toml']);
   assert.match(roof, /R5 = .*size = \[120, 240\]/);
   assert.match(roof, /# 小屋の横架材/);
   await shot(page, 'selected');
   await page.click('#undo');
-  assert.match(await page.evaluate(() => window.app.files()['roof.toml']), /R5 = .*size = \[120, 210\]/);
+  assert.match(await page.evaluate(() => window.app.files()['project.toml']), /R5 = .*size = \[120, 210\]/);
 
   // 誤りを書くと行を示し、計算と書き出しを止める。直すと戻る
-  await page.click('#tabs button:has-text("floor-1")');
   const good = await page.inputValue('#text');
   await page.fill('#text', good.replace('W2 = { from = "X4 Y1"', 'W2 = { from = "X9 Y1"'));
-  assert.match(await page.textContent('#problems'), /floor-1\.toml 21行目.*X9/);
+  assert.match(await page.textContent('#problems'), /project\.toml \d+行目.*X9/);
   assert.ok(await page.isDisabled('#ifc') && await page.isDisabled('#pdf') && await page.isVisible('#stale'));
   await page.click('#problems button');
   assert.match(await page.evaluate(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart, t.selectionEnd); }), /^W2 = .*X9/);
   await shot(page, 'error');
-  await page.fill('#text', good.replace(/^W[1-4] = .*\n/gm, ''));
+  await page.fill('#text', good.replace(/\[floors\.1\.walls\][^[]*/, (t) => t.replace(/^W[1-4] = .*\n/gm, '')));
   assert.match(await page.textContent('#result h2'), /足りません\(1階X方向\)/);
   await page.fill('#text', good);
 
@@ -87,7 +86,27 @@ try {
   await page.fill('#text', `${good}# 書きかけ\n`);
   await page.reload();
   await page.waitForFunction(() => window.app?.analysis().wall_quantity);
-  assert.match(await page.evaluate(() => window.app.files()['floor-1.toml']), /# 書きかけ/);
+  assert.match(await page.evaluate(() => window.app.files()['project.toml']), /# 書きかけ/);
+
+  // モジュールに分けた見本を開いても同じ結果になり、部材は書かれたファイルで開く
+  const parts = `${import.meta.dirname}/../../examples/sample-2x2-modules`;
+  const before = await page.textContent('#result table');
+  await page.setInputFiles('#files', readdirSync(parts).map((n) => `${parts}/${n}`));
+  await page.waitForFunction(() => window.app.analysis().files.length === 5);
+  assert.equal(await page.textContent('#result table'), before);
+  const g1 = await page.evaluate(() => window.app.viewer.locate(window.app.analysis().bars.find((b) => b.id === 'R5')));
+  await page.mouse.click(canvas.x + g1[0], canvas.y + g1[1]);
+  await page.click('#member button:has-text("入力の行を開く")');
+  assert.equal(await page.textContent('#tabs [aria-selected=true]'), 'roof');
+  await shot(page, 'modules');
+
+  // 読み込んでいないファイルは、加えただけでは計算に使わず、そのことを示す
+  await page.setInputFiles('#files', [{ name: 'memo.toml', mimeType: 'text/plain', buffer: Buffer.from('a = 1\n') }]);
+  await page.waitForFunction(() => 'memo.toml' in window.app.files());
+  assert.match(await page.textContent('#problems'), /計算に使っていません/);
+  assert.ok(await page.isEnabled('#pdf'));
+  await page.click('#problems p button');
+  assert.equal(await page.textContent('#tabs [aria-selected=true]'), 'project');
 
   // 書き出し
   const download = async (id) => {

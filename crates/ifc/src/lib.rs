@@ -388,7 +388,7 @@ fn slabs(w: &mut Writer, b: &Building) {
 
 fn member(w: &mut Writer, b: &Building, bar: &Bar) {
     let storey = STOREY[bar.level];
-    let id = &bar.path[1];
+    let id = &bar.id;
     let no = format!("{storey}_{id}");
     let axis = unit(sub(bar.end, bar.start));
     let len = length(sub(bar.end, bar.start));
@@ -404,7 +404,7 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar) {
     };
     let wall = || b.floors.get(bar.level)?.walls.iter().find(|w| w.id == *id);
     let mut e = Element {
-        key: format!("{storey}/{}/{id}", bar.path[0]),
+        key: format!("{storey}/{}/{id}", bar.table),
         class: "IFCBEAM",
         name: String::new(),
         object_type: None,

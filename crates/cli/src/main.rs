@@ -2,7 +2,7 @@
 //!
 //! 終了コード: 0 = 成功(計算は OK)、1 = 計算はできたが NG、2 = 入力の誤り・対応範囲外・読み書きの失敗
 
-use bd_api::{Analysis, FILE_NAMES, Files, Timestamp, analyze};
+use bd_api::{Analysis, Files, Timestamp, analyze, load};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -121,23 +121,19 @@ fn read(dir: &Path) -> Result<Files> {
     if !dir.is_dir() {
         return Err(format!("{} はフォルダではありません", dir.display()));
     }
-    let mut files = Files::new();
-    for name in FILE_NAMES {
+    load(|name| {
         let path = dir.join(name);
         match std::fs::read_to_string(&path) {
-            Ok(text) => {
-                files.insert(name.to_string(), text);
-            }
+            Ok(text) => Ok(Some(text)),
             // ない場合は検査が知らせる
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
         }
-    }
-    Ok(files)
+    })
 }
 
 fn problems(a: &Analysis) -> String {
-    let stops = a.stops.iter().map(|s| format!("{} {}: {}", s.file, s.item, s.message));
+    let stops = a.stops.iter().map(|s| format!("{}:{}: {}: {}", s.file, s.line, s.item, s.message));
     a.diagnostics.iter().map(ToString::to_string).chain(stops).collect::<Vec<_>>().join("\n")
 }
 

@@ -50,7 +50,7 @@ fn points_at_the_wrong_line() {
             "floor-2.toml",
             r#"C5 = { at = "X2 Y1", size = [120, 120] }"#,
             r#"C5 = { at = "X2 Y1", size = [120, 120], through = true }"#,
-            "floor-1.toml",
+            "通し柱は1階",
         ),
         ("roof.toml", r#"R1 = { kind = "軒桁""#, r#"R1 = { kind = "けた""#, "どれか"),
         ("roof.toml", "[beams]", "[beams", "TOML"),
@@ -89,7 +89,8 @@ fn reports_every_mistake_at_once() {
     let a = analyze(&f);
     let files: Vec<_> = a.diagnostics.iter().map(|d| d.file.as_str()).collect();
     assert_eq!(files.first(), Some(&"project.toml"));
-    assert!(files.contains(&"roof.toml"));
+    assert!(files.contains(&"floor-2.toml"));
+    assert!(a.diagnostics.iter().any(|d| d.message.contains("\"roof.toml\" がありません")));
 }
 
 #[test]
@@ -102,7 +103,7 @@ fn rejects_crossing_outline() {
         let f = edited("floor-2.toml", r#"["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]"#, outline);
         let a = analyze(&f);
         assert!(
-            a.diagnostics.iter().any(|d| d.message.starts_with("outline")),
+            a.diagnostics.iter().any(|d| d.message.starts_with("floors.2.outline")),
             "{outline} {:?}",
             a.diagnostics
         );
@@ -113,14 +114,13 @@ fn rejects_crossing_outline() {
 fn never_panics_on_broken_input() {
     // 見本の各ファイルを途中で切ったもの、1文字ずつ壊したものでも止まらない
     let base = sample();
-    for name in bd_api::FILE_NAMES {
-        let text = &base[name];
+    for (name, text) in &base {
         for (i, c) in text.char_indices().step_by(3) {
             let mut f = base.clone();
-            f.insert(name.into(), text[..i].into());
+            f.insert(name.clone(), text[..i].into());
             analyze(&f);
             let bad = if c.is_ascii_digit() { "-1e999" } else { "\"" };
-            f.insert(name.into(), format!("{}{bad}{}", &text[..i], &text[i + c.len_utf8()..]));
+            f.insert(name.clone(), format!("{}{bad}{}", &text[..i], &text[i + c.len_utf8()..]));
             analyze(&f);
         }
     }

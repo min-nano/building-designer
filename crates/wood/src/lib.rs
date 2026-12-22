@@ -5,7 +5,7 @@
 
 use bd_catalog::Source;
 use bd_model::units::{KiloNewton, SquareMeter, WallCm};
-use bd_model::{BraceFoot, Building, Direction, FILE_NAMES, Wall, area, contains_region};
+use bd_model::{BraceFoot, Building, Direction, Wall, area, contains_region, floor_item};
 use serde::Serialize;
 
 /// 判定と切り上げで使う、計算機の丸めに対する許容の割合
@@ -109,7 +109,9 @@ pub struct WallQuantity {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Stop {
     pub file: String,
-    /// 該当する項目(例 "walls.W1")
+    /// 1 から数えた行番号
+    pub line: usize,
+    /// 該当する項目(例 "floors.1.walls.W1")
     pub item: String,
     pub message: String,
 }
@@ -142,13 +144,15 @@ fn step(
 
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let mut stops = Vec::new();
+    let stop = |item: String, message: String| {
+        let at = b.place(&item);
+        Stop { file: at.file, line: at.line, item, message }
+    };
     if !contains_region(&b.floors[0].outline, &b.floors[1].outline) {
-        stops.push(Stop {
-            file: FILE_NAMES[3].into(),
-            item: "outline".into(),
-            message: "2階が1階の外側に張り出しています。重さの式が張り出しを想定していないため計算しません"
-                .into(),
-        });
+        stops.push(stop(
+            "floors.2.outline".into(),
+            "2階が1階の外側に張り出しています。重さの式が張り出しを想定していないため計算しません".into(),
+        ));
     }
     let mut walls: [Vec<WallRow>; 2] = Default::default();
     let mut used = Vec::new();
@@ -156,11 +160,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         for w in &b.floors[storey].walls {
             match wall_row(b, storey, w, &mut used) {
                 Ok(row) => rows.push(row),
-                Err(message) => stops.push(Stop {
-                    file: FILE_NAMES[2 + storey].into(),
-                    item: format!("walls.{}", w.id),
-                    message,
-                }),
+                Err(message) => stops.push(stop(floor_item(storey, "walls", &w.id), message)),
             }
         }
     }
@@ -233,7 +233,7 @@ fn seismic(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
             format!("area-{}", i + 1),
             format!("{}階の床面積 Af{}", i + 1, i + 1),
             "床の外形で囲む面積",
-            format!("floor-{}.toml の outline による", i + 1),
+            format!("floors.{}.outline による", i + 1),
             a.0,
             format!("{:.2} m²", a.0),
             LW,

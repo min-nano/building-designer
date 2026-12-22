@@ -1,9 +1,11 @@
 //! 建物データの型と、TOML からの読み取り・検査。
 //!
-//! 入力は「ファイル名 → 本文」の組で受け取る。ファイルを読む処理はここに置かない
+//! 入力は `project.toml` から始まり、どの表も `import` で別のファイルに分けられる([`load`])。
+//! 「ファイル名 → 本文」の組で受け取る。ファイルを読む処理はここに置かない
 //! (ブラウザでも同じ処理を使うため)。
 
 mod diag;
+mod doc;
 pub mod edit;
 mod geometry;
 mod parse;
@@ -11,6 +13,7 @@ pub mod shape;
 pub mod units;
 
 pub use diag::Diagnostic;
+pub use doc::{ENTRY, load, used_files};
 pub use geometry::{Point, area, contains_region, on_edge, on_segment};
 pub use parse::parse;
 
@@ -28,16 +31,28 @@ pub const FORMAT: i64 = 1;
 /// 物件1件の入力ファイル(ファイル名 → 本文)
 pub type Files = BTreeMap<String, String>;
 
-/// 読み込むファイル。すべて必須。
-pub const FILE_NAMES: [&str; 5] = ["project.toml", "frame.toml", "floor-1.toml", "floor-2.toml", "roof.toml"];
+/// 項目が書かれた場所
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Place {
+    pub file: String,
+    /// 1 から数えた行番号
+    pub line: usize,
+    /// ファイルの中での場所(例 `["columns", "C1"]`)
+    pub path: Vec<String>,
+}
 
-/// 入力全体の SHA-256。計算書に印字し、どの入力の結果かを後から確かめられるようにする。
+/// 階の中の部材の場所。`storey` は 0 = 1階
+pub fn floor_item(storey: usize, table: &str, id: &str) -> String {
+    format!("floors.{}.{table}.{id}", storey + 1)
+}
+
+/// 計算に使う入力ファイル全体の SHA-256。計算書に印字し、どの入力の結果かを後から確かめられるようにする。
 pub fn input_hash(files: &Files) -> String {
     let mut h = Sha256::new();
-    for name in FILE_NAMES {
-        if let Some(text) = files.get(name) {
+    for name in used_files(files) {
+        if let Some(text) = files.get(&name) {
             h.update((name.len() as u64).to_le_bytes());
-            h.update(name);
+            h.update(&name);
             h.update((text.len() as u64).to_le_bytes());
             h.update(text);
         }
@@ -63,6 +78,9 @@ pub struct Building {
     /// 1階、2階の順
     pub floors: [Floor; 2],
     pub roof_beams: Vec<Beam>,
+    /// 部材の場所(例 "floors.1.columns.C1")→ 書かれたファイルと行
+    #[serde(skip)]
+    pub places: BTreeMap<String, Place>,
 }
 
 /// 床面積あたりの重さ。記号は国土交通省の補足資料に合わせる。
@@ -146,7 +164,7 @@ pub struct Column {
     pub at: Point,
     /// X方向、Y方向の寸法
     pub size: [Mm; 2],
-    /// 通し柱(1階のファイルに書く)
+    /// 通し柱(1階に書く)
     pub through: bool,
 }
 
@@ -207,6 +225,11 @@ pub struct Beam {
 pub const BEAM_KINDS: [&str; 7] = ["土台", "大引", "胴差", "床大梁", "床小梁", "軒桁", "小屋梁"];
 
 impl Building {
+    /// 項目が書かれた場所。分からなければ `project.toml` の先頭
+    pub fn place(&self, item: &str) -> Place {
+        let unknown = || Place { file: ENTRY.into(), line: 1, path: Vec::new() };
+        self.places.get(item).cloned().unwrap_or_else(unknown)
+    }
     /// その階に立つ柱(2階は1階からの通し柱を含む)
     pub fn columns_on(&self, storey: usize) -> impl Iterator<Item = &Column> {
         let through = self.floors[0].columns.iter().filter(move |c| storey == 1 && c.through);

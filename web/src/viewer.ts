@@ -117,7 +117,7 @@ export class Viewer {
     }
     this.box = { c: mix(mix(lo, hi, 1), [0, 0, 0], 0).map((v) => v / 2) as Vec3, r: Math.hypot(...mix(hi, lo, -1)) / 2 + 1.5 };
     const s = this.selected;
-    if (s) this.selected = a.bars.find((b) => b.file === s.file && b.path[0] === s.path[0] && b.path[1] === s.path[1]) ?? null;
+    if (s) this.selected = a.bars.find((b) => b.item === s.item) ?? null;
     this.upload();
     if (first) this.cam = this.home();
     this.draw();
@@ -249,7 +249,7 @@ export class Viewer {
     gl.uniform3fv(this.u.eye!, e);
     gl.uniform1f(this.u.px!, (2 * this.T) / this.H);
     // 同じ部材の箱(たすき掛けの2本など)は続けて並ぶ
-    const s = this.selected, same = (b: Bar) => s !== null && b.file === s.file && b.path[0] === s.path[0] && b.path[1] === s.path[1];
+    const s = this.selected, same = (b: Bar) => s !== null && b.item === s.item;
     const from = this.bars.findIndex(same);
     gl.uniform2f(this.u.S!, from, from < 0 ? -1 : from + this.bars.filter(same).length);
     gl.uniform1fv(this.u.hid!, LAYERS.map((_, k) => (this.hidden.has(k) ? 1 : 0)));

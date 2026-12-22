@@ -116,12 +116,12 @@ fn stops_outside_the_supported_range() {
     let overhang = edited("floor-2.toml", r#""X5 Y5", "X1 Y5"]"#, r#""X5 Y5+910", "X1 Y5+910"]"#);
     let a = analyze(&edited_panels(overhang));
     assert!(a.wall_quantity.is_none());
-    assert_eq!(a.stops[0].item, "outline");
+    assert_eq!(a.stops[0].item, "floors.2.outline");
 
     let unknown = edited("floor-1.toml", r#""45x90", foot = "both""#, r#""30x90", foot = "both""#);
     let a = analyze(&unknown);
     assert_eq!(a.stops.len(), 1);
-    assert_eq!((a.stops[0].file.as_str(), a.stops[0].item.as_str()), ("floor-1.toml", "walls.W8"));
+    assert_eq!((a.stops[0].file.as_str(), a.stops[0].item.as_str()), ("floor-1.toml", "floors.1.walls.W8"));
     assert!(bd_api::ifc(&unknown, bd_api::Timestamp { unix_seconds: 0 }).is_err());
 }
 

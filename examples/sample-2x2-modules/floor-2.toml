@@ -1,7 +1,7 @@
 outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
 wind_area = { x = 7.6, y = 7.6 }
 
-# 四隅は floor-1.toml の通し柱
+# 四隅は1階に書いた通し柱
 [columns]
 C5 = { at = "X2 Y1", size = [120, 120] }
 C6 = { at = "X4 Y1", size = [120, 120] }

@@ -18,9 +18,13 @@ pub enum Kind {
 /// 右手系で side = up × 材軸 とする。
 #[derive(Debug, Clone, Serialize)]
 pub struct Bar {
-    /// 入力ファイルと項目(例 "floor-1.toml"、["columns", "C1"])
-    pub file: &'static str,
-    pub path: [String; 2],
+    /// 入力での場所(例 "floors.1.columns.C1")
+    pub item: String,
+    #[serde(flatten)]
+    pub place: Place,
+    /// 書かれた表(columns、walls、beams)と ID
+    pub table: &'static str,
+    pub id: String,
     pub kind: Kind,
     /// 含まれる高さ。0 = 1FL、1 = 2FL、2 = RFL
     pub level: usize,
@@ -49,7 +53,11 @@ pub fn unit(a: Vec3) -> Vec3 {
 }
 
 const Z: Vec3 = [0.0, 0.0, 1.0];
-const FILES: [&str; 3] = ["floor-1.toml", "floor-2.toml", "roof.toml"];
+
+/// 入力での場所。`level` は 0 = 1階、1 = 2階、2 = 小屋
+fn item(level: usize, table: &str, id: &str) -> String {
+    if level < 2 { floor_item(level, table, id) } else { format!("roof.{table}.{id}") }
+}
 
 /// 柱の頂部を受ける横架材のせい。なければ 0。
 fn beam_depth_over(b: &Building, level: usize, p: Point) -> f64 {
@@ -98,13 +106,16 @@ pub fn bars(
     brace_size: impl Fn(&str) -> [f64; 2],
 ) -> Vec<Bar> {
     let mut out = Vec::new();
-    for (level, file) in FILES.into_iter().enumerate() {
+    for level in 0..3 {
         let top = b.levels.beam_top(level).0;
         for g in b.beams_at(level) {
             let z = top - g.size[1].0 / 2.0;
+            let item = item(level, "beams", &g.id);
             out.push(Bar {
-                file,
-                path: ["beams".into(), g.id.clone()],
+                place: b.place(&item),
+                item,
+                table: "beams",
+                id: g.id.clone(),
                 kind: Kind::Beam,
                 level,
                 start: [g.from.x.0, g.from.y.0, z],
@@ -119,9 +130,12 @@ pub fn bars(
         for c in &floor.columns {
             let head = if c.through { 2 } else { storey + 1 };
             let top = b.levels.beam_top(head).0 - beam_depth_over(b, head, c.at);
+            let item = item(storey, "columns", &c.id);
             out.push(Bar {
-                file: FILES[storey],
-                path: ["columns".into(), c.id.clone()],
+                place: b.place(&item),
+                item,
+                table: "columns",
+                id: c.id.clone(),
                 kind: Kind::Column,
                 level: storey,
                 start: [c.at.x.0, c.at.y.0, b.levels.beam_top(storey).0],
@@ -135,9 +149,13 @@ pub fn bars(
             let f = wall_frame(b, storey, w);
             let origin = [w.from.x.0, w.from.y.0, 0.0];
             let at = |s: f64, z: f64| add(add(origin, f.along, s), Z, z);
+            let item = item(storey, "walls", &w.id);
+            let place = b.place(&item);
             let bar = |kind, start, end, width, depth, up| Bar {
-                file: FILES[storey],
-                path: ["walls".into(), w.id.clone()],
+                item: item.clone(),
+                place: place.clone(),
+                table: "walls",
+                id: w.id.clone(),
                 kind,
                 level: storey,
                 start,

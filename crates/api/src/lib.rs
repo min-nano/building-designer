@@ -2,7 +2,7 @@
 
 pub use bd_ifc::Timestamp;
 pub use bd_model::edit::set_value;
-pub use bd_model::{Building, Diagnostic, Direction, FILE_NAMES, Files, input_hash};
+pub use bd_model::{Building, Diagnostic, Direction, ENTRY, Files, input_hash, load};
 pub use bd_wood::{Stop, WallQuantity, ceil_text, floor_text};
 
 use bd_model::shape::Bar;
@@ -15,6 +15,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Analysis {
     pub version: &'static str,
     pub input_hash: String,
+    /// 計算に使うファイル。`project.toml` から読み込みをたどった順
+    pub files: Vec<String>,
     pub diagnostics: Vec<Diagnostic>,
     pub stops: Vec<Stop>,
     pub building: Option<Building>,
@@ -26,6 +28,7 @@ pub fn analyze(files: &Files) -> Analysis {
     let mut out = Analysis {
         version: VERSION,
         input_hash: input_hash(files),
+        files: bd_model::used_files(files),
         diagnostics: Vec::new(),
         stops: Vec::new(),
         building: None,

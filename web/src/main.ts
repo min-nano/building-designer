@@ -3,7 +3,7 @@ import type { Analysis, Bar, Files } from './types';
 import { LAYERS, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const ORDER = ['project.toml', 'frame.toml', 'floor-1.toml', 'floor-2.toml', 'roof.toml'];
+const ENTRY = 'project.toml';
 const KIND = { column: '柱', beam: '横架材', panel: '耐力壁(面材)', brace: '耐力壁(筋かい)', slab: '床' };
 const DRAFT = 'building-designer/draft';
 const text = $<HTMLTextAreaElement>('text');
@@ -16,7 +16,7 @@ function el(tag: string, props: Record<string, unknown> = {}, ...children: (Node
 }
 
 let files: Files = {};
-let current = 'floor-1.toml';
+let current = ENTRY;
 let analysis: Analysis;
 let selected: Bar | null = null;
 let undo: { files: Files; at: number }[] = [];
@@ -52,17 +52,21 @@ function recalc() {
 }
 
 // ---- 入力 ----
+/** 計算に使うファイルを読み込みの順に並べ、使っていないファイルを後ろに置く */
+const fileNames = () => [...new Set([ENTRY, ...analysis.files, ...Object.keys(files)])];
+
 function drawTabs() {
+  if (!fileNames().includes(current)) current = ENTRY;
   const bad = new Set([...analysis.diagnostics, ...analysis.stops].map((d) => d.file));
-  $('tabs').replaceChildren(...[...new Set([...ORDER, ...Object.keys(files)])].map((name) => {
-    const b = el('button', { textContent: name.replace('.toml', ''), className: bad.has(name) ? 'bad' : '', onclick: () => openFile(name) });
+  $('tabs').replaceChildren(...fileNames().map((name) => {
+    const b = el('button', { textContent: name.replace('.toml', ''), className: bad.has(name) ? 'bad' : analysis.files.includes(name) ? '' : 'unused', onclick: () => openFile(name) });
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-selected', String(name === current));
     return b;
   }));
 }
 
-function openFile(name: string) { current = name; drawTabs(); drawEditor(); text.scrollTop = 0; $('lines').scrollTop = 0; }
+function openFile(name: string) { current = name; drawTabs(); drawEditor(); drawProblems(); text.scrollTop = 0; $('lines').scrollTop = 0; }
 
 function drawEditor() {
   const body = files[current] ?? '';
@@ -82,38 +86,30 @@ function goto(file: string, line: number) {
   text.scrollTop = Math.max(0, (line - 6) * parseFloat(getComputedStyle(text).lineHeight));
 }
 
-/** 部材が書かれた行。検査を通った入力だけで使う。 */
-function lineOf(file: string, [table, id]: [string, string]) {
-  let at = '';
-  const rows = (files[file] ?? '').split('\n');
-  const i = rows.findIndex((r) => {
-    at = r.match(/^\s*\[([^\]]+)\]/)?.[1]?.trim() ?? at;
-    return at === table && r.split('=')[0]!.trim().replaceAll('"', '') === id;
-  });
-  return i < 0 ? 1 : i + 1;
-}
-
 function drawProblems() {
   const rows = [
-    ...analysis.diagnostics.map((d) => ({ file: d.file, line: d.line, at: `${d.file} ${d.line}行目`, message: d.message })),
-    ...analysis.stops.map((s) => {
-      const [table, id] = s.item.split('.');
-      return { file: s.file, line: id ? lineOf(s.file, [table!, id]) : 1, at: `${s.file} ${s.item}`, message: s.message };
-    }),
+    ...analysis.diagnostics,
+    ...analysis.stops.map((s) => ({ ...s, message: `${s.item}: ${s.message}` })),
   ];
-  $('problems').replaceChildren(...(rows.length ? [el('ul', {}, ...rows.map((r) =>
-    el('li', {}, el('button', { onclick: () => goto(r.file, r.line) }, el('b', {}, r.at), r.message))))] : []));
+  const nodes: Node[] = rows.length ? [el('ul', {}, ...rows.map((r) =>
+    el('li', {}, el('button', { onclick: () => goto(r.file, r.line) }, el('b', {}, `${r.file} ${r.line}行目`), r.message))))] : [];
+  if (current !== ENTRY && !analysis.files.includes(current)) {
+    const name = current;
+    nodes.unshift(el('p', {}, `このファイルは計算に使っていません。使うには、読み込む表に import = "${name}" と書きます。`,
+      el('button', { onclick: () => { const { [name]: _, ...rest } = files; change(rest); } }, '一覧から外す')));
+  }
+  $('problems').replaceChildren(...nodes);
 }
 
 // ---- 選んだ部材 ----
 function drawMember() {
   const box = $('member'), s = selected;
-  const bar = s && analysis.bars.find((b) => b.file === s.file && b.path[0] === s.path[0] && b.path[1] === s.path[1]);
+  const bar = s && analysis.bars.find((b) => b.item === s.item);
   if (!analysis.building) return; // 誤りがある間は直前の表示を残す
   box.hidden = !bar;
   if (!bar) { selected = null; return; }
-  const id = bar.path[1], size = bar.path[0] !== 'walls';
-  const row = bar.path[0] === 'walls' ? analysis.wall_quantity?.walls[bar.level]?.find((w) => w.id === id) : undefined;
+  const id = bar.id, size = bar.table !== 'walls';
+  const row = bar.table === 'walls' ? analysis.wall_quantity?.walls[bar.level]?.find((w) => w.id === id) : undefined;
   const parts: Node[] = [el('h2', {}, `${KIND[bar.kind]} ${id}`)];
   if (row) parts.push(el('p', {}, `${row.spec}(倍率 ${row.multiplier.toFixed(2)}、長さ ${Math.round(row.length_mm)} mm)`));
   if (size) {
@@ -127,7 +123,7 @@ function drawMember() {
     for (const i of inputs) i.onchange = apply;
     parts.push(el('div', { className: 'size' }, ...names.flatMap((n, i) => [el('label', {}, n, inputs[i]!)]), 'mm'));
   }
-  parts.push(el('button', { onclick: () => goto(bar.file, lineOf(bar.file, bar.path)) }, '入力の行を開く'));
+  parts.push(el('button', { onclick: () => goto(bar.file, bar.line) }, '入力の行を開く'));
   const focused = document.activeElement?.id;
   box.replaceChildren(...parts);
   if (focused?.startsWith('size')) document.getElementById(focused)?.focus();
@@ -216,8 +212,10 @@ $<HTMLInputElement>('files').onchange = async (e) => {
   const input = e.target as HTMLInputElement, list = [...(input.files ?? [])];
   const next = Object.fromEntries(await Promise.all(list.map(async (f) => [f.name, await f.text()] as const)));
   input.value = '';
-  // 一部のファイルだけを選んだときは、残りを今のまま使う
-  if (list.length) change(ORDER.every((n) => n in next) ? next : { ...files, ...next });
+  // project.toml を含まないときは、今の物件に加えるモジュールとして扱う
+  if (!list.length) return;
+  change(ENTRY in next ? next : { ...files, ...next });
+  openFile(ENTRY in next ? ENTRY : list[0]!.name);
 };
 
 function layers() {
