@@ -261,14 +261,19 @@ fn table(
     c.row(f, top - header / 2.0, header, heads)?;
     for (l, center) in lines.iter().zip(centers) {
         let (v, h) = (shift(*center), row_height(l));
-        let groups: Vec<String> = l
-            .groups
-            .iter()
-            .map(|g| plain(6.5, &format!("{} × {}", floor_text(g.multiplier, 2), floor_text(g.length_cm, 1))))
-            .collect();
-        let formula = format!("{{ set par(leading: 0.45em); {} }}", groups.join(" + linebreak() + "));
-        let sum = format!("strong({})", plain(7.5, &floor_text(l.quantity.0, 1)));
-        c.row(f, v, h, [("left", plain(7.5, &l.label)), ("left", formula), ("right", sum)])?;
+        // 倍率ごとに1行使い、通り名は最初の行、小計は最後の行にそろえる
+        let last = l.groups.len().saturating_sub(1);
+        for (i, g) in l.groups.iter().enumerate() {
+            let formula = format!("{} × {}", floor_text(g.multiplier, 2), floor_text(g.length_cm, 1));
+            let label = if i == 0 { plain(7.5, &l.label) } else { String::from("[]") };
+            let sum = if i == last {
+                format!("strong({})", plain(7.5, &floor_text(l.quantity.0, 1)))
+            } else {
+                String::from("[]")
+            };
+            let line = v + (i as f64 - last as f64 / 2.0) * LINE;
+            c.row(f, line, LINE, [("left", label), ("left", plain(6.5, &formula)), ("right", sum)])?;
+        }
         let (line, under) = (origin(l), v + h / 2.0);
         let points = [(-f.reach, line), (-BEND[0], line), (-BEND[1], under), (TABLE, under)];
         c.path(&points.map(|(u, v)| f.at(u, v)), LEADER)?;
