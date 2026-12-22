@@ -292,7 +292,7 @@ fn total(c: &mut Canvas, w: &WallQuantity, storey: usize, d: Direction, f: Frame
     };
     let strong = |t: &str| format!("strong({})", plain(8.0, t));
     let verdict = if j.ok { strong("OK") } else { format!("text(fill: ng, {})", strong("NG")) };
-    // 見出しは数値のすぐ左に寄せる。間隔は一番長い数値に合わせて決まる
+    // 見出しは左揃え。欄の幅は一番長い見出しと数値に合わせて決まり、全体を右に寄せる
     let cells = [
         strong(&format!("{}方向の存在壁量合計", direction(d))),
         strong(&floor_text(j.existing.0, 1)),
@@ -302,7 +302,7 @@ fn total(c: &mut Canvas, w: &WallQuantity, storey: usize, d: Direction, f: Frame
         strong(&j.ratio_text),
     ];
     let body = format!(
-        "grid(columns: 2, rows: {TOTAL_LINE}mm, column-gutter: 2.5mm, align: right + horizon, {})",
+        "grid(columns: 2, rows: {TOTAL_LINE}mm, column-gutter: 2.5mm, align: (left + horizon, right + horizon), {})",
         cells.join(", ")
     );
     c.cell(f.at(TABLE / 2.0, top + TOTAL / 2.0), [TABLE - 2.0, TOTAL], "right", f.up, &body)
