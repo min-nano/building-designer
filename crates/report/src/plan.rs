@@ -30,9 +30,9 @@ const TABLE: f64 = FIELDS[0] + FIELDS[1] + FIELDS[2];
 const LINE: f64 = 3.1;
 const PADDING: f64 = 1.3;
 /// 合計、必要壁量、必要/存在の行の高さ
-const TOTALS: [f64; 3] = [5.4, 4.4, 4.4];
+const TOTALS: [f64; 3] = [4.4, 3.7, 3.7];
 /// 最後の行と合計の間
-const TOTAL_GAP: f64 = 2.0;
+const TOTAL_GAP: f64 = 1.0;
 
 const THIN: &str = "0.3pt + rgb(\"#aaaaaa\")";
 const LEADER: &str = "0.5pt + rgb(\"#777777\")";
@@ -290,7 +290,6 @@ fn total(c: &mut Canvas, w: &WallQuantity, storey: usize, d: Direction, f: Frame
     let Some(j) = w.judgements.iter().find(|j| j.storey == storey + 1 && j.direction == d) else {
         return Ok(());
     };
-    c.line(f.at(-BEND[1], top), f.at(TABLE, top), "0.9pt + black")?;
     let strong = |size: f64, t: &str| format!("strong({})", plain(size, t));
     let verdict = if j.ok { strong(7.5, "OK") } else { format!("text(fill: ng, {})", strong(7.5, "NG")) };
     let rows = [
