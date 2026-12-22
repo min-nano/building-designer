@@ -21,31 +21,35 @@ const BRACE_REDUCTION_HEIGHT: f64 = 3_200.0;
 const MAX_MULTIPLIER: f64 = 7.0;
 
 const LW: Source = Source {
-    title: "昭56建告1100号 第三第一号(式は国住指第147号 令和6年6月27日 第4の2(3))",
+    title: "昭56建告1100号 第三第一号",
     checked_on: "2026-12-22",
-    unverified: "告示の式の部分は原文を読めておらず、国の通知の記載による",
+    unverified: bd_catalog::LATER_AMENDMENT,
 };
 const WEIGHT: Source = Source {
-    title: "国土交通省「必要な壁量等の基準(案)の概要」に関する補足資料(令和5年12月時点)",
+    title: "国土交通省 必要な壁量等の基準に関する補足資料(令和6年7月8日)",
     checked_on: "2026-12-22",
-    unverified: "案の段階の資料による",
+    unverified: "",
 };
-const AI: Source =
-    Source {
-        title: "昭55建告1793号 第3", checked_on: "2026-12-22", unverified: "式の原文は未確認"
-    };
+const AI: Source = Source { title: "昭55建告1793号 第三", checked_on: "2026-12-22", unverified: "" };
 const PERIOD: Source =
     Source {
-        title: "国土交通省 補足資料(令和6年7月8日)", checked_on: "2026-12-22", unverified: ""
+        title: "昭55建告1793号 第二(木造のため α=1)", checked_on: "2026-12-22", unverified: ""
     };
-const WIND: Source =
-    Source { title: "昭56建告1100号 第三第二号", checked_on: "2026-12-22", unverified: "" };
-const EXISTING: Source =
-    Source { title: "昭56建告1100号 第二", checked_on: "2026-12-22", unverified: "" };
-const REDUCTION: Source =
-    Source {
-        title: "国住指第147号(令和6年6月27日)第4の2(7)", checked_on: "2026-12-22", unverified: ""
-    };
+const WIND: Source = Source {
+    title: "昭56建告1100号 第三第二号",
+    checked_on: "2026-12-22",
+    unverified: bd_catalog::LATER_AMENDMENT,
+};
+const EXISTING: Source = Source {
+    title: "昭56建告1100号 第二",
+    checked_on: "2026-12-22",
+    unverified: bd_catalog::LATER_AMENDMENT,
+};
+const REDUCTION: Source = Source {
+    title: "昭56建告1100号 別表第一 備考",
+    checked_on: "2026-12-22",
+    unverified: bd_catalog::LATER_AMENDMENT,
+};
 
 /// 計算の1段
 #[derive(Debug, Clone, Serialize)]
@@ -272,7 +276,7 @@ fn seismic(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
     steps.push(step(
         "period",
         "固有周期 T",
-        "0.03·h",
+        "h·(0.02+0.01α) = 0.03·h",
         format!("0.03×{}", b.height.0),
         t,
         format!("{t:.3} 秒"),

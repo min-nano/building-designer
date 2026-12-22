@@ -34,7 +34,9 @@ pub struct Brace {
     pub source: Source,
 }
 
-const PLYWOOD_NOTE: &str = "表の一部を読めず、くぎの間隔を含む条件の全体は未確認";
+/// 昭56建告1100号の、令和6年国土交通省告示第447号より後の改正について
+pub const LATER_AMENDMENT: &str =
+    "令和6年告示第447号までの条文で確認。令和7年告示第976号による改正の内容は未確認";
 
 pub const PANELS: &[Panel] = &[
     Panel {
@@ -43,18 +45,20 @@ pub const PANELS: &[Panel] = &[
         thickness: 9.0,
         multiplier: 2.5,
         source: Source {
-            title: "昭56建告1100号 別表第二(四)項", checked_on: "2026-12-22", unverified: ""
+            title: "昭56建告1100号 別表第二(四)項",
+            checked_on: "2026-12-22",
+            unverified: LATER_AMENDMENT,
         },
     },
     Panel {
         key: "plywood-9-cn50",
-        name: "構造用合板 9mm(大壁、CN50)",
+        name: "構造用合板 9mm(大壁、CN50@外周75・他150以下)",
         thickness: 9.0,
         multiplier: 3.7,
         source: Source {
             title: "昭56建告1100号 別表第二(二)項",
             checked_on: "2026-12-22",
-            unverified: PLYWOOD_NOTE,
+            unverified: LATER_AMENDMENT,
         },
     },
 ];
@@ -66,9 +70,9 @@ pub const BRACES: &[Brace] = &[Brace {
     single: 2.0,
     double: 4.0,
     source: Source {
-        title: "昭56建告1100号 別表第一",
+        title: "昭56建告1100号 別表第一(四)項、(六)項",
         checked_on: "2026-12-22",
-        unverified: "別表第一の原文を読めておらず、倍率は未確認",
+        unverified: LATER_AMENDMENT,
     },
 }];
 

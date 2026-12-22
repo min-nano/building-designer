@@ -1,6 +1,6 @@
 """見本を IFC に書き出し、スキーマと立体の位置を IfcOpenShell で確かめる。
 
-使い方: pip install ifcopenshell && python scripts/check_ifc.py
+使い方: pip install ifcopenshell pytest && python scripts/check_ifc.py
 """
 
 import logging

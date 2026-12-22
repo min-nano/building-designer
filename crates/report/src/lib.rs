@@ -149,7 +149,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> s
     writeln!(s, "= 根拠\n")?;
     writeln!(
         s,
-        "「未確認」は、この版の作成時に確かめられていない点です。告示は民間の法令データベースの記載で確かめたもので、官報や e-Gov とは照合していません。申請に使う前に原文で確かめてください。\n"
+        "「未確認」は、この版の作成時に確かめられていない点です。申請に使う前に最新の告示で確かめてください。\n"
     )?;
     writeln!(s, "#table(columns: (auto, 1.3fr, auto, 1fr), [番号], [根拠], [確認日], [未確認の点],")?;
     for (i, x) in w.sources.iter().enumerate() {
