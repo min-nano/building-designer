@@ -79,14 +79,17 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> s
     } else {
         "存在壁量が不足する階・方向があります。"
     };
-    writeln!(s, "{head}この計算書が確かめたのは壁量だけです。\n")?;
+    writeln!(
+        s,
+        "{head}この計算書が確かめたのは壁量だけです。 \\\n壁量充足率 = 存在壁量 ÷ 必要壁量で、1.00 以上を OK とします。\n"
+    )?;
     writeln!(
         s,
         "#table(columns: (auto, auto, 1fr, 1fr, 1fr, 1fr, auto, auto), align: (x, y) => if x < 2 or x > 6 {{ center }} else {{ right }},"
     )?;
     writeln!(
         s,
-        "table.header([階], [方向], [地震力 \\[cm\\]], [風圧力 \\[cm\\]], [必要壁量 \\[cm\\]], [存在壁量 \\[cm\\]], [必要/存在], [判定]),"
+        "table.header([階], [方向], [地震力 \\[cm\\]], [風圧力 \\[cm\\]], [必要壁量 \\[cm\\]], [存在壁量 \\[cm\\]], [壁量充足率], [判定]),"
     )?;
     for j in &w.judgements {
         judgement(s, j)?;
@@ -178,7 +181,7 @@ fn judgement(s: &mut String, j: &Judgement) -> std::fmt::Result {
         up(j.wind.0),
         up(j.required.0),
         floor_text(j.existing.0, 1),
-        j.ratio_text,
+        j.sufficiency_text,
         verdict(j.ok)
     )
 }

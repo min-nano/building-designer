@@ -117,10 +117,10 @@ pub struct Judgement {
     pub wind: WallCm,
     pub required: WallCm,
     pub existing: WallCm,
-    /// 必要壁量 ÷ 存在壁量。存在壁量が 0 なら None
-    pub ratio: Option<f64>,
-    /// 小数第2位に切り上げた検定比
-    pub ratio_text: String,
+    /// 壁量充足率 = 存在壁量 ÷ 必要壁量。1 以上で OK。必要壁量が 0 なら None
+    pub sufficiency: Option<f64>,
+    /// 小数第2位に切り捨てた壁量充足率
+    pub sufficiency_text: String,
     pub ok: bool,
 }
 
@@ -325,7 +325,7 @@ fn line_label(grid: &[GridLine], position: Mm) -> String {
 
 fn judge(storey: usize, direction: Direction, seismic: WallCm, wind: WallCm, existing: WallCm) -> Judgement {
     let required = WallCm(seismic.0.max(wind.0));
-    let ratio = (existing.0 > 0.0).then(|| required.0 / existing.0);
+    let sufficiency = (required.0 > 0.0).then(|| existing.0 / required.0);
     Judgement {
         storey: storey + 1,
         direction,
@@ -333,9 +333,9 @@ fn judge(storey: usize, direction: Direction, seismic: WallCm, wind: WallCm, exi
         wind,
         required,
         existing,
-        ratio,
-        ratio_text: ratio.map_or("—".into(), |r| ceil_text(r, 2)),
-        ok: ratio.is_some_and(|r| r <= 1.0 + TOLERANCE),
+        sufficiency,
+        sufficiency_text: sufficiency.map_or("—".into(), |r| floor_text(r, 2)),
+        ok: sufficiency.is_some_and(|r| r >= 1.0 - TOLERANCE),
     }
 }
 
@@ -551,14 +551,18 @@ mod tests {
     }
 
     #[test]
-    fn judgement_and_shown_ratio_agree() {
+    fn judgement_and_shown_sufficiency_agree() {
         let j = |r, e| judge(0, Direction::X, WallCm(r), WallCm(0.0), WallCm(e));
         assert!(j(100.0, 100.0).ok);
-        let over = j(100.01, 100.0);
-        assert!(!over.ok);
-        assert_eq!(over.ratio_text, "1.01");
+        assert_eq!(j(100.0, 100.0).sufficiency_text, "1.00");
+        // わずかな不足を 1.00 と表示しない
+        let short = j(100.01, 100.0);
+        assert!(!short.ok);
+        assert_eq!(short.sufficiency_text, "0.99");
+        assert_eq!(j(100.0, 150.0).sufficiency_text, "1.50");
+        assert_eq!(j(100.0, 0.0).sufficiency_text, "0.00");
         let none = j(0.0, 0.0);
-        assert!(!none.ok && none.ratio.is_none());
+        assert!(!none.ok && none.sufficiency.is_none());
     }
 
     #[test]

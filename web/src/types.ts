@@ -27,7 +27,7 @@ export interface WallLine {
 }
 export interface Judgement {
   storey: number; direction: 'x' | 'y'; seismic: number; wind: number; required: number; existing: number;
-  ratio: number | null; ratio_text: string; ok: boolean;
+  sufficiency: number | null; sufficiency_text: string; ok: boolean;
 }
 export interface WallQuantity {
   steps: Step[]; walls: [WallRow[], WallRow[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];

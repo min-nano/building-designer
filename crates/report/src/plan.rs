@@ -29,7 +29,7 @@ const TABLE: f64 = FIELDS[0] + FIELDS[1] + FIELDS[2];
 /// 集計表の1行の高さと、行の上下の余白
 const LINE: f64 = 3.1;
 const PADDING: f64 = 1.3;
-/// 合計欄(合計、必要壁量、必要/存在)の1行の高さと全体の高さ
+/// 合計欄(合計、必要壁量、壁量充足率)の1行の高さと全体の高さ
 const TOTAL_LINE: f64 = 3.9;
 const TOTAL: f64 = TOTAL_LINE * 3.0;
 /// 最後の行の下線と合計欄の間。文字どうしの空きが、見出しと最初の行の間と同じになる値
@@ -298,8 +298,8 @@ fn total(c: &mut Canvas, w: &WallQuantity, storey: usize, d: Direction, f: Frame
         strong(&floor_text(j.existing.0, 1)),
         strong("必要壁量"),
         strong(&ceil_text(j.required.0, 1)),
-        format!("{} + h(1.5mm) + {verdict}", strong("必要/存在")),
-        strong(&j.ratio_text),
+        format!("{} + h(1.5mm) + {verdict}", strong("壁量充足率")),
+        strong(&j.sufficiency_text),
     ];
     let body = format!(
         "grid(columns: 2, rows: {TOTAL_LINE}mm, column-gutter: 2.5mm, align: (left + horizon, right + horizon), {})",

@@ -82,15 +82,15 @@ fn run(command: Command) -> Result<ExitCode> {
                 return if json { Ok(ExitCode::from(2)) } else { Err(problems(&a)) };
             };
             if !json {
-                println!("階 方向  必要壁量cm  存在壁量cm  必要/存在  判定");
+                println!("階 方向  必要壁量cm  存在壁量cm  壁量充足率  判定");
                 for j in &w.judgements {
                     println!(
-                        "{}  {:?}   {:>10}  {:>10}  {:>9}  {}",
+                        "{}  {:?}   {:>10}  {:>10}  {:>10}  {}",
                         j.storey,
                         j.direction,
                         bd_api::ceil_text(j.required.0, 1),
                         bd_api::floor_text(j.existing.0, 1),
-                        j.ratio_text,
+                        j.sufficiency_text,
                         if j.ok { "OK" } else { "NG" }
                     );
                 }

@@ -138,7 +138,7 @@ fn no_walls_in_a_direction_is_ng() {
     let w = ok(&f);
     let y = w.judgements.iter().find(|j| j.storey == 2 && j.direction == bd_api::Direction::Y).unwrap();
     assert!(!y.ok && !w.ok);
-    assert_eq!(y.ratio_text, "—");
+    assert_eq!(y.sufficiency_text, "0.00");
 }
 
 #[test]
