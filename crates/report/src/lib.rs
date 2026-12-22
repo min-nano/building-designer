@@ -6,7 +6,7 @@ mod typeset;
 pub use typeset::Error;
 
 use bd_model::{Building, Direction, input_hash};
-use bd_wood::{Judgement, Step, WallQuantity, floor_text};
+use bd_wood::{Judgement, Step, WallQuantity, WallRow, floor_text};
 use std::fmt::Write;
 use typeset::text;
 
@@ -206,8 +206,39 @@ fn specs(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
         writeln!(s, "[*#{}*], [#{}], [{multiplier}],", text(&x.symbol), text(&x.spec))?;
     }
     writeln!(s, ")\n")?;
-    if w.specs.iter().any(|x| x.spec.contains("αh")) {
-        writeln!(s, "αh は、階高が 3.2 m を超える筋かいの低減です。\n")?;
+    // 階高による低減。同じ階・仕様・αh の壁をまとめる
+    let mut reduced: Vec<(usize, &WallRow, Vec<&str>)> = Vec::new();
+    for (storey, row) in w.walls.iter().enumerate().flat_map(|(i, rows)| rows.iter().map(move |r| (i, r))) {
+        if row.alpha.is_none() {
+            continue;
+        }
+        let same = |(i, r, _): &&mut (usize, &WallRow, Vec<&str>)| {
+            *i == storey && r.symbol == row.symbol && r.alpha == row.alpha
+        };
+        match reduced.iter_mut().find(same) {
+            Some((_, _, ids)) => ids.push(&row.id),
+            None => reduced.push((storey, row, vec![&row.id])),
+        }
+    }
+    if !reduced.is_empty() {
+        writeln!(s, "階高が 3.2 m を超える階では、筋かいの倍率に αh を掛けて低減します。\n")?;
+        writeln!(
+            s,
+            "#table(columns: (auto, auto, 1fr, auto, auto), align: (center, center, left, right, right),"
+        )?;
+        writeln!(s, "table.header([階], [記号], [壁], [αh], [低減後の倍率]),")?;
+        for (storey, row, ids) in reduced {
+            writeln!(
+                s,
+                "[{}階], [*#{}*], [#{}], [{}], [{}],",
+                storey + 1,
+                text(&row.symbol),
+                text(&ids.join("、")),
+                floor_text(row.alpha.unwrap_or(1.0), 3),
+                floor_text(row.multiplier, 2)
+            )?;
+        }
+        writeln!(s, ")\n")?;
     }
     Ok(())
 }
@@ -246,8 +277,7 @@ mod tests {
             for (n, y) in [(0, "Y2"), (1, "Y3")] {
                 columns += &format!("P{i}_{n} = {{ at = \"X1+{x} {y}\", size = [105, 105] }}\n");
             }
-            let brace = "brace = { kind = \"45x90\", foot = \"both\" }";
-            walls += &format!("P{i} = {{ from = \"X1+{x} Y2\", to = \"X1+{x} Y3\", {brace} }}\n");
+            walls += &format!("P{i} = {{ spec = \"C\", from = \"X1+{x} Y2\", to = \"X1+{x} Y3\" }}\n");
         }
         *t = t
             .replace("[floors.1.columns]\n", &format!("[floors.1.columns]\n{columns}"))

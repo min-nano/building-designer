@@ -79,10 +79,14 @@ impl<'a> Table<'a> {
         places: &mut Places,
         mut read: impl FnMut(&str, &Table<'a>) -> Option<T>,
     ) -> Vec<T> {
-        let Some(list) = self.optional_table(key) else { return Vec::new() };
+        self.optional_table(key).map_or_else(Vec::new, |list| list.rows(places, &mut read))
+    }
+
+    /// この表に並ぶ「ID = { … }」を1件ずつ読む
+    fn rows<T>(&self, places: &mut Places, mut read: impl FnMut(&str, &Table<'a>) -> Option<T>) -> Vec<T> {
         let mut out = Vec::new();
-        for id in list.keys() {
-            if let Some(row) = list.optional_table(id) {
+        for id in self.keys() {
+            if let Some(row) = self.optional_table(id) {
                 out.extend(read(id, &row));
                 row.finish();
                 places.insert(row.path.clone(), row.place());
@@ -164,13 +168,15 @@ fn read_all(docs: &Docs) -> Option<Building> {
         read
     });
     let roof = root.table("roof");
+    let specs = root.table("wall_specs");
     root.finish();
 
     let grid = grid?;
     let mut places = Places::new();
+    let specs = specs.map_or_else(Specs::missing, |t| Specs::read(&t, &mut places));
     let [f1, f2] = floors?;
-    let f1 = f1.and_then(|t| read_floor(&t, &grid, 0, &mut places));
-    let f2 = f2.and_then(|t| read_floor(&t, &grid, 1, &mut places));
+    let f1 = f1.and_then(|t| read_floor(&t, &grid, &specs, 0, &mut places));
+    let f2 = f2.and_then(|t| read_floor(&t, &grid, &specs, 1, &mut places));
     let roof_beams = roof.map(|t| {
         let beams = read_beams(&t, &grid, &mut places);
         t.finish();
@@ -192,6 +198,7 @@ fn read_all(docs: &Docs) -> Option<Building> {
         levels,
         grid_x: grid.x,
         grid_y: grid.y,
+        wall_specs: specs.list.into_iter().filter_map(|(_, s)| s).collect(),
         floors: [f1?, f2?],
         roof_beams: roof_beams?,
         places,
@@ -277,7 +284,7 @@ fn read_grid(g: &Table, key: &str) -> Option<Vec<GridLine>> {
     Some(lines)
 }
 
-fn read_floor(t: &Table, grid: &Grid, storey: usize, places: &mut Places) -> Option<Floor> {
+fn read_floor(t: &Table, grid: &Grid, specs: &Specs, storey: usize, places: &mut Places) -> Option<Floor> {
     let outline = read_outline(t, grid);
     places.insert(t.name("outline"), t.place_of("outline"));
     let wind_area = t.table("wind_area").and_then(|w| {
@@ -293,7 +300,7 @@ fn read_floor(t: &Table, grid: &Grid, storey: usize, places: &mut Places) -> Opt
         }
         Some(Column { id: id.to_string(), at: at?, size: size?, through })
     });
-    let walls = t.members("walls", places, |id, w| read_wall(id, w, grid, outline.as_deref()));
+    let walls = t.members("walls", places, |id, w| read_wall(id, w, grid, specs, outline.as_deref()));
     let beams = read_beams(t, grid, places);
     t.finish();
     Some(Floor { outline: outline?, wind_area: wind_area?, columns, walls, beams })
@@ -356,24 +363,87 @@ fn backtracks(a: Edge, b: Edge, wraps: bool) -> bool {
     on_segment(second.1, first.0, first.1) || on_segment(first.0, second.0, second.1)
 }
 
-fn read_wall(id: &str, w: &Table, grid: &Grid, outline: Option<&[Point]>) -> Option<Wall> {
+/// 仕様の id の長さの上限(半角で数えた文字数)。図の壁のそばに書ける長さ
+const MAX_SPEC_ID: usize = 4;
+
+/// 壁の仕様の表。誤りのある仕様は None にして、使った壁の側で重ねて知らせない
+struct Specs {
+    list: Vec<(String, Option<WallSpec>)>,
+    /// 読めなかった部分があり、ない id を誤りと言えない
+    incomplete: bool,
+}
+
+impl Specs {
+    fn missing() -> Self {
+        Self { list: Vec::new(), incomplete: true }
+    }
+
+    fn read(t: &Table, places: &mut Places) -> Self {
+        let list = t.rows(places, |id, s| Some((id.to_string(), read_spec(id, s))));
+        Self { list, incomplete: t.is_broken() }
+    }
+
+    fn get(&self, id: &str) -> Option<&Option<WallSpec>> {
+        self.list.iter().find(|(k, _)| k == id).map(|(_, s)| s)
+    }
+}
+
+fn read_spec(id: &str, t: &Table) -> Option<WallSpec> {
+    let width: usize = id.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+    if !(1..=MAX_SPEC_ID).contains(&width) || id.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        t.error_here(format!("id は図に書く記号です。空白のない、半角{MAX_SPEC_ID}文字までで書いてください"));
+    }
+    let multiplier = t.number("multiplier", 0.1..=7.0);
+    let text = |key: &str| t.optional_string(key).map(str::to_string);
+    let (name, outer, inner, brace) = (text("name"), text("outer"), text("inner"), text("brace"));
+    let cross = t.flag("cross");
+    if cross && !t.has("brace") {
+        t.error("cross", "たすき掛けにする筋かいを brace に書いてください");
+        return None;
+    }
+    if !["name", "outer", "inner", "brace"].iter().any(|k| t.has(k)) {
+        t.error_here(
+            "outer、inner、brace のどれかを書いてください。登録のない仕様なら name に名前を書きます",
+        );
+        return None;
+    }
+    Some(WallSpec { id: id.to_string(), name, multiplier: multiplier?, outer, inner, brace, cross })
+}
+
+fn read_wall(id: &str, w: &Table, grid: &Grid, specs: &Specs, outline: Option<&[Point]>) -> Option<Wall> {
     let (from, to) = (w.point("from", grid), w.point("to", grid));
-    let outer = w.optional_string("outer").map(str::to_string);
-    let inner = w.optional_string("inner").map(str::to_string);
-    let brace = w.optional_table("brace").and_then(|b| {
-        let kind = b.string("kind").map(str::to_string);
-        let foot = b.string("foot").and_then(|f| match f {
-            "from" => Some(BraceFoot::From),
-            "to" => Some(BraceFoot::To),
-            "both" => Some(BraceFoot::Both),
-            _ => {
-                b.error("foot", "\"from\"、\"to\"、\"both\"(たすき掛け)のどれかで書いてください");
-                None
+    let spec = w.string("spec").and_then(|id| match specs.get(id) {
+        Some(spec) => spec.as_ref(),
+        None => {
+            if !specs.incomplete {
+                w.error("spec", format!("仕様 \"{id}\" が wall_specs にありません"));
             }
-        });
-        b.finish();
-        Some(Brace { kind: kind?, foot: foot? })
+            None
+        }
     });
+    let foot = w.optional_string("foot");
+    let spec = spec?;
+    let brace = match (&spec.brace, spec.cross) {
+        (Some(kind), false) => {
+            let foot = match foot {
+                Some("from") => BraceFoot::From,
+                Some("to") => BraceFoot::To,
+                _ => {
+                    if foot.is_some() || !w.has("foot") {
+                        let message = "筋かいの下端がある側を \"from\" か \"to\" で書いてください";
+                        w.error("foot", message);
+                    }
+                    return None;
+                }
+            };
+            Some(Brace { kind: kind.clone(), foot })
+        }
+        (Some(kind), true) => Some(Brace { kind: kind.clone(), foot: BraceFoot::Both }),
+        (None, _) => None,
+    };
+    if w.has("foot") && (spec.brace.is_none() || spec.cross) {
+        w.error("foot", format!("仕様 {} は片側の筋かいではないので、foot は書きません", spec.id));
+    }
     let (from, to) = (from?, to?);
     let (dx, dy) = ((to.x.0 - from.x.0).abs(), (to.y.0 - from.y.0).abs());
     let direction = match (dx < EPS_MM, dy < EPS_MM) {
@@ -388,13 +458,12 @@ fn read_wall(id: &str, w: &Table, grid: &Grid, outline: Option<&[Point]>) -> Opt
             return None;
         }
     };
-    if outer.is_none() && inner.is_none() && brace.is_none() && !w.has("brace") {
-        w.error_here("outer、inner、brace のどれかを書いてください");
-    }
+    let (outer, inner) = (spec.outer.clone(), spec.inner.clone());
     if outer.is_some() && outline.is_some_and(|o| !on_edge(from, to, o)) {
-        w.error("outer", "外周の線上にない壁には屋外側の面材を付けられません。inner を使ってください");
+        let message = "は屋外側の面材(outer)を含むので、外周の線上にない壁には使えません";
+        w.error("spec", format!("仕様 {} {message}。inner を使った仕様にしてください", spec.id));
     }
-    Some(Wall { id: id.to_string(), from, to, direction, outer, inner, brace })
+    Some(Wall { id: id.to_string(), spec: spec.id.clone(), from, to, direction, outer, inner, brace })
 }
 
 fn read_beams(t: &Table, grid: &Grid, places: &mut Places) -> Vec<Beam> {

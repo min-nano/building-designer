@@ -70,9 +70,18 @@ try {
   await page.click('#undo');
   assert.match(await page.evaluate(() => window.app.files()['project.toml']), /R5 = .*size = \[120, 210\]/);
 
+  // 壁の仕様を選び直すと、入力の spec だけが変わり、壁量に反映される
+  await page.evaluate(() => window.app.viewer.onSelect(window.app.analysis().bars.find((b) => b.item === 'floors.1.walls.W1')));
+  assert.equal(await page.inputValue('#spec'), 'A');
+  await page.selectOption('#spec', 'C');
+  assert.match(await page.evaluate(() => window.app.files()['project.toml']), /W1 = \{ spec = "C", from = "X1 Y1", to = "X2 Y1" \}/);
+  assert.match(await page.textContent('#result table'), /1228\.5/); // 1092 + 91×(4.0−2.5)
+  await shot(page, 'wall');
+  await page.click('#undo');
+
   // 誤りを書くと行を示し、計算と書き出しを止める。直すと戻る
   const good = await page.inputValue('#text');
-  await page.fill('#text', good.replace('W2 = { from = "X4 Y1"', 'W2 = { from = "X9 Y1"'));
+  await page.fill('#text', good.replace('W2 = { spec = "A", from = "X4 Y1"', 'W2 = { spec = "A", from = "X9 Y1"'));
   assert.match(await page.textContent('#problems'), /project\.toml \d+行目.*X9/);
   assert.ok(await page.isDisabled('#ifc') && await page.isDisabled('#pdf') && await page.isVisible('#stale'));
   await page.click('#problems button');

@@ -17,9 +17,10 @@ export interface Source { title: string; checked_on: string; unverified: string 
 export interface Step {
   id: string; title: string; formula: string; substitution: string; value: number; result: string; source: Source;
 }
+/** 使った壁の仕様 */
 export interface WallSpec { symbol: string; spec: string; multiplier: number }
 export interface WallRow {
-  id: string; symbol: string; direction: 'x' | 'y'; length_mm: number; spec: string; multiplier: number; quantity: number;
+  id: string; symbol: string; direction: 'x' | 'y'; length_mm: number; multiplier: number; alpha: number | null; quantity: number;
 }
 export interface WallLine {
   direction: 'x' | 'y'; label: string; position: number;
@@ -34,7 +35,12 @@ export interface WallQuantity {
   sources: Source[]; assumptions: string[]; ok: boolean;
 }
 export interface GridLine { label: string; position: number }
-export interface Building { name: string; grid_x: GridLine[]; grid_y: GridLine[] }
+export interface Building {
+  name: string; grid_x: GridLine[]; grid_y: GridLine[];
+  /** 入力した壁の仕様。壁の spec はこの id を指す */
+  wall_specs: { id: string; multiplier: number }[];
+  floors: { walls: { id: string; spec: string }[] }[];
+}
 export interface Analysis {
   version: string; input_hash: string; files: string[]; diagnostics: Diagnostic[]; stops: Stop[];
   building: Building | null; bars: Bar[]; wall_quantity: WallQuantity | null;

@@ -75,6 +75,8 @@ pub struct Building {
     pub grid_x: Vec<GridLine>,
     pub grid_y: Vec<GridLine>,
     pub levels: Levels,
+    /// 壁の仕様。書かれた順
+    pub wall_specs: Vec<WallSpec>,
     /// 1階、2階の順
     pub floors: [Floor; 2],
     pub roof_beams: Vec<Beam>,
@@ -184,6 +186,24 @@ pub enum BraceFoot {
     Both,
 }
 
+/// 壁の仕様。配置(階の `walls`)から id で指定する
+#[derive(Debug, Clone, Serialize)]
+pub struct WallSpec {
+    /// 図に書く記号を兼ねる
+    pub id: String,
+    /// 登録のない仕様の名前。書いたときは、倍率を設計者の入力値として扱う
+    pub name: Option<String>,
+    pub multiplier: f64,
+    /// 外周の壁の屋外側の面材
+    pub outer: Option<String>,
+    /// 屋内側の面材
+    pub inner: Option<String>,
+    /// 筋かい(例 "45x90")
+    pub brace: Option<String>,
+    /// たすき掛け
+    pub cross: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Brace {
     /// 仕様の名前(例 "45x90")
@@ -195,6 +215,8 @@ pub struct Brace {
 #[derive(Debug, Clone, Serialize)]
 pub struct Wall {
     pub id: String,
+    /// [`WallSpec`] の id。面材と筋かいは、読み取るときに仕様から写す
+    pub spec: String,
     pub from: Point,
     pub to: Point,
     pub direction: Direction,

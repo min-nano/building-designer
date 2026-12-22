@@ -123,6 +123,16 @@ impl Canvas<'_> {
     }
 }
 
+/// 7ポイントの記号の幅 mm(半角1文字が 1.25 mm)
+fn symbol_width(symbol: &str) -> f64 {
+    symbol.chars().map(|c| if c.is_ascii() { 1.25 } else { 2.5 }).sum()
+}
+
+/// 縦の壁の芯から記号の中心までの距離。長い記号ほど離す
+fn symbol_offset(symbol: &str) -> f64 {
+    (symbol_width(symbol) / 2.0 + 0.9).max(2.4)
+}
+
 fn plain(size: f64, t: &str) -> String {
     format!("text(size: {size}pt, {})", text(t))
 }
@@ -171,7 +181,10 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     let (xs, xs_first, xs_last) = place(&columns, &|v| (v - x0) * k);
     let (ys, ys_first, ys_last) = place(&rows, &|v| (y1 - v) * k);
 
-    let left = LABEL.max(header - xs_first);
+    // 左の通り名は、平面の左端の壁に添える記号より外側に書く
+    let symbols = w.walls[storey].iter().filter(|r| r.direction == Direction::Y).map(|r| r.symbol.as_str());
+    let grid_label = symbols.map(|t| symbol_offset(t) + symbol_width(t) / 2.0 + 2.6).fold(7.0, f64::max);
+    let left = LABEL.max(grid_label + 3.0).max(header - xs_first);
     let right = left + width.max(xs_last) + GAP;
     // 右の集計表の見出しは平面より上に出るので、上の集計表をその分だけ離す
     let gap_above = GAP.max(header - ys_first + CLEAR);
@@ -198,8 +211,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     }
     for l in &b.grid_y {
         let y = at(Point { x: Mm(x0), y: l.position }).1;
-        c.line((left - 4.0, y), (left + width + 2.0, y), THIN)?;
-        c.cell((left - 7.0, y), [6.0, 4.0], "center", false, &plain(6.5, &l.label))?;
+        c.line((left - grid_label + 3.0, y), (left + width + 2.0, y), THIN)?;
+        c.cell((left - grid_label, y), [6.0, 4.0], "center", false, &plain(6.5, &l.label))?;
     }
     for (i, p) in floor.outline.iter().enumerate() {
         c.line(at(*p), at(floor.outline[(i + 1) % floor.outline.len()]), "0.8pt + black")?;
@@ -216,10 +229,11 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         let (x, y) = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
         let up = wall.direction == Direction::Y;
         let t = format!("strong({})", plain(7.0, &row.symbol));
+        let away = if up { symbol_offset(&row.symbol) } else { 2.4 };
         // 平面の端にある壁では外側、ほかでは平面の中央に近い側に添える
         let label_at = |v: f64, start: f64, length: f64| {
             let (low, high) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
-            v + if low == high { -2.4 } else { 2.4 }
+            v + if low == high { -away } else { away }
         };
         let center = if up { (label_at(x, left, width), y) } else { (x, label_at(y, top, height)) };
         // 通り芯は隠してよいが、近くの壁を隠さないように、背景だけを先に描く

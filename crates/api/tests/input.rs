@@ -39,13 +39,19 @@ fn points_at_the_wrong_line() {
         ("floor-1.toml", r#"C11 = { at = "X5 Y4""#, r#"C11 = { at = "X5 Y1""#, "同じ位置"),
         (
             "floor-1.toml",
-            r#"W7 = { from = "X5 Y1", to = "X5 Y2""#,
-            r#"W7 = { from = "X5 Y1", to = "X4 Y2""#,
+            r#"W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2""#,
+            r#"W7 = { spec = "A", from = "X5 Y1", to = "X4 Y2""#,
             "斜め",
         ),
-        ("floor-1.toml", r#"foot = "to""#, r#"foot = "left""#, "both"),
+        ("floor-1.toml", r#"foot = "to""#, r#"foot = "left""#, "\"to\""),
+        ("floor-1.toml", r#", foot = "to""#, "", "\"to\""),
         ("floor-1.toml", r#"from = "X5 Y4", to = "X5 Y5""#, r#"from = "X5 Y2", to = "X5 Y5""#, "途中に柱"),
-        ("floor-2.toml", r#"W2 = { from = "X4 Y1""#, r#"W2 = { from = "X1 Y1""#, "重なって"),
+        (
+            "floor-2.toml",
+            r#"W2 = { spec = "A", from = "X4 Y1""#,
+            r#"W2 = { spec = "A", from = "X1 Y1""#,
+            "重なって",
+        ),
         (
             "floor-2.toml",
             r#"C5 = { at = "X2 Y1", size = [120, 120] }"#,
@@ -72,6 +78,45 @@ fn points_at_the_wrong_line() {
             );
         }
     }
+}
+
+#[test]
+fn wrong_wall_specs() {
+    let b = r#"B = { multiplier = 4.5, outer = "plywood-9-n50", brace = "45x90" }"#;
+    for (to, message) in [
+        // 使っている壁の側では重ねて知らせない
+        (r#"B = { outer = "plywood-9-n50", brace = "45x90" }"#, "multiplier がありません"),
+        (r#"B = { multiplier = 7.1, outer = "plywood-9-n50", brace = "45x90" }"#, "範囲外"),
+        ("B = { multiplier = 4.5 }", "どれか"),
+        (r#"B = { multiplier = 4.5, outer = "plywood-9-n50", cross = true }"#, "筋かいを brace"),
+    ] {
+        one(&edited("project.toml", b, to), "project.toml", "B = ", message);
+    }
+    let long = format!("ABCDE = {{ multiplier = 2.5, outer = \"plywood-9-n50\" }}\n{b}");
+    one(&edited("project.toml", b, &long), "project.toml", "ABCDE", "半角4文字");
+
+    let w4 = r#"W4 = { spec = "A""#;
+    for (to, message) in [
+        (r#"W4 = { spec = "Z""#, "wall_specs にありません"),
+        (r#"W4 = { foot = "to", spec = "A""#, "foot は書きません"),
+        ("W4 = {", "spec がありません"),
+    ] {
+        let to = if to.ends_with('{') { format!("{to} ") } else { to.to_string() };
+        let from = if to == "W4 = { " { format!("{w4}, ") } else { w4.to_string() };
+        one(&edited("floor-1.toml", &from, &to), "floor-1.toml", "W4", message);
+    }
+    // 外周にない壁に、屋外側の面材を含む仕様を使う
+    let f = edited("floor-1.toml", "C5 = {", "C12 = { at = \"X3 Y3\", size = [120, 120] }\nC5 = {");
+    let mut f = f;
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t.replace("W4 = {", "W9 = { spec = \"A\", from = \"X1 Y3\", to = \"X3 Y3\" }\nW4 = {");
+    one(&f, "floor-1.toml", "W9", "外周の線上");
+    // 仕様の表そのものがなければ、その1件だけを知らせる
+    let mut f = sample();
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace("[wall_specs]", "[wall_spec]");
+    let m: Vec<_> = analyze(&f).diagnostics.into_iter().map(|d| d.message).collect();
+    assert_eq!(m.len(), 2, "{m:?}");
 }
 
 #[test]

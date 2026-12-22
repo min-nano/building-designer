@@ -312,6 +312,11 @@ impl<'a> Table<'a> {
         item
     }
 
+    /// 読み込めなかった部分があり、書かれていない項目を誤りと言えない
+    pub fn is_broken(&self) -> bool {
+        self.broken
+    }
+
     pub fn table(&self, key: &str) -> Option<Table<'a>> {
         self.required(key)?;
         self.optional_table(key)

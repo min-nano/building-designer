@@ -17,14 +17,14 @@ C10 = { at = "X5 Y2", size = [120, 120] }
 C11 = { at = "X5 Y4", size = [120, 120] }
 
 [walls]
-W1 = { from = "X1 Y1", to = "X2 Y1", outer = "plywood-9-n50" }
-W2 = { from = "X4 Y1", to = "X5 Y1", outer = "plywood-9-n50" }
-W3 = { from = "X1 Y5", to = "X2 Y5", outer = "plywood-9-n50", brace = { kind = "45x90", foot = "to" } }
-W4 = { from = "X4 Y5", to = "X5 Y5", outer = "plywood-9-n50" }
-W5 = { from = "X1 Y1", to = "X1 Y3", outer = "plywood-9-n50" }
-W6 = { from = "X1 Y3", to = "X1 Y5", outer = "plywood-9-n50" }
-W7 = { from = "X5 Y1", to = "X5 Y2", outer = "plywood-9-n50" }
-W8 = { from = "X5 Y4", to = "X5 Y5", brace = { kind = "45x90", foot = "both" } }  # たすき掛け
+W1 = { spec = "A", from = "X1 Y1", to = "X2 Y1" }
+W2 = { spec = "A", from = "X4 Y1", to = "X5 Y1" }
+W3 = { spec = "B", from = "X1 Y5", to = "X2 Y5", foot = "to" }
+W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5" }
+W5 = { spec = "A", from = "X1 Y1", to = "X1 Y3" }
+W6 = { spec = "A", from = "X1 Y3", to = "X1 Y5" }
+W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2" }
+W8 = { spec = "C", from = "X5 Y4", to = "X5 Y5" }
 
 # 土台
 [beams]

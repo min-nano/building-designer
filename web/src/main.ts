@@ -111,7 +111,17 @@ function drawMember() {
   const id = bar.id, size = bar.table !== 'walls';
   const row = bar.table === 'walls' ? analysis.wall_quantity?.walls[bar.level]?.find((w) => w.id === id) : undefined;
   const parts: Node[] = [el('h2', {}, `${KIND[bar.kind]} ${id}`)];
-  if (row) parts.push(el('p', {}, `${row.spec}(倍率 ${row.multiplier.toFixed(2)}、長さ ${Math.round(row.length_mm)} mm)`));
+  if (row) {
+    const spec = analysis.wall_quantity?.specs.find((x) => x.symbol === row.symbol)?.spec ?? '';
+    parts.push(el('p', {}, `${spec}(倍率 ${row.multiplier.toFixed(2)}、長さ ${Math.round(row.length_mm)} mm)`));
+  }
+  if (bar.table === 'walls') {
+    const now = analysis.building.floors[bar.level]?.walls.find((x) => x.id === id)?.spec;
+    const select = el('select', { id: 'spec' }, ...analysis.building.wall_specs.map((x) =>
+      el('option', { value: x.id, selected: x.id === now }, `${x.id}(倍率 ${x.multiplier})`))) as HTMLSelectElement;
+    select.onchange = () => change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'spec'], JSON.stringify(select.value)) });
+    parts.push(el('div', { className: 'size' }, el('label', {}, '仕様', select)));
+  }
   if (size) {
     const names = bar.kind === 'beam' ? ['幅', 'せい'] : ['X', 'Y'], now = [bar.width, bar.depth];
     const inputs = names.map((n, i) => el('input', { id: `size${i}`, type: 'number', step: 15, value: String(now[i]), inputMode: 'numeric' }) as HTMLInputElement);
@@ -126,7 +136,7 @@ function drawMember() {
   parts.push(el('button', { onclick: () => goto(bar.file, bar.line) }, '入力の行を開く'));
   const focused = document.activeElement?.id;
   box.replaceChildren(...parts);
-  if (focused?.startsWith('size')) document.getElementById(focused)?.focus();
+  if (focused === 'spec' || focused?.startsWith('size')) document.getElementById(focused)?.focus();
 }
 
 // ---- 結果 ----
@@ -157,8 +167,9 @@ function drawResult() {
       el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
       el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`))),
     el('h3', {}, '存在壁量'),
-    ...w.walls.flatMap((rows, i) => [table([`${i + 1}階`, '向き', '仕様と倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
-      r.id, r.direction.toUpperCase(), el('td', { className: 'wrap' }, r.spec), down(r.length_mm), down(r.quantity)])), el('br')]),
+    table(['記号', '壁の仕様と倍率の内訳', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier.toFixed(2)])), el('br'),
+    ...w.walls.flatMap((rows, i) => [table([`${i + 1}階`, '向き', '記号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
+      r.id, r.direction.toUpperCase(), r.symbol, r.multiplier.toFixed(2), down(r.length_mm), down(r.quantity)])), el('br')]),
     el('h3', {}, '前提と、確かめていないこと'),
     el('ul', {}, ...w.assumptions.map((a) => el('li', {}, a))),
   ];

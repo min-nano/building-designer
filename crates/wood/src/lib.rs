@@ -5,7 +5,7 @@
 
 use bd_catalog::Source;
 use bd_model::units::{KiloNewton, Mm, SquareMeter, WallCm};
-use bd_model::{BraceFoot, Building, Direction, EPS_MM, GridLine, Wall, area, contains_region, floor_item};
+use bd_model::{Building, Direction, EPS_MM, GridLine, Wall, WallSpec, area, contains_region};
 use serde::Serialize;
 
 /// 判定と切り上げで使う、計算機の丸めに対する許容の割合
@@ -64,26 +64,28 @@ pub struct Step {
     pub source: Source,
 }
 
-/// 壁の仕様と倍率。同じ仕様の壁は、階によらず同じ記号にする
+/// 使った壁の仕様と倍率
 #[derive(Debug, Clone, Serialize)]
-pub struct WallSpec {
-    /// A、B、…。1階から順に、初めて出てきた順に付ける
+pub struct SpecRow {
+    /// 入力で付けた id
     pub symbol: String,
     /// 仕様と、倍率の内訳
     pub spec: String,
+    /// 入力した倍率。階高による低減の前の値
     pub multiplier: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WallRow {
     pub id: String,
-    /// [`WallSpec`] の記号
+    /// [`SpecRow`] の記号
     pub symbol: String,
     pub direction: Direction,
     pub length_mm: f64,
-    /// 仕様と、倍率の内訳
-    pub spec: String,
+    /// 計算に使う倍率
     pub multiplier: f64,
+    /// 階高が 3.2 m を超える筋かいの低減 αh。低減の対象でなければ None
+    pub alpha: Option<f64>,
     pub quantity: WallCm,
 }
 
@@ -130,8 +132,8 @@ pub struct WallQuantity {
     pub steps: Vec<Step>,
     /// 1階、2階の耐力壁
     pub walls: [Vec<WallRow>; 2],
-    /// 使った壁の仕様。記号の順
-    pub specs: Vec<WallSpec>,
+    /// 使った壁の仕様。入力に書かれた順
+    pub specs: Vec<SpecRow>,
     /// 1階、2階の、通りごとの集計。位置の小さい順
     pub lines: [Vec<WallLine>; 2],
     pub judgements: Vec<Judgement>,
@@ -191,19 +193,25 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             "2階が1階の外側に張り出しています。重さの式が張り出しを想定していないため計算しません".into(),
         ));
     }
-    let mut walls: [Vec<WallRow>; 2] = Default::default();
-    let mut used = Vec::new();
-    for (storey, rows) in walls.iter_mut().enumerate() {
-        for w in &b.floors[storey].walls {
-            match wall_row(b, storey, w, &mut used) {
-                Ok(row) => rows.push(row),
-                Err(message) => stops.push(stop(floor_item(storey, "walls", &w.id), message)),
-            }
+    // 使っていない仕様の書き間違いも知らせる
+    let mut specs = Vec::new();
+    for spec in &b.wall_specs {
+        match rate(spec) {
+            Ok(rate) => specs.push(rate),
+            Err(message) => stops.push(stop(format!("wall_specs.{}", spec.id), message)),
         }
     }
     if !stops.is_empty() {
         return Err(stops);
     }
+    let mut used = Vec::new();
+    let walls = [0, 1].map(|storey| {
+        let row = |w: &Wall| {
+            let rate = specs.iter().find(|r| r.spec.id == w.spec)?;
+            Some(wall_row(b.levels.storey_height(storey).0, w, rate, &mut used))
+        };
+        b.floors[storey].walls.iter().filter_map(row).collect::<Vec<_>>()
+    });
 
     let (steps, seismic) = seismic(b);
     let mut steps = steps;
@@ -237,42 +245,14 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         }
     }
     let ok = judgements.iter().all(|j| j.ok);
-    let specs = name_specs(&mut walls);
+    specs.retain(|r| walls.iter().flatten().any(|w| w.symbol == r.spec.id));
     let lines = [0, 1].map(|storey| wall_lines(b, storey, &walls[storey]));
-    Ok(WallQuantity { steps, walls, specs, lines, judgements, sources, assumptions: assumptions(b), ok })
-}
-
-/// 仕様と倍率が同じ壁に、同じ記号を付ける
-fn name_specs(walls: &mut [Vec<WallRow>; 2]) -> Vec<WallSpec> {
-    let mut specs: Vec<WallSpec> = Vec::new();
-    for row in walls.iter_mut().flatten() {
-        let same = |s: &&WallSpec| s.spec == row.spec && (s.multiplier - row.multiplier).abs() < TOLERANCE;
-        row.symbol = match specs.iter().find(same) {
-            Some(s) => s.symbol.clone(),
-            None => {
-                let symbol = letters(specs.len());
-                specs.push(WallSpec {
-                    symbol: symbol.clone(),
-                    spec: row.spec.clone(),
-                    multiplier: row.multiplier,
-                });
-                symbol
-            }
-        };
-    }
-    specs
-}
-
-/// 0 → A、25 → Z、26 → AA
-fn letters(mut n: usize) -> String {
-    let mut out = String::new();
-    loop {
-        out.insert(0, char::from(b'A' + (n % 26) as u8));
-        if n < 26 {
-            return out;
-        }
-        n = n / 26 - 1;
-    }
+    let assumptions = assumptions(b, &specs);
+    let specs = specs
+        .into_iter()
+        .map(|r| SpecRow { symbol: r.spec.id.clone(), spec: r.text, multiplier: r.spec.multiplier })
+        .collect();
+    Ok(WallQuantity { steps, walls, specs, lines, judgements, sources, assumptions, ok })
 }
 
 /// 耐力壁を通りごとに集計する。`rows` は `walls` と同じ並び
@@ -444,52 +424,95 @@ fn ai(alpha: f64, t: f64) -> f64 {
     1.0 + (1.0 / alpha.sqrt() - alpha) * 2.0 * t / (1.0 + 3.0 * t)
 }
 
-fn wall_row(b: &Building, storey: usize, w: &Wall, used: &mut Vec<Source>) -> Result<WallRow, String> {
-    let mut parts = Vec::new();
-    let mut total = 0.0;
-    for (side, key) in [("屋外側", &w.outer), ("屋内側", &w.inner)] {
+/// 仕様の倍率を、登録済みの面材・筋かいの値で確かめた結果
+struct Rate<'a> {
+    spec: &'a WallSpec,
+    /// 仕様と、倍率の内訳
+    text: String,
+    /// 登録済みの面材の倍率の合計
+    panels: f64,
+    /// 登録済みの筋かいの倍率。なければ 0
+    brace: f64,
+    sources: Vec<Source>,
+}
+
+/// 倍率は入力値を使う。登録済みの仕様だけなら、告示の値の合計を超えていないことを確かめる。
+fn rate(spec: &WallSpec) -> Result<Rate<'_>, String> {
+    let mut parts: Vec<String> = spec.name.iter().cloned().collect();
+    let mut sources = Vec::new();
+    // 名前を付けた仕様の倍率は全体で1つの入力値なので、内訳の数値を書かない
+    let part = |name: String, v: f64| if spec.name.is_some() { name } else { format!("{name} {v:.1}") };
+    let mut panels = 0.0;
+    for (side, key) in [("屋外側", &spec.outer), ("屋内側", &spec.inner)] {
         let Some(key) = key else { continue };
         let p = bd_catalog::panel(key).ok_or_else(|| {
             let known: Vec<_> = bd_catalog::PANELS.iter().map(|p| p.key).collect();
             format!("面材 \"{key}\" は登録されていません(登録済み: {})", known.join("、"))
         })?;
-        total += p.multiplier;
-        used.push(p.source);
-        parts.push(format!("{side} {} {:.1}", p.name, p.multiplier));
+        panels += p.multiplier;
+        sources.push(p.source);
+        parts.push(part(format!("{side} {}", p.name), p.multiplier));
     }
-    if let Some(brace) = &w.brace {
-        let spec = bd_catalog::brace(&brace.kind).ok_or_else(|| {
+    let mut brace = 0.0;
+    if let Some(key) = &spec.brace {
+        let b = bd_catalog::brace(key).ok_or_else(|| {
             let known: Vec<_> = bd_catalog::BRACES.iter().map(|p| p.key).collect();
-            format!("筋かい \"{}\" は登録されていません(登録済み: {})", brace.kind, known.join("、"))
+            format!("筋かい \"{key}\" は登録されていません(登録済み: {})", known.join("、"))
         })?;
-        used.push(spec.source);
-        let (base, how) = match brace.foot {
-            BraceFoot::Both => (spec.double, "(たすき掛け)"),
-            _ => (spec.single, ""),
-        };
-        let height = b.levels.storey_height(storey).0;
-        let alpha = brace_reduction(w.length().0, height);
-        total += base * alpha;
-        parts.push(if height > BRACE_REDUCTION_HEIGHT + bd_model::EPS_MM {
+        let how = if spec.cross { "(たすき掛け)" } else { "" };
+        brace = if spec.cross { b.double } else { b.single };
+        sources.push(b.source);
+        parts.push(part(format!("{}{how}", b.name), brace));
+    }
+    let mut text = parts.join(" + ");
+    if spec.name.is_some() {
+        // 倍率の根拠は設計者が示すので、登録済みの仕様の根拠を挙げない
+        sources.clear();
+    } else {
+        let sum = panels + brace;
+        let limit = sum.min(MAX_MULTIPLIER);
+        if spec.multiplier > limit + TOLERANCE {
+            let why = if sum > MAX_MULTIPLIER { "併用の上限" } else { "この仕様の告示の値" };
+            return Err(format!(
+                "倍率 {} が、{why} {limit:.1} を超えています。登録のない仕様なら name に名前を書いてください",
+                spec.multiplier
+            ));
+        }
+        if sum > MAX_MULTIPLIER {
+            text += &format!("(合計 {sum:.1}、上限 {MAX_MULTIPLIER:.0})");
+        }
+        if spec.multiplier < limit - TOLERANCE {
+            text += "(これより小さい倍率を入力)";
+        }
+    }
+    Ok(Rate { spec, text, panels, brace, sources })
+}
+
+fn wall_row(height: f64, w: &Wall, rate: &Rate, used: &mut Vec<Source>) -> WallRow {
+    used.extend(&rate.sources);
+    let reduced = rate.brace > 0.0 && height > BRACE_REDUCTION_HEIGHT + EPS_MM;
+    let alpha = reduced.then(|| brace_reduction(w.length().0, height));
+    let input = rate.spec.multiplier;
+    let multiplier = match alpha {
+        None => input,
+        Some(alpha) => {
             used.push(REDUCTION);
-            format!("{}{how} {base:.1}×αh {}", spec.name, floor_text(alpha, 3))
-        } else {
-            format!("{}{how} {base:.1}", spec.name)
-        });
-    }
-    if total > MAX_MULTIPLIER {
-        parts.push(format!("合計 {total:.1} のため上限 {MAX_MULTIPLIER:.0}"));
-    }
-    let multiplier = total.min(MAX_MULTIPLIER);
-    Ok(WallRow {
+            if rate.spec.name.is_some() {
+                (input - rate.brace * (1.0 - alpha)).max(0.0)
+            } else {
+                input.min(rate.panels + rate.brace * alpha)
+            }
+        }
+    };
+    WallRow {
         id: w.id.clone(),
-        symbol: String::new(),
+        symbol: rate.spec.id.clone(),
         direction: w.direction,
         length_mm: w.length().0,
-        spec: parts.join(" + "),
         multiplier,
+        alpha,
         quantity: w.length().wall_quantity(multiplier),
-    })
+    }
 }
 
 /// 高さが 3.2 m を超える筋かいの低減 αh = 3.5·Ld/Ho(1.0 以下)
@@ -497,13 +520,13 @@ fn brace_reduction(span: f64, height: f64) -> f64 {
     if height > BRACE_REDUCTION_HEIGHT + bd_model::EPS_MM { (3.5 * span / height).min(1.0) } else { 1.0 }
 }
 
-fn assumptions(b: &Building) -> Vec<String> {
+fn assumptions(b: &Building, specs: &[Rate]) -> Vec<String> {
     let mut v: Vec<String> = [
         "確かめたのは壁量だけです。壁の配置(四分割法)、柱の小径、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。",
         "床面積は outline で囲む面積です。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "見付面積は入力値です。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。",
         "荷重は床面積あたりに直した入力値です。仕様に合う値かどうかは設計者が確かめてください。",
-        "面材と筋かいの倍率は単純に足し、7 を上限としています。その組み合わせを併用できるか、くぎ・受材・最小寸法などの構造方法を満たすかは確かめていません。",
+        "壁の倍率は入力値です。登録済みの面材と筋かいは、告示の値の合計(上限 7)を超えていないことを確かめました。その組み合わせを併用できるか、くぎ・受材・最小寸法などの構造方法を満たすかは確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",
         "積雪荷重は、地震時の重さに含めていません。",
         "構造計算の認定や評定を受けたプログラムではありません。確認申請に使う前に、別の方法で照合してください。",
@@ -514,6 +537,14 @@ fn assumptions(b: &Building) -> Vec<String> {
         v.push(format!(
             "標準せん断力係数は {} です。特定行政庁が指定する軟弱地盤の区域では 0.3 が必要です。",
             b.co
+        ));
+    }
+    let named: Vec<&str> =
+        specs.iter().filter(|r| r.spec.name.is_some()).map(|r| r.spec.id.as_str()).collect();
+    if !named.is_empty() {
+        v.push(format!(
+            "壁の仕様 {} は登録のない仕様です。倍率の根拠(大臣認定など)は設計者が示してください。",
+            named.join("、")
         ));
     }
     v
@@ -532,11 +563,6 @@ mod tests {
         assert_eq!(floor_text(2.4999999999999996, 1), "2.5");
         assert_eq!(floor_text(2.49, 1), "2.4");
         assert_eq!(ceil_text(0.0, 1), "0.0");
-    }
-
-    #[test]
-    fn symbols_go_on_after_z() {
-        assert_eq!([0, 25, 26, 51, 52, 701, 702].map(letters), ["A", "Z", "AA", "AZ", "BA", "ZZ", "AAA"]);
     }
 
     #[test]
