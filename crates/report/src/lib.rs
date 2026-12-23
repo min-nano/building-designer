@@ -5,7 +5,7 @@ mod typeset;
 
 pub use typeset::Error;
 
-use bd_model::{Building, Direction, input_hash};
+use bd_model::{BraceFoot, Building, Direction, input_hash};
 use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
 use std::fmt::Write;
 use typeset::text;
@@ -142,9 +142,9 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> s
     writeln!(
         s,
         "壁量 = 倍率 × 壁の長さ。X方向の壁は Y通りごとに図の右へ、Y方向の壁は X通りごとに図の上へ集計します。\
-         太い線が耐力壁、四角が柱で、文字は下の表の記号です。A+B のように並ぶ所と縦に積んだ所は、要素が重なっていて、倍率を足します。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
+         青い形が耐力壁、四角が柱で、文字は下の表の記号です。A+B のように並ぶ所と縦に積んだ所は、要素が重なっていて、倍率を足します。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
     )?;
-    specs(s, w)?;
+    specs(s, b, w)?;
     for i in [0, 1] {
         writeln!(s, "#block(breakable: false)[*{}階* #v(1mm) #{}]\n", i + 1, plan::plan(b, w, i))?;
     }
@@ -199,12 +199,31 @@ fn step(s: &mut String, x: &Step, sources: &[bd_wood::Source]) -> std::fmt::Resu
     )
 }
 
-fn specs(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
-    writeln!(s, "#table(columns: (auto, 1fr, auto), align: (center, left, right),")?;
-    writeln!(s, "table.header([記号], [壁の仕様], [倍率]),")?;
-    for x in &w.specs {
-        let multiplier = floor_text(x.multiplier, 2);
-        writeln!(s, "[*#{}*], [#{}], [{multiplier}],", text(&x.symbol), text(&x.spec))?;
+fn specs(s: &mut String, b: &Building, w: &WallQuantity) -> std::fmt::Result {
+    let drawn: Vec<Option<String>> = w
+        .specs
+        .iter()
+        .map(|x| {
+            let symbol = b.symbol_of(b.wall_spec(&x.symbol)?)?;
+            // たすき掛けとしてだけ使う仕様は、その形で示す
+            let mut placed = b.floors.iter().flat_map(|f| &f.walls).filter(|p| p.spec == x.symbol);
+            Some(plan::symbol_sample(symbol, placed.all(|p| p.foot == Some(BraceFoot::Both))))
+        })
+        .collect();
+    let with_shape = drawn.iter().any(Option::is_some);
+    let (columns, align) =
+        if with_shape { ("auto, auto, 1fr, auto", "center, center") } else { ("auto, 1fr, auto", "center") };
+    writeln!(s, "#table(columns: ({columns}), align: ({align}, left, right),")?;
+    let head = if with_shape { "[図の形], " } else { "" };
+    writeln!(s, "table.header([記号], {head}[壁の仕様], [倍率]),")?;
+    for (x, shape) in w.specs.iter().zip(&drawn) {
+        write!(s, "[*#{}*], ", text(&x.symbol))?;
+        match shape {
+            Some(shape) => write!(s, "[#{shape}], ")?,
+            None if with_shape => write!(s, "[太い線], ")?,
+            None => {}
+        }
+        writeln!(s, "[#{}], [{}],", text(&x.spec), floor_text(x.multiplier, 2))?;
     }
     writeln!(s, ")\n")
 }

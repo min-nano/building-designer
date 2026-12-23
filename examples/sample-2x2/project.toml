@@ -31,11 +31,16 @@ floor_2 = 3350
 eaves = 6022
 beam_top_drop = 28         # 床の仕上げ面から横架材の天端まで
 
+# 計算書の図に描く壁の形。点は [壁に沿う位置(0〜1), 壁からの距離 mm]。筋かいは下端のある側が 0、面材は張る側が正
+[wall_symbols]
+bar = { filled = [[[0, 0.2], [1, 0.2], [1, 1], [0, 1]]] }  # 面材
+triangle = { polygons = [[[0, 0], [1, 0], [1, 3]]] }       # 筋かい
+
 # 壁の仕様。面材1面、筋かい1組ごとに分け、階の walls で重ねて配置する。A、B、… は図に書く記号
 [wall_specs]
-A = { type = "panel", name = "構造用合板 9mm(大壁、N50@150以下)", multiplier = 2.5, thickness = 9 }
-B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90] }
-C = { type = "brace", name = "筋かい 45×90 たすき掛け", multiplier = 4.0, size = [45, 90] }
+A = { type = "panel", name = "構造用合板 9mm(大壁、N50@150以下)", multiplier = 2.5, thickness = 9, symbol = "bar" }
+B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90], symbol = "triangle" }
+C = { type = "brace", name = "筋かい 45×90 たすき掛け", multiplier = 4.0, size = [45, 90], symbol = "triangle" }
 
 [floors.1]
 outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]

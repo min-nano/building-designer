@@ -78,6 +78,7 @@ pub struct Building {
     /// 壁の仕様。書かれた順
     pub wall_specs: Vec<WallSpec>,
     pub wall_combinations: Vec<WallCombination>,
+    pub wall_symbols: Vec<WallSymbol>,
     /// 1階、2階の順
     pub floors: [Floor; 2],
     pub roof_beams: Vec<Beam>,
@@ -197,8 +198,36 @@ pub struct WallSpec {
     pub multiplier: f64,
     /// 大臣認定の番号。なければ告示の仕様として扱う
     pub approval: Option<String>,
+    /// [`WallSymbol`] の id。なければ太い線で描く
+    pub symbol: Option<String>,
     #[serde(flatten)]
     pub element: Element,
+}
+
+/// 計算書の平面図に描く壁の形。点は [壁に沿う位置, 壁からの距離] で書く。
+/// 沿う位置は、壁の片方の端を 0、もう片方を 1 とする割合。距離は紙の上の mm。
+/// 筋かいでは下端のある側が 0、面材では張る側が正になる。
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct WallSymbol {
+    pub id: String,
+    /// 折れ線
+    pub lines: Vec<Vec<[f64; 2]>>,
+    /// 閉じた形の輪郭
+    pub polygons: Vec<Vec<[f64; 2]>>,
+    /// 塗りつぶす形
+    pub filled: Vec<Vec<[f64; 2]>>,
+    /// 円。沿う位置、距離、半径 mm
+    pub circles: Vec<[f64; 3]>,
+}
+
+impl WallSymbol {
+    /// 壁からの距離の範囲(0 を含む)
+    pub fn extent(&self) -> [f64; 2] {
+        let points =
+            self.lines.iter().chain(&self.polygons).chain(&self.filled).flatten().map(|p| [p[1], p[1]]);
+        let circles = self.circles.iter().map(|c| [c[1] - c[2], c[1] + c[2]]);
+        points.chain(circles).fold([0.0, 0.0], |a, b| [a[0].min(b[0]), a[1].max(b[1])])
+    }
 }
 
 /// 要素の種類と、形を描くための寸法
@@ -287,6 +316,11 @@ impl Building {
     }
     pub fn wall_spec(&self, id: &str) -> Option<&WallSpec> {
         self.wall_specs.iter().find(|s| s.id == id)
+    }
+    /// 仕様に付けた図の形
+    pub fn symbol_of(&self, spec: &WallSpec) -> Option<&WallSymbol> {
+        let id = spec.symbol.as_ref()?;
+        self.wall_symbols.iter().find(|s| s.id == *id)
     }
     /// その階に立つ柱(2階は1階からの通し柱を含む)
     pub fn columns_on(&self, storey: usize) -> impl Iterator<Item = &Column> {

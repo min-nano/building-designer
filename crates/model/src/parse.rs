@@ -168,13 +168,19 @@ fn read_all(docs: &Docs) -> Option<Building> {
         read
     });
     let roof = root.table("roof");
+    let symbols = root.optional_table("wall_symbols");
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
     root.finish();
 
     let grid = grid?;
     let mut places = Places::new();
-    let specs = specs.map_or_else(Specs::missing, |t| Specs::read(&t, &mut places));
+    // 誤りのある形も id は残し、使った仕様の側で重ねて知らせない
+    let wall_symbols =
+        symbols.as_ref().map_or_else(Vec::new, |t| t.rows(&mut places, |id, s| Some(read_symbol(id, s))));
+    let known =
+        |id: &str| symbols.as_ref().is_some_and(Table::is_broken) || wall_symbols.iter().any(|s| s.id == id);
+    let specs = specs.map_or_else(Specs::missing, |t| Specs::read(&t, &known, &mut places));
     let wall_combinations =
         combinations.map_or_else(Vec::new, |t| t.rows(&mut places, |id, c| read_combination(id, c, &specs)));
     let [f1, f2] = floors?;
@@ -203,6 +209,7 @@ fn read_all(docs: &Docs) -> Option<Building> {
         grid_y: grid.y,
         wall_specs: specs.list.into_iter().filter_map(|(_, s)| s).collect(),
         wall_combinations,
+        wall_symbols,
         floors: [f1?, f2?],
         roof_beams: roof_beams?,
         places,
@@ -382,8 +389,8 @@ impl Specs {
         Self { list: Vec::new(), incomplete: true }
     }
 
-    fn read(t: &Table, places: &mut Places) -> Self {
-        let list = t.rows(places, |id, s| Some((id.to_string(), read_spec(id, s))));
+    fn read(t: &Table, symbols: &dyn Fn(&str) -> bool, places: &mut Places) -> Self {
+        let list = t.rows(places, |id, s| Some((id.to_string(), read_spec(id, s, symbols))));
         Self { list, incomplete: t.is_broken() }
     }
 
@@ -392,13 +399,17 @@ impl Specs {
     }
 }
 
-fn read_spec(id: &str, t: &Table) -> Option<WallSpec> {
+fn read_spec(id: &str, t: &Table, symbols: &dyn Fn(&str) -> bool) -> Option<WallSpec> {
     let width: usize = id.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
     if !(1..=MAX_SPEC_ID).contains(&width) || id.chars().any(|c| c.is_whitespace() || c.is_control()) {
         t.error_here(format!("id は図に書く記号です。空白のない、半角{MAX_SPEC_ID}文字までで書いてください"));
     }
     let (name, multiplier) = (t.string("name").map(str::to_string), t.number("multiplier", 0.1..=7.0));
     let approval = t.optional_string("approval").map(str::to_string);
+    let symbol = t.optional_string("symbol").map(str::to_string);
+    if let Some(name) = symbol.as_ref().filter(|s| !symbols(s)) {
+        t.error("symbol", format!("図の形 \"{name}\" が wall_symbols にありません"));
+    }
     let kind = t.string("type");
     // 種類に合わない寸法は、直すまで仕様として扱わない
     let mut misplaced = false;
@@ -426,7 +437,52 @@ fn read_spec(id: &str, t: &Table) -> Option<WallSpec> {
             return None;
         }
     };
-    Some(WallSpec { id: id.to_string(), name: name?, multiplier: multiplier?, approval, element })
+    Some(WallSpec { id: id.to_string(), name: name?, multiplier: multiplier?, approval, symbol, element })
+}
+
+/// 図の形の点を書ける範囲。壁からの距離と、円の半径の mm
+const SYMBOL_REACH: f64 = 5.0;
+
+fn read_symbol(id: &str, t: &Table) -> WallSymbol {
+    let numbers = |v: &Value, n: usize| -> Option<Vec<f64>> {
+        let a = v.as_array().filter(|a| a.len() == n)?;
+        a.iter().map(|v| number(Some(v))).collect()
+    };
+    let within = |p: &[f64]| (0.0..=1.0).contains(&p[0]) && p[1].abs() <= SYMBOL_REACH;
+    let paths = |key: &str, least: usize| -> Vec<Vec<[f64; 2]>> {
+        let Some(item) = t.optional(key) else { return Vec::new() };
+        let point = |v: &Value| numbers(v, 2).filter(|p| within(p)).map(|p| [p[0], p[1]]);
+        let path = |v: &Value| {
+            let points: Option<Vec<_>> = v.as_array()?.iter().map(point).collect();
+            points.filter(|p| p.len() >= least)
+        };
+        let read = item.as_array().and_then(|a| a.iter().map(path).collect::<Option<Vec<_>>>());
+        read.unwrap_or_else(|| {
+            t.error(
+                key,
+                format!(
+                    "[[[0, 0], [1, 0], [1, 3]]] のように、[沿う位置(0〜1), 距離(±{SYMBOL_REACH} mm)] を{least}点以上並べた形を並べてください"
+                ),
+            );
+            Vec::new()
+        })
+    };
+    let (lines, polygons, filled) = (paths("lines", 2), paths("polygons", 3), paths("filled", 3));
+    let circle = |v: &Value| {
+        let c = numbers(v, 3).filter(|c| within(c) && (0.1..=SYMBOL_REACH).contains(&c[2]))?;
+        Some([c[0], c[1], c[2]])
+    };
+    let circles = t.optional("circles").and_then(|item| {
+        let read = item.as_array().and_then(|a| a.iter().map(circle).collect::<Option<Vec<_>>>());
+        if read.is_none() {
+            t.error("circles", "[[0.5, 0, 1]] のように、[沿う位置(0〜1), 距離 mm, 半径 mm] を並べてください");
+        }
+        read
+    });
+    if !["lines", "polygons", "filled", "circles"].iter().any(|k| t.has(k)) {
+        t.error_here("lines、polygons、filled、circles のどれかで形を書いてください");
+    }
+    WallSymbol { id: id.to_string(), lines, polygons, filled, circles: circles.unwrap_or_default() }
 }
 
 fn read_combination(id: &str, t: &Table, specs: &Specs) -> Option<WallCombination> {

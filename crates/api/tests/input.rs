@@ -82,7 +82,7 @@ fn points_at_the_wrong_line() {
 
 #[test]
 fn wrong_wall_specs() {
-    let b = r#"B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90] }"#;
+    let b = r#"B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90], symbol = "triangle" }"#;
     for (from, to, message) in [
         // 使っている壁の側では重ねて知らせない
         ("multiplier = 2.0, ", "", "multiplier がありません"),
@@ -103,6 +103,28 @@ fn wrong_wall_specs() {
     // 仕様の表そのものがなければ、壁の1つずつでは知らせない
     let a = analyze(&edited("project.toml", "[wall_specs]", "[wall_spec]"));
     assert_eq!(a.diagnostics.len(), 2, "{:?}", a.diagnostics);
+}
+
+#[test]
+fn wrong_wall_symbols() {
+    let bar = "bar = { filled = [[[0, 0.2], [1, 0.2], [1, 1], [0, 1]]] }";
+    for (to, message) in [
+        ("bar = {}", "どれかで形を"),
+        ("bar = { filled = [[[0, 0], [1, 0]]] }", "3点以上"),
+        ("bar = { filled = [[0, 0], [1, 0], [1, 1]] }", "3点以上"),
+        ("bar = { lines = [[[0, 0], [1.1, 0]]] }", "2点以上"),
+        ("bar = { lines = [[[0, 0], [1, 5.1]]] }", "2点以上"),
+        ("bar = { circles = [[0.5, 0]] }", "半径"),
+        ("bar = { circles = [[0.5, 0, 0]] }", "半径"),
+        ("bar = { lines = [[[0, 0], [1, 0]]], svg = \"M0 0\" }", "知らない項目"),
+    ] {
+        one(&edited("project.toml", bar, to), "project.toml", "bar = ", message);
+    }
+    let f = edited("project.toml", "symbol = \"bar\"", "symbol = \"box\"");
+    one(&f, "project.toml", "A = ", "\"box\" が wall_symbols にありません");
+    // 形を決めなくても計算できる
+    let plain = edited("project.toml", ", symbol = \"bar\"", "");
+    assert!(analyze(&plain).wall_quantity.is_some());
 }
 
 #[test]

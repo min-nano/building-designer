@@ -188,7 +188,7 @@ K2 = { specs = ["A", "K", "A"], max = 5 }"#;
 #[test]
 fn approved_specs_follow_their_certificate() {
     // 認定番号のある筋かいは、入力した倍率のまま使い、重ねるには許可がいる
-    let b = r#"B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90] }"#;
+    let b = r#"B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90], symbol = "triangle" }"#;
     let approved = b.replace(" }", r#", approval = "FRM-0000" }"#).replace("2.0", "1.9");
     let mut f = edited("project.toml", b, &approved);
     let t = f.get_mut("frame.toml").unwrap();

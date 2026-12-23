@@ -6,8 +6,8 @@
 use crate::direction;
 use crate::typeset::text;
 use bd_model::units::Mm;
-use bd_model::{Building, Direction, Point};
-use bd_wood::{WallLine, WallQuantity, ceil_text, floor_text};
+use bd_model::{BraceFoot, Building, Direction, Point, Side, Wall, WallSymbol};
+use bd_wood::{Segment, WallLine, WallQuantity, ceil_text, floor_text};
 use std::fmt::{Result, Write};
 
 // 紙の上の寸法 mm
@@ -36,6 +36,12 @@ const TOTAL: f64 = TOTAL_LINE * 3.0;
 const TOTAL_GAP: f64 = 1.75;
 
 const THIN: &str = "0.3pt + rgb(\"#aaaaaa\")";
+/// 壁の形の色と線
+const WALL: &str = "rgb(\"#2563a8\")";
+const WALL_LINE: &str = "0.8pt + rgb(\"#2563a8\")";
+/// 形と記号の文字の間 mm
+const CLEARANCE: f64 = 0.6;
+
 const LEADER: &str = "0.5pt + rgb(\"#777777\")";
 
 type At = (f64, f64);
@@ -104,6 +110,11 @@ impl Canvas<'_> {
         writeln!(self.s, "place(curve(stroke: {stroke}, {}))", parts.join(", "))
     }
 
+    fn polygon(&mut self, points: &[At], style: &str) -> Result {
+        let points: Vec<String> = points.iter().map(|p| format!("({:.3}mm, {:.3}mm)", p.0, p.1)).collect();
+        writeln!(self.s, "place(polygon({style}, {}))", points.join(", "))
+    }
+
     /// `center` を中心とする枠に文字を置く。`up` なら下から上へ読む向きにする。
     fn cell(&mut self, center: At, size: [f64; 2], align: &str, up: bool, body: &str) -> Result {
         let [w, h] = size;
@@ -123,14 +134,71 @@ impl Canvas<'_> {
     }
 }
 
+/// 壁の形を描く。`from` は沿う位置 0、`across` は壁からの距離 1 mm の向き(紙の上)
+fn draw_symbol(c: &mut Canvas, symbol: &WallSymbol, from: At, to: At, across: At) -> Result {
+    let at = |along: f64, away: f64| {
+        (
+            from.0 + (to.0 - from.0) * along + across.0 * away,
+            from.1 + (to.1 - from.1) * along + across.1 * away,
+        )
+    };
+    let path = |points: &[[f64; 2]]| points.iter().map(|p| at(p[0], p[1])).collect::<Vec<At>>();
+    for shape in &symbol.filled {
+        c.polygon(&path(shape), &format!("fill: {WALL}, stroke: none"))?;
+    }
+    for shape in &symbol.polygons {
+        c.polygon(&path(shape), &format!("stroke: {WALL_LINE}"))?;
+    }
+    for line in &symbol.lines {
+        c.path(&path(line), WALL_LINE)?;
+    }
+    for [along, away, r] in &symbol.circles {
+        let (x, y) = at(*along, *away);
+        writeln!(
+            c.s,
+            "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {r:.3}mm, fill: white, stroke: {WALL_LINE}))",
+            x - r,
+            y - r
+        )?;
+    }
+    Ok(())
+}
+
+/// 仕様の表に載せる形の見本
+pub fn symbol_sample(symbol: &WallSymbol, both: bool) -> String {
+    const LENGTH: f64 = 12.0;
+    let [low, high] = symbol.extent();
+    let mut s = String::new();
+    let mut body = Canvas { s: &mut s };
+    let (a, b) = ((0.0, high + 0.4), (LENGTH, high + 0.4));
+    // String への書き込みは失敗しない
+    let _ = draw_symbol(&mut body, symbol, a, b, (0.0, -1.0));
+    if both {
+        let _ = draw_symbol(&mut body, symbol, b, a, (0.0, -1.0));
+    }
+    format!("box(width: {LENGTH}mm, height: {:.3}mm, {{\n{s}}})", high - low + 0.8)
+}
+
 /// 7ポイントの記号の幅 mm(半角1文字が 1.25 mm)
 fn symbol_width(symbol: &str) -> f64 {
     symbol.chars().map(|c| if c.is_ascii() { 1.25 } else { 2.5 }).sum()
 }
 
-/// 縦の壁の芯から記号の中心までの距離。長い記号ほど離す
-fn symbol_offset(symbol: &str) -> f64 {
-    (symbol_width(symbol) / 2.0 + 0.9).max(2.4)
+/// 壁の芯から記号の中心までの距離。`half` は文字の幅か高さの半分、`reach` はその側に出る形の大きさ
+fn symbol_offset(half: f64, reach: f64) -> f64 {
+    (half + 0.9).max(2.4).max(reach + half + CLEARANCE)
+}
+
+/// 区間の形が、軸の正の側(`toward` が true)か負の側に出る大きさ mm。
+/// 面材でない要素は文字と反対側に描くので、文字の側には負の距離の形だけが出る
+fn reach(b: &Building, storey: usize, segment: &Segment, toward: bool) -> f64 {
+    let walls = b.floors[storey].walls.iter().filter(|w| segment.walls.contains(&w.id));
+    walls
+        .filter_map(|w| {
+            let [low, high] = b.symbol_of(b.wall_spec(&w.spec)?)?.extent();
+            Some(if w.side.is_some_and(|s| (s == Side::Plus) == toward) { high } else { -low })
+        })
+        .fold(0.0, f64::max)
 }
 
 fn plain(size: f64, t: &str) -> String {
@@ -182,8 +250,11 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     let (ys, ys_first, ys_last) = place(&rows, &|v| (y1 - v) * k);
 
     // 左の通り名は、平面の左端の壁に添える記号より外側に書く
-    let symbols = w.walls[storey].iter().filter(|r| r.direction == Direction::Y).map(|r| r.symbol.as_str());
-    let grid_label = symbols.map(|t| symbol_offset(t) + symbol_width(t) / 2.0 + 2.6).fold(7.0, f64::max);
+    let widest = |s: &Segment| s.symbols.iter().map(|t| symbol_width(t)).fold(0.0, f64::max);
+    let of_columns = w.segments[storey].iter().filter(|s| s.direction == Direction::Y);
+    let grid_label = of_columns
+        .map(|s| symbol_offset(widest(s) / 2.0, reach(b, storey, s, false)) + widest(s) / 2.0 + 2.6)
+        .fold(7.0, f64::max);
     let left = LABEL.max(grid_label + 3.0).max(header - xs_first);
     let right = left + width.max(xs_last) + GAP;
     // 右の集計表の見出しは平面より上に出るので、上の集計表をその分だけ離す
@@ -223,6 +294,12 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     let above = Frame { start: top - gap_above, reach: gap_above, up: true };
     table(&mut c, above, &columns, &xs, |v| left + v, |l| left + (l.position.0 - x0) * k)?;
 
+    // 記号の文字を添える側。平面の端にある壁では外側、ほかでは平面の中央に近い側。紙の上の向きで返す
+    let label_side = |direction: Direction, (x, y): At| {
+        let (v, start, length) = if direction == Direction::Y { (x, left, width) } else { (y, top, height) };
+        let (low, edge) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
+        if low == edge { -1.0 } else { 1.0 }
+    };
     let mut labels = Vec::new();
     for segment in &w.segments[storey] {
         let up = segment.direction == Direction::Y;
@@ -234,21 +311,19 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         };
         // 重なっている要素の記号は、横の壁では A+B と並べ、縦の壁では上から下へ積む
         let strong = |t: &str| format!("strong({})", plain(7.0, t));
-        let (t, size, away) = if up {
-            let widest = segment.symbols.iter().map(|t| symbol_width(t)).fold(0.0, f64::max);
+        let (t, size, half) = if up {
             let lines: Vec<String> = segment.symbols.iter().map(|t| strong(t)).collect();
             let body = format!("{{ set par(leading: 0.3em); {} }}", lines.join(" + linebreak() + "));
-            (body, [widest + 0.8, 3.0 * lines.len() as f64], (widest / 2.0 + 0.9).max(2.4))
+            (body, [widest(segment) + 0.8, 3.0 * lines.len() as f64], widest(segment) / 2.0)
         } else {
             let t = segment.symbols.join("+");
-            (strong(&t), [symbol_width(&t) + 0.8, 3.0], 2.4)
+            (strong(&t), [symbol_width(&t) + 0.8, 3.0], 1.5)
         };
-        // 平面の端にある壁では外側、ほかでは平面の中央に近い側に添える
-        let label_at = |v: f64, start: f64, length: f64| {
-            let (low, high) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
-            v + if low == high { -away } else { away }
-        };
-        let center = if up { (label_at(x, left, width), y) } else { (x, label_at(y, top, height)) };
+        let away = label_side(segment.direction, (x, y));
+        // 紙の上では Y の正の側が上になる
+        let distance =
+            symbol_offset(half, reach(b, storey, segment, if up { away > 0.0 } else { away < 0.0 }));
+        let center = if up { (x + away * distance, y) } else { (x, y + away * distance) };
         // 通り芯は隠してよいが、近くの壁を隠さないように、背景だけを先に描く
         let [bw, bh] = size;
         c.cell(
@@ -260,8 +335,10 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         )?;
         labels.push((center, size, t));
     }
-    for wall in &floor.walls {
-        c.line(at(wall.from), at(wall.to), "2.6pt + rgb(\"#2563a8\")")?;
+    // 筋かいなどは、面材の上に重ねる
+    let (faces, inner): (Vec<&Wall>, Vec<&Wall>) = floor.walls.iter().partition(|w| w.side.is_some());
+    for wall in faces.into_iter().chain(inner) {
+        wall_shape(&mut c, b, wall, at(wall.from), at(wall.to), label_side(wall.direction, at(wall.from)))?;
     }
     for column in b.columns_on(storey) {
         let (x, y) = at(column.at);
@@ -280,6 +357,32 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     total(&mut c, w, storey, Direction::Y, above, total_x)?;
     total(&mut c, w, storey, Direction::X, beside, total_y)?;
     writeln!(c.s, "}}))")
+}
+
+/// 壁の要素1つ。`label` は記号の文字を添える側
+fn wall_shape(c: &mut Canvas, b: &Building, wall: &Wall, from: At, to: At, label: f64) -> Result {
+    let Some(symbol) = b.wall_spec(&wall.spec).and_then(|s| b.symbol_of(s)) else {
+        return c.line(from, to, &format!("2.6pt + {WALL}"));
+    };
+    let vertical = wall.direction == Direction::Y;
+    let across = match wall.side {
+        Some(side) => {
+            if (side == Side::Plus) == vertical {
+                1.0
+            } else {
+                -1.0
+            }
+        }
+        None => -label,
+    };
+    let across = if vertical { (across, 0.0) } else { (0.0, across) };
+    if wall.foot != Some(BraceFoot::To) {
+        draw_symbol(c, symbol, from, to, across)?;
+    }
+    if matches!(wall.foot, Some(BraceFoot::To | BraceFoot::Both)) {
+        draw_symbol(c, symbol, to, from, across)?;
+    }
+    Ok(())
 }
 
 /// 集計表。通りから平行に引き出した線を折り、行の下線につなぐ。`origin` は通りの位置を返す。
