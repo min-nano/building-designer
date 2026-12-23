@@ -25,6 +25,9 @@ const TABLE: Source = Source {
 const ROWS: [(f64, f64, f64); 4] = [(90.0, 3.0, 5.0), (45.0, 2.0, 4.0), (30.0, 1.5, 3.0), (15.0, 1.0, 2.0)];
 const WIDTH: f64 = 90.0;
 
+/// 図の三角形の高さ mm(実際の寸法)。モジュール 910 mm の2割
+const TRIANGLE: f64 = 910.0 * 0.2;
+
 #[derive(Debug)]
 struct Brace {
     multiplier: f64,
@@ -88,11 +91,11 @@ impl WallElement for Brace {
     fn combines_by_notification(&self) -> bool {
         true
     }
-    /// 壁の中心付近の直角三角形。下端のある側が低い
-    fn symbol(&self, at: &Placement) -> Vec<Shape> {
+    /// 壁の中心付近の直角三角形。下端のある側が低い。縮尺によらず、モジュール幅に対する高さが一定になる
+    fn symbol(&self, at: &Placement, scale: f64) -> Vec<Shape> {
         self.each(at, |foot_at_from| {
             let (low, high) = if foot_at_from { (0.3, 0.7) } else { (0.7, 0.3) };
-            Shape::Polygon(vec![[low, 0.0], [high, 0.0], [high, 2.4]])
+            Shape::Polygon(vec![[low, 0.0], [high, 0.0], [high, TRIANGLE * scale]])
         })
     }
     fn solids(&self, at: &Placement) -> Vec<Solid> {
@@ -127,6 +130,15 @@ mod tests {
         assert!(b.reduction(&at(910.0, 3200.0)).is_none());
         assert!((b.reduction(&at(910.0, 3500.0)).unwrap().factor - 0.91).abs() < 1e-12);
         assert_eq!(b.reduction(&at(1820.0, 3500.0)).unwrap().factor, 1.0);
+    }
+
+    #[test]
+    fn the_triangle_keeps_its_ratio_to_the_module() {
+        let b = Brace { multiplier: 2.0, size: [45.0, 90.0], cross: false };
+        for (length, scale) in [(910.0, 0.024), (910.0, 0.007), (1820.0, 0.007)] {
+            let shapes = b.symbol(&Placement { length, ..Placement::sample() }, scale);
+            assert!((shapes[0].extent()[1] / (910.0 * scale) - 0.2).abs() < 1e-12);
+        }
     }
 
     #[test]

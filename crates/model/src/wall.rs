@@ -73,8 +73,8 @@ pub trait WallElement: Debug + Send + Sync {
         false
     }
 
-    /// 計算書の平面図に描く形。何も決めなければ太い線
-    fn symbol(&self, _at: &Placement) -> Vec<Shape> {
+    /// 計算書の平面図に描く形。`scale` は縮尺(実際の 1 mm が紙の上で何 mm か)。何も決めなければ太い線
+    fn symbol(&self, _at: &Placement, _scale: f64) -> Vec<Shape> {
         vec![Shape::Filled(vec![[0.0, -0.45], [1.0, -0.45], [1.0, 0.45], [0.0, 0.45]])]
     }
 
@@ -142,7 +142,7 @@ impl Placement {
 }
 
 /// 平面図の形。点は [壁に沿う位置, 壁からの距離] で、沿う位置は `from` を 0、`to` を 1 とする割合、
-/// 距離は紙の上の mm。面材では張る側が、ほかでは記号の文字と反対の側が正になる
+/// 距離は紙の上の mm(実際の寸法に合わせるときは、縮尺 `scale` を掛ける)。面材では張る側が、ほかでは記号の文字と反対の側が正になる
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
     /// 折れ線

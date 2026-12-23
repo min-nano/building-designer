@@ -54,6 +54,9 @@ const WALL_LINE: &str = "0.8pt + rgb(\"#2563a8\")";
 /// 形と記号の文字の間 mm
 const CLEARANCE: f64 = 0.6;
 
+/// 柱の輪郭と対角線の太さ mm。小さい柱がつぶれないように、柱の幅に対する割合と上限で決める
+const COLUMN_LINE: [f64; 2] = [0.08, 0.14];
+
 const LEADER: &str = "0.5pt + rgb(\"#777777\")";
 
 type At = (f64, f64);
@@ -286,7 +289,8 @@ fn extent(shapes: &[Shape]) -> [f64; 2] {
 /// 仕様の表に載せる形の見本
 pub fn symbol_sample(element: &dyn WallElement) -> String {
     const LENGTH: f64 = 12.0;
-    let shapes = element.symbol(&Placement::sample());
+    let at = Placement::sample();
+    let shapes = element.symbol(&at, LENGTH / at.length);
     let [low, high] = extent(&shapes);
     let mut s = String::new();
     let y = high + 0.4;
@@ -307,11 +311,11 @@ fn symbol_offset(half: f64, reach: f64) -> f64 {
 
 /// 区間の形が、軸の正の側(`toward` が true)か負の側に出る大きさ mm。
 /// 面材でない要素は文字と反対側に描くので、文字の側には負の距離の形だけが出る
-fn reach(b: &Building, storey: usize, segment: &Segment, toward: bool) -> f64 {
+fn reach(b: &Building, k: f64, storey: usize, segment: &Segment, toward: bool) -> f64 {
     let walls = b.floors[storey].walls.iter().filter(|w| segment.walls.contains(&w.id));
     walls
         .filter_map(|w| {
-            let [low, high] = extent(&b.wall_spec(&w.spec)?.element.symbol(&placement(b, storey, w)));
+            let [low, high] = extent(&b.wall_spec(&w.spec)?.element.symbol(&placement(b, storey, w), k));
             Some(if w.side.is_some_and(|s| (s == Side::Plus) == toward) { high } else { -low })
         })
         .fold(0.0, f64::max)
@@ -376,7 +380,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         let of = w.segments[storey].iter().filter(move |s| s.direction == d);
         of.map(|s| {
             let half = if d == Direction::Y { widest(s) / 2.0 } else { 1.5 };
-            symbol_offset(half, reach(b, storey, s, false)) + half + 1.5
+            symbol_offset(half, reach(b, k, storey, s, false)) + half + 1.5
         })
         .fold(3.5, f64::max)
     };
@@ -472,7 +476,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         let away = label_side(segment.direction, (x, y));
         // 紙の上では Y の正の側が上になる
         let distance =
-            symbol_offset(half, reach(b, storey, segment, if up { away > 0.0 } else { away < 0.0 }));
+            symbol_offset(half, reach(b, k, storey, segment, if up { away > 0.0 } else { away < 0.0 }));
         let center = if up { (x + away * distance, y) } else { (x, y + away * distance) };
         // 通り芯は隠してよいが、近くの壁を隠さないように、背景だけを先に描く
         let [bw, bh] = size;
@@ -491,22 +495,24 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         wall_shape(
             &mut c,
             b,
+            k,
             storey,
             wall,
-            at(wall.from),
-            at(wall.to),
+            [at(wall.from), at(wall.to)],
             label_side(wall.direction, at(wall.from)),
         )?;
     }
     for column in b.columns_on(storey) {
         let (x, y) = at(column.at);
         let (w, h) = (column.size[0].0 * k, column.size[1].0 * k);
-        writeln!(
-            c.s,
-            "place(dx: {:.3}mm, dy: {:.3}mm, rect(width: {w:.3}mm, height: {h:.3}mm, fill: black, stroke: none))",
-            x - w / 2.0,
-            y - h / 2.0
-        )?;
+        // 白抜きの四角に対角線。線の外側が柱の寸法になる
+        let line = (w.min(h) * COLUMN_LINE[0]).min(COLUMN_LINE[1]);
+        let stroke = format!("{line:.3}mm + black");
+        let (dx, dy) = ((w - line) / 2.0, (h - line) / 2.0);
+        let corners = [(x - dx, y - dy), (x + dx, y - dy), (x + dx, y + dy), (x - dx, y + dy)];
+        c.polygon(&corners, &format!("fill: white, stroke: {stroke}"))?;
+        c.line(corners[0], corners[2], &stroke)?;
+        c.line(corners[1], corners[3], &stroke)?;
     }
     for (center, size, t) in labels {
         c.cell(center, size, "center", false, &t)?;
@@ -521,10 +527,10 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
 fn wall_shape(
     c: &mut Canvas,
     b: &Building,
+    k: f64,
     storey: usize,
     wall: &Wall,
-    from: At,
-    to: At,
+    [from, to]: [At; 2],
     label: f64,
 ) -> Result {
     let Some(spec) = b.wall_spec(&wall.spec) else { return Ok(()) };
@@ -536,7 +542,7 @@ fn wall_shape(
         None => -label,
     };
     let across = if vertical { (across, 0.0) } else { (0.0, across) };
-    draw_shapes(c, &spec.element.symbol(&placement(b, storey, wall)), from, to, across)
+    draw_shapes(c, &spec.element.symbol(&placement(b, storey, wall), k), from, to, across)
 }
 
 /// 集計表。通りから平行に引き出した線を折り、行の下線につなぐ。`origin` は通りの位置を返す。

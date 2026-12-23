@@ -98,7 +98,7 @@ impl WallElement for Plywood {
         true
     }
     /// 張る側に寄せた線
-    fn symbol(&self, _: &Placement) -> Vec<Shape> {
+    fn symbol(&self, _: &Placement, _: f64) -> Vec<Shape> {
         vec![Shape::Filled(vec![[0.0, 0.2], [1.0, 0.2], [1.0, 1.0], [0.0, 1.0]])]
     }
     /// 上下の横架材の天端から天端まで、柱の外面に張る

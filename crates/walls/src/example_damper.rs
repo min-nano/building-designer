@@ -33,12 +33,13 @@ impl WallElement for ExampleDamper {
         Layer::Frame
     }
     /// 線の中央に、丸の入った箱
-    fn symbol(&self, _: &Placement) -> Vec<Shape> {
+    fn symbol(&self, _: &Placement, scale: f64) -> Vec<Shape> {
+        let (half, radius) = (75.0 * scale, 42.0 * scale);
         vec![
             Shape::Line(vec![[0.0, 0.0], [0.35, 0.0]]),
             Shape::Line(vec![[0.65, 0.0], [1.0, 0.0]]),
-            Shape::Polygon(vec![[0.35, -1.8], [0.65, -1.8], [0.65, 1.8], [0.35, 1.8]]),
-            Shape::Circle([0.5, 0.0], 1.0),
+            Shape::Polygon(vec![[0.35, -half], [0.65, -half], [0.65, half], [0.35, half]]),
+            Shape::Circle([0.5, 0.0], radius),
         ]
     }
     /// 上下の束と、中央の箱

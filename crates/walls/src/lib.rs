@@ -44,8 +44,8 @@ mod tests {
                 if let Some(r) = element.reduction(&at) {
                     assert!(r.factor > 0.0 && r.factor <= 1.0 && !r.reason.is_empty());
                 }
-                assert!(!element.symbol(&at).is_empty());
-                for shape in element.symbol(&at) {
+                assert!(!element.symbol(&at, 0.025).is_empty());
+                for shape in element.symbol(&at, 0.025) {
                     let [low, high] = shape.extent();
                     assert!(low >= -5.0 && high <= 5.0, "{}: 図の形が大きすぎます", t.key);
                 }
