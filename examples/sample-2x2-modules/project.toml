@@ -20,10 +20,10 @@ window = 0.05              # D4 高断熱窓
 floor = 0.60               # G4 床
 live = 0.60                # P1 積載(地震用)
 
-# 壁の仕様。ここで付けた記号(A、B、…)を、階の walls の spec に書く
+# 壁の仕様。面材1面、筋かい1組ごとに分け、階の walls で重ねて配置する。A、B、… は図に書く記号
 [wall_specs]
-A = { multiplier = 2.5, outer = "plywood-9-n50" }
-B = { multiplier = 4.5, outer = "plywood-9-n50", brace = "45x90" }
+A = { multiplier = 2.5, panel = "plywood-9-n50" }
+B = { multiplier = 2.0, brace = "45x90" }
 C = { multiplier = 4.0, brace = "45x90", cross = true }  # たすき掛け
 
 [floors.1]

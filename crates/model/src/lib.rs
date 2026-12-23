@@ -14,7 +14,7 @@ pub mod units;
 
 pub use diag::Diagnostic;
 pub use doc::{ENTRY, load, used_files};
-pub use geometry::{Point, area, contains_region, on_edge, on_segment};
+pub use geometry::{Point, area, contains_region, on_segment};
 pub use parse::parse;
 
 use serde::Serialize;
@@ -77,6 +77,7 @@ pub struct Building {
     pub levels: Levels,
     /// 壁の仕様。書かれた順
     pub wall_specs: Vec<WallSpec>,
+    pub wall_combinations: Vec<WallCombination>,
     /// 1階、2階の順
     pub floors: [Floor; 2],
     pub roof_beams: Vec<Beam>,
@@ -186,50 +187,80 @@ pub enum BraceFoot {
     Both,
 }
 
-/// 壁の仕様。配置(階の `walls`)から id で指定する
+/// 壁を作る要素1つの仕様。両面の面材や筋かいは別の仕様にし、同じ場所に重ねて配置する
 #[derive(Debug, Clone, Serialize)]
 pub struct WallSpec {
     /// 図に書く記号を兼ねる
     pub id: String,
-    /// 登録のない仕様の名前。書いたときは、倍率を設計者の入力値として扱う
-    pub name: Option<String>,
     pub multiplier: f64,
-    /// 外周の壁の屋外側の面材
-    pub outer: Option<String>,
-    /// 屋内側の面材
-    pub inner: Option<String>,
-    /// 筋かい(例 "45x90")
-    pub brace: Option<String>,
-    /// たすき掛け
-    pub cross: bool,
+    #[serde(flatten)]
+    pub element: Element,
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct Brace {
-    /// 仕様の名前(例 "45x90")
-    pub kind: String,
-    /// 筋かいの下端がある側
-    pub foot: BraceFoot,
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Element {
+    /// 登録済みの面材
+    Panel { key: String },
+    /// 登録済みの筋かい(例 "45x90")。`cross` はたすき掛け
+    Brace { key: String, cross: bool },
+    /// 登録のないもの(大臣認定の壁など)。厚さがあれば面材、なければ軸組の中に納まるもの
+    Named { name: String, thickness: Option<Mm> },
+}
+
+impl Element {
+    /// 壁の片面に張るものか
+    pub fn is_face(&self) -> bool {
+        matches!(self, Element::Panel { .. } | Element::Named { thickness: Some(_), .. })
+    }
+    pub fn is_named(&self) -> bool {
+        matches!(self, Element::Named { .. })
+    }
+}
+
+/// 登録のない仕様を含む、重ねてよい組み合わせ
+#[derive(Debug, Clone, Serialize)]
+pub struct WallCombination {
+    pub id: String,
+    /// 重ねる要素。それぞれ、並べた仕様のうちのどれか1つ
+    pub specs: Vec<Vec<String>>,
+    /// 倍率の和の上限
+    pub max: f64,
+}
+
+/// 面材を張る側。壁に直交する軸の向き
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Plus,
+    Minus,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Wall {
     pub id: String,
-    /// [`WallSpec`] の id。面材と筋かいは、読み取るときに仕様から写す
+    /// [`WallSpec`] の id
     pub spec: String,
     pub from: Point,
     pub to: Point,
     pub direction: Direction,
-    /// 外周の壁の屋外側の面材
-    pub outer: Option<String>,
-    /// 屋内側の面材
-    pub inner: Option<String>,
-    pub brace: Option<Brace>,
+    /// 面材を張る側。面材でなければ None
+    pub side: Option<Side>,
+    /// 筋かいの下端がある側。筋かいでなければ None
+    pub foot: Option<BraceFoot>,
 }
 
 impl Wall {
     pub fn length(&self) -> Mm {
         Mm((self.to.x.0 - self.from.x.0).hypot(self.to.y.0 - self.from.y.0))
+    }
+    /// 壁に沿う向きの両端の位置(小さい順)と、直交する向きの位置
+    pub fn span(&self) -> ([f64; 2], f64) {
+        let (a, b, line) = match self.direction {
+            Direction::X => (self.from.x.0, self.to.x.0, self.from.y.0),
+            Direction::Y => (self.from.y.0, self.to.y.0, self.from.x.0),
+        };
+        ([a.min(b), a.max(b)], line)
     }
 }
 
@@ -251,6 +282,9 @@ impl Building {
     pub fn place(&self, item: &str) -> Place {
         let unknown = || Place { file: ENTRY.into(), line: 1, path: Vec::new() };
         self.places.get(item).cloned().unwrap_or_else(unknown)
+    }
+    pub fn wall_spec(&self, id: &str) -> Option<&WallSpec> {
+        self.wall_specs.iter().find(|s| s.id == id)
     }
     /// その階に立つ柱(2階は1階からの通し柱を含む)
     pub fn columns_on(&self, storey: usize) -> impl Iterator<Item = &Column> {

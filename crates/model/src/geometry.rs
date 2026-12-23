@@ -39,11 +39,6 @@ pub fn on_segment(p: Point, a: Point, b: Point) -> bool {
     (px * dy - py * dx).abs() / len < EPS_MM && t > -EPS_MM && t < len + EPS_MM
 }
 
-/// 線分の全体が多角形の1つの辺の上にあるか
-pub fn on_edge(a: Point, b: Point, polygon: &[Point]) -> bool {
-    edges(polygon).any(|(p, q)| on_segment(a, p, q) && on_segment(b, p, q))
-}
-
 /// 点が多角形の内側にあるか(辺の上は対象にしない)
 pub(crate) fn inside(x: f64, y: f64, polygon: &[Point]) -> bool {
     edges(polygon).filter(|(a, b)| (a.y.0 > y) != (b.y.0 > y)).fold(false, |odd, (a, b)| {
@@ -90,12 +85,5 @@ mod tests {
         // 4つの角のうち3つは内側だが、切り欠きの部分がはみ出す
         assert!(!contains_region(&l, &poly(&[(0., 0.), (4000., 0.), (4000., 4000.), (0., 4000.)])));
         assert!(contains_region(&l, &l));
-    }
-
-    #[test]
-    fn wall_on_outline() {
-        let sq = poly(&[(0., 0.), (3640., 0.), (3640., 3640.), (0., 3640.)]);
-        assert!(on_edge(Point::new(910., 0.), Point::new(0., 0.), &sq));
-        assert!(!on_edge(Point::new(910., 0.), Point::new(910., 910.), &sq));
     }
 }

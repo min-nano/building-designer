@@ -164,32 +164,29 @@ pub fn bars(
                 depth,
                 up,
             };
-            // 面材は上下の横架材の天端から天端まで張る
-            let (z0, z1) = (b.levels.beam_top(storey).0, b.levels.beam_top(storey + 1).0);
-            for (panel, side) in [(&w.outer, 1.0), (&w.inner, -1.0)] {
-                if let Some(name) = panel {
-                    let t = panel_thickness(name);
-                    let move_by = side * (f.column_width + t) / 2.0;
-                    let zc = (z0 + z1) / 2.0;
-                    let (s, e) = (at(0.0, zc), at(w.length().0, zc));
-                    out.push(bar(
-                        Kind::Panel,
-                        add(s, f.outward, move_by),
-                        add(e, f.outward, move_by),
-                        t,
-                        z1 - z0,
-                        Z,
-                    ));
-                }
+            let Some(spec) = b.wall_spec(&w.spec) else { continue };
+            if let Some(side) = w.side {
+                // 面材は上下の横架材の天端から天端まで張る
+                let (z0, z1) = (b.levels.beam_top(storey).0, b.levels.beam_top(storey + 1).0);
+                let t = match &spec.element {
+                    Element::Panel { key } => panel_thickness(key),
+                    Element::Named { thickness: Some(t), .. } => t.0,
+                    _ => continue,
+                };
+                let move_by = (f.column_width + t) / 2.0 * if side == Side::Plus { 1.0 } else { -1.0 };
+                let normal = if w.direction == Direction::X { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+                let zc = (z0 + z1) / 2.0;
+                let (s, e) = (at(0.0, zc), at(w.length().0, zc));
+                out.push(bar(Kind::Panel, add(s, normal, move_by), add(e, normal, move_by), t, z1 - z0, Z));
             }
-            if let Some(brace) = &w.brace {
-                let [t, d] = brace_size(&brace.kind);
+            if let (Some(brace), Element::Brace { key, .. }) = (w.foot, &spec.element) {
+                let [t, d] = brace_size(key);
                 let ends = [
                     (BraceFoot::From, at(f.inner[0], f.z[0]), at(f.inner[1], f.z[1])),
                     (BraceFoot::To, at(f.inner[1], f.z[0]), at(f.inner[0], f.z[1])),
                 ];
                 for (foot, s, e) in ends {
-                    if brace.foot == foot || brace.foot == BraceFoot::Both {
+                    if brace == foot || brace == BraceFoot::Both {
                         let axis = unit(sub(e, s));
                         out.push(bar(Kind::Brace, s, e, t, d, cross(axis, f.outward)));
                     }

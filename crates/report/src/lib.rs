@@ -6,7 +6,7 @@ mod typeset;
 pub use typeset::Error;
 
 use bd_model::{Building, Direction, input_hash};
-use bd_wood::{Judgement, Step, WallQuantity, WallRow, floor_text};
+use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
 use std::fmt::Write;
 use typeset::text;
 
@@ -142,12 +142,13 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> s
     writeln!(
         s,
         "壁量 = 倍率 × 壁の長さ。X方向の壁は Y通りごとに図の右へ、Y方向の壁は X通りごとに図の上へ集計します。\
-         太い線が耐力壁、四角が柱で、文字は下の表の記号です。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
+         太い線が耐力壁、四角が柱で、文字は下の表の記号です。A+B のように並ぶ所と縦に積んだ所は、要素が重なっていて、倍率を足します。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
     )?;
     specs(s, w)?;
     for i in [0, 1] {
         writeln!(s, "#block(breakable: false)[*{}階* #v(1mm) #{}]\n", i + 1, plan::plan(b, w, i))?;
     }
+    corrections(s, w)?;
     writeln!(s, "= 根拠\n")?;
     writeln!(
         s,
@@ -200,12 +201,16 @@ fn step(s: &mut String, x: &Step, sources: &[bd_catalog::Source]) -> std::fmt::R
 
 fn specs(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
     writeln!(s, "#table(columns: (auto, 1fr, auto), align: (center, left, right),")?;
-    writeln!(s, "table.header([記号], [壁の仕様と倍率の内訳], [倍率]),")?;
+    writeln!(s, "table.header([記号], [壁の仕様], [倍率]),")?;
     for x in &w.specs {
         let multiplier = floor_text(x.multiplier, 2);
         writeln!(s, "[*#{}*], [#{}], [{multiplier}],", text(&x.symbol), text(&x.spec))?;
     }
-    writeln!(s, ")\n")?;
+    writeln!(s, ")\n")
+}
+
+/// 図の倍率が、仕様の倍率の和と違う所の説明
+fn corrections(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
     // 階高による低減。同じ階・仕様・αh の壁をまとめる
     let mut reduced: Vec<(usize, &WallRow, Vec<&str>)> = Vec::new();
     for (storey, row) in w.walls.iter().enumerate().flat_map(|(i, rows)| rows.iter().map(move |r| (i, r))) {
@@ -237,6 +242,31 @@ fn specs(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
                 floor_text(row.alpha.unwrap_or(1.0), 3),
                 floor_text(row.multiplier, 2)
             )?;
+        }
+        writeln!(s, ")\n")?;
+    }
+    let capped = |s: &&Segment| s.sum - s.multiplier > 1e-9;
+    if w.segments.iter().flatten().any(|s| capped(&s)) {
+        writeln!(s, "次の区間では、重なった倍率の和が上限を超えるため、上限の値を使います。\n")?;
+        writeln!(
+            s,
+            "#table(columns: (auto, auto, 1fr, 1fr, auto, auto, auto), align: (center, center, left, left, right, right, center),"
+        )?;
+        writeln!(s, "table.header([階], [通り], [区間], [記号], [倍率の和], [上限], [上限の出所]),")?;
+        for (storey, segments) in w.segments.iter().enumerate() {
+            for x in segments.iter().filter(capped) {
+                writeln!(
+                    s,
+                    "[{}階], [#{}], [#{}], [#{}], [{}], [{}], [#{}],",
+                    storey + 1,
+                    text(&x.line),
+                    text(&x.ends.join("〜")),
+                    text(&x.symbols.join("+")),
+                    floor_text(x.sum, 2),
+                    floor_text(x.multiplier, 2),
+                    text(x.combination.as_deref().unwrap_or("告示"))
+                )?;
+            }
         }
         writeln!(s, ")\n")?;
     }

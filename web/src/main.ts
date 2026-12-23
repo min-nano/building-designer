@@ -117,7 +117,11 @@ function drawMember() {
   }
   if (bar.table === 'walls') {
     const now = analysis.building.floors[bar.level]?.walls.find((x) => x.id === id)?.spec;
-    const select = el('select', { id: 'spec' }, ...analysis.building.wall_specs.map((x) =>
+    // 向きの書き方(side、foot)が同じ種類の仕様だけを選べるようにする
+    const specs = analysis.building.wall_specs;
+    const how = (x: (typeof specs)[number]) => x.kind === 'brace' ? (x.cross ? 'none' : 'foot') : x.kind === 'panel' || x.thickness ? 'side' : 'none';
+    const mine = specs.find((x) => x.id === now);
+    const select = el('select', { id: 'spec' }, ...specs.filter((x) => mine && how(x) === how(mine)).map((x) =>
       el('option', { value: x.id, selected: x.id === now }, `${x.id}(倍率 ${x.multiplier})`))) as HTMLSelectElement;
     select.onchange = () => change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'spec'], JSON.stringify(select.value)) });
     parts.push(el('div', { className: 'size' }, el('label', {}, '仕様', select)));
@@ -167,9 +171,10 @@ function drawResult() {
       el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
       el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`))),
     el('h3', {}, '存在壁量'),
-    table(['記号', '壁の仕様と倍率の内訳', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier.toFixed(2)])), el('br'),
-    ...w.walls.flatMap((rows, i) => [table([`${i + 1}階`, '向き', '記号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
-      r.id, r.direction.toUpperCase(), r.symbol, r.multiplier.toFixed(2), down(r.length_mm), down(r.quantity)])), el('br')]),
+    table(['記号', '壁の仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier.toFixed(2)])), el('br'),
+    ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '記号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
+      r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
+      down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),
     el('h3', {}, '前提と、確かめていないこと'),
     el('ul', {}, ...w.assumptions.map((a) => el('li', {}, a))),
   ];

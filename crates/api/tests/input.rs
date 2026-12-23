@@ -82,41 +82,67 @@ fn points_at_the_wrong_line() {
 
 #[test]
 fn wrong_wall_specs() {
-    let b = r#"B = { multiplier = 4.5, outer = "plywood-9-n50", brace = "45x90" }"#;
+    let b = r#"B = { multiplier = 2.0, brace = "45x90" }"#;
     for (to, message) in [
         // 使っている壁の側では重ねて知らせない
-        (r#"B = { outer = "plywood-9-n50", brace = "45x90" }"#, "multiplier がありません"),
-        (r#"B = { multiplier = 7.1, outer = "plywood-9-n50", brace = "45x90" }"#, "範囲外"),
-        ("B = { multiplier = 4.5 }", "どれか"),
-        (r#"B = { multiplier = 4.5, outer = "plywood-9-n50", cross = true }"#, "筋かいを brace"),
+        (r#"B = { brace = "45x90" }"#, "multiplier がありません"),
+        (r#"B = { multiplier = 7.1, brace = "45x90" }"#, "範囲外"),
+        ("B = { multiplier = 4.5 }", "どれか1つ"),
+        (r#"B = { multiplier = 4.5, panel = "plywood-9-n50", brace = "45x90" }"#, "重ねて配置"),
+        (r#"B = { multiplier = 2.5, panel = "plywood-9-n50", cross = true }"#, "たすき掛けは brace"),
+        (r#"B = { multiplier = 2.5, panel = "plywood-9-n50", thickness = 9 }"#, "厚さは name"),
+        (r#"B = { multiplier = 2.5, name = "N", thickness = 0 }"#, "範囲外"),
     ] {
         one(&edited("project.toml", b, to), "project.toml", "B = ", message);
     }
-    let long = format!("ABCDE = {{ multiplier = 2.5, outer = \"plywood-9-n50\" }}\n{b}");
+    let long = format!("ABCDE = {{ multiplier = 2.5, panel = \"plywood-9-n50\" }}\n{b}");
     one(&edited("project.toml", b, &long), "project.toml", "ABCDE", "半角4文字");
+    // 仕様の表そのものがなければ、壁の1つずつでは知らせない
+    let a = analyze(&edited("project.toml", "[wall_specs]", "[wall_spec]"));
+    assert_eq!(a.diagnostics.len(), 2, "{:?}", a.diagnostics);
+}
 
-    let w4 = r#"W4 = { spec = "A""#;
-    for (to, message) in [
-        (r#"W4 = { spec = "Z""#, "wall_specs にありません"),
-        (r#"W4 = { foot = "to", spec = "A""#, "foot は書きません"),
-        ("W4 = {", "spec がありません"),
+#[test]
+fn wrong_wall_placements() {
+    let w4 = r#"W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", side = "+Y" }"#;
+    let edit = |from: &str, to: &str| edited("floor-1.toml", w4, &w4.replace(from, to));
+    for (from, to, message) in [
+        (r#""A""#, r#""Z""#, "wall_specs にありません"),
+        (r#"spec = "A", "#, "", "spec がありません"),
+        (r#"side = "+Y""#, r#"side = "+X""#, "\"+Y\" か \"-Y\""),
+        (r#", side = "+Y""#, "", "\"+Y\" か \"-Y\""),
+        ("side", r#"foot = "to", side"#, "foot は書きません"),
+        (r#""A""#, r#""C""#, "side は書きません"),
     ] {
-        let to = if to.ends_with('{') { format!("{to} ") } else { to.to_string() };
-        let from = if to == "W4 = { " { format!("{w4}, ") } else { w4.to_string() };
-        one(&edited("floor-1.toml", &from, &to), "floor-1.toml", "W4", message);
+        one(&edit(from, to), "floor-1.toml", "W4", message);
     }
-    // 外周にない壁に、屋外側の面材を含む仕様を使う
-    let f = edited("floor-1.toml", "C5 = {", "C12 = { at = \"X3 Y3\", size = [120, 120] }\nC5 = {");
-    let mut f = f;
-    let t = f.get_mut("floor-1.toml").unwrap();
-    *t = t.replace("W4 = {", "W9 = { spec = \"A\", from = \"X1 Y3\", to = \"X3 Y3\" }\nW4 = {");
-    one(&f, "floor-1.toml", "W9", "外周の線上");
-    // 仕様の表そのものがなければ、その1件だけを知らせる
-    let mut f = sample();
-    let t = f.get_mut("project.toml").unwrap();
-    *t = t.replace("[wall_specs]", "[wall_spec]");
-    let m: Vec<_> = analyze(&f).diagnostics.into_iter().map(|d| d.message).collect();
-    assert_eq!(m.len(), 2, "{m:?}");
+    for (extra, message) in [
+        (r#"W10 = { spec = "A", from = "X5 Y5", to = "X4 Y5", side = "+Y" }"#, "W4 と同じ面で重なって"),
+        (r#"W10 = { spec = "C", from = "X1 Y5", to = "X2 Y5" }"#, "筋かいが W9 と重なって"),
+    ] {
+        one(&edited("floor-1.toml", w4, &format!("{w4}\n{extra}")), "floor-1.toml", "W10", message);
+    }
+    // 同じ場所でも、反対の面なら重ねられる
+    let other = r#"W10 = { spec = "A", from = "X5 Y5", to = "X4 Y5", side = "-Y" }"#;
+    let a = analyze(&edited("floor-1.toml", w4, &format!("{w4}\n{other}")));
+    assert!(a.wall_quantity.is_some());
+}
+
+#[test]
+fn wrong_wall_combinations() {
+    for (to, message) in [
+        (r#"K1 = { specs = ["K", "A"] }"#, "max がありません"),
+        (r#"K1 = { specs = ["K"], max = 7 }"#, "2つ以上"),
+        (r#"K1 = { specs = "K", max = 7 }"#, "2つ以上"),
+        (r#"K1 = { specs = ["K", []], max = 7 }"#, "2つ以上"),
+        (r#"K1 = { specs = ["K", "Z"], max = 7 }"#, "\"Z\" が wall_specs にありません"),
+        (r#"K1 = { specs = ["A", "B"], max = 7 }"#, "告示で決まっている"),
+    ] {
+        let list =
+            format!("K = {{ multiplier = 3.5, name = \"N\" }}\n[wall_combinations]\n{to}\n\n[floors.1]");
+        let f = edited("project.toml", "[floors.1]", &list);
+        one(&f, "project.toml", "K1", message);
+    }
 }
 
 #[test]

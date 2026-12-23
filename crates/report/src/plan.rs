@@ -224,12 +224,25 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     table(&mut c, above, &columns, &xs, |v| left + v, |l| left + (l.position.0 - x0) * k)?;
 
     let mut labels = Vec::new();
-    for (wall, row) in floor.walls.iter().zip(&w.walls[storey]) {
-        let (from, to) = (at(wall.from), at(wall.to));
-        let (x, y) = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
-        let up = wall.direction == Direction::Y;
-        let t = format!("strong({})", plain(7.0, &row.symbol));
-        let away = if up { symbol_offset(&row.symbol) } else { 2.4 };
+    for segment in &w.segments[storey] {
+        let up = segment.direction == Direction::Y;
+        let middle = (segment.span[0] + segment.span[1]) / 2.0;
+        let (x, y) = if up {
+            at(Point { x: segment.position, y: Mm(middle) })
+        } else {
+            at(Point { x: Mm(middle), y: segment.position })
+        };
+        // 重なっている要素の記号は、横の壁では A+B と並べ、縦の壁では上から下へ積む
+        let strong = |t: &str| format!("strong({})", plain(7.0, t));
+        let (t, size, away) = if up {
+            let widest = segment.symbols.iter().map(|t| symbol_width(t)).fold(0.0, f64::max);
+            let lines: Vec<String> = segment.symbols.iter().map(|t| strong(t)).collect();
+            let body = format!("{{ set par(leading: 0.3em); {} }}", lines.join(" + linebreak() + "));
+            (body, [widest + 0.8, 3.0 * lines.len() as f64], (widest / 2.0 + 0.9).max(2.4))
+        } else {
+            let t = segment.symbols.join("+");
+            (strong(&t), [symbol_width(&t) + 0.8, 3.0], 2.4)
+        };
         // 平面の端にある壁では外側、ほかでは平面の中央に近い側に添える
         let label_at = |v: f64, start: f64, length: f64| {
             let (low, high) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
@@ -237,8 +250,15 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         };
         let center = if up { (label_at(x, left, width), y) } else { (x, label_at(y, top, height)) };
         // 通り芯は隠してよいが、近くの壁を隠さないように、背景だけを先に描く
-        c.cell(center, [8.0, 3.0], "center", false, &format!("box(fill: white, inset: 0.6pt, hide({t}))"))?;
-        labels.push((center, t));
+        let [bw, bh] = size;
+        c.cell(
+            center,
+            size,
+            "center",
+            false,
+            &format!("box(fill: white, width: {bw:.3}mm, height: {bh:.3}mm)"),
+        )?;
+        labels.push((center, size, t));
     }
     for wall in &floor.walls {
         c.line(at(wall.from), at(wall.to), "2.6pt + rgb(\"#2563a8\")")?;
@@ -253,8 +273,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
             y - h / 2.0
         )?;
     }
-    for (center, t) in labels {
-        c.cell(center, [8.0, 3.0], "center", false, &t)?;
+    for (center, size, t) in labels {
+        c.cell(center, size, "center", false, &t)?;
     }
 
     total(&mut c, w, storey, Direction::Y, above, total_x)?;

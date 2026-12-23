@@ -57,22 +57,19 @@ fn sums_walls_on_each_grid_line() {
 }
 
 #[test]
-fn uses_the_symbols_and_multipliers_of_the_input() {
-    let f =
-        edited("project.toml", "A = { multiplier = 2.5,", "K1 = { name = \"認定の壁\", multiplier = 2.0,");
-    let f: bd_api::Files =
-        f.into_iter().map(|(n, t)| (n, t.replace("spec = \"A\"", "spec = \"K1\""))).collect();
+fn uses_the_symbols_of_the_input() {
+    let f = edited("project.toml", "A = {", "K1 = {");
+    let f = f.into_iter().map(|(n, t)| (n, t.replace("spec = \"A\"", "spec = \"K1\""))).collect();
     let w = ok(&f);
     let specs: Vec<_> = w.specs.iter().map(|s| (s.symbol.as_str(), s.multiplier)).collect();
-    assert_eq!(specs, [("K1", 2.0), ("B", 4.5), ("C", 4.0)]);
-    assert!(w.walls[1].iter().all(|r| r.symbol == "K1" && r.multiplier == 2.0));
-    // 2階X: 91×2.0×4
-    near(w.judgements[2].existing.0, 728.0);
+    assert_eq!(specs, [("K1", 2.5), ("B", 2.0), ("C", 4.0)]);
+    assert!(w.walls[1].iter().all(|r| r.symbol == "K1"));
+    near(w.judgements[0].existing.0, 1092.0);
 }
 
 #[test]
 fn unused_specs_are_not_listed() {
-    let f = edited("project.toml", "C = {", "D = { multiplier = 3.7, outer = \"plywood-9-cn50\" }\nC = {");
+    let f = edited("project.toml", "C = {", "D = { multiplier = 3.7, panel = \"plywood-9-cn50\" }\nC = {");
     assert_eq!(ok(&f).specs.len(), 3);
 }
 
@@ -92,7 +89,7 @@ fn smaller_second_floor() {
     };
     set(&mut f, "floor-1.toml", r#"["X1 Y1", "X7 Y1", "X7 Y6", "X1 Y6"]"#);
     set(&mut f, "floor-2.toml", r#"["X1 Y1", "X6 Y1", "X6 Y6", "X1 Y6"]"#);
-    let w = ok(&indoor(f));
+    let w = ok(&f);
     near(value(&w, "weight-1"), 271.36);
     near(value(&w, "weight-2"), 84.48);
     near(value(&w, "seismic-1"), 2768.979591836735);
@@ -100,71 +97,127 @@ fn smaller_second_floor() {
     assert!(!w.ok);
 }
 
-const B: &str = r#"B = { multiplier = 4.5, outer = "plywood-9-n50", brace = "45x90" }"#;
+/// 1階の Y3 通りに間仕切壁を足した見本。柱は X1、X2、X3 の位置にある
+fn partition(specs: &str, walls: &str) -> bd_api::Files {
+    let mut f = edited("project.toml", "C = {", &format!("{specs}\nC = {{"));
+    let t = f.get_mut("floor-1.toml").unwrap();
+    let columns = r#"[columns]
+C12 = { at = "X2 Y3", size = [120, 120] }
+C13 = { at = "X3 Y3", size = [120, 120] }"#;
+    *t = t.replace("[columns]", columns).replace("[walls]", &format!("[walls]\n{walls}"));
+    f
+}
 
-fn b_spec(to: &str) -> bd_api::Files {
-    edited("project.toml", B, &format!("B = {{ {to} }}"))
+/// 1階の Y3 通りの区間: 両端、記号、倍率の和、使う倍率
+fn y3(w: &WallQuantity) -> Vec<(String, String, f64, f64)> {
+    let of = w.segments[0].iter().filter(|s| s.line == "Y3");
+    of.map(|s| (s.ends.join("-"), s.symbols.join("+"), s.sum, s.multiplier)).collect()
+}
+
+const BOTH: &str = r#"
+P1 = { spec = "A", from = "X1 Y3", to = "X3 Y3", side = "+Y" }
+P2 = { spec = "A", from = "X1 Y3", to = "X3 Y3", side = "-Y" }
+"#;
+
+#[test]
+fn overlapping_elements_are_added_by_segment() {
+    // 両面の面材は2スパン、筋かいは X1〜X2 だけ
+    let brace = r#"P3 = { spec = "B", from = "X2 Y3", to = "X1 Y3", foot = "to" }"#;
+    let w = ok(&partition("", &format!("{BOTH}{brace}")));
+    let expected = [("X1-X2", "A+A+B", 7.0, 7.0), ("X2-X3", "A+A", 5.0, 5.0)];
+    assert_eq!(y3(&w), expected.map(|(a, b, c, d)| (a.into(), b.into(), c, d)));
+    // 91×7 + 91×5 = 1092
+    let line = w.lines[0].iter().find(|l| l.label == "Y3").unwrap();
+    near(line.quantity.0, 1092.0);
+    assert_eq!(line.groups.len(), 2);
+    near(w.judgements[0].existing.0, 1092.0 * 2.0);
+    assert!(w.sources.iter().any(|s| s.title.contains("第一第十三号")));
+}
+
+#[test]
+fn the_sum_is_capped_only_where_elements_overlap() {
+    // 2.5 + 2.5 + 4.0 = 9.0 → 7.0
+    let cross = r#"P3 = { spec = "C", from = "X1 Y3", to = "X2 Y3" }"#;
+    let w = ok(&partition("", &format!("{BOTH}{cross}")));
+    let expected = [("X1-X2", "A+A+C", 9.0, 7.0), ("X2-X3", "A+A", 5.0, 5.0)];
+    assert_eq!(y3(&w), expected.map(|(a, b, c, d)| (a.into(), b.into(), c, d)));
+}
+
+const DAMPER: &str = r#"K = { multiplier = 3.5, name = "架空のダンパー" }"#;
+const DAMPER_WALL: &str = r#"P3 = { spec = "K", from = "X1 Y3", to = "X2 Y3" }"#;
+
+#[test]
+fn a_named_spec_needs_a_permitted_combination() {
+    // 単独なら、入力した倍率のまま使える
+    let w = ok(&partition(DAMPER, DAMPER_WALL));
+    assert_eq!(y3(&w), [("X1-X2".into(), "K".into(), 3.5, 3.5)]);
+    assert!(w.assumptions.iter().any(|a| a.contains("壁の仕様 K は登録のない仕様")));
+
+    let stacked = |list: &str| {
+        let mut f = partition(DAMPER, &format!("{BOTH}{DAMPER_WALL}"));
+        *f.get_mut("project.toml").unwrap() += &format!("\n[wall_combinations]\n{list}\n");
+        f
+    };
+    // 書いていない重なりは止める。一部だけ、または余分のある組み合わせも認めない
+    for list in [
+        "",
+        r#"K1 = { specs = ["K", "A"], max = 7 }"#,
+        r#"K1 = { specs = ["K", "A", "A", "B"], max = 7 }"#,
+        r#"K1 = { specs = ["K", "A", "B"], max = 7 }"#,
+    ] {
+        let a = analyze(&stacked(list));
+        assert_eq!(a.stops.len(), 1, "{list} {:?}", a.diagnostics);
+        assert_eq!(a.stops[0].item, "floors.1.walls.P3");
+        assert!(a.stops[0].message.contains("X1〜X2 の A + A + K"), "{}", a.stops[0].message);
+    }
+    // 3.5 + 2.5 + 2.5 = 8.5 を、書いた上限までとする
+    let w = ok(&stacked(r#"K1 = { specs = ["K", ["B", "A"], "A"], max = 6.0 }"#));
+    assert_eq!(y3(&w)[0], ("X1-X2".into(), "A+A+K".into(), 8.5, 6.0));
+    let used: Vec<_> = w.segments[0].iter().filter_map(|s| s.combination.as_deref()).collect();
+    assert_eq!(used, ["K1"]);
+    assert!(w.assumptions.iter().any(|a| a.contains("K1(K + BかA + A、倍率の和の上限 6)")));
+    // 上限の違う2つに当てはまるときは、どちらかを選ばずに止める
+    let two = r#"K1 = { specs = ["K", "A", "A"], max = 6 }
+K2 = { specs = ["A", "K", "A"], max = 5 }"#;
+    assert!(analyze(&stacked(two)).stops[0].message.contains("K1 と K2"));
 }
 
 #[test]
 fn multiplier_different_from_the_notification_stops() {
-    let three = r#"outer = "plywood-9-cn50", inner = "plywood-9-n50", brace = "45x90""#;
+    let b = r#"B = { multiplier = 2.0, brace = "45x90" }"#;
     for (to, message) in [
-        (r#"multiplier = 4.6, outer = "plywood-9-n50", brace = "45x90""#, "告示の値 4.5"),
-        (r#"multiplier = 4.4, outer = "plywood-9-n50", brace = "45x90""#, "告示の値 4.5"),
-        (r#"multiplier = 2.0, brace = "30x90""#, "登録されていません"),
-        (r#"multiplier = 2.5, inner = "plywood", brace = "45x90""#, "登録されていません"),
+        (r#"B = { multiplier = 2.1, brace = "45x90" }"#, "告示の値 2.0"),
+        (r#"B = { multiplier = 1.9, brace = "45x90" }"#, "告示の値 2.0"),
+        (r#"B = { multiplier = 2.0, brace = "30x90" }"#, "登録されていません"),
     ] {
-        let a = analyze(&b_spec(to));
+        let f = edited("project.toml", b, to);
+        let a = analyze(&f);
         assert!(a.wall_quantity.is_none());
-        assert_eq!(a.stops.len(), 1);
+        assert_eq!(a.stops.len(), 1, "{:?}", a.diagnostics);
         let s = &a.stops[0];
         assert_eq!((s.file.as_str(), s.item.as_str()), ("project.toml", "wall_specs.B"));
         assert!(s.message.contains(message), "{}", s.message);
+        assert!(bd_api::ifc(&f, bd_api::Timestamp { unix_seconds: 0 }).is_err());
     }
-    // 3.7 + 2.5 + 2.0 = 8.2 は、併用の上限 7 まで
-    let w = ok(&b_spec(&format!("multiplier = 7.0, {three}")));
-    let row = w.walls[0].iter().find(|r| r.id == "W3").unwrap();
-    near(row.multiplier, 7.0);
-    assert!(w.specs[1].spec.contains("上限 7"));
 }
 
 #[test]
-fn a_named_spec_uses_the_designers_multiplier() {
-    let w = ok(&b_spec(r#"multiplier = 4.9, name = "認定の壁", brace = "45x90""#));
-    assert_eq!((w.specs[1].spec.as_str(), w.specs[1].multiplier), ("認定の壁 + 筋かい 45×90", 4.9));
-    assert!(w.assumptions.iter().any(|a| a.contains("壁の仕様 B は登録のない仕様")));
-    assert!(!ok(&sample()).assumptions.iter().any(|a| a.contains("登録のない仕様")));
-}
-
-/// 1階の階高を 3400 mm にする
-fn tall(mut f: bd_api::Files) -> bd_api::Files {
+fn tall_storey_reduces_braces_only() {
+    // 1階の階高 3400 mm、柱間 910 mm → αh = 3.5×910/3400
+    let alpha = 3.5 * 910.0 / 3400.0;
+    let mut f = partition(DAMPER, DAMPER_WALL);
     let t = f.get_mut("frame.toml").unwrap();
     *t = t.replace("floor_2 = 3350", "floor_2 = 3950").replace("eaves = 6022", "eaves = 6622");
-    f
-}
-
-#[test]
-fn tall_storey_reduces_braces() {
-    // 柱間 910 mm → αh = 3.5×910/3400
-    let alpha = 3.5 * 910.0 / 3400.0;
-    let multiplier = |f, id| {
-        let w = ok(&tall(f));
-        let row = w.walls[0].iter().find(|r| r.id == id).unwrap();
-        near(row.alpha.unwrap(), alpha);
-        assert!(w.walls[0].iter().filter(|r| r.symbol == "A").all(|r| r.alpha.is_none()));
-        assert!(w.walls[1].iter().all(|r| r.alpha.is_none()));
-        row.multiplier
-    };
-    near(multiplier(sample(), "W8"), 4.0 * alpha);
-    near(multiplier(sample(), "W3"), 2.5 + 2.0 * alpha);
-    // 合計が上限を超える壁は、低減してから足して上限をかける: 3.7 + 2.5 + 2.0×αh = 8.07 → 7
-    let three = r#"multiplier = 7.0, outer = "plywood-9-cn50", inner = "plywood-9-n50", brace = "45x90""#;
-    near(multiplier(b_spec(three), "W3"), 7.0);
-    // 登録のない仕様の倍率は変えず、そのことを前提に書く
-    let w = ok(&tall(b_spec(r#"multiplier = 4.9, name = "N", brace = "45x90""#)));
-    let row = w.walls[0].iter().find(|r| r.id == "W3").unwrap();
-    assert_eq!((row.multiplier, row.alpha), (4.9, None));
+    let w = ok(&f);
+    let row = |id: &str| w.walls[0].iter().find(|r| r.id == id).unwrap();
+    near(row("W8").multiplier, 4.0 * alpha);
+    near(row("W9").multiplier, 2.0 * alpha);
+    assert_eq!((row("W3").multiplier, row("W3").alpha), (2.5, None));
+    assert_eq!((row("P3").multiplier, row("P3").alpha), (3.5, None));
+    assert!(w.walls[1].iter().all(|r| r.alpha.is_none()));
+    // 面材 2.5 と、低減した筋かいを足す
+    let s = w.segments[0].iter().find(|s| s.walls == ["W3", "W9"]).unwrap();
+    near(s.multiplier, 2.5 + 2.0 * alpha);
     assert!(w.assumptions.iter().any(|a| a.contains("低減を行わず")));
 }
 
@@ -192,17 +245,7 @@ fn no_walls_in_a_direction_is_ng() {
 #[test]
 fn stops_outside_the_supported_range() {
     let overhang = edited("floor-2.toml", r#""X5 Y5", "X1 Y5"]"#, r#""X5 Y5+910", "X1 Y5+910"]"#);
-    let a = analyze(&indoor(overhang));
+    let a = analyze(&overhang);
     assert!(a.wall_quantity.is_none());
     assert_eq!(a.stops[0].item, "floors.2.outline");
-    let ifc =
-        bd_api::ifc(&b_spec(r#"multiplier = 2.0, brace = "30x90""#), bd_api::Timestamp { unix_seconds: 0 });
-    assert!(ifc.is_err());
-}
-
-/// 外周が変わる建物のために、面材を屋内側に付け替える
-fn indoor(mut f: bd_api::Files) -> bd_api::Files {
-    let t = f.get_mut("project.toml").unwrap();
-    *t = t.replace("outer = ", "inner = ");
-    f
 }

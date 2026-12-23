@@ -55,3 +55,21 @@ fn members_keep_their_number_after_an_edit() {
     let other = elements(&ifc(&edited("project.toml", "\"sample-2x2\"", "\"other\""), T).unwrap());
     assert!(before.iter().zip(&other).all(|(a, b)| a.0 != b.0));
 }
+
+#[test]
+fn a_partition_has_a_panel_on_the_chosen_side() {
+    let spec = "N = { multiplier = 3.0, name = \"例の面材\", thickness = 12.5 }\nC = {";
+    for (side, y) in [("+Y", 1820.0 + 66.25), ("-Y", 1820.0 - 66.25)] {
+        let mut f = edited("project.toml", "C = {", spec);
+        let t = f.get_mut("floor-1.toml").unwrap();
+        let wall = format!("P1 = {{ spec = \"N\", from = \"X1 Y3\", to = \"X3 Y3\", side = \"{side}\" }}");
+        *t = t
+            .replace("[columns]", "[columns]\nC12 = { at = \"X3 Y3\", size = [120, 120] }")
+            .replace("[walls]", &format!("[walls]\n{wall}"));
+        let bars = bd_api::analyze(&f).bars;
+        let p = bars.iter().find(|b| b.id == "P1").unwrap();
+        // 柱の幅の半分 60 と、厚さの半分 6.25 だけ Y3 = 1820 から離れる
+        assert_eq!((p.width, p.start[1]), (12.5, y));
+        assert_eq!(elements(&ifc(&f, T).unwrap()).len(), 53);
+    }
+}

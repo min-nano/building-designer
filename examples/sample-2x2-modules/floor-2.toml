@@ -12,13 +12,13 @@ C10 = { at = "X5 Y2", size = [120, 120] }
 C11 = { at = "X5 Y4", size = [120, 120] }
 
 [walls]
-W1 = { spec = "A", from = "X1 Y1", to = "X2 Y1" }
-W2 = { spec = "A", from = "X4 Y1", to = "X5 Y1" }
-W3 = { spec = "A", from = "X1 Y5", to = "X2 Y5" }
-W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5" }
-W5 = { spec = "A", from = "X1 Y1", to = "X1 Y3" }
-W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2" }
-W8 = { spec = "A", from = "X5 Y4", to = "X5 Y5" }
+W1 = { spec = "A", from = "X1 Y1", to = "X2 Y1", side = "-Y" }
+W2 = { spec = "A", from = "X4 Y1", to = "X5 Y1", side = "-Y" }
+W3 = { spec = "A", from = "X1 Y5", to = "X2 Y5", side = "+Y" }
+W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", side = "+Y" }
+W5 = { spec = "A", from = "X1 Y1", to = "X1 Y3", side = "-X" }
+W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2", side = "+X" }
+W8 = { spec = "A", from = "X5 Y4", to = "X5 Y5", side = "+X" }
 
 [beams]
 G1 = { kind = "胴差", from = "X1 Y1", to = "X5 Y1", size = [120, 240] }

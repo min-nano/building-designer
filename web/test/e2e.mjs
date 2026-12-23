@@ -71,13 +71,16 @@ try {
   assert.match(await page.evaluate(() => window.app.files()['project.toml']), /R5 = .*size = \[120, 210\]/);
 
   // 壁の仕様を選び直すと、入力の spec だけが変わり、壁量に反映される
+  const start = await page.inputValue('#text');
+  await page.fill('#text', start.replace('B = { multiplier', 'D = { multiplier = 3.7, panel = "plywood-9-cn50" }\nB = { multiplier'));
   await page.evaluate(() => window.app.viewer.onSelect(window.app.analysis().bars.find((b) => b.item === 'floors.1.walls.W1')));
   assert.equal(await page.inputValue('#spec'), 'A');
-  await page.selectOption('#spec', 'C');
-  assert.match(await page.evaluate(() => window.app.files()['project.toml']), /W1 = \{ spec = "C", from = "X1 Y1", to = "X2 Y1" \}/);
-  assert.match(await page.textContent('#result table'), /1228\.5/); // 1092 + 91×(4.0−2.5)
+  assert.deepEqual(await page.locator('#spec option').evaluateAll((o) => o.map((x) => x.value)), ['A', 'D']);
+  await page.selectOption('#spec', 'D');
+  assert.match(await page.evaluate(() => window.app.files()['project.toml']), /W1 = \{ spec = "D", from = "X1 Y1", to = "X2 Y1", side = "-Y" \}/);
+  assert.match(await page.textContent('#result table'), /1201\.2/); // 1092 + 91×(3.7−2.5)
   await shot(page, 'wall');
-  await page.click('#undo');
+  await page.fill('#text', start);
 
   // 誤りを書くと行を示し、計算と書き出しを止める。直すと戻る
   const good = await page.inputValue('#text');
@@ -87,7 +90,7 @@ try {
   await page.click('#problems button');
   assert.match(await page.evaluate(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart, t.selectionEnd); }), /^W2 = .*X9/);
   await shot(page, 'error');
-  await page.fill('#text', good.replace(/\[floors\.1\.walls\][^[]*/, (t) => t.replace(/^W[1-4] = .*\n/gm, '')));
+  await page.fill('#text', good.replace(/\[floors\.1\.walls\][^[]*/, (t) => t.replace(/^W[12349] = .*\n/gm, '')));
   assert.match(await page.textContent('#result h2'), /足りません\(1階X方向\)/);
   await page.fill('#text', good);
 

@@ -6,7 +6,7 @@
 mod step;
 
 use bd_model::shape::{Bar, Kind, Vec3, add, bars, cross, length, sub, unit, wall_frame};
-use bd_model::{Building, area};
+use bd_model::{Building, Element as Spec, area};
 use std::collections::BTreeMap;
 use step::{Lines, Ref, list, real, reals, text};
 use uuid::Uuid;
@@ -205,8 +205,11 @@ fn dot(a: Vec3, b: Vec3) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn panel_name(key: &str) -> &str {
-    bd_catalog::panel(key).map_or(key, |p| p.name)
+fn panel_name(element: &Spec) -> &str {
+    match element {
+        Spec::Panel { key } | Spec::Brace { key, .. } => bd_catalog::panel(key).map_or(key, |p| p.name),
+        Spec::Named { name, .. } => name,
+    }
 }
 
 /// 登録のない仕様の寸法。壁量計算が先に止めるため通常は使わない。
@@ -440,26 +443,24 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar) {
         Kind::Panel => {
             let Some(wall) = wall() else { return };
             let f = wall_frame(b, bar.level, wall);
-            // 同じ壁の屋外側と屋内側を、壁芯からの向きで見分ける
+            // 屋外側と屋内側を、壁芯からの向きで見分ける
             let outside = dot(sub(bar.start, [wall.from.x.0, wall.from.y.0, 0.0]), f.outward) > 0.0;
-            let (side, key) = if outside { ("outer", &wall.outer) } else { ("inner", &wall.inner) };
             let normal = if outside { f.outward } else { f.outward.map(|v| -v) };
             let half = len / 2.0;
             let profile = w.polygon(&[[-half, 0.0], [half, 0.0], [half, bar.depth], [-half, bar.depth]]);
             e.shape = w.solid(profile, -bar.width / 2.0, bar.width);
             let bottom = add(add(bar.start, axis, half), Z, -bar.depth / 2.0);
             e.placement = w.in_storey(bar.level, bottom, normal, cross(Z, normal));
-            e.key = format!("{}/{side}", e.key);
             e.class = "IFCWALL";
             e.predefined = "NOTDEFINED";
             e.object_type = Some("STANDARD");
             e.name = format!("面材:{no}_{}", if outside { 1 } else { 2 });
-            e.type_name = format!("面材:{}", panel_name(key.as_deref().unwrap_or("")));
+            e.type_name = format!("面材:{}", b.wall_spec(&wall.spec).map_or("", |s| panel_name(&s.element)));
         }
         Kind::Brace => {
             let Some(wall) = wall() else { return };
             let f = wall_frame(b, bar.level, wall);
-            let double = wall.brace.as_ref().is_some_and(|b| b.foot == bd_model::BraceFoot::Both);
+            let double = wall.foot == Some(bd_model::BraceFoot::Both);
             let origin = [wall.from.x.0, wall.from.y.0, 0.0];
             let flat = |p: Vec3| [dot(sub(p, origin), f.along), p[2]];
             // 端を柱と横架材の内面で切り落とす

@@ -20,7 +20,12 @@ export interface Step {
 /** 使った壁の仕様 */
 export interface WallSpec { symbol: string; spec: string; multiplier: number }
 export interface WallRow {
-  id: string; symbol: string; direction: 'x' | 'y'; length_mm: number; multiplier: number; alpha: number | null; quantity: number;
+  id: string; symbol: string; direction: 'x' | 'y'; length_mm: number; multiplier: number; alpha: number | null;
+}
+/** 同じ要素が重なっている区間 */
+export interface Segment {
+  direction: 'x' | 'y'; line: string; ends: [string, string]; span: [number, number]; position: number;
+  walls: string[]; symbols: string[]; sum: number; multiplier: number; combination: string | null; quantity: number;
 }
 export interface WallLine {
   direction: 'x' | 'y'; label: string; position: number;
@@ -31,14 +36,14 @@ export interface Judgement {
   sufficiency: number | null; sufficiency_text: string; ok: boolean;
 }
 export interface WallQuantity {
-  steps: Step[]; walls: [WallRow[], WallRow[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
+  steps: Step[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
   sources: Source[]; assumptions: string[]; ok: boolean;
 }
 export interface GridLine { label: string; position: number }
 export interface Building {
   name: string; grid_x: GridLine[]; grid_y: GridLine[];
   /** 入力した壁の仕様。壁の spec はこの id を指す */
-  wall_specs: { id: string; multiplier: number }[];
+  wall_specs: { id: string; multiplier: number; kind: 'panel' | 'brace' | 'named'; cross?: boolean; thickness?: number | null }[];
   floors: { walls: { id: string; spec: string }[] }[];
 }
 export interface Analysis {
