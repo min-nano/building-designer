@@ -125,19 +125,11 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 name = "bd-api"
 version = "0.0.1"
 dependencies = [
- "bd-catalog",
  "bd-ifc",
  "bd-model",
  "bd-wood",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "bd-catalog"
-version = "0.0.1"
-dependencies = [
- "serde",
 ]
 
 [[package]]
@@ -155,7 +147,6 @@ dependencies = [
 name = "bd-ifc"
 version = "0.0.1"
 dependencies = [
- "bd-catalog",
  "bd-model",
  "uuid",
 ]
@@ -173,7 +164,6 @@ dependencies = [
 name = "bd-report"
 version = "0.0.1"
 dependencies = [
- "bd-catalog",
  "bd-model",
  "bd-wood",
  "typst",
@@ -204,7 +194,6 @@ dependencies = [
 name = "bd-wood"
 version = "0.0.1"
 dependencies = [
- "bd-catalog",
  "bd-model",
  "serde",
 ]

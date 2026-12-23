@@ -6,7 +6,7 @@
 mod step;
 
 use bd_model::shape::{Bar, Kind, Vec3, add, bars, cross, length, sub, unit, wall_frame};
-use bd_model::{Building, Element as Spec, area};
+use bd_model::{Building, area};
 use std::collections::BTreeMap;
 use step::{Lines, Ref, list, real, reals, text};
 use uuid::Uuid;
@@ -205,25 +205,9 @@ fn dot(a: Vec3, b: Vec3) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn panel_name(element: &Spec) -> &str {
-    match element {
-        Spec::Panel { key } | Spec::Brace { key, .. } => bd_catalog::panel(key).map_or(key, |p| p.name),
-        Spec::Named { name, .. } => name,
-    }
-}
-
-/// 登録のない仕様の寸法。壁量計算が先に止めるため通常は使わない。
-fn panel_thickness(key: &str) -> f64 {
-    bd_catalog::panel(key).map_or(9.0, |p| p.thickness)
-}
-
-fn brace_size(key: &str) -> [f64; 2] {
-    bd_catalog::brace(key).map_or([45.0, 90.0], |b| b.size)
-}
-
 /// 3D表示と IFC で同じ部材の立体
 pub fn building_bars(b: &Building) -> Vec<Bar> {
-    bars(b, panel_thickness, brace_size)
+    bars(b)
 }
 
 pub fn write(b: &Building, now: Timestamp) -> String {
@@ -455,7 +439,7 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar) {
             e.predefined = "NOTDEFINED";
             e.object_type = Some("STANDARD");
             e.name = format!("面材:{no}_{}", if outside { 1 } else { 2 });
-            e.type_name = format!("面材:{}", b.wall_spec(&wall.spec).map_or("", |s| panel_name(&s.element)));
+            e.type_name = format!("面材:{}", b.wall_spec(&wall.spec).map_or("", |s| &s.name));
         }
         Kind::Brace => {
             let Some(wall) = wall() else { return };

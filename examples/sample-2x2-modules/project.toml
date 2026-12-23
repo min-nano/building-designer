@@ -22,9 +22,9 @@ live = 0.60                # P1 積載(地震用)
 
 # 壁の仕様。面材1面、筋かい1組ごとに分け、階の walls で重ねて配置する。A、B、… は図に書く記号
 [wall_specs]
-A = { multiplier = 2.5, panel = "plywood-9-n50" }
-B = { multiplier = 2.0, brace = "45x90" }
-C = { multiplier = 4.0, brace = "45x90", cross = true }  # たすき掛け
+A = { type = "panel", name = "構造用合板 9mm(大壁、N50@150以下)", multiplier = 2.5, thickness = 9 }
+B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90] }
+C = { type = "brace", name = "筋かい 45×90 たすき掛け", multiplier = 4.0, size = [45, 90] }
 
 [floors.1]
 import = "floor-1.toml"

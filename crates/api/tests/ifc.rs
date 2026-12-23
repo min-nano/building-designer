@@ -58,7 +58,7 @@ fn members_keep_their_number_after_an_edit() {
 
 #[test]
 fn a_partition_has_a_panel_on_the_chosen_side() {
-    let spec = "N = { multiplier = 3.0, name = \"例の面材\", thickness = 12.5 }\nC = {";
+    let spec = "N = { type = \"panel\", name = \"例の面材\", multiplier = 3.0, thickness = 12.5 }\nC = {";
     for (side, y) in [("+Y", 1820.0 + 66.25), ("-Y", 1820.0 - 66.25)] {
         let mut f = edited("project.toml", "C = {", spec);
         let t = f.get_mut("floor-1.toml").unwrap();

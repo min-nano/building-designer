@@ -11,6 +11,5 @@ description = "木造の仕様規定の計算と計算過程"
 workspace = true
 
 [dependencies]
-bd-catalog.workspace = true
 bd-model.workspace = true
 serde.workspace = true

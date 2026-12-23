@@ -187,7 +187,7 @@ fn judgement(s: &mut String, j: &Judgement) -> std::fmt::Result {
     )
 }
 
-fn step(s: &mut String, x: &Step, sources: &[bd_catalog::Source]) -> std::fmt::Result {
+fn step(s: &mut String, x: &Step, sources: &[bd_wood::Source]) -> std::fmt::Result {
     let no = sources.iter().position(|v| *v == x.source).map_or(0, |i| i + 1);
     writeln!(
         s,
@@ -307,7 +307,9 @@ mod tests {
             for (n, y) in [(0, "Y2"), (1, "Y3")] {
                 columns += &format!("P{i}_{n} = {{ at = \"X1+{x} {y}\", size = [105, 105] }}\n");
             }
-            walls += &format!("P{i} = {{ spec = \"C\", from = \"X1+{x} Y2\", to = \"X1+{x} Y3\" }}\n");
+            walls += &format!(
+                "P{i} = {{ spec = \"C\", from = \"X1+{x} Y2\", to = \"X1+{x} Y3\", foot = \"both\" }}\n"
+            );
         }
         *t = t
             .replace("[floors.1.columns]\n", &format!("[floors.1.columns]\n{columns}"))

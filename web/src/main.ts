@@ -117,12 +117,11 @@ function drawMember() {
   }
   if (bar.table === 'walls') {
     const now = analysis.building.floors[bar.level]?.walls.find((x) => x.id === id)?.spec;
-    // 向きの書き方(side、foot)が同じ種類の仕様だけを選べるようにする
+    // 向きの書き方(side、foot)が同じ、同じ種類の仕様だけを選べるようにする
     const specs = analysis.building.wall_specs;
-    const how = (x: (typeof specs)[number]) => x.kind === 'brace' ? (x.cross ? 'none' : 'foot') : x.kind === 'panel' || x.thickness ? 'side' : 'none';
     const mine = specs.find((x) => x.id === now);
-    const select = el('select', { id: 'spec' }, ...specs.filter((x) => mine && how(x) === how(mine)).map((x) =>
-      el('option', { value: x.id, selected: x.id === now }, `${x.id}(倍率 ${x.multiplier})`))) as HTMLSelectElement;
+    const select = el('select', { id: 'spec' }, ...specs.filter((x) => x.type === mine?.type).map((x) =>
+      el('option', { value: x.id, selected: x.id === now }, `${x.id} ${x.name}(倍率 ${x.multiplier})`))) as HTMLSelectElement;
     select.onchange = () => change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'spec'], JSON.stringify(select.value)) });
     parts.push(el('div', { className: 'size' }, el('label', {}, '仕様', select)));
   }

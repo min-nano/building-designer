@@ -187,38 +187,40 @@ pub enum BraceFoot {
     Both,
 }
 
-/// 壁を作る要素1つの仕様。両面の面材や筋かいは別の仕様にし、同じ場所に重ねて配置する
+/// 壁を作る要素1つの仕様。両面の面材や筋かいは別の仕様にし、同じ場所に重ねて配置する。
+/// 特定の製品や材料の値は、プログラムではなく入力が持つ
 #[derive(Debug, Clone, Serialize)]
 pub struct WallSpec {
     /// 図に書く記号を兼ねる
     pub id: String,
+    pub name: String,
     pub multiplier: f64,
+    /// 大臣認定の番号。なければ告示の仕様として扱う
+    pub approval: Option<String>,
     #[serde(flatten)]
     pub element: Element,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+/// 要素の種類と、形を描くための寸法
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
 pub enum Element {
-    /// 登録済みの面材
-    Panel { key: String },
-    /// 登録済みの筋かい(例 "45x90")。`cross` はたすき掛け
-    Brace { key: String, cross: bool },
-    /// 登録のないもの(大臣認定の壁など)。厚さがあれば面材、なければ軸組の中に納まるもの
-    Named { name: String, thickness: Option<Mm> },
+    /// 片面に張る面材
+    Panel { thickness: Mm },
+    /// 筋かい1組。`size` は厚さ、幅
+    Brace { size: [Mm; 2] },
+    /// 軸組の中に納まるもの(制振ダンパーなど)
+    Other,
 }
 
-impl Element {
-    /// 壁の片面に張るものか
-    pub fn is_face(&self) -> bool {
-        matches!(self, Element::Panel { .. } | Element::Named { thickness: Some(_), .. })
-    }
-    pub fn is_named(&self) -> bool {
-        matches!(self, Element::Named { .. })
+impl WallSpec {
+    /// 告示の併用と低減の決まりを当てはめられる面材か筋かいか
+    pub fn is_standard(&self) -> bool {
+        self.approval.is_none() && !matches!(self.element, Element::Other)
     }
 }
 
-/// 登録のない仕様を含む、重ねてよい組み合わせ
+/// 認定の仕様や面材・筋かい以外を含む、重ねてよい組み合わせ
 #[derive(Debug, Clone, Serialize)]
 pub struct WallCombination {
     pub id: String,

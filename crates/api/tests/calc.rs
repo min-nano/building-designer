@@ -69,7 +69,11 @@ fn uses_the_symbols_of_the_input() {
 
 #[test]
 fn unused_specs_are_not_listed() {
-    let f = edited("project.toml", "C = {", "D = { multiplier = 3.7, panel = \"plywood-9-cn50\" }\nC = {");
+    let f = edited(
+        "project.toml",
+        "C = {",
+        "D = { type = \"panel\", name = \"例\", multiplier = 3.7, thickness = 9 }\nC = {",
+    );
     assert_eq!(ok(&f).specs.len(), 3);
 }
 
@@ -137,13 +141,13 @@ fn overlapping_elements_are_added_by_segment() {
 #[test]
 fn the_sum_is_capped_only_where_elements_overlap() {
     // 2.5 + 2.5 + 4.0 = 9.0 → 7.0
-    let cross = r#"P3 = { spec = "C", from = "X1 Y3", to = "X2 Y3" }"#;
+    let cross = r#"P3 = { spec = "C", from = "X1 Y3", to = "X2 Y3", foot = "both" }"#;
     let w = ok(&partition("", &format!("{BOTH}{cross}")));
     let expected = [("X1-X2", "A+A+C", 9.0, 7.0), ("X2-X3", "A+A", 5.0, 5.0)];
     assert_eq!(y3(&w), expected.map(|(a, b, c, d)| (a.into(), b.into(), c, d)));
 }
 
-const DAMPER: &str = r#"K = { multiplier = 3.5, name = "架空のダンパー" }"#;
+const DAMPER: &str = r#"K = { type = "other", name = "架空のダンパー", multiplier = 3.5 }"#;
 const DAMPER_WALL: &str = r#"P3 = { spec = "K", from = "X1 Y3", to = "X2 Y3" }"#;
 
 #[test]
@@ -151,7 +155,6 @@ fn a_named_spec_needs_a_permitted_combination() {
     // 単独なら、入力した倍率のまま使える
     let w = ok(&partition(DAMPER, DAMPER_WALL));
     assert_eq!(y3(&w), [("X1-X2".into(), "K".into(), 3.5, 3.5)]);
-    assert!(w.assumptions.iter().any(|a| a.contains("壁の仕様 K は登録のない仕様")));
 
     let stacked = |list: &str| {
         let mut f = partition(DAMPER, &format!("{BOTH}{DAMPER_WALL}"));
@@ -183,22 +186,25 @@ K2 = { specs = ["A", "K", "A"], max = 5 }"#;
 }
 
 #[test]
-fn multiplier_different_from_the_notification_stops() {
-    let b = r#"B = { multiplier = 2.0, brace = "45x90" }"#;
-    for (to, message) in [
-        (r#"B = { multiplier = 2.1, brace = "45x90" }"#, "告示の値 2.0"),
-        (r#"B = { multiplier = 1.9, brace = "45x90" }"#, "告示の値 2.0"),
-        (r#"B = { multiplier = 2.0, brace = "30x90" }"#, "登録されていません"),
-    ] {
-        let f = edited("project.toml", b, to);
-        let a = analyze(&f);
-        assert!(a.wall_quantity.is_none());
-        assert_eq!(a.stops.len(), 1, "{:?}", a.diagnostics);
-        let s = &a.stops[0];
-        assert_eq!((s.file.as_str(), s.item.as_str()), ("project.toml", "wall_specs.B"));
-        assert!(s.message.contains(message), "{}", s.message);
-        assert!(bd_api::ifc(&f, bd_api::Timestamp { unix_seconds: 0 }).is_err());
-    }
+fn approved_specs_follow_their_certificate() {
+    // 認定番号のある筋かいは、入力した倍率のまま使い、重ねるには許可がいる
+    let b = r#"B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90] }"#;
+    let approved = b.replace(" }", r#", approval = "FRM-0000" }"#).replace("2.0", "1.9");
+    let mut f = edited("project.toml", b, &approved);
+    let t = f.get_mut("frame.toml").unwrap();
+    *t = t.replace("floor_2 = 3350", "floor_2 = 3950").replace("eaves = 6022", "eaves = 6622");
+    let a = analyze(&f);
+    assert_eq!(a.stops.len(), 1, "{:?}", a.diagnostics);
+    assert_eq!(a.stops[0].item, "floors.1.walls.W9");
+    assert!(bd_api::ifc(&f, bd_api::Timestamp { unix_seconds: 0 }).is_err());
+
+    *f.get_mut("project.toml").unwrap() +=
+        "\n[wall_combinations]\nK1 = { specs = [\"A\", \"B\"], max = 7 }\n";
+    let w = ok(&f);
+    let row = w.walls[0].iter().find(|r| r.id == "W9").unwrap();
+    assert_eq!((row.multiplier, row.alpha), (1.9, None));
+    assert_eq!(w.specs[1].spec, "筋かい 45×90(大臣認定 FRM-0000)");
+    assert!(w.assumptions.iter().any(|a| a.contains("壁の仕様 B では")));
 }
 
 #[test]

@@ -43,7 +43,7 @@ export interface GridLine { label: string; position: number }
 export interface Building {
   name: string; grid_x: GridLine[]; grid_y: GridLine[];
   /** 入力した壁の仕様。壁の spec はこの id を指す */
-  wall_specs: { id: string; multiplier: number; kind: 'panel' | 'brace' | 'named'; cross?: boolean; thickness?: number | null }[];
+  wall_specs: { id: string; multiplier: number; name: string; type: 'panel' | 'brace' | 'other' }[];
   floors: { walls: { id: string; spec: string }[] }[];
 }
 export interface Analysis {

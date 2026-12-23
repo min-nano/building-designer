@@ -11,6 +11,5 @@ description = "IFC2x3の書き出し"
 workspace = true
 
 [dependencies]
-bd-catalog.workspace = true
 bd-model.workspace = true
 uuid.workspace = true

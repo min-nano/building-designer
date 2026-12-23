@@ -99,12 +99,8 @@ pub fn wall_frame(b: &Building, storey: usize, w: &Wall) -> WallFrame {
     }
 }
 
-/// 床以外の部材の立体。`panel_thickness` と `brace_size`(厚さ、幅)は仕様の名前から寸法を返す。
-pub fn bars(
-    b: &Building,
-    panel_thickness: impl Fn(&str) -> f64,
-    brace_size: impl Fn(&str) -> [f64; 2],
-) -> Vec<Bar> {
+/// 床以外の部材の立体
+pub fn bars(b: &Building) -> Vec<Bar> {
     let mut out = Vec::new();
     for level in 0..3 {
         let top = b.levels.beam_top(level).0;
@@ -168,19 +164,14 @@ pub fn bars(
             if let Some(side) = w.side {
                 // 面材は上下の横架材の天端から天端まで張る
                 let (z0, z1) = (b.levels.beam_top(storey).0, b.levels.beam_top(storey + 1).0);
-                let t = match &spec.element {
-                    Element::Panel { key } => panel_thickness(key),
-                    Element::Named { thickness: Some(t), .. } => t.0,
-                    _ => continue,
-                };
+                let Element::Panel { thickness: Mm(t) } = spec.element else { continue };
                 let move_by = (f.column_width + t) / 2.0 * if side == Side::Plus { 1.0 } else { -1.0 };
                 let normal = if w.direction == Direction::X { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
                 let zc = (z0 + z1) / 2.0;
                 let (s, e) = (at(0.0, zc), at(w.length().0, zc));
                 out.push(bar(Kind::Panel, add(s, normal, move_by), add(e, normal, move_by), t, z1 - z0, Z));
             }
-            if let (Some(brace), Element::Brace { key, .. }) = (w.foot, &spec.element) {
-                let [t, d] = brace_size(key);
+            if let (Some(brace), Element::Brace { size: [t, d] }) = (w.foot, &spec.element) {
                 let ends = [
                     (BraceFoot::From, at(f.inner[0], f.z[0]), at(f.inner[1], f.z[1])),
                     (BraceFoot::To, at(f.inner[1], f.z[0]), at(f.inner[0], f.z[1])),
@@ -188,7 +179,7 @@ pub fn bars(
                 for (foot, s, e) in ends {
                     if brace == foot || brace == BraceFoot::Both {
                         let axis = unit(sub(e, s));
-                        out.push(bar(Kind::Brace, s, e, t, d, cross(axis, f.outward)));
+                        out.push(bar(Kind::Brace, s, e, t.0, d.0, cross(axis, f.outward)));
                     }
                 }
             }

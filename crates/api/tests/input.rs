@@ -82,20 +82,23 @@ fn points_at_the_wrong_line() {
 
 #[test]
 fn wrong_wall_specs() {
-    let b = r#"B = { multiplier = 2.0, brace = "45x90" }"#;
-    for (to, message) in [
+    let b = r#"B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90] }"#;
+    for (from, to, message) in [
         // 使っている壁の側では重ねて知らせない
-        (r#"B = { brace = "45x90" }"#, "multiplier がありません"),
-        (r#"B = { multiplier = 7.1, brace = "45x90" }"#, "範囲外"),
-        ("B = { multiplier = 4.5 }", "どれか1つ"),
-        (r#"B = { multiplier = 4.5, panel = "plywood-9-n50", brace = "45x90" }"#, "重ねて配置"),
-        (r#"B = { multiplier = 2.5, panel = "plywood-9-n50", cross = true }"#, "たすき掛けは brace"),
-        (r#"B = { multiplier = 2.5, panel = "plywood-9-n50", thickness = 9 }"#, "厚さは name"),
-        (r#"B = { multiplier = 2.5, name = "N", thickness = 0 }"#, "範囲外"),
+        ("multiplier = 2.0, ", "", "multiplier がありません"),
+        ("2.0", "7.1", "範囲外"),
+        (r#"name = "筋かい 45×90", "#, "", "name がありません"),
+        (r#"type = "brace", "#, "", "type がありません"),
+        (r#""brace""#, r#""braces""#, "\"panel\"(面材)"),
+        (", size = [45, 90]", "", "size がありません"),
+        (", size = [45, 90]", ", size = [45, 90], thickness = 9", "type = \"panel\" の仕様だけ"),
+        (", size = [45, 90]", ", size = [45, 90], cross = true", "知らない項目"),
+        (r#""brace", name"#, r#""other", name"#, "type = \"brace\" の仕様だけ"),
+        (" }", r#", approval = "" }"#, "空でない文字列"),
     ] {
-        one(&edited("project.toml", b, to), "project.toml", "B = ", message);
+        one(&edited("project.toml", b, &b.replace(from, to)), "project.toml", "B = ", message);
     }
-    let long = format!("ABCDE = {{ multiplier = 2.5, panel = \"plywood-9-n50\" }}\n{b}");
+    let long = format!("ABCDE = {{ type = \"other\", name = \"N\", multiplier = 2.5 }}\n{b}");
     one(&edited("project.toml", b, &long), "project.toml", "ABCDE", "半角4文字");
     // 仕様の表そのものがなければ、壁の1つずつでは知らせない
     let a = analyze(&edited("project.toml", "[wall_specs]", "[wall_spec]"));
@@ -112,13 +115,17 @@ fn wrong_wall_placements() {
         (r#"side = "+Y""#, r#"side = "+X""#, "\"+Y\" か \"-Y\""),
         (r#", side = "+Y""#, "", "\"+Y\" か \"-Y\""),
         ("side", r#"foot = "to", side"#, "foot は書きません"),
-        (r#""A""#, r#""C""#, "side は書きません"),
+        (
+            r#""A", from = "X4 Y5", to = "X5 Y5""#,
+            r#""C", from = "X4 Y5", to = "X5 Y5", foot = "both""#,
+            "side は書きません",
+        ),
     ] {
         one(&edit(from, to), "floor-1.toml", "W4", message);
     }
     for (extra, message) in [
         (r#"W10 = { spec = "A", from = "X5 Y5", to = "X4 Y5", side = "+Y" }"#, "W4 と同じ面で重なって"),
-        (r#"W10 = { spec = "C", from = "X1 Y5", to = "X2 Y5" }"#, "筋かいが W9 と重なって"),
+        (r#"W10 = { spec = "C", from = "X1 Y5", to = "X2 Y5", foot = "both" }"#, "筋かいが W9 と重なって"),
     ] {
         one(&edited("floor-1.toml", w4, &format!("{w4}\n{extra}")), "floor-1.toml", "W10", message);
     }
@@ -138,8 +145,9 @@ fn wrong_wall_combinations() {
         (r#"K1 = { specs = ["K", "Z"], max = 7 }"#, "\"Z\" が wall_specs にありません"),
         (r#"K1 = { specs = ["A", "B"], max = 7 }"#, "告示で決まっている"),
     ] {
-        let list =
-            format!("K = {{ multiplier = 3.5, name = \"N\" }}\n[wall_combinations]\n{to}\n\n[floors.1]");
+        let list = format!(
+            "K = {{ type = \"other\", name = \"N\", multiplier = 3.5 }}\n[wall_combinations]\n{to}\n\n[floors.1]"
+        );
         let f = edited("project.toml", "[floors.1]", &list);
         one(&f, "project.toml", "K1", message);
     }

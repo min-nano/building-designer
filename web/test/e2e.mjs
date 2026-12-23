@@ -72,7 +72,7 @@ try {
 
   // 壁の仕様を選び直すと、入力の spec だけが変わり、壁量に反映される
   const start = await page.inputValue('#text');
-  await page.fill('#text', start.replace('B = { multiplier', 'D = { multiplier = 3.7, panel = "plywood-9-cn50" }\nB = { multiplier'));
+  await page.fill('#text', start.replace('B = { type', 'D = { type = "panel", name = "例", multiplier = 3.7, thickness = 9 }\nB = { type'));
   await page.evaluate(() => window.app.viewer.onSelect(window.app.analysis().bars.find((b) => b.item === 'floors.1.walls.W1')));
   assert.equal(await page.inputValue('#spec'), 'A');
   assert.deepEqual(await page.locator('#spec option').evaluateAll((o) => o.map((x) => x.value)), ['A', 'D']);

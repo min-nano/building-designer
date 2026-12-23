@@ -397,38 +397,36 @@ fn read_spec(id: &str, t: &Table) -> Option<WallSpec> {
     if !(1..=MAX_SPEC_ID).contains(&width) || id.chars().any(|c| c.is_whitespace() || c.is_control()) {
         t.error_here(format!("id は図に書く記号です。空白のない、半角{MAX_SPEC_ID}文字までで書いてください"));
     }
-    let multiplier = t.number("multiplier", 0.1..=7.0);
-    let text = |key: &str| t.optional_string(key).map(str::to_string);
-    let (panel, brace, name) = (text("panel"), text("brace"), text("name"));
-    let cross = t.flag("cross");
-    let thickness = t.has("thickness").then(|| t.number("thickness", 1.0..=100.0).map(Mm));
-    if ["panel", "brace", "name"].iter().filter(|k| t.has(k)).count() != 1 {
-        t.error_here(
-            "panel、brace、name のどれか1つを書いてください。両面の面材や筋かいは、別の仕様にして重ねて配置します",
-        );
+    let (name, multiplier) = (t.string("name").map(str::to_string), t.number("multiplier", 0.1..=7.0));
+    let approval = t.optional_string("approval").map(str::to_string);
+    let kind = t.string("type");
+    // 種類に合わない寸法は、直すまで仕様として扱わない
+    let mut misplaced = false;
+    for (key, only) in [("thickness", "panel"), ("size", "brace")] {
+        let other = ["panel", "brace", "other"].iter().any(|k| *k != only && kind == Some(k));
+        if t.optional(key).is_some() && other {
+            t.error(key, format!("{key} は type = \"{only}\" の仕様だけに書けます"));
+            misplaced = true;
+        }
+    }
+    let thickness = (kind == Some("panel")).then(|| t.number("thickness", 1.0..=100.0));
+    let size = (kind == Some("brace")).then(|| t.size("size", 5.0..=300.0));
+    if misplaced {
         return None;
     }
-    if t.has("cross") && !t.has("brace") {
-        t.error("cross", "たすき掛けは brace の仕様だけに書けます");
-        return None;
-    }
-    if t.has("thickness") && !t.has("name") {
-        t.error("thickness", "厚さは name の仕様だけに書けます。登録済みの面材の厚さは決まっています");
-        return None;
-    }
-    let element = match (panel, brace, name) {
-        (Some(key), ..) => Element::Panel { key },
-        (_, Some(key), _) => Element::Brace { key, cross },
-        (.., Some(name)) => Element::Named {
-            name,
-            thickness: match thickness {
-                Some(v) => Some(v?),
-                None => None,
-            },
-        },
-        _ => return None,
+    let element = match kind? {
+        "panel" => Element::Panel { thickness: Mm(thickness??) },
+        "brace" => Element::Brace { size: size?? },
+        "other" => Element::Other,
+        _ => {
+            t.error(
+                "type",
+                "\"panel\"(面材)、\"brace\"(筋かい)、\"other\"(そのほか)のどれかで書いてください",
+            );
+            return None;
+        }
     };
-    Some(WallSpec { id: id.to_string(), multiplier: multiplier?, element })
+    Some(WallSpec { id: id.to_string(), name: name?, multiplier: multiplier?, approval, element })
 }
 
 fn read_combination(id: &str, t: &Table, specs: &Specs) -> Option<WallCombination> {
@@ -446,10 +444,10 @@ fn read_combination(id: &str, t: &Table, specs: &Specs) -> Option<WallCombinatio
         );
         return None;
     };
-    let mut named = false;
+    let mut special = false;
     for id in slots.iter().flatten() {
         match specs.get(id) {
-            Some(spec) => named |= spec.as_ref().is_none_or(|s| s.element.is_named()),
+            Some(spec) => special |= spec.as_ref().is_none_or(|s| !s.is_standard()),
             None => {
                 if !specs.incomplete {
                     t.error("specs", format!("仕様 \"{id}\" が wall_specs にありません"));
@@ -458,8 +456,11 @@ fn read_combination(id: &str, t: &Table, specs: &Specs) -> Option<WallCombinatio
             }
         }
     }
-    if !named {
-        t.error("specs", "登録済みの仕様だけの組み合わせは告示で決まっているので、書く必要はありません");
+    if !special {
+        t.error(
+            "specs",
+            "認定番号のない面材と筋かいだけの組み合わせは告示で決まっているので、書く必要はありません",
+        );
         return None;
     }
     Some(WallCombination { id: id.to_string(), specs: slots, max: max? })
@@ -492,7 +493,7 @@ fn read_wall(id: &str, w: &Table, grid: &Grid, specs: &Specs) -> Option<Wall> {
         }
     };
     let spec = spec?;
-    let side = if spec.element.is_face() {
+    let side = if matches!(spec.element, Element::Panel { .. }) {
         let axis = if direction == Direction::X { "Y" } else { "X" };
         match side.and_then(|s| s.strip_suffix(axis)) {
             Some("+") => Some(Side::Plus),
@@ -508,19 +509,24 @@ fn read_wall(id: &str, w: &Table, grid: &Grid, specs: &Specs) -> Option<Wall> {
         }
         None
     };
-    let foot = match (&spec.element, foot) {
-        (Element::Brace { cross: false, .. }, Some("from")) => Some(BraceFoot::From),
-        (Element::Brace { cross: false, .. }, Some("to")) => Some(BraceFoot::To),
-        (Element::Brace { cross: false, .. }, _) => {
-            w.error("foot", "筋かいの下端がある側を \"from\" か \"to\" で書いてください");
-            return None;
-        }
-        (element, _) => {
-            if w.has("foot") {
-                w.error("foot", format!("仕様 {} は片側の筋かいではないので、foot は書きません", spec.id));
+    let foot = if matches!(spec.element, Element::Brace { .. }) {
+        match foot {
+            Some("from") => Some(BraceFoot::From),
+            Some("to") => Some(BraceFoot::To),
+            Some("both") => Some(BraceFoot::Both),
+            _ => {
+                w.error(
+                    "foot",
+                    "筋かいの下端がある側を \"from\" か \"to\"、たすき掛けなら \"both\" で書いてください",
+                );
+                return None;
             }
-            matches!(element, Element::Brace { .. }).then_some(BraceFoot::Both)
         }
+    } else {
+        if w.has("foot") {
+            w.error("foot", format!("仕様 {} は筋かいではないので、foot は書きません", spec.id));
+        }
+        None
     };
     Some(Wall { id: id.to_string(), spec: spec.id.clone(), from, to, direction, side, foot })
 }
@@ -568,7 +574,7 @@ fn check_walls(b: &Building, docs: &Docs) {
                     error(format!("{} と同じ面で重なっています", other.id));
                 } else if w.foot.is_some() && other.foot.is_some() {
                     error(format!(
-                        "筋かいが {} と重なっています。たすき掛けは cross の仕様で書いてください",
+                        "筋かいが {} と重なっています。たすき掛けは、その倍率の仕様1つを foot = \"both\" で配置してください",
                         other.id
                     ));
                 } else if w.side.is_none() && w.spec == other.spec {

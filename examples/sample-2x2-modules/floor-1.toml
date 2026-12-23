@@ -25,7 +25,7 @@ W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", side = "+Y" }
 W5 = { spec = "A", from = "X1 Y1", to = "X1 Y3", side = "-X" }
 W6 = { spec = "A", from = "X1 Y3", to = "X1 Y5", side = "-X" }
 W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2", side = "+X" }
-W8 = { spec = "C", from = "X5 Y4", to = "X5 Y5" }
+W8 = { spec = "C", from = "X5 Y4", to = "X5 Y5", foot = "both" }
 
 # 土台
 [beams]

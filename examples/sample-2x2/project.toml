@@ -33,9 +33,9 @@ beam_top_drop = 28         # 床の仕上げ面から横架材の天端まで
 
 # 壁の仕様。面材1面、筋かい1組ごとに分け、階の walls で重ねて配置する。A、B、… は図に書く記号
 [wall_specs]
-A = { multiplier = 2.5, panel = "plywood-9-n50" }
-B = { multiplier = 2.0, brace = "45x90" }
-C = { multiplier = 4.0, brace = "45x90", cross = true }  # たすき掛け
+A = { type = "panel", name = "構造用合板 9mm(大壁、N50@150以下)", multiplier = 2.5, thickness = 9 }
+B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90] }
+C = { type = "brace", name = "筋かい 45×90 たすき掛け", multiplier = 4.0, size = [45, 90] }
 
 [floors.1]
 outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
@@ -65,7 +65,7 @@ W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", side = "+Y" }
 W5 = { spec = "A", from = "X1 Y1", to = "X1 Y3", side = "-X" }
 W6 = { spec = "A", from = "X1 Y3", to = "X1 Y5", side = "-X" }
 W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2", side = "+X" }
-W8 = { spec = "C", from = "X5 Y4", to = "X5 Y5" }
+W8 = { spec = "C", from = "X5 Y4", to = "X5 Y5", foot = "both" }
 
 # 土台
 [floors.1.beams]
