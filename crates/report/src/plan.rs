@@ -8,7 +8,7 @@ use crate::typeset::text;
 use bd_model::shape::placement;
 use bd_model::units::Mm;
 use bd_model::wall::{Placement, Shape, WallElement};
-use bd_model::{Building, Direction, Point, Side, Wall};
+use bd_model::{Building, Direction, EPS_MM, Point, Side, Wall};
 use bd_wood::{Segment, WallLine, WallQuantity, ceil_text, floor_text};
 use std::fmt::{Result, Write};
 
@@ -16,9 +16,13 @@ use std::fmt::{Result, Write};
 /// 使える幅と高さ。はみ出すときは図全体を縮める
 const PAGE: [f64; 2] = [174.0, 225.0];
 /// 平面の大きさの上限
-const PLAN: [f64; 2] = [96.0, 120.0];
-/// 左と下の、通り名を書く余白
-const LABEL: f64 = 10.0;
+const PLAN: [f64; 2] = [88.0, 120.0];
+/// 通り名を書く枠
+const LABEL: [f64; 2] = [6.0, 4.0];
+/// 寸法の文字の大きさ pt と、1文字の幅、1段の高さ
+const DIMENSION: f64 = 5.5;
+const DIGIT: f64 = 1.0;
+const DIMENSION_LINE: f64 = 2.3;
 /// 引き出し線が、折れるまで通りと平行に延びる長さと、折れたあと集計表までの長さ
 const STUB: [f64; 2] = [6.0, 0.5];
 /// 引き出し線を斜めに引く幅の範囲。行が通りから離れるほど広く取り、線どうしの空きを保つ
@@ -39,7 +43,11 @@ const TOTAL: f64 = TOTAL_LINE * 3.0;
 /// 最後の行の下線と合計欄の間。文字どうしの空きが、見出しと最初の行の間と同じになる値
 const TOTAL_GAP: f64 = 1.75;
 
-const THIN: &str = "0.3pt + rgb(\"#aaaaaa\")";
+/// 寸法線と寸法補助線
+const THIN: &str = "0.3pt + rgb(\"#999999\")";
+/// 基準線(一点鎖線)
+const GRID: &str = "(thickness: 0.3pt, paint: rgb(\"#888888\"), \
+                    dash: (array: (4mm, 0.7mm, 0.5mm, 0.7mm), phase: 0mm))";
 /// 壁の形の色と線
 const WALL: &str = "rgb(\"#2563a8\")";
 const WALL_LINE: &str = "0.8pt + rgb(\"#2563a8\")";
@@ -79,6 +87,112 @@ fn bend(ends: impl Iterator<Item = (f64, f64)>) -> f64 {
     (farthest / 2.0).clamp(BEND[0], BEND[1])
 }
 
+/// 寸法を押さえる位置。その階の柱と壁の端を、小さい順に並べる
+fn held(b: &Building, storey: usize, of: fn(&Point) -> f64) -> Vec<f64> {
+    let columns = b.columns_on(storey).map(|c| of(&c.at));
+    let ends = b.floors[storey].walls.iter().flat_map(|w| [of(&w.from), of(&w.to)]);
+    let mut all: Vec<f64> = columns.chain(ends).collect();
+    all.sort_by(f64::total_cmp);
+    all.dedup_by(|a, b| (*a - *b).abs() < EPS_MM);
+    all
+}
+
+/// 平面の1辺に沿う寸法線。距離はどれも平面の端から外へ測る
+struct Dimensions {
+    /// 柱と壁の端の位置 mm(実際の寸法)
+    held: Vec<f64>,
+    /// 間隔ごとの、文字を置く段
+    levels: Vec<usize>,
+    /// 下の辺か(左の辺では文字を縦に書く)
+    below: bool,
+    /// 寸法線と、全体の寸法線の距離
+    line: f64,
+    total: f64,
+    /// 通り名の中心の距離
+    label: f64,
+}
+
+impl Dimensions {
+    /// `margin` は壁の記号が出る距離、`k` は縮尺
+    fn new(held: Vec<f64>, k: f64, below: bool, margin: f64) -> Self {
+        let levels = levels(&held, k);
+        let count = levels.iter().max().map_or(0, |l| l + 1) as f64;
+        // 文字は、読む向きで寸法線の上に書く。下の辺では平面の側、左の辺では外の側になる
+        let (line, total, end) = if below {
+            let line = margin + DIMENSION_LINE;
+            let total = line + count * DIMENSION_LINE + 1.2;
+            (line, total, total)
+        } else {
+            let total = margin + count * DIMENSION_LINE + 1.0;
+            (margin, total, total + DIMENSION_LINE)
+        };
+        let label = end + 1.0 + LABEL[usize::from(below)] / 2.0;
+        Self { held, levels, below, line, total, label }
+    }
+
+    /// 段の文字の中心の距離
+    fn level(&self, level: usize) -> f64 {
+        match (self.below, level) {
+            (true, 0) => self.line - DIMENSION_LINE / 2.0,
+            (true, l) => self.line + (l as f64 - 0.5) * DIMENSION_LINE,
+            (false, l) => self.line + (l as f64 + 0.5) * DIMENSION_LINE,
+        }
+    }
+
+    /// `at` は位置(実際の寸法)と平面の端からの距離を、紙の上の点に直す
+    fn draw(&self, c: &mut Canvas, at: impl Fn(f64, f64) -> At) -> Result {
+        let mut chain = |points: &[f64], distance: f64, text: &dyn Fn(usize) -> f64| {
+            for (i, pair) in points.windows(2).enumerate() {
+                c.line(at(pair[0], distance), at(pair[1], distance), THIN)?;
+                let t = length_text(pair[1] - pair[0]);
+                let size = [text_width(&t), DIMENSION_LINE];
+                let center = at((pair[0] + pair[1]) / 2.0, text(i));
+                // 文字の下の基準線は隠す
+                let t = format!("box(fill: white, outset: (x: 0.3mm, y: 0.25mm), {})", plain(DIMENSION, &t));
+                c.cell(center, size, "center", !self.below, &t)?;
+            }
+            for p in points {
+                c.dot(at(*p, distance))?;
+            }
+            Ok(())
+        };
+        chain(&self.held, self.line, &|i| self.level(self.levels[i]))?;
+        if let [first, _, .., last] = self.held[..] {
+            let side = if self.below { -0.5 } else { 0.5 };
+            chain(&[first, last], self.total, &|_| self.total + side * DIMENSION_LINE)?;
+        }
+        Ok(())
+    }
+}
+
+fn length_text(mm: f64) -> String {
+    format!("{}", (mm * 10.0).round() / 10.0)
+}
+
+fn text_width(t: &str) -> f64 {
+    t.chars().count() as f64 * DIGIT + 0.6
+}
+
+/// 寸法の文字を置く段。間隔に入る文字は 0 段目、入らない文字は重ならない段へ送る
+fn levels(held: &[f64], k: f64) -> Vec<usize> {
+    // 段ごとの、文字が埋まっている端
+    let mut filled: Vec<f64> = Vec::new();
+    let pairs = held.windows(2).map(|p| {
+        let width = text_width(&length_text(p[1] - p[0]));
+        if width <= (p[1] - p[0]) * k {
+            return 0;
+        }
+        let start = (p[0] + p[1]) / 2.0 * k - width / 2.0;
+        let free = filled.iter().position(|end| *end <= start).unwrap_or(filled.len());
+        if free == filled.len() {
+            filled.push(0.0);
+        }
+        filled[free] = start + width;
+        free + 1
+    });
+    pairs.collect()
+}
+
 struct Canvas<'s> {
     s: &'s mut String,
 }
@@ -90,6 +204,12 @@ impl Canvas<'_> {
             "place(line(start: ({:.3}mm, {:.3}mm), end: ({:.3}mm, {:.3}mm), stroke: {stroke}))",
             a.0, a.1, b.0, b.1
         )
+    }
+
+    /// 寸法線の端の点
+    fn dot(&mut self, (x, y): At) -> Result {
+        const R: f64 = 0.35;
+        writeln!(self.s, "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {R}mm, fill: black))", x - R, y - R)
     }
 
     /// 折れ線
@@ -250,20 +370,27 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     let (xs, xs_first, xs_last, bend_above) = place(&columns, width, &|v| (v - x0) * k);
     let (ys, ys_first, ys_last, bend_beside) = place(&rows, height, &|v| (y1 - v) * k);
 
-    // 左の通り名は、平面の左端の壁に添える記号より外側に書く
+    // 寸法線と通り名は、壁に添える記号より外側に書く
     let widest = |s: &Segment| s.symbols.iter().map(|t| symbol_width(t)).fold(0.0, f64::max);
-    let of_columns = w.segments[storey].iter().filter(|s| s.direction == Direction::Y);
-    let grid_label = of_columns
-        .map(|s| symbol_offset(widest(s) / 2.0, reach(b, storey, s, false)) + widest(s) / 2.0 + 2.6)
-        .fold(7.0, f64::max);
-    let left = LABEL.max(grid_label + 3.0).max(header - xs_first);
+    let margin = |d: Direction| {
+        let of = w.segments[storey].iter().filter(move |s| s.direction == d);
+        of.map(|s| {
+            let half = if d == Direction::Y { widest(s) / 2.0 } else { 1.5 };
+            symbol_offset(half, reach(b, storey, s, false)) + half + 1.5
+        })
+        .fold(3.5, f64::max)
+    };
+    let dims_y = Dimensions::new(held(b, storey, |p| p.y.0), k, false, margin(Direction::Y));
+    let dims_x = Dimensions::new(held(b, storey, |p| p.x.0), k, true, margin(Direction::X));
+    let left = (dims_y.label + LABEL[0] / 2.0).max(header - xs_first);
+    let bottom = dims_x.label + LABEL[1] / 2.0;
     let right = left + width + STUB[0] + bend_beside + STUB[1];
     // 右の集計表の見出しは平面より上に出るので、上の集計表をその分だけ離す
     let gap_above = (STUB[0] + bend_above + STUB[1]).max(header - ys_first + CLEAR);
     let top = TABLE + gap_above;
     // 合計は、最後の行のすぐ先に置く
     let (total_x, total_y) = (left + xs_last + TOTAL_GAP, top + ys_last + TOTAL_GAP);
-    let size = [(right + TABLE).max(total_x + TOTAL), (top + height + LABEL).max(total_y + TOTAL)];
+    let size = [(right + TABLE).max(total_x + TOTAL), (top + height + bottom).max(total_y + TOTAL)];
     let at = |p: Point| (left + (p.x.0 - x0) * k, top + (y1 - p.y.0) * k);
 
     let fit = (PAGE[0] / size[0]).min(PAGE[1] / size[1]).min(1.0);
@@ -278,14 +405,36 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
 
     for l in &b.grid_x {
         let x = at(Point { x: l.position, y: Mm(y0) }).0;
-        c.line((x, top - 2.0), (x, top + height + 4.0), THIN)?;
-        c.cell((x, top + height + 6.0), [12.0, 4.0], "center", false, &plain(6.5, &l.label))?;
+        let label = top + height + dims_x.label;
+        c.line((x, top - 2.0), (x, label - LABEL[1] / 2.0), GRID)?;
+        c.cell((x, label), [12.0, LABEL[1]], "center", false, &plain(6.5, &l.label))?;
     }
     for l in &b.grid_y {
         let y = at(Point { x: Mm(x0), y: l.position }).1;
-        c.line((left - grid_label + 3.0, y), (left + width + 2.0, y), THIN)?;
-        c.cell((left - grid_label, y), [6.0, 4.0], "center", false, &plain(6.5, &l.label))?;
+        let label = left - dims_y.label;
+        c.line((label + LABEL[0] / 2.0, y), (left + width + 2.0, y), GRID)?;
+        c.cell((label, y), LABEL, "center", false, &plain(6.5, &l.label))?;
     }
+    // 通り芯にない位置は、寸法線から一番近い柱か壁の端まで補助線を引く
+    let points = || {
+        let ends = floor.walls.iter().flat_map(|w| [w.from, w.to]);
+        b.columns_on(storey).map(|c| c.at).chain(ends)
+    };
+    let off = |grid: &[bd_model::GridLine], v: f64| grid.iter().all(|g| (g.position.0 - v).abs() >= EPS_MM);
+    for x in dims_x.held.iter().copied().filter(|x| off(&b.grid_x, *x)) {
+        let near =
+            points().filter(|p| (p.x.0 - x).abs() < EPS_MM).map(|p| p.y.0).fold(f64::INFINITY, f64::min);
+        let (x, y) = at(Point { x: Mm(x), y: Mm(near) });
+        c.line((x, y), (x, top + height + dims_x.total), THIN)?;
+    }
+    for y in dims_y.held.iter().copied().filter(|y| off(&b.grid_y, *y)) {
+        let near =
+            points().filter(|p| (p.y.0 - y).abs() < EPS_MM).map(|p| p.x.0).fold(f64::INFINITY, f64::min);
+        let (x, y) = at(Point { x: Mm(near), y: Mm(y) });
+        c.line((x, y), (left - dims_y.total, y), THIN)?;
+    }
+    dims_x.draw(&mut c, |x, away| (left + (x - x0) * k, top + height + away))?;
+    dims_y.draw(&mut c, |y, away| (left - away, top + (y1 - y) * k))?;
     for (i, p) in floor.outline.iter().enumerate() {
         c.line(at(*p), at(floor.outline[(i + 1) % floor.outline.len()]), "0.8pt + black")?;
     }
@@ -351,7 +500,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     }
     for column in b.columns_on(storey) {
         let (x, y) = at(column.at);
-        let (w, h) = ((column.size[0].0 * k).max(1.6), (column.size[1].0 * k).max(1.6));
+        let (w, h) = (column.size[0].0 * k, column.size[1].0 * k);
         writeln!(
             c.s,
             "place(dx: {:.3}mm, dy: {:.3}mm, rect(width: {w:.3}mm, height: {h:.3}mm, fill: black, stroke: none))",
@@ -466,6 +615,16 @@ mod tests {
             }
         }
         assert!(stack(20.0, &[]).is_empty());
+    }
+
+    #[test]
+    fn narrow_dimensions_move_to_free_levels() {
+        // 文字の幅は 910 と 100 が 3.6 mm、1820 が 4.6 mm
+        assert_eq!(levels(&[0.0, 910.0, 2730.0], 0.01), [0, 0]);
+        // 1 mm しかない間隔が続くと、空いている段へ順に送り、空けば戻る
+        assert_eq!(levels(&[0.0, 100.0, 200.0, 300.0, 400.0, 500.0], 0.01), [1, 2, 3, 4, 1]);
+        assert!(levels(&[0.0], 0.01).is_empty());
+        assert_eq!((length_text(910.0), length_text(1212.34)), ("910".into(), "1212.3".into()));
     }
 
     #[test]

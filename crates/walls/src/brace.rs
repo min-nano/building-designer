@@ -88,11 +88,11 @@ impl WallElement for Brace {
     fn combines_by_notification(&self) -> bool {
         true
     }
-    /// 直角三角形。下端のある側が低い
+    /// 壁の中心付近の直角三角形。下端のある側が低い
     fn symbol(&self, at: &Placement) -> Vec<Shape> {
         self.each(at, |foot_at_from| {
-            let (low, high) = if foot_at_from { (0.0, 1.0) } else { (1.0, 0.0) };
-            Shape::Polygon(vec![[low, 0.0], [high, 0.0], [high, 3.0]])
+            let (low, high) = if foot_at_from { (0.3, 0.7) } else { (0.7, 0.3) };
+            Shape::Polygon(vec![[low, 0.0], [high, 0.0], [high, 2.4]])
         })
     }
     fn solids(&self, at: &Placement) -> Vec<Solid> {
