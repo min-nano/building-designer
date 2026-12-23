@@ -35,14 +35,14 @@ pub fn analyze(files: &Files) -> Analysis {
         bars: Vec::new(),
         wall_quantity: None,
     };
-    match bd_model::parse(files) {
+    match bd_model::parse(files, bd_walls::TYPES) {
         Err(e) => out.diagnostics = e,
         Ok(b) => {
             match bd_wood::wall_quantity(&b) {
                 Ok(w) => out.wall_quantity = Some(w),
                 Err(s) => out.stops = s,
             }
-            out.bars = bd_ifc::building_bars(&b);
+            out.bars = bd_model::shape::bars(&b);
             out.building = Some(b);
         }
     }
@@ -59,7 +59,7 @@ pub enum Refused {
 
 /// 計算できる入力だけを書き出す。判定が NG でも書き出す(作図は検討の途中でも使うため)。
 pub fn ifc(files: &Files, now: Timestamp) -> Result<String, Refused> {
-    let b = bd_model::parse(files).map_err(Refused::Diagnostics)?;
+    let b = bd_model::parse(files, bd_walls::TYPES).map_err(Refused::Diagnostics)?;
     bd_wood::wall_quantity(&b).map_err(Refused::Stops)?;
     Ok(bd_ifc::write(&b, now))
 }

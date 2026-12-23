@@ -353,6 +353,11 @@ impl<'a> Table<'a> {
             .collect()
     }
 
+    /// 残りの項目を読まずに済ませ、知らない項目として知らせない
+    pub fn ignore_rest(&self) {
+        self.seen.borrow_mut().extend(self.keys().into_iter().map(str::to_string));
+    }
+
     pub fn finish(&self) {
         for key in self.keys() {
             if !self.seen.borrow().contains(key) {

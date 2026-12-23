@@ -4,6 +4,7 @@
 examples/            見本の建物(架空)
 crates/
   model/             建物データの型、TOML の読み取りと検査、部材の形
+  walls/             壁の種類のプラグイン(面材、筋かい、製品)
   wood/              木造の仕様規定の計算と計算過程
   ifc/               IFC2x3 の書き出し
   report/            計算書PDF(Typst)
@@ -14,12 +15,12 @@ crates/
 web/                 画面(TypeScript、WebGL2)
 ```
 
-依存の向きは `model` ← `wood`・`ifc` ← `api` ← `cli`・`wasm`、`model`・`wood` ← `report` ← `cli`・`wasm-report` です。
+依存の向きは `model` ← `wood`・`ifc` ← `api` ← `cli`・`wasm`、`model`・`wood` ← `report` ← `cli`・`wasm-report` です。`walls` は `model` だけに依存し、`api` と `report` が使います。
 
 ## 主な決めごと
 
 - **ファイルの分け方は計算に影響しない。** `model::doc` が `import` をたどって1つの表にし、ほかの部品は分け方を知らない。誤りと部材は、書かれたファイルと行を持つ。
-- **材料や製品ごとの処理を書かない。** 壁の仕様は入力が持ち、`wood` は種類(面材・筋かい・そのほか)と認定の有無だけで扱いを決める。
+- **材料や製品ごとの処理を本体に書かない。** 壁の種類は `walls` のプラグインで、`model` の `WallElement` を通してだけ使う。種類の一覧は `api` と `report` が `model::parse` に渡す。足し方は [wall-types.md](wall-types.md)。
 - **計算過程は1か所で作る。** `wood` が式・代入・結果・根拠を `Step` として残し、計算書と画面は表示だけをする。
 - **形も1か所で作る。** 部材の立体は `model::shape` が作り、3D表示と IFC が同じものを使う。
 - **IFC の番号は変わらない。** 物件の `id` と部材の ID から決めるので、書き出し直しても同じ部材は同じ番号になる。

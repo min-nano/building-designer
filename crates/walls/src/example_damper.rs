@@ -1,0 +1,54 @@
+//! 製品の種類の書き方の例。**架空の製品なので、実際の設計には使えない。**
+//!
+//! 製品の値はすべてここに書き、入力からは何も受け取らない。
+
+use bd_model::wall::{Layer, Placement, Role, Shape, Solid, WallElement, WallType};
+use std::sync::Arc;
+
+pub const TYPE: WallType = WallType { key: "example-damper", read: |_| Some(Arc::new(ExampleDamper)) };
+
+#[derive(Debug)]
+struct ExampleDamper;
+
+/// 枠の断面と、中央の箱の寸法 mm
+const FRAME: f64 = 45.0;
+const BOX: [f64; 2] = [200.0, 300.0];
+
+impl WallElement for ExampleDamper {
+    fn name(&self) -> String {
+        "制振ダンパー(架空の例。設計には使えません)".into()
+    }
+    fn multiplier(&self) -> f64 {
+        3.5
+    }
+    fn layer(&self) -> Layer {
+        Layer::Frame
+    }
+    /// 線の中央に、丸の入った箱
+    fn symbol(&self, _: &Placement) -> Vec<Shape> {
+        vec![
+            Shape::Line(vec![[0.0, 0.0], [0.35, 0.0]]),
+            Shape::Line(vec![[0.65, 0.0], [1.0, 0.0]]),
+            Shape::Polygon(vec![[0.35, -1.8], [0.65, -1.8], [0.65, 1.8], [0.35, 1.8]]),
+            Shape::Circle([0.5, 0.0], 1.0),
+        ]
+    }
+    /// 上下の束と、中央の箱
+    fn solids(&self, at: &Placement) -> Vec<Solid> {
+        let ([s0, s1], [z0, z1]) = (at.inner, at.clear);
+        let (s, z, half) = ((s0 + s1) / 2.0, (z0 + z1) / 2.0, BOX[1] / 2.0);
+        let part = |name, from, to, thickness, depth| Solid {
+            role: Role::Device(name),
+            from: [s, from],
+            to: [s, to],
+            thickness,
+            depth,
+            offset: 0.0,
+        };
+        vec![
+            part("ダンパー束", z0, z - half, FRAME, FRAME * 2.0),
+            part("ダンパー本体", z - half, z + half, FRAME * 2.0, BOX[0]),
+            part("ダンパー束", z + half, z1, FRAME, FRAME * 2.0),
+        ]
+    }
+}

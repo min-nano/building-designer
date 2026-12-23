@@ -1,5 +1,6 @@
 //! 部材の立体。3D表示と IFC が同じ形を使う。高さは設計GLから測る。
 
+use crate::wall::{Layer, Placement, Role};
 use crate::*;
 
 pub type Vec3 = [f64; 3];
@@ -11,6 +12,8 @@ pub enum Kind {
     Beam,
     Panel,
     Brace,
+    /// 壁の中に納まる、そのほかの部品
+    Device,
     Slab,
 }
 
@@ -26,6 +29,9 @@ pub struct Bar {
     pub table: &'static str,
     pub id: String,
     pub kind: Kind,
+    /// 同じ壁の要素の中での順番と、部品の名前([`Role::Device`] だけ)
+    pub part: usize,
+    pub part_name: &'static str,
     /// 含まれる高さ。0 = 1FL、1 = 2FL、2 = RFL
     pub level: usize,
     pub start: Vec3,
@@ -64,7 +70,7 @@ fn beam_depth_over(b: &Building, level: usize, p: Point) -> f64 {
     b.beams_at(level).iter().filter(|g| on_segment(p, g.from, g.to)).map(|g| g.size[1].0).fold(0.0, f64::max)
 }
 
-/// 面材・筋かいが納まる、壁1枚分の枠
+/// 壁1枚分の枠
 pub struct WallFrame {
     /// from 側の柱の内面と to 側の柱の内面(from からの距離)
     pub inner: [f64; 2],
@@ -99,6 +105,20 @@ pub fn wall_frame(b: &Building, storey: usize, w: &Wall) -> WallFrame {
     }
 }
 
+/// 壁の種類に渡す寸法
+pub fn placement(b: &Building, storey: usize, w: &Wall) -> Placement {
+    let f = wall_frame(b, storey, w);
+    Placement {
+        length: w.length().0,
+        storey_height: b.levels.storey_height(storey).0,
+        beam_tops: [b.levels.beam_top(storey).0, b.levels.beam_top(storey + 1).0],
+        inner: f.inner,
+        clear: f.z,
+        column_width: f.column_width,
+        foot: w.foot,
+    }
+}
+
 /// 床以外の部材の立体
 pub fn bars(b: &Building) -> Vec<Bar> {
     let mut out = Vec::new();
@@ -113,6 +133,8 @@ pub fn bars(b: &Building) -> Vec<Bar> {
                 table: "beams",
                 id: g.id.clone(),
                 kind: Kind::Beam,
+                part: 0,
+                part_name: "",
                 level,
                 start: [g.from.x.0, g.from.y.0, z],
                 end: [g.to.x.0, g.to.y.0, z],
@@ -133,6 +155,8 @@ pub fn bars(b: &Building) -> Vec<Bar> {
                 table: "columns",
                 id: c.id.clone(),
                 kind: Kind::Column,
+                part: 0,
+                part_name: "",
                 level: storey,
                 start: [c.at.x.0, c.at.y.0, b.levels.beam_top(storey).0],
                 end: [c.at.x.0, c.at.y.0, top],
@@ -142,46 +166,38 @@ pub fn bars(b: &Building) -> Vec<Bar> {
             });
         }
         for w in &floor.walls {
+            let Some(spec) = b.wall_spec(&w.spec) else { continue };
             let f = wall_frame(b, storey, w);
             let origin = [w.from.x.0, w.from.y.0, 0.0];
-            let at = |s: f64, z: f64| add(add(origin, f.along, s), Z, z);
             let item = item(storey, "walls", &w.id);
             let place = b.place(&item);
-            let bar = |kind, start, end, width, depth, up| Bar {
-                item: item.clone(),
-                place: place.clone(),
-                table: "walls",
-                id: w.id.clone(),
-                kind,
-                level: storey,
-                start,
-                end,
-                width,
-                depth,
-                up,
-            };
-            let Some(spec) = b.wall_spec(&w.spec) else { continue };
-            if let Some(side) = w.side {
-                // 面材は上下の横架材の天端から天端まで張る
-                let (z0, z1) = (b.levels.beam_top(storey).0, b.levels.beam_top(storey + 1).0);
-                let Element::Panel { thickness: Mm(t) } = spec.element else { continue };
-                let move_by = (f.column_width + t) / 2.0 * if side == Side::Plus { 1.0 } else { -1.0 };
-                let normal = if w.direction == Direction::X { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
-                let zc = (z0 + z1) / 2.0;
-                let (s, e) = (at(0.0, zc), at(w.length().0, zc));
-                out.push(bar(Kind::Panel, add(s, normal, move_by), add(e, normal, move_by), t, z1 - z0, Z));
-            }
-            if let (Some(brace), Element::Brace { size: [t, d] }) = (w.foot, &spec.element) {
-                let ends = [
-                    (BraceFoot::From, at(f.inner[0], f.z[0]), at(f.inner[1], f.z[1])),
-                    (BraceFoot::To, at(f.inner[1], f.z[0]), at(f.inner[0], f.z[1])),
-                ];
-                for (foot, s, e) in ends {
-                    if brace == foot || brace == BraceFoot::Both {
-                        let axis = unit(sub(e, s));
-                        out.push(bar(Kind::Brace, s, e, t.0, d.0, cross(axis, f.outward)));
-                    }
-                }
+            // 壁から離す向き。面材では張る側、ほかでは軸の正の側
+            let face = spec.element.layer() == Layer::Face && w.side == Some(Side::Minus);
+            let across = if w.direction == Direction::X { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+            let across = if face { across.map(|v| -v) } else { across };
+            for (part, solid) in spec.element.solids(&placement(b, storey, w)).into_iter().enumerate() {
+                let at = |[s, z]: [f64; 2]| add(add(add(origin, f.along, s), Z, z), across, solid.offset);
+                let (start, end) = (at(solid.from), at(solid.to));
+                let (kind, part_name, up) = match solid.role {
+                    Role::Panel => (Kind::Panel, "", Z),
+                    Role::Brace => (Kind::Brace, "", cross(unit(sub(end, start)), f.outward)),
+                    Role::Device(name) => (Kind::Device, name, cross(unit(sub(end, start)), f.outward)),
+                };
+                out.push(Bar {
+                    item: item.clone(),
+                    place: place.clone(),
+                    table: "walls",
+                    id: w.id.clone(),
+                    kind,
+                    part,
+                    part_name,
+                    level: storey,
+                    start,
+                    end,
+                    width: solid.thickness,
+                    depth: solid.depth,
+                    up,
+                });
             }
         }
     }

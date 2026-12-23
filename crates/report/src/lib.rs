@@ -5,7 +5,8 @@ mod typeset;
 
 pub use typeset::Error;
 
-use bd_model::{BraceFoot, Building, Direction, input_hash};
+use bd_model::wall::Reduction;
+use bd_model::{Building, Direction, input_hash};
 use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
 use std::fmt::Write;
 use typeset::text;
@@ -18,7 +19,8 @@ pub struct Meta<'a> {
 
 /// 入力ファイルから計算書を作る。
 pub fn pdf(files: &bd_model::Files) -> Result<Vec<u8>, Error> {
-    let b = bd_model::parse(files).map_err(|e| Error::Input(e.iter().map(ToString::to_string).collect()))?;
+    let b = bd_model::parse(files, bd_walls::TYPES)
+        .map_err(|e| Error::Input(e.iter().map(ToString::to_string).collect()))?;
     let w = bd_wood::wall_quantity(&b).map_err(|s| {
         Error::Input(s.iter().map(|s| format!("{} {}: {}", s.file, s.item, s.message)).collect())
     })?;
@@ -187,7 +189,7 @@ fn judgement(s: &mut String, j: &Judgement) -> std::fmt::Result {
     )
 }
 
-fn step(s: &mut String, x: &Step, sources: &[bd_wood::Source]) -> std::fmt::Result {
+fn step(s: &mut String, x: &Step, sources: &[bd_model::Source]) -> std::fmt::Result {
     let no = sources.iter().position(|v| *v == x.source).map_or(0, |i| i + 1);
     writeln!(
         s,
@@ -200,65 +202,51 @@ fn step(s: &mut String, x: &Step, sources: &[bd_wood::Source]) -> std::fmt::Resu
 }
 
 fn specs(s: &mut String, b: &Building, w: &WallQuantity) -> std::fmt::Result {
-    let drawn: Vec<Option<String>> = w
-        .specs
-        .iter()
-        .map(|x| {
-            let symbol = b.symbol_of(b.wall_spec(&x.symbol)?)?;
-            // たすき掛けとしてだけ使う仕様は、その形で示す
-            let mut placed = b.floors.iter().flat_map(|f| &f.walls).filter(|p| p.spec == x.symbol);
-            Some(plan::symbol_sample(symbol, placed.all(|p| p.foot == Some(BraceFoot::Both))))
-        })
-        .collect();
-    let with_shape = drawn.iter().any(Option::is_some);
-    let (columns, align) =
-        if with_shape { ("auto, auto, 1fr, auto", "center, center") } else { ("auto, 1fr, auto", "center") };
-    writeln!(s, "#table(columns: ({columns}), align: ({align}, left, right),")?;
-    let head = if with_shape { "[図の形], " } else { "" };
-    writeln!(s, "table.header([記号], {head}[壁の仕様], [倍率]),")?;
-    for (x, shape) in w.specs.iter().zip(&drawn) {
-        write!(s, "[*#{}*], ", text(&x.symbol))?;
-        match shape {
-            Some(shape) => write!(s, "[#{shape}], ")?,
-            None if with_shape => write!(s, "[太い線], ")?,
-            None => {}
-        }
-        writeln!(s, "[#{}], [{}],", text(&x.spec), floor_text(x.multiplier, 2))?;
+    writeln!(s, "#table(columns: (auto, auto, 1fr, auto), align: (center, center, left, right),")?;
+    writeln!(s, "table.header([記号], [図の形], [壁の仕様], [倍率]),")?;
+    for x in &w.specs {
+        let shape = b.wall_spec(&x.symbol).map(|s| plan::symbol_sample(&*s.element)).unwrap_or_default();
+        let multiplier = floor_text(x.multiplier, 2);
+        writeln!(s, "[*#{}*], [#{shape}], [#{}], [{multiplier}],", text(&x.symbol), text(&x.spec))?;
     }
     writeln!(s, ")\n")
 }
 
 /// 図の倍率が、仕様の倍率の和と違う所の説明
 fn corrections(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
-    // 階高による低減。同じ階・仕様・αh の壁をまとめる
-    let mut reduced: Vec<(usize, &WallRow, Vec<&str>)> = Vec::new();
+    // 配置による低減。理由ごとに表を分け、同じ階・仕様・値の壁をまとめる
+    let mut reduced: Vec<(usize, &WallRow, &Reduction, Vec<&str>)> = Vec::new();
     for (storey, row) in w.walls.iter().enumerate().flat_map(|(i, rows)| rows.iter().map(move |r| (i, r))) {
-        if row.alpha.is_none() {
-            continue;
-        }
-        let same = |(i, r, _): &&mut (usize, &WallRow, Vec<&str>)| {
-            *i == storey && r.symbol == row.symbol && r.alpha == row.alpha
+        let Some(reduction) = &row.reduction else { continue };
+        let same = |(i, r, x, _): &&mut (usize, &WallRow, &Reduction, Vec<&str>)| {
+            *i == storey && r.symbol == row.symbol && *x == reduction
         };
         match reduced.iter_mut().find(same) {
-            Some((_, _, ids)) => ids.push(&row.id),
-            None => reduced.push((storey, row, vec![&row.id])),
+            Some((.., ids)) => ids.push(&row.id),
+            None => reduced.push((storey, row, reduction, vec![&row.id])),
         }
     }
-    if !reduced.is_empty() {
-        writeln!(s, "階高が 3.2 m を超える階では、筋かいの倍率に αh を掛けて低減します。\n")?;
+    let mut reasons: Vec<&Reduction> = Vec::new();
+    for (_, _, r, _) in &reduced {
+        if !reasons.iter().any(|x| x.reason == r.reason) {
+            reasons.push(r);
+        }
+    }
+    for x in reasons {
+        writeln!(s, "#{}\n", text(x.reason))?;
         writeln!(
             s,
             "#table(columns: (auto, auto, 1fr, auto, auto), align: (center, center, left, right, right),"
         )?;
-        writeln!(s, "table.header([階], [記号], [壁], [αh], [低減後の倍率]),")?;
-        for (storey, row, ids) in reduced {
+        writeln!(s, "table.header([階], [記号], [壁], [#{}], [低減後の倍率]),", text(x.symbol))?;
+        for (storey, row, r, ids) in reduced.iter().filter(|(_, _, r, _)| r.reason == x.reason) {
             writeln!(
                 s,
                 "[{}階], [*#{}*], [#{}], [{}], [{}],",
                 storey + 1,
                 text(&row.symbol),
                 text(&ids.join("、")),
-                floor_text(row.alpha.unwrap_or(1.0), 3),
+                floor_text(r.factor, 3),
                 floor_text(row.multiplier, 2)
             )?;
         }
@@ -303,7 +291,7 @@ mod tests {
     }
 
     fn body(files: &Files) -> String {
-        let b = bd_model::parse(files).unwrap();
+        let b = bd_model::parse(files, bd_walls::TYPES).unwrap();
         let w = bd_wood::wall_quantity(&b).unwrap();
         source(&b, &w, Meta { input_hash: "0123456789abcdef0123" })
     }
@@ -326,16 +314,14 @@ mod tests {
             for (n, y) in [(0, "Y2"), (1, "Y3")] {
                 columns += &format!("P{i}_{n} = {{ at = \"X1+{x} {y}\", size = [105, 105] }}\n");
             }
-            walls += &format!(
-                "P{i} = {{ spec = \"C\", from = \"X1+{x} Y2\", to = \"X1+{x} Y3\", foot = \"both\" }}\n"
-            );
+            walls += &format!("P{i} = {{ spec = \"C\", from = \"X1+{x} Y2\", to = \"X1+{x} Y3\" }}\n");
         }
         *t = t
             .replace("[floors.1.columns]\n", &format!("[floors.1.columns]\n{columns}"))
             .replace("[floors.1.walls]\n", &format!("[floors.1.walls]\n{walls}"));
         let (_, warnings) = typeset::typeset(body(&f)).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
-        let b = bd_model::parse(&f).unwrap();
+        let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
         let w = bd_wood::wall_quantity(&b).unwrap();
         assert_eq!(w.lines[0].iter().filter(|l| l.direction == Direction::Y).count(), 26);
         // 紙に収まらない分は図全体を縮める

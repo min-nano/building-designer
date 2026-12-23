@@ -8,7 +8,7 @@ export const LAYERS = [
   { name: '筋かい', color: '#3f78b5' },
   { name: '通り芯', color: '#8a8d88' },
 ] as const;
-const LAYER_OF = { column: 0, beam: 1, panel: 2, brace: 3, slab: 2 } as const;
+const LAYER_OF = { column: 0, beam: 1, panel: 2, brace: 3, device: 3, slab: 2 } as const;
 const GRID = 4;
 const N = 13; // 箱1つの数値の数: 中心3、半分の寸法3、材軸3、せいの向き3、種類1
 

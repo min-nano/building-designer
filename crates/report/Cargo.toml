@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 bd-model.workspace = true
+bd-walls.workspace = true
 bd-wood.workspace = true
 typst = "0.15"
 typst-layout = "0.15"

@@ -141,13 +141,13 @@ fn overlapping_elements_are_added_by_segment() {
 #[test]
 fn the_sum_is_capped_only_where_elements_overlap() {
     // 2.5 + 2.5 + 4.0 = 9.0 → 7.0
-    let cross = r#"P3 = { spec = "C", from = "X1 Y3", to = "X2 Y3", foot = "both" }"#;
+    let cross = r#"P3 = { spec = "C", from = "X1 Y3", to = "X2 Y3" }"#;
     let w = ok(&partition("", &format!("{BOTH}{cross}")));
     let expected = [("X1-X2", "A+A+C", 9.0, 7.0), ("X2-X3", "A+A", 5.0, 5.0)];
     assert_eq!(y3(&w), expected.map(|(a, b, c, d)| (a.into(), b.into(), c, d)));
 }
 
-const DAMPER: &str = r#"K = { type = "other", name = "架空のダンパー", multiplier = 3.5 }"#;
+const DAMPER: &str = r#"K = { type = "example-damper" }"#;
 const DAMPER_WALL: &str = r#"P3 = { spec = "K", from = "X1 Y3", to = "X2 Y3" }"#;
 
 #[test]
@@ -188,7 +188,7 @@ K2 = { specs = ["A", "K", "A"], max = 5 }"#;
 #[test]
 fn approved_specs_follow_their_certificate() {
     // 認定番号のある筋かいは、入力した倍率のまま使い、重ねるには許可がいる
-    let b = r#"B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90], symbol = "triangle" }"#;
+    let b = r#"B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90] }"#;
     let approved = b.replace(" }", r#", approval = "FRM-0000" }"#).replace("2.0", "1.9");
     let mut f = edited("project.toml", b, &approved);
     let t = f.get_mut("frame.toml").unwrap();
@@ -202,9 +202,9 @@ fn approved_specs_follow_their_certificate() {
         "\n[wall_combinations]\nK1 = { specs = [\"A\", \"B\"], max = 7 }\n";
     let w = ok(&f);
     let row = w.walls[0].iter().find(|r| r.id == "W9").unwrap();
-    assert_eq!((row.multiplier, row.alpha), (1.9, None));
+    assert_eq!((row.multiplier, &row.reduction), (1.9, &None));
     assert_eq!(w.specs[1].spec, "筋かい 45×90(大臣認定 FRM-0000)");
-    assert!(w.assumptions.iter().any(|a| a.contains("壁の仕様 B では")));
+    assert!(w.assumptions.iter().any(|a| a.contains("壁の仕様 B には")));
 }
 
 #[test]
@@ -218,13 +218,13 @@ fn tall_storey_reduces_braces_only() {
     let row = |id: &str| w.walls[0].iter().find(|r| r.id == id).unwrap();
     near(row("W8").multiplier, 4.0 * alpha);
     near(row("W9").multiplier, 2.0 * alpha);
-    assert_eq!((row("W3").multiplier, row("W3").alpha), (2.5, None));
-    assert_eq!((row("P3").multiplier, row("P3").alpha), (3.5, None));
-    assert!(w.walls[1].iter().all(|r| r.alpha.is_none()));
+    assert_eq!((row("W3").multiplier, &row("W3").reduction), (2.5, &None));
+    assert_eq!((row("P3").multiplier, &row("P3").reduction), (3.5, &None));
+    assert!(w.walls[1].iter().all(|r| r.reduction.is_none()));
     // 面材 2.5 と、低減した筋かいを足す
     let s = w.segments[0].iter().find(|s| s.walls == ["W3", "W9"]).unwrap();
     near(s.multiplier, 2.5 + 2.0 * alpha);
-    assert!(w.assumptions.iter().any(|a| a.contains("低減を行わず")));
+    assert!(w.assumptions.iter().any(|a| a.contains("壁の仕様 K には")));
 }
 
 #[test]

@@ -82,18 +82,17 @@ fn points_at_the_wrong_line() {
 
 #[test]
 fn wrong_wall_specs() {
-    let b = r#"B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90], symbol = "triangle" }"#;
+    let b = r#"B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90] }"#;
     for (from, to, message) in [
         // 使っている壁の側では重ねて知らせない
         ("multiplier = 2.0, ", "", "multiplier がありません"),
         ("2.0", "7.1", "範囲外"),
         (r#"name = "筋かい 45×90", "#, "", "name がありません"),
         (r#"type = "brace", "#, "", "type がありません"),
-        (r#""brace""#, r#""braces""#, "\"panel\"(面材)"),
+        (r#""brace""#, r#""braces""#, "panel、brace、cross-brace、other"),
         (", size = [45, 90]", "", "size がありません"),
-        (", size = [45, 90]", ", size = [45, 90], thickness = 9", "type = \"panel\" の仕様だけ"),
+        (", size = [45, 90]", ", size = [45, 90], thickness = 9", "知らない項目"),
         (", size = [45, 90]", ", size = [45, 90], cross = true", "知らない項目"),
-        (r#""brace", name"#, r#""other", name"#, "type = \"brace\" の仕様だけ"),
         (" }", r#", approval = "" }"#, "空でない文字列"),
     ] {
         one(&edited("project.toml", b, &b.replace(from, to)), "project.toml", "B = ", message);
@@ -106,28 +105,6 @@ fn wrong_wall_specs() {
 }
 
 #[test]
-fn wrong_wall_symbols() {
-    let bar = "bar = { filled = [[[0, 0.2], [1, 0.2], [1, 1], [0, 1]]] }";
-    for (to, message) in [
-        ("bar = {}", "どれかで形を"),
-        ("bar = { filled = [[[0, 0], [1, 0]]] }", "3点以上"),
-        ("bar = { filled = [[0, 0], [1, 0], [1, 1]] }", "3点以上"),
-        ("bar = { lines = [[[0, 0], [1.1, 0]]] }", "2点以上"),
-        ("bar = { lines = [[[0, 0], [1, 5.1]]] }", "2点以上"),
-        ("bar = { circles = [[0.5, 0]] }", "半径"),
-        ("bar = { circles = [[0.5, 0, 0]] }", "半径"),
-        ("bar = { lines = [[[0, 0], [1, 0]]], svg = \"M0 0\" }", "知らない項目"),
-    ] {
-        one(&edited("project.toml", bar, to), "project.toml", "bar = ", message);
-    }
-    let f = edited("project.toml", "symbol = \"bar\"", "symbol = \"box\"");
-    one(&f, "project.toml", "A = ", "\"box\" が wall_symbols にありません");
-    // 形を決めなくても計算できる
-    let plain = edited("project.toml", ", symbol = \"bar\"", "");
-    assert!(analyze(&plain).wall_quantity.is_some());
-}
-
-#[test]
 fn wrong_wall_placements() {
     let w4 = r#"W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", side = "+Y" }"#;
     let edit = |from: &str, to: &str| edited("floor-1.toml", w4, &w4.replace(from, to));
@@ -137,17 +114,13 @@ fn wrong_wall_placements() {
         (r#"side = "+Y""#, r#"side = "+X""#, "\"+Y\" か \"-Y\""),
         (r#", side = "+Y""#, "", "\"+Y\" か \"-Y\""),
         ("side", r#"foot = "to", side"#, "foot は書きません"),
-        (
-            r#""A", from = "X4 Y5", to = "X5 Y5""#,
-            r#""C", from = "X4 Y5", to = "X5 Y5", foot = "both""#,
-            "side は書きません",
-        ),
+        (r#""A", from = "X4 Y5", to = "X5 Y5""#, r#""C", from = "X4 Y5", to = "X5 Y5""#, "side は書きません"),
     ] {
         one(&edit(from, to), "floor-1.toml", "W4", message);
     }
     for (extra, message) in [
         (r#"W10 = { spec = "A", from = "X5 Y5", to = "X4 Y5", side = "+Y" }"#, "W4 と同じ面で重なって"),
-        (r#"W10 = { spec = "C", from = "X1 Y5", to = "X2 Y5", foot = "both" }"#, "筋かいが W9 と重なって"),
+        (r#"W10 = { spec = "C", from = "X1 Y5", to = "X2 Y5" }"#, "筋かいが W9 と重なって"),
     ] {
         one(&edited("floor-1.toml", w4, &format!("{w4}\n{extra}")), "floor-1.toml", "W10", message);
     }

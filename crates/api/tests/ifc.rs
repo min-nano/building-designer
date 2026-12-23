@@ -73,3 +73,21 @@ fn a_partition_has_a_panel_on_the_chosen_side() {
         assert_eq!(elements(&ifc(&f, T).unwrap()).len(), 53);
     }
 }
+
+#[test]
+fn a_product_type_is_written_with_its_own_parts() {
+    let mut f = edited("project.toml", "C = {", "K = { type = \"example-damper\" }\nC = {");
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t
+        .replace("[columns]", "[columns]\nC12 = { at = \"X2 Y3\", size = [120, 120] }")
+        .replace("[walls]", "[walls]\nP1 = { spec = \"K\", from = \"X1 Y3\", to = \"X2 Y3\" }");
+    let bars = bd_api::analyze(&f).bars;
+    let parts: Vec<_> = bars.iter().filter(|b| b.id == "P1").collect();
+    assert_eq!(parts.len(), 3);
+    // 束と箱が、下の横架材の天端から上の横架材の下端までつながる。真ん中は X = 455
+    assert!(parts.windows(2).all(|p| p[0].end == p[1].start));
+    assert!(parts.iter().all(|p| (p.start[0], p.start[1]) == (455.0, 1820.0)));
+    let text = ifc(&f, T).unwrap();
+    // 柱1本と部品3つが増える
+    assert_eq!(elements(&text).len(), 51 + 4);
+}

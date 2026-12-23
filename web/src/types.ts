@@ -1,7 +1,7 @@
 // Rust の crates/api が返す JSON の型
 export type Files = Record<string, string>;
 export type Vec3 = [number, number, number];
-export type Kind = 'column' | 'beam' | 'panel' | 'brace' | 'slab';
+export type Kind = 'column' | 'beam' | 'panel' | 'brace' | 'device' | 'slab';
 
 export interface Diagnostic { file: string; line: number; message: string }
 export interface Stop { file: string; line: number; item: string; message: string }
@@ -20,7 +20,7 @@ export interface Step {
 /** 使った壁の仕様 */
 export interface WallSpec { symbol: string; spec: string; multiplier: number }
 export interface WallRow {
-  id: string; symbol: string; direction: 'x' | 'y'; length_mm: number; multiplier: number; alpha: number | null;
+  id: string; symbol: string; direction: 'x' | 'y'; length_mm: number; multiplier: number; reduction: { symbol: string; factor: number; reason: string } | null;
 }
 /** 同じ要素が重なっている区間 */
 export interface Segment {
@@ -43,7 +43,7 @@ export interface GridLine { label: string; position: number }
 export interface Building {
   name: string; grid_x: GridLine[]; grid_y: GridLine[];
   /** 入力した壁の仕様。壁の spec はこの id を指す */
-  wall_specs: { id: string; multiplier: number; name: string; type: 'panel' | 'brace' | 'other' }[];
+  wall_specs: { id: string; multiplier: number; name: string; type: string; layer: 'face' | 'brace' | 'frame'; needs_foot: boolean }[];
   floors: { walls: { id: string; spec: string }[] }[];
 }
 export interface Analysis {

@@ -10,17 +10,23 @@ pub mod edit;
 mod geometry;
 mod parse;
 pub mod shape;
+mod source;
 pub mod units;
+pub mod wall;
 
 pub use diag::Diagnostic;
 pub use doc::{ENTRY, load, used_files};
 pub use geometry::{Point, area, contains_region, on_segment};
 pub use parse::parse;
+pub use source::{LATER_AMENDMENT, Source};
 
-use serde::Serialize;
+use serde::ser::SerializeStruct;
+use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use units::{KnPerM2, Meter, Mm, SquareMeter};
+use wall::WallElement;
 
 /// 長さの一致とみなす許容差 mm
 pub const EPS_MM: f64 = 0.01;
@@ -78,7 +84,6 @@ pub struct Building {
     /// 壁の仕様。書かれた順
     pub wall_specs: Vec<WallSpec>,
     pub wall_combinations: Vec<WallCombination>,
-    pub wall_symbols: Vec<WallSymbol>,
     /// 1階、2階の順
     pub floors: [Floor; 2],
     pub roof_beams: Vec<Beam>,
@@ -184,72 +189,32 @@ pub enum Direction {
 pub enum BraceFoot {
     From,
     To,
-    /// たすき掛け
-    Both,
 }
 
-/// 壁を作る要素1つの仕様。両面の面材や筋かいは別の仕様にし、同じ場所に重ねて配置する。
-/// 特定の製品や材料の値は、プログラムではなく入力が持つ
-#[derive(Debug, Clone, Serialize)]
+/// 入力に書いた壁の仕様1つ。面材1面、筋かい1組ごとに作り、同じ場所に重ねて配置する
+#[derive(Debug, Clone)]
 pub struct WallSpec {
     /// 図に書く記号を兼ねる
     pub id: String,
-    pub name: String,
-    pub multiplier: f64,
-    /// 大臣認定の番号。なければ告示の仕様として扱う
-    pub approval: Option<String>,
-    /// [`WallSymbol`] の id。なければ太い線で描く
-    pub symbol: Option<String>,
-    #[serde(flatten)]
-    pub element: Element,
+    /// 種類([`wall::WallType`])の名前
+    pub kind: &'static str,
+    pub element: Arc<dyn WallElement>,
 }
 
-/// 計算書の平面図に描く壁の形。点は [壁に沿う位置, 壁からの距離] で書く。
-/// 沿う位置は、壁の片方の端を 0、もう片方を 1 とする割合。距離は紙の上の mm。
-/// 筋かいでは下端のある側が 0、面材では張る側が正になる。
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct WallSymbol {
-    pub id: String,
-    /// 折れ線
-    pub lines: Vec<Vec<[f64; 2]>>,
-    /// 閉じた形の輪郭
-    pub polygons: Vec<Vec<[f64; 2]>>,
-    /// 塗りつぶす形
-    pub filled: Vec<Vec<[f64; 2]>>,
-    /// 円。沿う位置、距離、半径 mm
-    pub circles: Vec<[f64; 3]>,
-}
-
-impl WallSymbol {
-    /// 壁からの距離の範囲(0 を含む)
-    pub fn extent(&self) -> [f64; 2] {
-        let points =
-            self.lines.iter().chain(&self.polygons).chain(&self.filled).flatten().map(|p| [p[1], p[1]]);
-        let circles = self.circles.iter().map(|c| [c[1] - c[2], c[1] + c[2]]);
-        points.chain(circles).fold([0.0, 0.0], |a, b| [a[0].min(b[0]), a[1].max(b[1])])
+impl Serialize for WallSpec {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut out = s.serialize_struct("WallSpec", 6)?;
+        out.serialize_field("id", &self.id)?;
+        out.serialize_field("type", self.kind)?;
+        out.serialize_field("name", &self.element.name())?;
+        out.serialize_field("multiplier", &self.element.multiplier())?;
+        out.serialize_field("layer", &self.element.layer())?;
+        out.serialize_field("needs_foot", &self.element.needs_foot())?;
+        out.end()
     }
 }
 
-/// 要素の種類と、形を描くための寸法
-#[derive(Debug, Clone, Copy, Serialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum Element {
-    /// 片面に張る面材
-    Panel { thickness: Mm },
-    /// 筋かい1組。`size` は厚さ、幅
-    Brace { size: [Mm; 2] },
-    /// 軸組の中に納まるもの(制振ダンパーなど)
-    Other,
-}
-
-impl WallSpec {
-    /// 告示の併用と低減の決まりを当てはめられる面材か筋かいか
-    pub fn is_standard(&self) -> bool {
-        self.approval.is_none() && !matches!(self.element, Element::Other)
-    }
-}
-
-/// 認定の仕様や面材・筋かい以外を含む、重ねてよい組み合わせ
+/// 告示の併用の決まりによらない仕様を含む、重ねてよい組み合わせ
 #[derive(Debug, Clone, Serialize)]
 pub struct WallCombination {
     pub id: String,
@@ -277,7 +242,7 @@ pub struct Wall {
     pub direction: Direction,
     /// 面材を張る側。面材でなければ None
     pub side: Option<Side>,
-    /// 筋かいの下端がある側。筋かいでなければ None
+    /// 下端のある側。向きのない要素なら None
     pub foot: Option<BraceFoot>,
 }
 
@@ -316,11 +281,6 @@ impl Building {
     }
     pub fn wall_spec(&self, id: &str) -> Option<&WallSpec> {
         self.wall_specs.iter().find(|s| s.id == id)
-    }
-    /// 仕様に付けた図の形
-    pub fn symbol_of(&self, spec: &WallSpec) -> Option<&WallSymbol> {
-        let id = spec.symbol.as_ref()?;
-        self.wall_symbols.iter().find(|s| s.id == *id)
     }
     /// その階に立つ柱(2階は1階からの通し柱を含む)
     pub fn columns_on(&self, storey: usize) -> impl Iterator<Item = &Column> {

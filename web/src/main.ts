@@ -4,7 +4,7 @@ import { LAYERS, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const ENTRY = 'project.toml';
-const KIND = { column: '柱', beam: '横架材', panel: '耐力壁(面材)', brace: '耐力壁(筋かい)', slab: '床' };
+const KIND = { column: '柱', beam: '横架材', panel: '耐力壁(面材)', brace: '耐力壁(筋かい)', device: '耐力壁(部品)', slab: '床' };
 const DRAFT = 'building-designer/draft';
 const text = $<HTMLTextAreaElement>('text');
 
@@ -120,7 +120,7 @@ function drawMember() {
     // 向きの書き方(side、foot)が同じ、同じ種類の仕様だけを選べるようにする
     const specs = analysis.building.wall_specs;
     const mine = specs.find((x) => x.id === now);
-    const select = el('select', { id: 'spec' }, ...specs.filter((x) => x.type === mine?.type).map((x) =>
+    const select = el('select', { id: 'spec' }, ...specs.filter((x) => x.layer === mine?.layer && x.needs_foot === mine.needs_foot).map((x) =>
       el('option', { value: x.id, selected: x.id === now }, `${x.id} ${x.name}(倍率 ${x.multiplier})`))) as HTMLSelectElement;
     select.onchange = () => change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'spec'], JSON.stringify(select.value)) });
     parts.push(el('div', { className: 'size' }, el('label', {}, '仕様', select)));

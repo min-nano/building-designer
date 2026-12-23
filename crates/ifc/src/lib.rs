@@ -205,11 +205,6 @@ fn dot(a: Vec3, b: Vec3) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-/// 3D表示と IFC で同じ部材の立体
-pub fn building_bars(b: &Building) -> Vec<Bar> {
-    bars(b)
-}
-
 pub fn write(b: &Building, now: Timestamp) -> String {
     let version = env!("CARGO_PKG_VERSION");
     let mut l = Lines::default();
@@ -285,8 +280,10 @@ pub fn write(b: &Building, now: Timestamp) -> String {
 
     grid(&mut w, b, root);
     slabs(&mut w, b);
-    for bar in building_bars(b) {
-        member(&mut w, b, &bar);
+    let bars = bars(b);
+    for bar in &bars {
+        let same = bars.iter().filter(|o| o.item == bar.item && o.kind == bar.kind).count();
+        member(&mut w, b, bar, same > 1);
     }
 
     for (i, storey) in storeys.iter().enumerate() {
@@ -373,7 +370,8 @@ fn slabs(w: &mut Writer, b: &Building) {
     }
 }
 
-fn member(w: &mut Writer, b: &Building, bar: &Bar) {
+/// `double` は、同じ要素に同じ種類の部品がほかにもあること
+fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
     let storey = STOREY[bar.level];
     let id = &bar.id;
     let no = format!("{storey}_{id}");
@@ -439,12 +437,12 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar) {
             e.predefined = "NOTDEFINED";
             e.object_type = Some("STANDARD");
             e.name = format!("面材:{no}_{}", if outside { 1 } else { 2 });
-            e.type_name = format!("面材:{}", b.wall_spec(&wall.spec).map_or("", |s| &s.name));
+            e.type_name =
+                format!("面材:{}", b.wall_spec(&wall.spec).map_or(String::new(), |s| s.element.name()));
         }
         Kind::Brace => {
             let Some(wall) = wall() else { return };
             let f = wall_frame(b, bar.level, wall);
-            let double = wall.foot == Some(bd_model::BraceFoot::Both);
             let origin = [wall.from.x.0, wall.from.y.0, 0.0];
             let flat = |p: Vec3| [dot(sub(p, origin), f.along), p[2]];
             // 端を柱と横架材の内面で切り落とす
@@ -479,6 +477,17 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar) {
             // たすき掛けは同じ名前の2本にする
             e.name = format!("{}:{no}", if double { "筋かいダブル" } else { "筋かい" });
             e.type_name = format!("筋かい({section})");
+            e.properties = dimension(None);
+        }
+        Kind::Device => {
+            let profile = w.rectangle(bar.width, bar.depth);
+            e.shape = w.solid(profile, 0.0, len);
+            e.placement = w.in_storey(bar.level, bar.start, axis, cross(bar.up, axis));
+            e.key = format!("{}/part-{}", e.key, bar.part);
+            e.class = "IFCMEMBER";
+            e.predefined = "NOTDEFINED";
+            e.name = format!("{}:{no}", bar.part_name);
+            e.type_name = format!("{}({section})", bar.part_name);
             e.properties = dimension(None);
         }
         Kind::Slab => return,

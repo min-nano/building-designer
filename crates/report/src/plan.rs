@@ -5,8 +5,10 @@
 
 use crate::direction;
 use crate::typeset::text;
+use bd_model::shape::placement;
 use bd_model::units::Mm;
-use bd_model::{BraceFoot, Building, Direction, Point, Side, Wall, WallSymbol};
+use bd_model::wall::{Placement, Shape, WallElement};
+use bd_model::{Building, Direction, Point, Side, Wall};
 use bd_wood::{Segment, WallLine, WallQuantity, ceil_text, floor_text};
 use std::fmt::{Result, Write};
 
@@ -135,47 +137,48 @@ impl Canvas<'_> {
 }
 
 /// 壁の形を描く。`from` は沿う位置 0、`across` は壁からの距離 1 mm の向き(紙の上)
-fn draw_symbol(c: &mut Canvas, symbol: &WallSymbol, from: At, to: At, across: At) -> Result {
-    let at = |along: f64, away: f64| {
+fn draw_shapes(c: &mut Canvas, shapes: &[Shape], from: At, to: At, across: At) -> Result {
+    let at = |[along, away]: [f64; 2]| {
         (
             from.0 + (to.0 - from.0) * along + across.0 * away,
             from.1 + (to.1 - from.1) * along + across.1 * away,
         )
     };
-    let path = |points: &[[f64; 2]]| points.iter().map(|p| at(p[0], p[1])).collect::<Vec<At>>();
-    for shape in &symbol.filled {
-        c.polygon(&path(shape), &format!("fill: {WALL}, stroke: none"))?;
-    }
-    for shape in &symbol.polygons {
-        c.polygon(&path(shape), &format!("stroke: {WALL_LINE}"))?;
-    }
-    for line in &symbol.lines {
-        c.path(&path(line), WALL_LINE)?;
-    }
-    for [along, away, r] in &symbol.circles {
-        let (x, y) = at(*along, *away);
-        writeln!(
-            c.s,
-            "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {r:.3}mm, fill: white, stroke: {WALL_LINE}))",
-            x - r,
-            y - r
-        )?;
+    let path = |points: &[[f64; 2]]| points.iter().map(|p| at(*p)).collect::<Vec<At>>();
+    for shape in shapes {
+        match shape {
+            Shape::Filled(p) => c.polygon(&path(p), &format!("fill: {WALL}, stroke: none"))?,
+            Shape::Polygon(p) => c.polygon(&path(p), &format!("stroke: {WALL_LINE}"))?,
+            Shape::Line(p) => c.path(&path(p), WALL_LINE)?,
+            Shape::Circle(center, r) => {
+                let (x, y) = at(*center);
+                writeln!(
+                    c.s,
+                    "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {r:.3}mm, fill: white, stroke: {WALL_LINE}))",
+                    x - r,
+                    y - r
+                )?;
+            }
+        }
     }
     Ok(())
 }
 
+/// 形が壁から離れる範囲 mm(0 を含む)
+fn extent(shapes: &[Shape]) -> [f64; 2] {
+    let all = shapes.iter().map(Shape::extent);
+    all.fold([0.0, 0.0], |a, b| [a[0].min(b[0]), a[1].max(b[1])])
+}
+
 /// 仕様の表に載せる形の見本
-pub fn symbol_sample(symbol: &WallSymbol, both: bool) -> String {
+pub fn symbol_sample(element: &dyn WallElement) -> String {
     const LENGTH: f64 = 12.0;
-    let [low, high] = symbol.extent();
+    let shapes = element.symbol(&Placement::sample());
+    let [low, high] = extent(&shapes);
     let mut s = String::new();
-    let mut body = Canvas { s: &mut s };
-    let (a, b) = ((0.0, high + 0.4), (LENGTH, high + 0.4));
+    let y = high + 0.4;
     // String への書き込みは失敗しない
-    let _ = draw_symbol(&mut body, symbol, a, b, (0.0, -1.0));
-    if both {
-        let _ = draw_symbol(&mut body, symbol, b, a, (0.0, -1.0));
-    }
+    let _ = draw_shapes(&mut Canvas { s: &mut s }, &shapes, (0.0, y), (LENGTH, y), (0.0, -1.0));
     format!("box(width: {LENGTH}mm, height: {:.3}mm, {{\n{s}}})", high - low + 0.8)
 }
 
@@ -195,7 +198,7 @@ fn reach(b: &Building, storey: usize, segment: &Segment, toward: bool) -> f64 {
     let walls = b.floors[storey].walls.iter().filter(|w| segment.walls.contains(&w.id));
     walls
         .filter_map(|w| {
-            let [low, high] = b.symbol_of(b.wall_spec(&w.spec)?)?.extent();
+            let [low, high] = extent(&b.wall_spec(&w.spec)?.element.symbol(&placement(b, storey, w)));
             Some(if w.side.is_some_and(|s| (s == Side::Plus) == toward) { high } else { -low })
         })
         .fold(0.0, f64::max)
@@ -338,7 +341,15 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     // 筋かいなどは、面材の上に重ねる
     let (faces, inner): (Vec<&Wall>, Vec<&Wall>) = floor.walls.iter().partition(|w| w.side.is_some());
     for wall in faces.into_iter().chain(inner) {
-        wall_shape(&mut c, b, wall, at(wall.from), at(wall.to), label_side(wall.direction, at(wall.from)))?;
+        wall_shape(
+            &mut c,
+            b,
+            storey,
+            wall,
+            at(wall.from),
+            at(wall.to),
+            label_side(wall.direction, at(wall.from)),
+        )?;
     }
     for column in b.columns_on(storey) {
         let (x, y) = at(column.at);
@@ -360,29 +371,25 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
 }
 
 /// 壁の要素1つ。`label` は記号の文字を添える側
-fn wall_shape(c: &mut Canvas, b: &Building, wall: &Wall, from: At, to: At, label: f64) -> Result {
-    let Some(symbol) = b.wall_spec(&wall.spec).and_then(|s| b.symbol_of(s)) else {
-        return c.line(from, to, &format!("2.6pt + {WALL}"));
-    };
+fn wall_shape(
+    c: &mut Canvas,
+    b: &Building,
+    storey: usize,
+    wall: &Wall,
+    from: At,
+    to: At,
+    label: f64,
+) -> Result {
+    let Some(spec) = b.wall_spec(&wall.spec) else { return Ok(()) };
     let vertical = wall.direction == Direction::Y;
     let across = match wall.side {
-        Some(side) => {
-            if (side == Side::Plus) == vertical {
-                1.0
-            } else {
-                -1.0
-            }
-        }
+        // 紙の上では Y の正の側が上になる
+        Some(side) if (side == Side::Plus) == vertical => 1.0,
+        Some(_) => -1.0,
         None => -label,
     };
     let across = if vertical { (across, 0.0) } else { (0.0, across) };
-    if wall.foot != Some(BraceFoot::To) {
-        draw_symbol(c, symbol, from, to, across)?;
-    }
-    if matches!(wall.foot, Some(BraceFoot::To | BraceFoot::Both)) {
-        draw_symbol(c, symbol, to, from, across)?;
-    }
-    Ok(())
+    draw_shapes(c, &spec.element.symbol(&placement(b, storey, wall)), from, to, across)
 }
 
 /// 集計表。通りから平行に引き出した線を折り、行の下線につなぐ。`origin` は通りの位置を返す。

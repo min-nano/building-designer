@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 bd-model = { path = "crates/model" }
+bd-walls = { path = "crates/walls" }
 bd-wood = { path = "crates/wood" }
 bd-ifc = { path = "crates/ifc" }
 bd-report = { path = "crates/report" }

@@ -3,10 +3,12 @@
 //! 計算の各段は [`Step`] に式・代入・結果・根拠として残し、計算書と画面の両方が同じ記録を使う。
 //! 途中の値は丸めない。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
 
+use bd_model::shape::placement;
 use bd_model::units::{KiloNewton, Mm, SquareMeter, WallCm};
+use bd_model::wall::Reduction;
 use bd_model::{
-    Building, Direction, EPS_MM, Element, GridLine, Wall, WallCombination, WallSpec, area, contains_region,
-    floor_item,
+    Building, Direction, EPS_MM, GridLine, LATER_AMENDMENT, Source, Wall, WallCombination, WallSpec, area,
+    contains_region, floor_item,
 };
 use serde::Serialize;
 
@@ -16,26 +18,8 @@ const TOLERANCE: f64 = 1e-9;
 /// 壁倍率 1 の長さ 1 cm あたりの耐力 kN/cm(1.96 kN/m)
 const KN_PER_WALL_CM: f64 = 0.0196;
 
-/// 筋かいの倍率を低減する階高 mm
-const BRACE_REDUCTION_HEIGHT: f64 = 3_200.0;
-
 /// 併用したときの倍率の上限
 const MAX_MULTIPLIER: f64 = 7.0;
-
-/// 計算の根拠。確かめられていない点を必ず付ける
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Source {
-    /// 法令・告示・資料の名前と条項
-    pub title: &'static str,
-    /// 確かめた日
-    pub checked_on: &'static str,
-    /// 確かめられていない点。空でも、確かめた資料の範囲は docs/sources.md による
-    pub unverified: &'static str,
-}
-
-/// 昭56建告1100号の、令和6年国土交通省告示第447号より後の改正について
-const LATER_AMENDMENT: &str =
-    "令和6年告示第447号までの条文で確認。令和7年告示第976号による改正の内容は未確認";
 
 const LW: Source =
     Source {
@@ -62,11 +46,6 @@ const COMBINATION: Source = Source {
     checked_on: "2026-12-23",
     unverified: LATER_AMENDMENT,
 };
-const REDUCTION: Source =
-    Source {
-        title: "昭56建告1100号 別表第一 備考", checked_on: "2026-12-22", unverified: LATER_AMENDMENT
-    };
-
 /// 計算の1段
 #[derive(Debug, Clone, Serialize)]
 pub struct Step {
@@ -101,8 +80,8 @@ pub struct WallRow {
     pub length_mm: f64,
     /// 計算に使う倍率
     pub multiplier: f64,
-    /// 階高が 3.2 m を超える筋かいの低減 αh。低減の対象でなければ None
-    pub alpha: Option<f64>,
+    /// 配置による低減。なければ None
+    pub reduction: Option<Reduction>,
 }
 
 /// 同じ要素が重なっている区間。壁量はこの単位で求める
@@ -241,10 +220,8 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let mut used = Vec::new();
     let walls = [0, 1].map(|storey| {
         let row = |w: &Wall| {
-            let row = wall_row(b.levels.storey_height(storey).0, w, b.wall_spec(&w.spec)?);
-            if row.alpha.is_some() {
-                used.push(REDUCTION);
-            }
+            let row = wall_row(b, storey, w)?;
+            used.extend(row.reduction.as_ref().map(|r| r.source));
             Some(row)
         };
         b.floors[storey].walls.iter().filter_map(row).collect::<Vec<_>>()
@@ -304,14 +281,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let assumptions = assumptions(b, &specs, &segments);
     let specs = specs
         .into_iter()
-        .map(|s| SpecRow {
-            symbol: s.id.clone(),
-            spec: match &s.approval {
-                Some(number) => format!("{}(大臣認定 {number})", s.name),
-                None => s.name.clone(),
-            },
-            multiplier: s.multiplier,
-        })
+        .map(|s| SpecRow { symbol: s.id.clone(), spec: s.element.name(), multiplier: s.element.multiplier() })
         .collect();
     Ok(WallQuantity { steps, walls, segments, specs, lines, judgements, sources, assumptions, ok })
 }
@@ -365,7 +335,7 @@ fn find_segments(
                 Ok(v) => v,
                 Err(m) => {
                     let special =
-                        here.iter().find(|(w, _)| !is_standard(b, &w.spec)).map_or(*first, |(w, _)| *w);
+                        here.iter().find(|(w, _)| !by_notification(b, &w.spec)).map_or(*first, |(w, _)| *w);
                     errors.push((special.id.clone(), format!("{}〜{} の {m}", ends[0], ends[1])));
                     continue;
                 }
@@ -390,8 +360,8 @@ fn find_segments(
     if errors.is_empty() { Ok(out) } else { Err(errors) }
 }
 
-fn is_standard(b: &Building, id: &str) -> bool {
-    b.wall_spec(id).is_some_and(WallSpec::is_standard)
+fn by_notification(b: &Building, id: &str) -> bool {
+    b.wall_spec(id).is_some_and(|s| s.element.combines_by_notification())
 }
 
 /// 重なりを許す根拠になる入力(告示の決まりによるなら None)と、倍率の和の上限(1つだけなら None)
@@ -399,16 +369,16 @@ fn limit<'a>(b: &'a Building, ids: &[String]) -> Result<(Option<&'a WallCombinat
     if ids.len() < 2 {
         return Ok((None, None));
     }
-    // 認定によらない要素は、両面の面材と筋かい1組までが告示の別表第十一、第十二にある。
+    // 告示の面材と筋かいは、両面の面材と筋かい1組までが告示の別表第十一、第十二にある。
     // それより多い重なりは、同じ面の面材か筋かいの重複として、入力の検査で誤りにしてある
-    if ids.iter().all(|id| is_standard(b, id)) {
+    if ids.iter().all(|id| by_notification(b, id)) {
         return Ok((None, Some(MAX_MULTIPLIER)));
     }
     let mut found = b.wall_combinations.iter().filter(|c| matches(&c.specs, ids));
     let name = ids.join(" + ");
     let Some(first) = found.next() else {
         return Err(format!(
-            "{name} は、認定の仕様か、面材・筋かい以外を含む重なりです。認めてよければ wall_combinations に書いてください"
+            "{name} は、告示の併用の決まりによらない仕様を含む重なりです。認めてよければ wall_combinations に書いてください"
         ));
     };
     if let Some(other) = found.find(|c| (c.max - first.max).abs() > TOLERANCE) {
@@ -593,24 +563,17 @@ fn ai(alpha: f64, t: f64) -> f64 {
     1.0 + (1.0 / alpha.sqrt() - alpha) * 2.0 * t / (1.0 + 3.0 * t)
 }
 
-/// 倍率は入力値を使う。階高による低減は、告示の筋かいだけに行う(認定の仕様の扱いは認定書による)。
-fn wall_row(height: f64, w: &Wall, spec: &WallSpec) -> WallRow {
-    let brace = matches!(spec.element, Element::Brace { .. }) && spec.is_standard();
-    let alpha =
-        (brace && height > BRACE_REDUCTION_HEIGHT + EPS_MM).then(|| brace_reduction(w.length().0, height));
-    WallRow {
+fn wall_row(b: &Building, storey: usize, w: &Wall) -> Option<WallRow> {
+    let element = &b.wall_spec(&w.spec)?.element;
+    let reduction = element.reduction(&placement(b, storey, w));
+    Some(WallRow {
         id: w.id.clone(),
-        symbol: spec.id.clone(),
+        symbol: w.spec.clone(),
         direction: w.direction,
         length_mm: w.length().0,
-        multiplier: spec.multiplier * alpha.unwrap_or(1.0),
-        alpha,
-    }
-}
-
-/// 高さが 3.2 m を超える筋かいの低減 αh = 3.5·Ld/Ho(1.0 以下)
-fn brace_reduction(span: f64, height: f64) -> f64 {
-    if height > BRACE_REDUCTION_HEIGHT + bd_model::EPS_MM { (3.5 * span / height).min(1.0) } else { 1.0 }
+        multiplier: element.multiplier() * reduction.as_ref().map_or(1.0, |r| r.factor),
+        reduction,
+    })
 }
 
 fn assumptions(b: &Building, specs: &[&WallSpec], segments: &[Vec<Segment>; 2]) -> Vec<String> {
@@ -619,7 +582,7 @@ fn assumptions(b: &Building, specs: &[&WallSpec], segments: &[Vec<Segment>; 2]) 
         "床面積は outline で囲む面積です。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "見付面積は入力値です。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。",
         "荷重は床面積あたりに直した入力値です。仕様に合う値かどうかは設計者が確かめてください。",
-        "壁の仕様の名前と倍率は入力値です。告示の値や認定書と一致するか、くぎ・受材・最小寸法などの構造方法を満たすかは、設計者が確かめてください。",
+        "壁の仕様の倍率は、入力か壁の種類の定義にある値です。告示の値や認定書と一致するか、くぎ・受材・最小寸法などの構造方法を満たすかは、設計者が確かめてください。",
         "準耐力壁等は存在壁量に算入していません。",
         "積雪荷重は、地震時の重さに含めていません。",
         "構造計算の認定や評定を受けたプログラムではありません。確認申請に使う前に、別の方法で照合してください。",
@@ -632,12 +595,12 @@ fn assumptions(b: &Building, specs: &[&WallSpec], segments: &[Vec<Segment>; 2]) 
             b.co
         ));
     }
-    let approved: Vec<&str> = specs.iter().filter(|s| !s.is_standard()).map(|s| s.id.as_str()).collect();
-    let tall = [0, 1].iter().any(|s| b.levels.storey_height(*s).0 > BRACE_REDUCTION_HEIGHT + EPS_MM);
-    if !approved.is_empty() && tall {
+    let as_is: Vec<&str> =
+        specs.iter().filter(|s| !s.element.combines_by_notification()).map(|s| s.id.as_str()).collect();
+    if !as_is.is_empty() {
         v.push(format!(
-            "壁の仕様 {} では、階高が 3.2 m を超えるときの低減を行わず、入力した倍率をそのまま使いました。",
-            approved.join("、")
+            "壁の仕様 {} には、告示の併用と階高による低減の決まりを当てはめていません。",
+            as_is.join("、")
         ));
     }
     let used = |c: &&WallCombination| {
@@ -694,13 +657,6 @@ mod tests {
         assert_eq!(j(100.0, 0.0).sufficiency_text, "0.00");
         let none = j(0.0, 0.0);
         assert!(!none.ok && none.sufficiency.is_none());
-    }
-
-    #[test]
-    fn brace_reduction_starts_above_3200() {
-        assert_eq!(brace_reduction(910.0, 3200.0), 1.0);
-        assert!((brace_reduction(910.0, 3500.0) - 0.91).abs() < 1e-12);
-        assert_eq!(brace_reduction(1820.0, 3500.0), 1.0);
     }
 
     #[test]

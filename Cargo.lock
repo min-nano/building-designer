@@ -127,6 +127,7 @@ version = "0.0.1"
 dependencies = [
  "bd-ifc",
  "bd-model",
+ "bd-walls",
  "bd-wood",
  "serde",
  "serde_json",
@@ -165,10 +166,18 @@ name = "bd-report"
 version = "0.0.1"
 dependencies = [
  "bd-model",
+ "bd-walls",
  "bd-wood",
  "typst",
  "typst-layout",
  "typst-pdf",
+]
+
+[[package]]
+name = "bd-walls"
+version = "0.0.1"
+dependencies = [
+ "bd-model",
 ]
 
 [[package]]

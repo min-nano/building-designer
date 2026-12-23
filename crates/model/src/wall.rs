@@ -1,0 +1,195 @@
+//! 壁の種類(プラグイン)と本体の取り決め。
+//!
+//! 本体は `type` の名前で [`WallType`] を探し、[`WallElement`] の答えだけを使う。
+//! 特定の材料や製品の扱いは、すべてプラグインの側に書く。
+
+use crate::doc::Table;
+use crate::{BraceFoot, Mm, Source};
+use std::fmt::Debug;
+use std::ops::RangeInclusive;
+use std::sync::Arc;
+
+/// 壁の種類1つ。入力の `type = "…"` に対応する
+#[derive(Debug, Clone, Copy)]
+pub struct WallType {
+    /// `type` に書く名前
+    pub key: &'static str,
+    /// 仕様に書かれた項目を読む。読まなかった項目は、本体が「知らない項目」として知らせる。
+    /// 誤りは [`SpecInput`] が記録するので、値がそろわなければ None を返すだけでよい
+    pub read: fn(&SpecInput) -> Option<Arc<dyn WallElement>>,
+}
+
+/// 仕様1つ分の入力。`id` と `type` は本体が読む
+pub struct SpecInput<'t, 'a>(pub(crate) &'t Table<'a>);
+
+impl SpecInput<'_, '_> {
+    /// 必ず書く文字列
+    pub fn string(&self, key: &str) -> Option<String> {
+        self.0.string(key).map(str::to_string)
+    }
+    /// 書かなくてもよい文字列。空なら誤りを記録する
+    pub fn optional_string(&self, key: &str) -> Option<String> {
+        self.0.optional_string(key).map(str::to_string)
+    }
+    /// 必ず書く数値
+    pub fn number(&self, key: &str, range: RangeInclusive<f64>) -> Option<f64> {
+        self.0.number(key, range)
+    }
+    /// 必ず書く寸法 `[a, b]` mm
+    pub fn size(&self, key: &str, range: RangeInclusive<f64>) -> Option<[f64; 2]> {
+        self.0.size(key, range).map(|s| s.map(|Mm(v)| v))
+    }
+}
+
+/// 壁の要素1つの仕様。面材1面、筋かい1組のように、重ねて配置する単位で作る。
+///
+/// 返す図形は出力の形式によらない。画面・計算書・IFC への変換は本体が行う。
+pub trait WallElement: Debug + Send + Sync {
+    /// 計算書に書く名前
+    fn name(&self) -> String;
+
+    /// 倍率。配置による低減の前の値
+    fn multiplier(&self) -> f64;
+
+    /// 配置による倍率の低減。黙って小さくせず、理由と根拠を付ける
+    fn reduction(&self, _at: &Placement) -> Option<Reduction> {
+        None
+    }
+
+    /// 壁の中で占める場所。同じ場所の重なりを本体が誤りにする
+    fn layer(&self) -> Layer;
+
+    /// 配置に `foot`(下端のある側)を書く必要があるか
+    fn needs_foot(&self) -> bool {
+        false
+    }
+
+    /// 告示の併用の決まり(両面の面材と筋かい1組まで、和の上限 7)で重ねてよいか。
+    /// false なら、重ねるには入力の `wall_combinations` がいる
+    fn combines_by_notification(&self) -> bool {
+        false
+    }
+
+    /// 計算書の平面図に描く形。何も決めなければ太い線
+    fn symbol(&self, _at: &Placement) -> Vec<Shape> {
+        vec![Shape::Filled(vec![[0.0, -0.45], [1.0, -0.45], [1.0, 0.45], [0.0, 0.45]])]
+    }
+
+    /// 3D と IFC に描く立体。描かないものは空
+    fn solids(&self, _at: &Placement) -> Vec<Solid> {
+        Vec::new()
+    }
+}
+
+/// 倍率に掛ける低減
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Reduction {
+    /// 計算書に書く記号(例 "αh")
+    pub symbol: &'static str,
+    /// 掛ける値(1 以下)
+    pub factor: f64,
+    /// 計算書に書く理由
+    pub reason: &'static str,
+    pub source: Source,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layer {
+    /// 片面に張るもの。配置に `side` を書く
+    Face,
+    /// 筋かい。1組だけ入り、柱と柱の間ごとに配置する
+    Brace,
+    /// 軸組の中に納まる、そのほかのもの
+    Frame,
+}
+
+/// 配置された壁の寸法。長さは mm、壁に沿う位置は `from` の柱の芯から、高さは設計GLから測る
+#[derive(Debug, Clone, Copy)]
+pub struct Placement {
+    /// 柱の芯から芯までの長さ
+    pub length: f64,
+    /// 横架材の天端から天端まで
+    pub storey_height: f64,
+    /// 下と上の横架材の天端の高さ
+    pub beam_tops: [f64; 2],
+    /// 両端の柱の内面の位置
+    pub inner: [f64; 2],
+    /// 下の横架材の天端と、上の横架材の下端の高さ
+    pub clear: [f64; 2],
+    /// 両端の柱の、壁に直交する方向の寸法の大きい方
+    pub column_width: f64,
+    /// 下端のある側。[`WallElement::needs_foot`] が true のときだけある
+    pub foot: Option<BraceFoot>,
+}
+
+impl Placement {
+    /// 仕様の表の凡例やテストで使う、標準的な配置
+    pub fn sample() -> Self {
+        Self {
+            length: 910.0,
+            storey_height: 2_800.0,
+            beam_tops: [500.0, 3_300.0],
+            inner: [52.5, 857.5],
+            clear: [500.0, 3_120.0],
+            column_width: 105.0,
+            foot: Some(BraceFoot::From),
+        }
+    }
+}
+
+/// 平面図の形。点は [壁に沿う位置, 壁からの距離] で、沿う位置は `from` を 0、`to` を 1 とする割合、
+/// 距離は紙の上の mm。面材では張る側が、ほかでは記号の文字と反対の側が正になる
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
+    /// 折れ線
+    Line(Vec<[f64; 2]>),
+    /// 閉じた形の輪郭
+    Polygon(Vec<[f64; 2]>),
+    /// 塗りつぶす形
+    Filled(Vec<[f64; 2]>),
+    /// 円。中心と半径 mm
+    Circle([f64; 2], f64),
+}
+
+impl Shape {
+    /// 壁からの距離の範囲
+    pub fn extent(&self) -> [f64; 2] {
+        match self {
+            Shape::Circle([_, away], r) => [away - r, away + r],
+            Shape::Line(p) | Shape::Polygon(p) | Shape::Filled(p) => {
+                p.iter().fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], p| [a.min(p[1]), b.max(p[1])])
+            }
+        }
+    }
+}
+
+/// 立体の役割。3D の色分けと、IFC の種類・名前を決める
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Panel,
+    /// 両端を柱と横架材の面で切り落とす
+    Brace,
+    /// そのほか。IFC に書く部品の名前(例 "ダンパー")
+    Device(&'static str),
+}
+
+/// 直方体の部品1つ。中心線は壁の面の中にある
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Solid {
+    pub role: Role,
+    /// 中心線の両端 [壁に沿う位置, 高さ]
+    pub from: [f64; 2],
+    pub to: [f64; 2],
+    /// 壁に直交する方向の寸法
+    pub thickness: f64,
+    /// 壁の面の中で、中心線に直交する方向の寸法
+    pub depth: f64,
+    /// 壁の芯から中心線までの距離。面材では張る側、ほかでは X・Y の大きい側が正
+    pub offset: f64,
+}
+
+/// 仕様1行(`A = { type = "…" }`)だけを読む。種類のテストに使う
+pub fn read_spec(types: &[WallType], line: &str) -> Result<crate::WallSpec, Vec<crate::Diagnostic>> {
+    crate::parse::read_one_spec(types, line)
+}
