@@ -19,12 +19,12 @@ const PAGE: [f64; 2] = [174.0, 225.0];
 const PLAN: [f64; 2] = [96.0, 120.0];
 /// 左と下の、通り名を書く余白
 const LABEL: f64 = 10.0;
-/// 平面と集計表の間。引き出し線を通す
-const GAP: f64 = 10.0;
+/// 引き出し線が、折れるまで通りと平行に延びる長さと、折れたあと集計表までの長さ
+const STUB: [f64; 2] = [6.0, 0.5];
+/// 引き出し線を斜めに引く幅の範囲。行が通りから離れるほど広く取り、線どうしの空きを保つ
+const BEND: [f64; 2] = [3.5, 7.5];
 /// 上の集計表と、右の集計表の見出しの間
 const CLEAR: f64 = 6.0;
-/// 引き出し線を折る範囲(集計表の始まりからの距離)。ここまでは通りと平行に引く
-const BEND: [f64; 2] = [4.0, 0.5];
 /// 集計表の欄の幅: 通り、倍率 × 長さ、壁量
 const FIELDS: [f64; 3] = [15.0, 24.0, 15.0];
 const TABLE: f64 = FIELDS[0] + FIELDS[1] + FIELDS[2];
@@ -59,31 +59,20 @@ fn row_height(l: &WallLine) -> f64 {
     l.groups.len() as f64 * LINE + PADDING
 }
 
-/// 行の中心を、元の位置になるべく近く、重ならないように並べる。`wanted` は小さい順。
-fn spread(wanted: &[f64], sizes: &[f64]) -> Vec<f64> {
-    // かたまりごとに (先頭からのずれを引いた位置の合計, 件数, 全体の長さ) を持つ
-    let mut groups: Vec<(f64, usize, f64)> = Vec::new();
-    for (p, h) in wanted.iter().zip(sizes) {
-        let mut g = (p - h / 2.0, 1, *h);
-        while let Some(last) = groups.last().copied() {
-            if last.0 / last.1 as f64 + last.2 <= g.0 / g.1 as f64 {
-                break;
-            }
-            groups.pop();
-            g = (last.0 + g.0 - last.2 * g.1 as f64, last.1 + g.1, last.2 + g.2);
-        }
-        groups.push(g);
-    }
-    let mut out = Vec::new();
-    for (sum, n, _) in groups {
-        let mut top = sum / n as f64;
-        for _ in 0..n {
-            let h = sizes[out.len()];
-            out.push(top + h / 2.0);
-            top += h;
-        }
-    }
-    out
+/// 行を間を空けずに並べ、全体の中央を `middle` に置く。行の中心を返す
+fn stack(middle: f64, sizes: &[f64]) -> Vec<f64> {
+    let mut top = middle - sizes.iter().sum::<f64>() / 2.0;
+    let center = |h: &f64| {
+        top += h;
+        top - h / 2.0
+    };
+    sizes.iter().map(center).collect()
+}
+
+/// 引き出し線の斜めの部分の幅。`ends` は通りと、つなぐ行の下線の位置
+fn bend(ends: impl Iterator<Item = (f64, f64)>) -> f64 {
+    let farthest = ends.map(|(line, under)| (under - line).abs()).fold(0.0, f64::max);
+    (farthest / 2.0).clamp(BEND[0], BEND[1])
 }
 
 struct Canvas<'s> {
@@ -215,6 +204,8 @@ struct Frame {
     start: f64,
     /// 平面の端から表の始まりまでの距離
     reach: f64,
+    /// 引き出し線の斜めの部分の幅
+    bend: f64,
     up: bool,
 }
 
@@ -240,17 +231,20 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     let columns: Vec<&WallLine> = of(Direction::Y).collect();
     // 紙の上では Y の大きい通りが上に来る
     let rows: Vec<&WallLine> = of(Direction::X).rev().collect();
-    let place = |lines: &[&WallLine], to: &dyn Fn(f64) -> f64| {
-        let wanted: Vec<f64> = lines.iter().map(|l| to(l.position.0)).collect();
+    let place = |lines: &[&WallLine], length: f64, to: &dyn Fn(f64) -> f64| {
         let sizes: Vec<f64> = lines.iter().map(|l| row_height(l)).collect();
-        let centers = spread(&wanted, &sizes);
+        // 1つの表に見えるように、通りの位置によらず平面の中央にまとめる
+        let centers = stack(length / 2.0, &sizes);
+        let ends =
+            lines.iter().zip(centers.iter().zip(&sizes)).map(|(l, (c, h))| (to(l.position.0), c + h / 2.0));
+        let bend = bend(ends);
         let first = centers.first().map_or(0.0, |c| c - sizes[0] / 2.0);
         let last = centers.last().map_or(0.0, |c| c + sizes[sizes.len() - 1] / 2.0);
-        (centers, first, last)
+        (centers, first, last, bend)
     };
     let header = LINE + PADDING;
-    let (xs, xs_first, xs_last) = place(&columns, &|v| (v - x0) * k);
-    let (ys, ys_first, ys_last) = place(&rows, &|v| (y1 - v) * k);
+    let (xs, xs_first, xs_last, bend_above) = place(&columns, width, &|v| (v - x0) * k);
+    let (ys, ys_first, ys_last, bend_beside) = place(&rows, height, &|v| (y1 - v) * k);
 
     // 左の通り名は、平面の左端の壁に添える記号より外側に書く
     let widest = |s: &Segment| s.symbols.iter().map(|t| symbol_width(t)).fold(0.0, f64::max);
@@ -259,12 +253,12 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         .map(|s| symbol_offset(widest(s) / 2.0, reach(b, storey, s, false)) + widest(s) / 2.0 + 2.6)
         .fold(7.0, f64::max);
     let left = LABEL.max(grid_label + 3.0).max(header - xs_first);
-    let right = left + width.max(xs_last) + GAP;
+    let right = left + width.max(xs_last) + STUB[0] + bend_beside + STUB[1];
     // 右の集計表の見出しは平面より上に出るので、上の集計表をその分だけ離す
-    let gap_above = GAP.max(header - ys_first + CLEAR);
+    let gap_above = (STUB[0] + bend_above + STUB[1]).max(header - ys_first + CLEAR);
     let top = TABLE + gap_above;
-    // 合計の行は、平面と集計表のどちらからもはみ出した所に置く
-    let (total_x, total_y) = (left + width.max(xs_last) + TOTAL_GAP, top + height.max(ys_last) + TOTAL_GAP);
+    // 合計は、最後の行のすぐ先に置く
+    let (total_x, total_y) = (left + xs_last + TOTAL_GAP, top + ys_last + TOTAL_GAP);
     let size = [(right + TABLE).max(total_x + TOTAL), (top + height + LABEL).max(total_y + TOTAL)];
     let at = |p: Point| (left + (p.x.0 - x0) * k, top + (y1 - p.y.0) * k);
 
@@ -292,9 +286,9 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         c.line(at(*p), at(floor.outline[(i + 1) % floor.outline.len()]), "0.8pt + black")?;
     }
     // 引き出し線が壁の文字に重ならないように、文字の背景より先に描く
-    let beside = Frame { start: right, reach: right - left - width, up: false };
+    let beside = Frame { start: right, reach: right - left - width, bend: bend_beside, up: false };
     table(&mut c, beside, &rows, &ys, |v| top + v, |l| top + (y1 - l.position.0) * k)?;
-    let above = Frame { start: top - gap_above, reach: gap_above, up: true };
+    let above = Frame { start: top - gap_above, reach: gap_above, bend: bend_above, up: true };
     table(&mut c, above, &columns, &xs, |v| left + v, |l| left + (l.position.0 - x0) * k)?;
 
     // 記号の文字を添える側。平面の端にある壁では外側、ほかでは平面の中央に近い側。紙の上の向きで返す
@@ -423,7 +417,7 @@ fn table(
             c.row(f, line, LINE, [("left", label), ("left", plain(6.5, &formula)), ("right", sum)])?;
         }
         let (line, under) = (origin(l), v + h / 2.0);
-        let points = [(-f.reach, line), (-BEND[0], line), (-BEND[1], under), (TABLE, under)];
+        let points = [(-f.reach, line), (-f.bend - STUB[1], line), (-STUB[1], under), (TABLE, under)];
         c.path(&points.map(|(u, v)| f.at(u, v)), LEADER)?;
     }
     Ok(())
@@ -457,20 +451,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_stay_in_place_when_there_is_room() {
-        assert_eq!(spread(&[0.0, 10.0, 30.0], &[4.0, 4.0, 8.0]), [0.0, 10.0, 30.0]);
-        assert!(spread(&[], &[]).is_empty());
+    fn rows_are_stacked_around_the_middle() {
+        // 高さ 16 の表の中央が 20 に来る
+        let sizes = [4.0, 8.0, 4.0];
+        assert_eq!(stack(20.0, &sizes), [14.0, 20.0, 26.0]);
+        assert!(stack(20.0, &[]).is_empty());
     }
 
     #[test]
-    fn crowded_rows_never_overlap() {
-        let (wanted, sizes) = ([0.0, 1.0, 2.0, 9.0, 40.0], [4.0, 8.0, 4.0, 4.0, 4.0]);
-        let c = spread(&wanted, &sizes);
-        for i in 1..c.len() {
-            assert!(c[i] - c[i - 1] >= (sizes[i] + sizes[i - 1]) / 2.0 - 1e-9, "{c:?}");
-        }
-        assert_eq!(c[4], 40.0);
-        // 集まった行は、元の位置の平均のまわりに並ぶ
-        assert!(c[0] < 0.0 && c[3] > 9.0);
+    fn leaders_bend_wider_for_far_rows() {
+        assert_eq!(bend([(0.0, 1.0)].into_iter()), 3.5);
+        assert_eq!(bend([(0.0, 1.0), (30.0, 18.0)].into_iter()), 6.0);
+        assert_eq!(bend([(0.0, 50.0)].into_iter()), 7.5);
     }
 }
