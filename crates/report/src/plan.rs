@@ -31,6 +31,8 @@ const TABLE: f64 = FIELDS[0] + FIELDS[1] + FIELDS[2];
 /// 集計表の1行の高さと、行の上下の余白
 const LINE: f64 = 3.1;
 const PADDING: f64 = 1.3;
+/// 通りと通りの間の空き(約0.7行分)。平面の長さに収まらないときだけ狭める
+const SPACING: f64 = 2.2;
 /// 合計欄(合計、必要壁量、壁量充足率)の1行の高さと全体の高さ
 const TOTAL_LINE: f64 = 3.9;
 const TOTAL: f64 = TOTAL_LINE * 3.0;
@@ -59,12 +61,15 @@ fn row_height(l: &WallLine) -> f64 {
     l.groups.len() as f64 * LINE + PADDING
 }
 
-/// 行を間を空けずに並べ、全体の中央を `middle` に置く。行の中心を返す
-fn stack(middle: f64, sizes: &[f64]) -> Vec<f64> {
-    let mut top = middle - sizes.iter().sum::<f64>() / 2.0;
+/// 行を同じ間隔で並べ、全体の中央を平面の長さ `length` の中央に置く。行の中心を返す
+fn stack(length: f64, sizes: &[f64]) -> Vec<f64> {
+    let (rows, gaps) = (sizes.iter().sum::<f64>(), sizes.len().saturating_sub(1) as f64);
+    let spacing = ((length - rows) / gaps.max(1.0)).clamp(0.0, SPACING);
+    let mut top = (length - rows - spacing * gaps) / 2.0;
     let center = |h: &f64| {
-        top += h;
-        top - h / 2.0
+        let center = top + h / 2.0;
+        top += h + spacing;
+        center
     };
     sizes.iter().map(center).collect()
 }
@@ -234,7 +239,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     let place = |lines: &[&WallLine], length: f64, to: &dyn Fn(f64) -> f64| {
         let sizes: Vec<f64> = lines.iter().map(|l| row_height(l)).collect();
         // 1つの表に見えるように、通りの位置によらず平面の中央にまとめる
-        let centers = stack(length / 2.0, &sizes);
+        let centers = stack(length, &sizes);
         let ends =
             lines.iter().zip(centers.iter().zip(&sizes)).map(|(l, (c, h))| (to(l.position.0), c + h / 2.0));
         let bend = bend(ends);
@@ -452,9 +457,15 @@ mod tests {
 
     #[test]
     fn rows_are_stacked_around_the_middle() {
-        // 高さ 16 の表の中央が 20 に来る
         let sizes = [4.0, 8.0, 4.0];
-        assert_eq!(stack(20.0, &sizes), [14.0, 20.0, 26.0]);
+        // 高さ 16 と、空き 2.2 が2つ
+        let c = stack(40.0, &sizes);
+        for (a, b) in c.iter().zip([11.8, 20.0, 28.2]) {
+            assert!((a - b).abs() < 1e-9, "{c:?}");
+        }
+        // 収まらなければ空きを狭め、行は重ねない
+        assert_eq!(stack(18.0, &sizes), [2.0, 9.0, 16.0]);
+        assert_eq!(stack(10.0, &sizes), [-1.0, 5.0, 11.0]);
         assert!(stack(20.0, &[]).is_empty());
     }
 
