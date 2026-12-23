@@ -2,6 +2,7 @@
 //!
 //! 製品の値はすべてここに書き、入力からは何も受け取らない。
 
+use bd_model::Source;
 use bd_model::wall::{Layer, Placement, Role, Shape, Solid, WallElement, WallType};
 use std::sync::Arc;
 
@@ -20,6 +21,13 @@ impl WallElement for ExampleDamper {
     }
     fn multiplier(&self) -> f64 {
         3.5
+    }
+    fn source(&self) -> Source {
+        Source {
+            title: "なし(架空の製品)",
+            checked_on: "—",
+            unverified: "実在しない製品の例。設計には使えない",
+        }
     }
     fn layer(&self) -> Layer {
         Layer::Frame

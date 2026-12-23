@@ -202,12 +202,16 @@ fn step(s: &mut String, x: &Step, sources: &[bd_model::Source]) -> std::fmt::Res
 }
 
 fn specs(s: &mut String, b: &Building, w: &WallQuantity) -> std::fmt::Result {
-    writeln!(s, "#table(columns: (auto, auto, 1fr, auto), align: (center, center, left, right),")?;
-    writeln!(s, "table.header([記号], [図の形], [壁の仕様], [倍率]),")?;
+    writeln!(
+        s,
+        "#table(columns: (auto, auto, 1fr, auto, auto), align: (center, center, left, right, center),"
+    )?;
+    writeln!(s, "table.header([記号], [図の形], [壁の仕様], [倍率], [根拠]),")?;
     for x in &w.specs {
         let shape = b.wall_spec(&x.symbol).map(|s| plan::symbol_sample(&*s.element)).unwrap_or_default();
         let multiplier = floor_text(x.multiplier, 2);
-        writeln!(s, "[*#{}*], [#{shape}], [#{}], [{multiplier}],", text(&x.symbol), text(&x.spec))?;
+        let no = w.sources.iter().position(|o| *o == x.source).map_or(0, |i| i + 1);
+        writeln!(s, "[*#{}*], [#{shape}], [#{}], [{multiplier}], [{no}],", text(&x.symbol), text(&x.spec))?;
     }
     writeln!(s, ")\n")
 }

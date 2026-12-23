@@ -82,22 +82,30 @@ fn points_at_the_wrong_line() {
 
 #[test]
 fn wrong_wall_specs() {
-    let b = r#"B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90] }"#;
+    let b = r#"B = { type = "brace", size = [45, 90] }"#;
     for (from, to, message) in [
         // 使っている壁の側では重ねて知らせない
-        ("multiplier = 2.0, ", "", "multiplier がありません"),
-        ("2.0", "7.1", "範囲外"),
-        (r#"name = "筋かい 45×90", "#, "", "name がありません"),
         (r#"type = "brace", "#, "", "type がありません"),
-        (r#""brace""#, r#""braces""#, "panel、brace、cross-brace、other"),
+        (r#""brace""#, r#""braces""#, "plywood、brace、cross-brace"),
         (", size = [45, 90]", "", "size がありません"),
-        (", size = [45, 90]", ", size = [45, 90], thickness = 9", "知らない項目"),
-        (", size = [45, 90]", ", size = [45, 90], cross = true", "知らない項目"),
-        (" }", r#", approval = "" }"#, "空でない文字列"),
+        ("[45, 90]", "[90, 45]", "[厚さ, 幅] の順"),
+        // 倍率と名前は種類が決めるので、入力には書けない
+        ("size", "multiplier = 2.0, size", "知らない項目"),
+        ("size", "name = \"N\", size", "知らない項目"),
+        (
+            r#""brace", size = [45, 90]"#,
+            r#""plywood", nail = "N50", spacing = [150, 150]"#,
+            "thickness がありません",
+        ),
+        (
+            r#""brace", size = [45, 90]"#,
+            r#""plywood", thickness = 9, nail = "CN50", spacing = [150, 150]"#,
+            "告示の表に",
+        ),
     ] {
         one(&edited("project.toml", b, &b.replace(from, to)), "project.toml", "B = ", message);
     }
-    let long = format!("ABCDE = {{ type = \"other\", name = \"N\", multiplier = 2.5 }}\n{b}");
+    let long = format!("ABCDE = {{ type = \"example-damper\" }}\n{b}");
     one(&edited("project.toml", b, &long), "project.toml", "ABCDE", "半角4文字");
     // 仕様の表そのものがなければ、壁の1つずつでは知らせない
     let a = analyze(&edited("project.toml", "[wall_specs]", "[wall_spec]"));
@@ -140,9 +148,7 @@ fn wrong_wall_combinations() {
         (r#"K1 = { specs = ["K", "Z"], max = 7 }"#, "\"Z\" が wall_specs にありません"),
         (r#"K1 = { specs = ["A", "B"], max = 7 }"#, "告示で決まっている"),
     ] {
-        let list = format!(
-            "K = {{ type = \"other\", name = \"N\", multiplier = 3.5 }}\n[wall_combinations]\n{to}\n\n[floors.1]"
-        );
+        let list = format!("K = {{ type = \"example-damper\" }}\n[wall_combinations]\n{to}\n\n[floors.1]");
         let f = edited("project.toml", "[floors.1]", &list);
         one(&f, "project.toml", "K1", message);
     }

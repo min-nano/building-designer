@@ -69,11 +69,7 @@ fn uses_the_symbols_of_the_input() {
 
 #[test]
 fn unused_specs_are_not_listed() {
-    let f = edited(
-        "project.toml",
-        "C = {",
-        "D = { type = \"panel\", name = \"例\", multiplier = 3.7, thickness = 9 }\nC = {",
-    );
+    let f = edited("project.toml", "C = {", "D = { type = \"brace\", size = [30, 90] }\nC = {");
     assert_eq!(ok(&f).specs.len(), 3);
 }
 
@@ -186,25 +182,16 @@ K2 = { specs = ["A", "K", "A"], max = 5 }"#;
 }
 
 #[test]
-fn approved_specs_follow_their_certificate() {
-    // 認定番号のある筋かいは、入力した倍率のまま使い、重ねるには許可がいる
-    let b = r#"B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90] }"#;
-    let approved = b.replace(" }", r#", approval = "FRM-0000" }"#).replace("2.0", "1.9");
-    let mut f = edited("project.toml", b, &approved);
-    let t = f.get_mut("frame.toml").unwrap();
-    *t = t.replace("floor_2 = 3350", "floor_2 = 3950").replace("eaves = 6022", "eaves = 6622");
-    let a = analyze(&f);
-    assert_eq!(a.stops.len(), 1, "{:?}", a.diagnostics);
-    assert_eq!(a.stops[0].item, "floors.1.walls.W9");
-    assert!(bd_api::ifc(&f, bd_api::Timestamp { unix_seconds: 0 }).is_err());
-
-    *f.get_mut("project.toml").unwrap() +=
-        "\n[wall_combinations]\nK1 = { specs = [\"A\", \"B\"], max = 7 }\n";
-    let w = ok(&f);
-    let row = w.walls[0].iter().find(|r| r.id == "W9").unwrap();
-    assert_eq!((row.multiplier, &row.reduction), (1.9, &None));
-    assert_eq!(w.specs[1].spec, "筋かい 45×90(大臣認定 FRM-0000)");
-    assert!(w.assumptions.iter().any(|a| a.contains("壁の仕様 B には")));
+fn the_type_decides_the_multiplier() {
+    let a = r#"A = { type = "plywood", thickness = 9, nail = "N50", spacing = [150, 150] }"#;
+    let w = ok(&edited("project.toml", a, &a.replace("N50", "CN50").replace("[150, 150]", "[75, 150]")));
+    assert_eq!(w.specs[0].multiplier, 3.7);
+    assert_eq!(w.specs[0].spec, "構造用合板 9mm(大壁、CN50@外周75・他150)");
+    // 91 × 3.7 × 4 + 91 × 2.0
+    near(w.judgements[0].existing.0, 1528.8);
+    for s in &w.specs {
+        assert!(w.sources.contains(&s.source));
+    }
 }
 
 #[test]

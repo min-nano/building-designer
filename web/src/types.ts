@@ -18,7 +18,7 @@ export interface Step {
   id: string; title: string; formula: string; substitution: string; value: number; result: string; source: Source;
 }
 /** 使った壁の仕様 */
-export interface WallSpec { symbol: string; spec: string; multiplier: number }
+export interface WallSpec { symbol: string; spec: string; multiplier: number; source: Source }
 export interface WallRow {
   id: string; symbol: string; direction: 'x' | 'y'; length_mm: number; multiplier: number; reduction: { symbol: string; factor: number; reason: string } | null;
 }

@@ -64,10 +64,11 @@ pub struct Step {
 pub struct SpecRow {
     /// 入力で付けた id
     pub symbol: String,
-    /// 仕様の名前と認定番号
+    /// 仕様の名前
     pub spec: String,
-    /// 入力した倍率。階高による低減の前の値
+    /// 階高による低減の前の倍率
     pub multiplier: f64,
+    pub source: Source,
 }
 
 /// 配置した壁の要素1つ
@@ -221,6 +222,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let walls = [0, 1].map(|storey| {
         let row = |w: &Wall| {
             let row = wall_row(b, storey, w)?;
+            used.extend(b.wall_spec(&w.spec).map(|s| s.element.source()));
             used.extend(row.reduction.as_ref().map(|r| r.source));
             Some(row)
         };
@@ -281,7 +283,12 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let assumptions = assumptions(b, &specs, &segments);
     let specs = specs
         .into_iter()
-        .map(|s| SpecRow { symbol: s.id.clone(), spec: s.element.name(), multiplier: s.element.multiplier() })
+        .map(|s| SpecRow {
+            symbol: s.id.clone(),
+            spec: s.element.name(),
+            multiplier: s.element.multiplier(),
+            source: s.element.source(),
+        })
         .collect();
     Ok(WallQuantity { steps, walls, segments, specs, lines, judgements, sources, assumptions, ok })
 }
@@ -582,7 +589,7 @@ fn assumptions(b: &Building, specs: &[&WallSpec], segments: &[Vec<Segment>; 2]) 
         "床面積は outline で囲む面積です。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "見付面積は入力値です。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。",
         "荷重は床面積あたりに直した入力値です。仕様に合う値かどうかは設計者が確かめてください。",
-        "壁の仕様の倍率は、入力か壁の種類の定義にある値です。告示の値や認定書と一致するか、くぎ・受材・最小寸法などの構造方法を満たすかは、設計者が確かめてください。",
+        "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",
         "積雪荷重は、地震時の重さに含めていません。",
         "構造計算の認定や評定を受けたプログラムではありません。確認申請に使う前に、別の方法で照合してください。",

@@ -68,9 +68,9 @@ C1 = { at = "X1 Y1", size = [120, 120] }
 
 ```toml
 [wall_specs]
-A = { type = "panel", name = "構造用合板 9mm(大壁、N50@150以下)", multiplier = 2.5, thickness = 9 }
-B = { type = "brace", name = "筋かい 45×90", multiplier = 2.0, size = [45, 90] }
-C = { type = "cross-brace", name = "筋かい 45×90 たすき掛け", multiplier = 4.0, size = [45, 90] }
+A = { type = "plywood", thickness = 9, nail = "N50", spacing = [150, 150] }
+B = { type = "brace", size = [45, 90] }
+C = { type = "cross-brace", size = [45, 90] }
 
 [floors.1.walls]
 W1 = { spec = "A", from = "X1 Y3", to = "X3 Y3", side = "+Y" }
@@ -86,27 +86,26 @@ W3 = { spec = "B", from = "X1 Y3", to = "X2 Y3", foot = "to" }
 
 | `type` | 内容 | 書く項目 |
 |---|---|---|
-| `panel` | 面材1面 | `name`、`multiplier`、`thickness`(厚さ mm) |
-| `brace` | 片側の筋かい | `name`、`multiplier`、`size = [厚さ, 幅]`(mm) |
-| `cross-brace` | たすき掛けの筋かい | `brace` と同じ |
-| `other` | 専用の種類がまだない、軸組の中に納まるもの。3D と IFC には描かない | `name`、`multiplier` |
-| `example-damper` | 製品の種類の例。**架空の製品なので設計には使えない** | なし。名前も倍率も種類が持つ |
+| `plywood` | 構造用合板1面(大壁) | `thickness`(厚さ mm)、`nail`(`"N50"`、`"NZ50"`、`"CN50"`、`"CNZ50"`)、`spacing = [外周, その他]`(くぎの間隔 mm) |
+| `brace` | 片側の筋かい(木材) | `size = [厚さ, 幅]`(mm) |
+| `cross-brace` | たすき掛けの筋かい(木材) | `brace` と同じ |
+| `example-damper` | 製品の種類の例。**架空の製品なので設計には使えない** | なし |
 
-- `name` は計算書に書く名前、`multiplier` は倍率(0.1〜7)です。告示の値や認定書と合うかは、設計者が確かめてください。
-- 大臣認定の仕様には、`approval = "認定番号"` を添えます。書かなければ告示の仕様として扱います。
-- 階高が 3.2 m を超える階では、`brace` と `cross-brace` の倍率を自動で低減します。入力するのは低減前の値です。`approval` のある仕様は低減しません。
+- **倍率と名前は書きません。** 種類が、寸法やくぎから告示の表で決めます。表にない組み合わせは、近い値で代わりにせず誤りにします。
+- 構造用合板は厚さ 7.5 mm 以上だけを扱います。それより薄いものは屋内の壁などに限られ、入力から屋外かどうかが分からないためです。
+- 階高が 3.2 m を超える階では、`brace` と `cross-brace` の倍率を自動で低減し、理由を計算書に書きます。
 - 種類はプログラムの部品(プラグイン)です。足し方は [wall-types.md](wall-types.md) にあります。
 
 ## [wall_combinations]
 
-`approval` のない面材と筋かいは、両面の面材と筋かい1組まで、告示の別表にある組み合わせとして重ねられます。倍率の和の上限は 7 です。
+構造用合板と筋かいは、両面の面材と筋かい1組まで、告示の別表にある組み合わせとして重ねられます。倍率の和の上限は 7 です。
 
-`approval` のある仕様や、`other`、製品の種類をほかの仕様と重ねるときは、認める組み合わせをここに書きます。書いていない重なりがあると止まります。
+`example-damper` のような製品の種類をほかの仕様と重ねるときは、認める組み合わせをここに書きます。書いていない重なりがあると止まります。
 
 ```toml
 [wall_specs]
-K = { type = "other", name = "制振ダンパー(例)", multiplier = 3.5 }
-D = { type = "panel", name = "構造用合板 9mm(大壁、CN50@外周75・他150以下)", multiplier = 3.7, thickness = 9 }
+K = { type = "example-damper" }
+D = { type = "plywood", thickness = 9, nail = "CN50", spacing = [75, 150] }
 
 [wall_combinations]
 K1 = { specs = ["K", ["A", "D"]], max = 7.0 }       # K と、A か D のどちらか1つ
@@ -140,4 +139,4 @@ K2 = { specs = ["K", "A", "A"], max = 5.0 }         # K と、両面の A
 
 次の場合は、理由を示して止まります: 2階建て以外、2階の張り出し、斜めの外形、斜めの耐力壁、認めていない壁の重なり。
 
-次のものは入力欄がないか確かめておらず、**プログラムは気付けません**: 告示の値と違う倍率、小屋裏の物置等、準耐力壁等、積雪、くぎや受材の仕様。該当する建物には使わないでください。
+次のものは入力欄がないか確かめておらず、**プログラムは気付けません**: 小屋裏の物置等、準耐力壁等、積雪、受材の仕様、合板の種類(屋外は特類)。該当する建物には使わないでください。

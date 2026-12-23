@@ -1,6 +1,5 @@
 //! 筋かい1組。片側(`brace`)とたすき掛け(`cross-brace`)
 
-use crate::Basics;
 use bd_model::wall::{Layer, Placement, Reduction, Role, Shape, Solid, SpecInput, WallElement, WallType};
 use bd_model::{BraceFoot, EPS_MM, LATER_AMENDMENT, Source};
 use std::sync::Arc;
@@ -16,17 +15,39 @@ const REDUCTION: Source =
         title: "昭56建告1100号 別表第一 備考", checked_on: "2026-12-22", unverified: LATER_AMENDMENT
     };
 
+const TABLE: Source = Source {
+    title: "昭56建告1100号 別表第一(二)項〜(六)項",
+    checked_on: "2026-12-23",
+    unverified: LATER_AMENDMENT,
+};
+
+/// 木材の筋かいの厚さ(以上)と、片側・たすき掛けの倍率。幅はどれも 9 cm 以上。大きい順
+const ROWS: [(f64, f64, f64); 4] = [(90.0, 3.0, 5.0), (45.0, 2.0, 4.0), (30.0, 1.5, 3.0), (15.0, 1.0, 2.0)];
+const WIDTH: f64 = 90.0;
+
 #[derive(Debug)]
 struct Brace {
-    basics: Basics,
+    multiplier: f64,
     /// 厚さ、幅 mm
     size: [f64; 2],
     cross: bool,
 }
 
 fn read(t: &SpecInput, cross: bool) -> Option<Arc<dyn WallElement>> {
-    let (basics, size) = (Basics::read(t), t.size("size", 5.0..=300.0));
-    Some(Arc::new(Brace { basics: basics?, size: size?, cross }))
+    let size = t.size("size", 5.0..=300.0)?;
+    let Some(multiplier) = multiplier(size, cross) else {
+        t.error(
+            "size",
+            "告示の筋かいは、厚さ 15 mm 以上、幅 90 mm 以上です。[厚さ, 幅] の順に書いてください",
+        );
+        return None;
+    };
+    Some(Arc::new(Brace { multiplier, size, cross }))
+}
+
+fn multiplier([thickness, width]: [f64; 2], cross: bool) -> Option<f64> {
+    let row = ROWS.iter().find(|(least, ..)| width >= WIDTH && thickness >= *least)?;
+    Some(if cross { row.2 } else { row.1 })
 }
 
 impl Brace {
@@ -40,14 +61,17 @@ impl Brace {
 
 impl WallElement for Brace {
     fn name(&self) -> String {
-        self.basics.full_name()
+        let [thickness, width] = self.size;
+        format!("筋かい {thickness}×{width}{}", if self.cross { " たすき掛け" } else { "" })
     }
     fn multiplier(&self) -> f64 {
-        self.basics.multiplier
+        self.multiplier
     }
-    /// 告示の筋かいだけを低減する。認定の仕様の扱いは認定書による
+    fn source(&self) -> Source {
+        TABLE
+    }
     fn reduction(&self, at: &Placement) -> Option<Reduction> {
-        let applies = self.basics.approval.is_none() && at.storey_height > REDUCTION_HEIGHT + EPS_MM;
+        let applies = at.storey_height > REDUCTION_HEIGHT + EPS_MM;
         applies.then(|| Reduction {
             symbol: "αh",
             factor: alpha_h(at.length, at.storey_height),
@@ -62,7 +86,7 @@ impl WallElement for Brace {
         !self.cross
     }
     fn combines_by_notification(&self) -> bool {
-        self.basics.approval.is_none()
+        true
     }
     /// 直角三角形。下端のある側が低い
     fn symbol(&self, at: &Placement) -> Vec<Shape> {
@@ -98,13 +122,27 @@ mod tests {
 
     #[test]
     fn reduction_starts_above_3200() {
-        let basics = Basics { name: "例".into(), multiplier: 2.0, approval: None };
-        let mut b = Brace { basics, size: [45.0, 90.0], cross: false };
+        let b = Brace { multiplier: 2.0, size: [45.0, 90.0], cross: false };
         let at = |length, storey_height| Placement { length, storey_height, ..Placement::sample() };
         assert!(b.reduction(&at(910.0, 3200.0)).is_none());
         assert!((b.reduction(&at(910.0, 3500.0)).unwrap().factor - 0.91).abs() < 1e-12);
         assert_eq!(b.reduction(&at(1820.0, 3500.0)).unwrap().factor, 1.0);
-        b.basics.approval = Some("FRM-0000".into());
-        assert!(b.reduction(&at(910.0, 3500.0)).is_none());
+    }
+
+    #[test]
+    fn follows_the_table() {
+        for (size, single, cross) in [
+            ([15.0, 90.0], 1.0, 2.0),
+            ([30.0, 90.0], 1.5, 3.0),
+            ([45.0, 90.0], 2.0, 4.0),
+            ([45.0, 105.0], 2.0, 4.0),
+            // 9 cm 角のたすき掛けは2倍ではなく 5
+            ([90.0, 90.0], 3.0, 5.0),
+        ] {
+            assert_eq!((multiplier(size, false), multiplier(size, true)), (Some(single), Some(cross)));
+        }
+        assert_eq!(multiplier([45.0, 89.0], false), None);
+        assert_eq!(multiplier([90.0, 45.0], false), None);
+        assert_eq!(multiplier([14.0, 90.0], false), None);
     }
 }

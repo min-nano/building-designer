@@ -23,13 +23,13 @@ pub struct WallType {
 pub struct SpecInput<'t, 'a>(pub(crate) &'t Table<'a>);
 
 impl SpecInput<'_, '_> {
+    /// `key` の行を示して誤りを記録する。このあと None を返す
+    pub fn error(&self, key: &str, message: &str) {
+        self.0.error(key, message);
+    }
     /// 必ず書く文字列
     pub fn string(&self, key: &str) -> Option<String> {
         self.0.string(key).map(str::to_string)
-    }
-    /// 書かなくてもよい文字列。空なら誤りを記録する
-    pub fn optional_string(&self, key: &str) -> Option<String> {
-        self.0.optional_string(key).map(str::to_string)
     }
     /// 必ず書く数値
     pub fn number(&self, key: &str, range: RangeInclusive<f64>) -> Option<f64> {
@@ -48,8 +48,11 @@ pub trait WallElement: Debug + Send + Sync {
     /// 計算書に書く名前
     fn name(&self) -> String;
 
-    /// 倍率。配置による低減の前の値
+    /// 倍率。配置による低減の前の値。入力には書かせず、寸法や留め方から種類が決める
     fn multiplier(&self) -> f64;
+
+    /// 倍率の根拠
+    fn source(&self) -> Source;
 
     /// 配置による倍率の低減。黙って小さくせず、理由と根拠を付ける
     fn reduction(&self, _at: &Placement) -> Option<Reduction> {

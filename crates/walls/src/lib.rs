@@ -4,37 +4,12 @@
 
 mod brace;
 mod example_damper;
-mod other;
-mod panel;
+mod plywood;
 
-use bd_model::wall::{SpecInput, WallType};
+use bd_model::wall::WallType;
 
 /// 使える種類。ここに足すと、入力・計算・計算書・3D・IFC のすべてで使える
-pub const TYPES: &[WallType] = &[panel::TYPE, brace::SINGLE, brace::CROSS, other::TYPE, example_damper::TYPE];
-
-/// 名前と倍率を入力から受け取る種類に共通の項目
-#[derive(Debug, Clone)]
-struct Basics {
-    name: String,
-    multiplier: f64,
-    /// 大臣認定の番号。なければ告示の仕様として扱う
-    approval: Option<String>,
-}
-
-impl Basics {
-    fn read(t: &SpecInput) -> Option<Self> {
-        let (name, multiplier) = (t.string("name"), t.number("multiplier", 0.1..=7.0));
-        let approval = t.optional_string("approval");
-        Some(Self { name: name?, multiplier: multiplier?, approval })
-    }
-
-    fn full_name(&self) -> String {
-        match &self.approval {
-            Some(number) => format!("{}(大臣認定 {number})", self.name),
-            None => self.name.clone(),
-        }
-    }
-}
+pub const TYPES: &[WallType] = &[plywood::TYPE, brace::SINGLE, brace::CROSS, example_damper::TYPE];
 
 #[cfg(test)]
 mod tests {
@@ -53,17 +28,15 @@ mod tests {
     /// 入力がいる種類は、ここに見本の仕様を足す
     #[test]
     fn every_type_keeps_the_agreement() {
-        let basics = "name = \"例\", multiplier = 2.0";
         for t in TYPES {
             let rest = match t.key {
-                "panel" => format!(", {basics}, thickness = 9"),
-                "brace" | "cross-brace" => format!(", {basics}, size = [45, 90]"),
-                "other" => format!(", {basics}"),
-                _ => String::new(),
+                "plywood" => ", thickness = 9, nail = \"N50\", spacing = [150, 150]",
+                "brace" | "cross-brace" => ", size = [45, 90]",
+                _ => "",
             };
             let spec = bd_model::wall::read_spec(TYPES, &format!("S = {{ type = \"{}\"{rest} }}", t.key));
             let element = spec.unwrap_or_else(|e| panic!("{}: {e:?}", t.key)).element;
-            assert!(!element.name().is_empty());
+            assert!(!element.name().is_empty() && !element.source().title.is_empty());
             assert!((0.1..=7.0).contains(&element.multiplier()));
             let tall = Placement { storey_height: 3_600.0, ..Placement::sample() };
             for foot in [BraceFoot::From, BraceFoot::To] {
