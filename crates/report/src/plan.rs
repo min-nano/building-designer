@@ -8,7 +8,7 @@ use crate::typeset::text;
 use bd_model::shape::placement;
 use bd_model::units::Mm;
 use bd_model::wall::{Placement, Shape, WallElement};
-use bd_model::{Building, Direction, EPS_MM, Point, Side, Wall};
+use bd_model::{Building, Direction, EPS_MM, LineWidth, Point, Side, Wall};
 use bd_wood::{Segment, WallLine, WallQuantity, ceil_text, floor_text};
 use std::fmt::{Result, Write};
 
@@ -43,21 +43,26 @@ const TOTAL: f64 = TOTAL_LINE * 3.0;
 /// 最後の行の下線と合計欄の間。文字どうしの空きが、見出しと最初の行の間と同じになる値
 const TOTAL_GAP: f64 = 1.75;
 
+/// 線の太さ、色、一点鎖線かどうか
+#[derive(Clone, Copy)]
+struct Pen(LineWidth, &'static str, bool);
+
 /// 寸法線と寸法補助線
-const THIN: &str = "0.3pt + rgb(\"#999999\")";
-/// 基準線(一点鎖線)
-const GRID: &str = "(thickness: 0.3pt, paint: rgb(\"#888888\"), \
-                    dash: (array: (4mm, 0.7mm, 0.5mm, 0.7mm), phase: 0mm))";
-/// 壁の形の色と線
-const WALL: &str = "rgb(\"#2563a8\")";
-const WALL_LINE: &str = "0.8pt + rgb(\"#2563a8\")";
+const DIMENSION_PEN: Pen = Pen(LineWidth::Fine, "#999999", false);
+/// 基準線
+const GRID: Pen = Pen(LineWidth::Fine, "#999999", true);
+const LEADER: Pen = Pen(LineWidth::Fine, "#777777", false);
+const OUTLINE: Pen = Pen(LineWidth::Thick, "#000000", false);
+/// 柱の輪郭。対角線がつぶれるほど小さい柱では、輪郭も極細線にする
+const COLUMN: Pen = Pen(LineWidth::Medium, "#000000", false);
+const SMALL_COLUMN: Pen = Pen(LineWidth::ExtraFine, "#000000", false);
+/// 小さい柱とみなす幅 mm(紙の上)
+const SMALL: f64 = 1.5;
+const DIAGONAL: Pen = Pen(LineWidth::ExtraFine, "#000000", false);
+/// 壁の形の色
+const WALL: &str = "#2563a8";
 /// 形と記号の文字の間 mm
 const CLEARANCE: f64 = 0.6;
-
-/// 柱の輪郭と対角線の太さ mm。小さい柱がつぶれないように、柱の幅に対する割合と上限で決める
-const COLUMN_LINE: [f64; 2] = [0.08, 0.14];
-
-const LEADER: &str = "0.5pt + rgb(\"#777777\")";
 
 type At = (f64, f64);
 
@@ -146,7 +151,7 @@ impl Dimensions {
     fn draw(&self, c: &mut Canvas, at: impl Fn(f64, f64) -> At) -> Result {
         let mut chain = |points: &[f64], distance: f64, text: &dyn Fn(usize) -> f64| {
             for (i, pair) in points.windows(2).enumerate() {
-                c.line(at(pair[0], distance), at(pair[1], distance), THIN)?;
+                c.line(at(pair[0], distance), at(pair[1], distance), DIMENSION_PEN)?;
                 let t = length_text(pair[1] - pair[0]);
                 let size = [text_width(&t), DIMENSION_LINE];
                 let center = at((pair[0] + pair[1]) / 2.0, text(i));
@@ -198,10 +203,18 @@ fn levels(held: &[f64], k: f64) -> Vec<usize> {
 
 struct Canvas<'s> {
     s: &'s mut String,
+    /// 図全体を縮める率。線は縮めず、紙の上の太さを保つ
+    fit: f64,
 }
 
 impl Canvas<'_> {
-    fn line(&mut self, a: At, b: At, stroke: &str) -> Result {
+    fn stroke(&self, Pen(width, color, chain): Pen) -> String {
+        let dash = if chain { "(array: (4mm, 0.7mm, 0.5mm, 0.7mm), phase: 0mm)" } else { "none" };
+        format!("(thickness: {:.3}mm, paint: rgb(\"{color}\"), dash: {dash})", width.mm() / self.fit)
+    }
+
+    fn line(&mut self, a: At, b: At, pen: Pen) -> Result {
+        let stroke = self.stroke(pen);
         writeln!(
             self.s,
             "place(line(start: ({:.3}mm, {:.3}mm), end: ({:.3}mm, {:.3}mm), stroke: {stroke}))",
@@ -216,7 +229,8 @@ impl Canvas<'_> {
     }
 
     /// 折れ線
-    fn path(&mut self, points: &[At], stroke: &str) -> Result {
+    fn path(&mut self, points: &[At], pen: Pen) -> Result {
+        let stroke = self.stroke(pen);
         let parts: Vec<String> = points
             .iter()
             .enumerate()
@@ -228,9 +242,11 @@ impl Canvas<'_> {
         writeln!(self.s, "place(curve(stroke: {stroke}, {}))", parts.join(", "))
     }
 
-    fn polygon(&mut self, points: &[At], style: &str) -> Result {
+    /// 閉じた形。`fill` は塗る色
+    fn polygon(&mut self, points: &[At], fill: &str, pen: Pen) -> Result {
+        let stroke = self.stroke(pen);
         let points: Vec<String> = points.iter().map(|p| format!("({:.3}mm, {:.3}mm)", p.0, p.1)).collect();
-        writeln!(self.s, "place(polygon({style}, {}))", points.join(", "))
+        writeln!(self.s, "place(polygon(fill: {fill}, stroke: {stroke}, {}))", points.join(", "))
     }
 
     /// `center` を中心とする枠に文字を置く。`up` なら下から上へ読む向きにする。
@@ -263,14 +279,14 @@ fn draw_shapes(c: &mut Canvas, shapes: &[Shape], from: At, to: At, across: At) -
     let path = |points: &[[f64; 2]]| points.iter().map(|p| at(*p)).collect::<Vec<At>>();
     for shape in shapes {
         match shape {
-            Shape::Filled(p) => c.polygon(&path(p), &format!("fill: {WALL}, stroke: none"))?,
-            Shape::Polygon(p) => c.polygon(&path(p), &format!("stroke: {WALL_LINE}"))?,
-            Shape::Line(p) => c.path(&path(p), WALL_LINE)?,
-            Shape::Circle(center, r) => {
+            Shape::Polygon(width, p) => c.polygon(&path(p), "none", Pen(*width, WALL, false))?,
+            Shape::Line(width, p) => c.path(&path(p), Pen(*width, WALL, false))?,
+            Shape::Circle(width, center, r) => {
+                let stroke = c.stroke(Pen(*width, WALL, false));
                 let (x, y) = at(*center);
                 writeln!(
                     c.s,
-                    "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {r:.3}mm, fill: white, stroke: {WALL_LINE}))",
+                    "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {r:.3}mm, fill: white, stroke: {stroke}))",
                     x - r,
                     y - r
                 )?;
@@ -295,7 +311,7 @@ pub fn symbol_sample(element: &dyn WallElement) -> String {
     let mut s = String::new();
     let y = high + 0.4;
     // String への書き込みは失敗しない
-    let _ = draw_shapes(&mut Canvas { s: &mut s }, &shapes, (0.0, y), (LENGTH, y), (0.0, -1.0));
+    let _ = draw_shapes(&mut Canvas { s: &mut s, fit: 1.0 }, &shapes, (0.0, y), (LENGTH, y), (0.0, -1.0));
     format!("box(width: {LENGTH}mm, height: {:.3}mm, {{\n{s}}})", high - low + 0.8)
 }
 
@@ -405,7 +421,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         size[0],
         size[1]
     )?;
-    let mut c = Canvas { s };
+    let mut c = Canvas { s, fit };
 
     for l in &b.grid_x {
         let x = at(Point { x: l.position, y: Mm(y0) }).0;
@@ -429,18 +445,18 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         let near =
             points().filter(|p| (p.x.0 - x).abs() < EPS_MM).map(|p| p.y.0).fold(f64::INFINITY, f64::min);
         let (x, y) = at(Point { x: Mm(x), y: Mm(near) });
-        c.line((x, y), (x, top + height + dims_x.total), THIN)?;
+        c.line((x, y), (x, top + height + dims_x.total), DIMENSION_PEN)?;
     }
     for y in dims_y.held.iter().copied().filter(|y| off(&b.grid_y, *y)) {
         let near =
             points().filter(|p| (p.y.0 - y).abs() < EPS_MM).map(|p| p.x.0).fold(f64::INFINITY, f64::min);
         let (x, y) = at(Point { x: Mm(near), y: Mm(y) });
-        c.line((x, y), (left - dims_y.total, y), THIN)?;
+        c.line((x, y), (left - dims_y.total, y), DIMENSION_PEN)?;
     }
     dims_x.draw(&mut c, |x, away| (left + (x - x0) * k, top + height + away))?;
     dims_y.draw(&mut c, |y, away| (left - away, top + (y1 - y) * k))?;
     for (i, p) in floor.outline.iter().enumerate() {
-        c.line(at(*p), at(floor.outline[(i + 1) % floor.outline.len()]), "0.8pt + black")?;
+        c.line(at(*p), at(floor.outline[(i + 1) % floor.outline.len()]), OUTLINE)?;
     }
     // 引き出し線が壁の文字に重ならないように、文字の背景より先に描く
     let beside = Frame { start: right, reach: right - left - width, bend: bend_beside, up: false };
@@ -505,14 +521,14 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
     for column in b.columns_on(storey) {
         let (x, y) = at(column.at);
         let (w, h) = (column.size[0].0 * k, column.size[1].0 * k);
-        // 白抜きの四角に対角線。線の外側が柱の寸法になる
-        let line = (w.min(h) * COLUMN_LINE[0]).min(COLUMN_LINE[1]);
-        let stroke = format!("{line:.3}mm + black");
+        // 白抜きの四角に対角線。輪郭の線の外側が柱の寸法になる
+        let pen = if w.min(h) * fit < SMALL { SMALL_COLUMN } else { COLUMN };
+        let line = pen.0.mm() / fit;
         let (dx, dy) = ((w - line) / 2.0, (h - line) / 2.0);
         let corners = [(x - dx, y - dy), (x + dx, y - dy), (x + dx, y + dy), (x - dx, y + dy)];
-        c.polygon(&corners, &format!("fill: white, stroke: {stroke}"))?;
-        c.line(corners[0], corners[2], &stroke)?;
-        c.line(corners[1], corners[3], &stroke)?;
+        c.polygon(&corners, "white", pen)?;
+        c.line(corners[0], corners[2], DIAGONAL)?;
+        c.line(corners[1], corners[3], DIAGONAL)?;
     }
     for (center, size, t) in labels {
         c.cell(center, size, "center", false, &t)?;

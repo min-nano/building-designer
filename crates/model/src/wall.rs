@@ -4,7 +4,7 @@
 //! 特定の材料や製品の扱いは、すべてプラグインの側に書く。
 
 use crate::doc::Table;
-use crate::{BraceFoot, Mm, Source};
+use crate::{BraceFoot, LineWidth, Mm, Source};
 use std::fmt::Debug;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -73,9 +73,9 @@ pub trait WallElement: Debug + Send + Sync {
         false
     }
 
-    /// 計算書の平面図に描く形。`scale` は縮尺(実際の 1 mm が紙の上で何 mm か)。何も決めなければ太い線
+    /// 計算書の平面図に描く形。`scale` は縮尺(実際の 1 mm が紙の上で何 mm か)。何も決めなければ極太線
     fn symbol(&self, _at: &Placement, _scale: f64) -> Vec<Shape> {
-        vec![Shape::Filled(vec![[0.0, -0.45], [1.0, -0.45], [1.0, 0.45], [0.0, 0.45]])]
+        vec![Shape::Line(LineWidth::ExtraThick, vec![[0.0, 0.0], [1.0, 0.0]])]
     }
 
     /// 3D と IFC に描く立体。描かないものは空
@@ -146,22 +146,22 @@ impl Placement {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
     /// 折れ線
-    Line(Vec<[f64; 2]>),
+    Line(LineWidth, Vec<[f64; 2]>),
     /// 閉じた形の輪郭
-    Polygon(Vec<[f64; 2]>),
-    /// 塗りつぶす形
-    Filled(Vec<[f64; 2]>),
+    Polygon(LineWidth, Vec<[f64; 2]>),
     /// 円。中心と半径 mm
-    Circle([f64; 2], f64),
+    Circle(LineWidth, [f64; 2], f64),
 }
 
 impl Shape {
-    /// 壁からの距離の範囲
+    /// 壁からの距離の範囲。線の太さを含む
     pub fn extent(&self) -> [f64; 2] {
         match self {
-            Shape::Circle([_, away], r) => [away - r, away + r],
-            Shape::Line(p) | Shape::Polygon(p) | Shape::Filled(p) => {
-                p.iter().fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], p| [a.min(p[1]), b.max(p[1])])
+            Shape::Circle(width, [_, away], r) => [away - r - width.mm() / 2.0, away + r + width.mm() / 2.0],
+            Shape::Line(width, p) | Shape::Polygon(width, p) => {
+                let half = width.mm() / 2.0;
+                let all = p.iter().map(|p| p[1]);
+                all.fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], v| [a.min(v - half), b.max(v + half)])
             }
         }
     }

@@ -2,8 +2,8 @@
 //!
 //! 製品の値はすべてここに書き、入力からは何も受け取らない。
 
-use bd_model::Source;
 use bd_model::wall::{Layer, Placement, Role, Shape, Solid, WallElement, WallType};
+use bd_model::{LineWidth, Source};
 use std::sync::Arc;
 
 pub const TYPE: WallType = WallType { key: "example-damper", read: |_| Some(Arc::new(ExampleDamper)) };
@@ -36,10 +36,10 @@ impl WallElement for ExampleDamper {
     fn symbol(&self, _: &Placement, scale: f64) -> Vec<Shape> {
         let (half, radius) = (75.0 * scale, 42.0 * scale);
         vec![
-            Shape::Line(vec![[0.0, 0.0], [0.35, 0.0]]),
-            Shape::Line(vec![[0.65, 0.0], [1.0, 0.0]]),
-            Shape::Polygon(vec![[0.35, -half], [0.65, -half], [0.65, half], [0.35, half]]),
-            Shape::Circle([0.5, 0.0], radius),
+            Shape::Line(LineWidth::Medium, vec![[0.0, 0.0], [0.35, 0.0]]),
+            Shape::Line(LineWidth::Medium, vec![[0.65, 0.0], [1.0, 0.0]]),
+            Shape::Polygon(LineWidth::Medium, vec![[0.35, -half], [0.65, -half], [0.65, half], [0.35, half]]),
+            Shape::Circle(LineWidth::Medium, [0.5, 0.0], radius),
         ]
     }
     /// 上下の束と、中央の箱

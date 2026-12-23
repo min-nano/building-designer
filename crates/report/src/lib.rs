@@ -6,7 +6,7 @@ mod typeset;
 pub use typeset::Error;
 
 use bd_model::wall::Reduction;
-use bd_model::{Building, Direction, input_hash};
+use bd_model::{Building, Direction, LineWidth, input_hash};
 use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
 use std::fmt::Write;
 use typeset::text;
@@ -50,6 +50,7 @@ pub(crate) fn source(b: &Building, w: &WallQuantity, meta: Meta) -> String {
 fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> std::fmt::Result {
     let version = env!("CARGO_PKG_VERSION");
     let short = meta.input_hash.get(..16).unwrap_or(meta.input_hash);
+    let rule = LineWidth::ExtraFine.mm();
     writeln!(
         s,
         r##"#let ng = rgb("#b3261e")
@@ -60,7 +61,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> s
   footer: context text(size: 7.5pt, fill: sub)[入力 {short} #h(1fr) #counter(page).display("1 / 1", both: true)])
 #set text(font: "BIZ UDGothic", size: 9pt, lang: "ja", cjk-latin-spacing: none)
 #set par(leading: 0.7em, justify: false)
-#set table(stroke: 0.4pt + rgb("#999999"), inset: (x: 5pt, y: 4pt))
+#set table(stroke: {rule}mm + rgb("#999999"), inset: (x: 5pt, y: 4pt))
 #show table.cell.where(y: 0): set text(weight: "bold")
 #set heading(numbering: "1.")
 #show heading.where(level: 1): set text(size: 12pt)

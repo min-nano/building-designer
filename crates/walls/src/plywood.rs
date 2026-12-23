@@ -1,7 +1,7 @@
 //! 構造用合板1面(大壁)
 
 use bd_model::wall::{Layer, Placement, Role, Shape, Solid, SpecInput, WallElement, WallType};
-use bd_model::{LATER_AMENDMENT, Source};
+use bd_model::{LATER_AMENDMENT, LineWidth, Source};
 use std::sync::Arc;
 
 pub const TYPE: WallType = WallType { key: "plywood", read };
@@ -99,7 +99,7 @@ impl WallElement for Plywood {
     }
     /// 張る側に寄せた線
     fn symbol(&self, _: &Placement, _: f64) -> Vec<Shape> {
-        vec![Shape::Filled(vec![[0.0, 0.2], [1.0, 0.2], [1.0, 1.0], [0.0, 1.0]])]
+        vec![Shape::Line(LineWidth::ExtraThick, vec![[0.0, 0.6], [1.0, 0.6]])]
     }
     /// 上下の横架材の天端から天端まで、柱の外面に張る
     fn solids(&self, at: &Placement) -> Vec<Solid> {

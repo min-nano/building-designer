@@ -8,6 +8,7 @@ mod diag;
 mod doc;
 pub mod edit;
 mod geometry;
+mod line;
 mod parse;
 pub mod shape;
 mod source;
@@ -17,6 +18,7 @@ pub mod wall;
 pub use diag::Diagnostic;
 pub use doc::{ENTRY, load, used_files};
 pub use geometry::{Point, area, contains_region, on_segment};
+pub use line::LineWidth;
 pub use parse::parse;
 pub use source::{LATER_AMENDMENT, Source};
 
