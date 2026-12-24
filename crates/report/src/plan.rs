@@ -26,6 +26,8 @@ const BUBBLE: f64 = 5.5;
 const BUBBLE_TEXT: f64 = 4.6;
 /// 通り名の丸どうしの空き
 const BUBBLE_GAP: f64 = 0.4;
+/// 壁の記号の文字の高さ
+const LABEL: f64 = 3.0;
 /// 寸法の文字の大きさ pt と、1文字の幅、1段の高さ
 const DIMENSION: f64 = 5.5;
 const DIGIT: f64 = 1.08;
@@ -492,14 +494,10 @@ fn symbol_width(symbol: &str) -> f64 {
     symbol.chars().map(width).sum()
 }
 
-/// 区間に重なる記号のうち、一番広いものの幅 mm
-fn widest(s: &Segment) -> f64 {
-    s.symbols.iter().map(|t| symbol_width(t)).fold(0.0, f64::max)
-}
-
-/// 壁の芯から記号の中心までの距離。`half` は文字の幅か高さの半分、`reach` はその側に出る形の大きさ
-fn symbol_offset(half: f64, reach: f64) -> f64 {
-    (half + 0.9).max(2.4).max(reach + half + CLEARANCE)
+/// 壁の芯から記号の中心までの距離。`reach` は、文字の側に出る形の大きさ
+fn symbol_offset(reach: f64) -> f64 {
+    let half = LABEL / 2.0;
+    (half + 0.9).max(reach + half + CLEARANCE)
 }
 
 /// 区間の形が、軸の正の側(`toward` が true)か負の側に出る大きさ mm。
@@ -645,11 +643,8 @@ impl<'w> Layout<'w> {
         // 寸法線と通り名は、壁に添える記号より外側に書く
         let margin = |d: Direction| {
             let of = w.segments[storey].iter().filter(move |s| s.direction == d);
-            of.map(|s| {
-                let half = if d == Direction::Y { widest(s) / 2.0 } else { 1.5 };
-                symbol_offset(half, reach(b, &paper, storey, s, false)) + half + 1.5
-            })
-            .fold(3.5, f64::max)
+            of.map(|s| symbol_offset(reach(b, &paper, storey, s, false)) + LABEL / 2.0 + 1.5)
+                .fold(3.5, f64::max)
         };
         let dims_y = Dimensions::new(held(b, storey, |p| p.y.0), &b.grid_y, k, false, margin(Direction::Y));
         let dims_x = Dimensions::new(held(b, storey, |p| p.x.0), &b.grid_x, k, true, margin(Direction::X));
@@ -739,20 +734,16 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         } else {
             at(Point { x: Mm(middle), y: segment.position })
         };
-        // 重なっている要素の記号は、横の壁では A+B と並べ、縦の壁では上から下へ積む
-        let strong = |t: &str| format!("strong({})", plain(7.0, t));
-        let (t, size, half) = if up {
-            let lines: Vec<String> = segment.symbols.iter().map(|t| strong(t)).collect();
-            let body = format!("{{ set par(leading: 0.3em); {} }}", lines.join(" + linebreak() + "));
-            (body, [widest(segment) + 0.8, 3.0 * lines.len() as f64], widest(segment) / 2.0)
-        } else {
-            let t = segment.symbols.join("+");
-            (strong(&t), [symbol_width(&t) + 0.8, 3.0], 1.5)
-        };
+        // 重なっている要素の記号は A+B と並べる。縦の壁では、寸法と同じく下から上へ読む向きにする
+        let t = segment.symbols.join("+");
+        let long = symbol_width(&t) + 0.8;
+        let size = if up { [LABEL, long] } else { [long, LABEL] };
+        let t = format!("strong({})", plain(7.0, &t));
+        let t = if up { format!("rotate(-90deg, reflow: true, {t})") } else { t };
         let away = label_side(segment.direction, (x, y));
         // 紙の上では Y の正の側が上になる
         let distance =
-            symbol_offset(half, reach(b, paper, storey, segment, if up { away > 0.0 } else { away < 0.0 }));
+            symbol_offset(reach(b, paper, storey, segment, if up { away > 0.0 } else { away < 0.0 }));
         let center = if up { (x + away * distance, y) } else { (x, y + away * distance) };
         // 引き出し線だけを隠す背景。このあと床を塗るので、平面の中では見えない
         let [bw, bh] = size;
