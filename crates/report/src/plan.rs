@@ -80,7 +80,7 @@ const DIMENSION_PEN: Pen = Pen(LineWidth::Fine, "#999999", false);
 const GRID: Pen = Pen(LineWidth::Fine, "#999999", true);
 const LEADER: Pen = Pen(LineWidth::Fine, "#777777", false);
 /// 柱の輪郭。対角線がつぶれるほど小さい柱では、輪郭も極細線にする
-const COLUMN: Pen = Pen(LineWidth::Medium, "#000000", false);
+const COLUMN: Pen = Pen(LineWidth::Fine, "#000000", false);
 const SMALL_COLUMN: Pen = Pen(LineWidth::ExtraFine, "#000000", false);
 /// 小さい柱とみなす幅 mm(紙の上)
 const SMALL: f64 = 1.5;
