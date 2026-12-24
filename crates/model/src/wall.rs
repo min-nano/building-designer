@@ -201,6 +201,17 @@ impl Shape {
             Shape::Fill(p) => range(p, 0.0),
         }
     }
+    /// 壁に沿う範囲。円は中心だけで、線の太さは含まない
+    pub fn along(&self) -> [f64; 2] {
+        let of = |points: &[[f64; 2]]| {
+            let all = points.iter().map(|p| p[0]);
+            all.fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], v| [a.min(v), b.max(v)])
+        };
+        match self {
+            Shape::Circle(_, center, _) => of(&[*center]),
+            Shape::Line(_, p) | Shape::Polygon(_, p) | Shape::Fill(p) => of(p),
+        }
+    }
 }
 
 fn range(points: &[[f64; 2]], half: f64) -> [f64; 2] {

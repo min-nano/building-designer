@@ -1,5 +1,6 @@
 //! 計算書PDF。計算過程([`bd_wood::Step`])をそのまま組版する。ここでは計算しない。
 
+mod labels;
 mod plan;
 mod typeset;
 

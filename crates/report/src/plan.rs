@@ -4,6 +4,7 @@
 //! 最後の行の先に方向ごとの合計を置き、壁量の列にそろえる。値は [`bd_wood::WallLine`] のもので、ここでは計算しない。
 
 use crate::direction;
+use crate::labels::{self, Rect, Request};
 use crate::typeset::{self, text};
 use bd_model::shape::placement;
 use bd_model::units::Mm;
@@ -504,13 +505,14 @@ fn symbol_offset(reach: f64) -> f64 {
 }
 
 /// 区間の形が、軸の正の側(`toward` が true)か負の側に出る大きさ mm。
-/// 面材でない要素は文字と反対側に描くので、文字の側には負の距離の形だけが出る
-fn reach(b: &Building, paper: &Paper, storey: usize, segment: &Segment, toward: bool) -> f64 {
+/// 面材でない要素は、文字をいつも置く側(`usual`)の反対に描くので、いつもの側には負の距離の形だけが出る
+fn reach(b: &Building, paper: &Paper, storey: usize, segment: &Segment, toward: bool, usual: bool) -> f64 {
     let walls = b.floors[storey].walls.iter().filter(|w| segment.walls.contains(&w.id));
     walls
         .filter_map(|w| {
             let [low, high] = extent(&b.wall_spec(&w.spec)?.element.symbol(&placement(b, storey, w), paper));
-            Some(if w.side.is_some_and(|s| (s == Side::Plus) == toward) { high } else { -low })
+            let positive = w.side.map_or(!usual, |s| (s == Side::Plus) == toward);
+            Some(if positive { high } else { -low })
         })
         .fold(0.0, f64::max)
 }
@@ -646,7 +648,7 @@ impl<'w> Layout<'w> {
         // 寸法線と通り名は、壁に添える記号より外側に書く
         let margin = |d: Direction| {
             let of = w.segments[storey].iter().filter(move |s| s.direction == d);
-            of.map(|s| symbol_offset(reach(b, &paper, storey, s, false)) + LABEL / 2.0 + 1.5)
+            of.map(|s| symbol_offset(reach(b, &paper, storey, s, false, true)) + LABEL / 2.0 + 1.5)
                 .fold(3.5, f64::max)
         };
         let dims_y =
@@ -730,7 +732,16 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         let (low, edge) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
         if low == edge { -1.0 } else { 1.0 }
     };
-    let mut labels: Vec<Label> = Vec::new();
+    let mut fixed: Vec<Rect> = Vec::new();
+    for column in b.columns_on(storey) {
+        fixed.push(Rect::around(at(column.at), column.size.map(|v| paper.column(v.0))));
+    }
+    for wall in &floor.walls {
+        let ends = [at(wall.from), at(wall.to)];
+        fixed.extend(wall_rects(b, paper, storey, wall, ends, label_side(wall.direction, ends[0])));
+    }
+    let mut texts = Vec::new();
+    let mut requests = Vec::new();
     for segment in &w.segments[storey] {
         let up = segment.direction == Direction::Y;
         let middle = (segment.span[0] + segment.span[1]) / 2.0;
@@ -747,9 +758,18 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         let t = if up { format!("rotate(-90deg, reflow: true, {t})") } else { t };
         let away = label_side(segment.direction, (x, y));
         // 紙の上では Y の正の側が上になる
-        let distance =
-            symbol_offset(reach(b, paper, storey, segment, if up { away > 0.0 } else { away < 0.0 }));
-        let center = if up { (x + away * distance, y) } else { (x, y + away * distance) };
+        let toward = if up { away > 0.0 } else { away < 0.0 };
+        let distance = [(toward, true), (!toward, false)]
+            .map(|(toward, usual)| symbol_offset(reach(b, paper, storey, segment, toward, usual)));
+        let span = (segment.span[1] - segment.span[0]) * k;
+        requests.push(Request { size, middle: (x, y), up, span, away, distance });
+        texts.push(t);
+    }
+    let centers =
+        labels::arrange(&requests, &fixed, Rect::between((left, top), (left + width, top + height)));
+    let mut labels: Vec<Label> = Vec::new();
+    for ((center, request), t) in centers.into_iter().zip(&requests).zip(texts) {
+        let size = request.size;
         // 引き出し線だけを隠す背景。このあと床を塗るので、平面の中では見えない
         let [bw, bh] = size;
         let back = format!("box(fill: white, width: {bw:.3}mm, height: {bh:.3}mm)");
@@ -819,6 +839,11 @@ fn wall_shape(
     label: f64,
 ) -> Result {
     let Some(spec) = b.wall_spec(&wall.spec) else { return Ok(()) };
+    draw_shapes(c, &spec.element.symbol(&placement(b, storey, wall), paper), from, to, across(wall, label))
+}
+
+/// 壁の形の正の側の向き(紙の上)
+fn across(wall: &Wall, label: f64) -> At {
     let vertical = wall.direction == Direction::Y;
     let across = match wall.side {
         // 紙の上では Y の正の側が上になる
@@ -826,8 +851,31 @@ fn wall_shape(
         Some(_) => -1.0,
         None => -label,
     };
-    let across = if vertical { (across, 0.0) } else { (0.0, across) };
-    draw_shapes(c, &spec.element.symbol(&placement(b, storey, wall), paper), from, to, across)
+    if vertical { (across, 0.0) } else { (0.0, across) }
+}
+
+/// 壁の形が占める四角。形ごとに1つ
+fn wall_rects(
+    b: &Building,
+    paper: &Paper,
+    storey: usize,
+    wall: &Wall,
+    [from, to]: [At; 2],
+    label: f64,
+) -> Vec<Rect> {
+    let Some(spec) = b.wall_spec(&wall.spec) else { return Vec::new() };
+    let (dx, dy) = across(wall, label);
+    let at = |along: f64, away: f64| {
+        (from.0 + (to.0 - from.0) * along + dx * away, from.1 + (to.1 - from.1) * along + dy * away)
+    };
+    let shapes = spec.element.symbol(&placement(b, storey, wall), paper);
+    shapes
+        .iter()
+        .map(|shape| {
+            let ([low, high], [start, end]) = (shape.extent(), shape.along());
+            Rect::between(at(start, low), at(end, high))
+        })
+        .collect()
 }
 
 /// 集計表。通りから平行に引き出した線を折り、行の下線につなぐ。`origin` は通りの位置を返す。
