@@ -76,7 +76,7 @@ const ROWS: [Row; 4] = [
 
 /// 真壁の内側に並べる点の、壁に沿う幅と間隔の目安 mm(紙の上)
 const DOT: f64 = 0.2;
-const DOT_PITCH: f64 = 0.8;
+const DOT_PITCH: f64 = 1.6;
 
 /// 帯の片側に、小さい点を等間隔に付けた形。両端は間隔の半分だけ空ける。
 /// `levels` は、平らな側、点の付け根、点の先
@@ -179,7 +179,7 @@ impl WallElement for Plywood {
                 let clear = |[a, b]: [f64; 2]| [a + grown, b - grown];
                 let sizes = [DOT, DOT_PITCH].map(|v| v / paper.length(1.0) / at.length);
                 let base = face - thickness;
-                let tip = base - paper.thickness(0.0);
+                let tip = base - thickness;
                 at.bays
                     .iter()
                     .map(|bay| {
@@ -254,7 +254,7 @@ mod tests {
         // 105 mm 角の柱の面は 1/50 で 1.05 mm、1/100 で 0.525 mm
         near(range(Mount::Outset, 9.0, 50.0), 1.05, 1.23);
         near(range(Mount::Outset, 12.0, 50.0), 1.05, 1.29);
-        near(range(Mount::Inset, 12.0, 50.0), 0.63, 1.05);
+        near(range(Mount::Inset, 12.0, 50.0), 0.57, 1.05);
         near(range(Mount::Outset, 9.0, 100.0), 0.525, 0.705);
         near(range(Mount::Outset, 12.0, 100.0), 0.525, 0.705);
         // 柱を下限の 1 mm で描く縮尺では、面材もその面に合わせる
