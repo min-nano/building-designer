@@ -27,8 +27,10 @@ const TABLE: Source = Source {
 const ROWS: [(f64, f64, f64); 4] = [(90.0, 3.0, 5.0), (45.0, 2.0, 4.0), (30.0, 1.5, 3.0), (15.0, 1.0, 2.0)];
 const WIDTH: f64 = 90.0;
 
-/// 図の三角形の高さ mm(実際の寸法)。モジュール 910 mm の2割
-const TRIANGLE: f64 = 910.0 * 0.2;
+/// 図の三角形の長さ mm(実際の寸法)。モジュール 910 mm の約4分の1
+const TRIANGLE: f64 = 910.0 * 0.26;
+/// 図の三角形の高さの、柱の幅に対する割合。真壁の面材を両面に張っても間に入る値
+const HEIGHT: f64 = 0.6;
 
 #[derive(Debug)]
 struct Brace {
@@ -93,11 +95,19 @@ impl WallElement for Brace {
     fn combines_by_notification(&self) -> bool {
         true
     }
-    /// 壁の中心付近の直角三角形。下端のある側が低い。縮尺によらず、モジュール幅に対する高さが一定になる
+    /// 柱の幅に収まる細い三角形。とがった先が下端の側を向く。たすき掛けは、先を合わせた2つにする
     fn symbol(&self, at: &Placement, paper: &Paper) -> Vec<Shape> {
+        let height = paper.column(at.column_width) * HEIGHT;
+        // 小さい三角形では、中の空きがつぶれないように線を細くする
+        let thin = height < 8.0 * paper.line(LineWidth::ExtraFine);
+        let pen = if thin { LineWidth::ExtraFine } else { LineWidth::Fine };
+        let half = (height - paper.line(pen)) / 2.0;
+        let length = TRIANGLE / at.length;
+        let shift = if self.cross { 0.0 } else { length / 2.0 };
         self.each(at, |foot_at_from| {
-            let (low, high) = if foot_at_from { (0.3, 0.7) } else { (0.7, 0.3) };
-            Shape::Polygon(LineWidth::Medium, vec![[low, 0.0], [high, 0.0], [high, paper.length(TRIANGLE)]])
+            let toward = if foot_at_from { 1.0 } else { -1.0 };
+            let (tip, base) = (0.5 - toward * shift, 0.5 + toward * (length - shift));
+            Shape::Polygon(pen, vec![[tip, 0.0], [base, -half], [base, half]])
         })
     }
     fn solids(&self, at: &Placement) -> Vec<Solid> {
@@ -135,15 +145,39 @@ mod tests {
     }
 
     #[test]
-    fn the_triangle_keeps_its_ratio_to_the_module() {
-        let b = Brace { multiplier: 2.0, size: [45.0, 90.0], cross: false };
-        for (length, scale) in [(910.0, 0.024), (910.0, 0.007), (1820.0, 0.007)] {
-            let shapes = b.symbol(&Placement { length, ..Placement::sample() }, &Paper::new(scale, 1.0));
+    fn the_triangle_stays_inside_the_columns() {
+        let brace = |cross| Brace { multiplier: 2.0, size: [45.0, 90.0], cross };
+        for (scale, pen) in
+            [(50.0, LineWidth::Fine), (100.0, LineWidth::ExtraFine), (200.0, LineWidth::ExtraFine)]
+        {
+            let (at, paper) = (Placement::sample(), Paper::new(1.0 / scale, 1.0));
+            let shapes = brace(false).symbol(&at, &paper);
+            let [low, high] = shapes[0].extent();
+            // 線の太さを含めて、柱の幅の6割
             assert!(
-                ((shapes[0].extent()[1] - LineWidth::Medium.mm() / 2.0) / (910.0 * scale) - 0.2).abs()
-                    < 1e-12
+                (high - low - 0.6 * paper.column(at.column_width)).abs() < 1e-9 && (low + high).abs() < 1e-9
             );
+            assert!(matches!(&shapes[0], Shape::Polygon(p, _) if *p == pen));
         }
+    }
+
+    #[test]
+    fn the_tip_points_to_the_foot() {
+        let tips = |cross, foot| {
+            let b = Brace { multiplier: 2.0, size: [45.0, 90.0], cross };
+            let shapes = b.symbol(&Placement { foot, ..Placement::sample() }, &Paper::new(0.02, 1.0));
+            let of = |s: &Shape| match s {
+                // 先が左右どちらを向くかと、先の位置
+                Shape::Polygon(_, p) => (p[0][0] < p[1][0], p[0][0]),
+                _ => unreachable!(),
+            };
+            shapes.iter().map(of).collect::<Vec<_>>()
+        };
+        let single = tips(false, Some(BraceFoot::From));
+        assert!(single.len() == 1 && single[0].0 && (single[0].1 - 0.37).abs() < 1e-9);
+        assert!(!tips(false, Some(BraceFoot::To))[0].0);
+        // たすき掛けは、中央で先を合わせる
+        assert_eq!(tips(true, None), [(true, 0.5), (false, 0.5)]);
     }
 
     #[test]

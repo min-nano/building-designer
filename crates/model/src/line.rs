@@ -10,7 +10,7 @@ pub enum LineWidth {
     ExtraFine,
     /// 細線。基準線、寸法線、引き出し線
     Fine,
-    /// 中線。筋かいや製品の記号
+    /// 中線。製品の記号
     Medium,
     /// 太線。今は使う所がない
     Thick,
