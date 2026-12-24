@@ -82,6 +82,17 @@ try {
   await shot(page, 'wall');
   await page.fill('#text', start);
 
+  // 用紙と縮尺を選ぶと、入力の [report] だけが変わる。なければ書き足す
+  assert.deepEqual([await page.inputValue('#paper'), await page.inputValue('#scale')], ['A4', 'auto']);
+  await page.selectOption('#paper', 'A3横');
+  await page.selectOption('#scale', '1/100');
+  assert.equal(await page.inputValue('#text'), start.replace('paper = "A4"', 'paper = "A3横"').replace('scale = "auto"', 'scale = "1/100"'));
+  await page.fill('#text', start.replace(/\n[^\n]*\n\[report\][^[]*/, '\n'));
+  await page.selectOption('#scale', '1/200');
+  assert.match(await page.inputValue('#text'), /\n\[report\]\npaper = "A4"\nscale = "1\/200"\n$/);
+  await shot(page, 'report-setup');
+  await page.fill('#text', start);
+
   // 誤りを書くと行を示し、計算と書き出しを止める。直すと戻る
   const good = await page.inputValue('#text');
   await page.fill('#text', good.replace('W2 = { spec = "A", from = "X4 Y1"', 'W2 = { spec = "A", from = "X9 Y1"'));

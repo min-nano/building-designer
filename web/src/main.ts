@@ -142,6 +142,33 @@ function drawMember() {
   if (focused === 'spec' || focused?.startsWith('size')) document.getElementById(focused)?.focus();
 }
 
+// ---- 計算書の用紙と縮尺 ----
+const PAPERS = ['A4', 'A4横', 'A3', 'A3横'];
+const SCALES = [30, 50, 100, 150, 200];
+
+function reportSetup(): HTMLElement {
+  const { paper, scale } = analysis.building!.report, place = analysis.report_place;
+  const now = { paper, scale: scale ? `1/${scale}` : 'auto' };
+  const pick = (key: 'paper' | 'scale', label: string, options: [string, string][]) => {
+    const select = el('select', { id: key }, ...options.map(([value, name]) => el('option', { value, selected: value === now[key] }, name))) as HTMLSelectElement;
+    select.onchange = () => {
+      const value = JSON.stringify(select.value);
+      if (place) {
+        change({ ...files, [place.file]: engine.setValue(files[place.file]!, [...place.path, key], value) });
+      } else {
+        const next = { ...now, [key]: select.value }, body = files[ENTRY]!;
+        change({ ...files, [ENTRY]: `${body}${body.endsWith('\n') ? '' : '\n'}\n# 計算書の用紙と、図の縮尺\n[report]\npaper = "${next.paper}"\nscale = "${next.scale}"\n` });
+      }
+      document.getElementById(key)?.focus();
+    };
+    return el('label', {}, label, select);
+  };
+  const scales = [...new Set([...SCALES, ...(scale ? [scale] : [])])].sort((a, b) => a - b);
+  return el('div', { className: 'size' },
+    pick('paper', '計算書の用紙', PAPERS.map((p) => [p, p])),
+    pick('scale', '図の縮尺', [['auto', '自動'], ...scales.map((n): [string, string] => [`1/${n}`, `1/${n}`])]));
+}
+
 // ---- 結果 ----
 const up = (v: number) => (Math.ceil(v * 10 - 1e-6) / 10).toFixed(1);
 const down = (v: number) => (Math.floor(v * 10 + 1e-6) / 10).toFixed(1);
@@ -161,6 +188,7 @@ function drawResult() {
   const nodes: Node[] = [
     el('h2', { className: w.ok ? 'ok' : 'ng' }, w.ok ? '壁量は足りています' : `壁量が足りません(${ng.map((j) => `${j.storey}階${j.direction.toUpperCase()}方向`).join('、')})`),
     el('p', {}, '確かめたのは壁量だけです。壁の配置や柱、接合部、基礎は計算していません。'),
+    reportSetup(),
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
       `${j.storey}階 ${j.direction.toUpperCase()}`, up(j.required), down(j.existing), j.sufficiency_text,
       el('span', { className: j.ok ? 'ok' : 'ng' }, j.ok ? 'OK' : 'NG')])),

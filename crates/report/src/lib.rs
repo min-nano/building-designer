@@ -24,8 +24,13 @@ pub fn pdf(files: &bd_model::Files) -> Result<Vec<u8>, Error> {
     let w = bd_wood::wall_quantity(&b).map_err(|s| {
         Error::Input(s.iter().map(|s| format!("{} {}: {}", s.file, s.item, s.message)).collect())
     })?;
+    let scale = plan::scale(&b, &w).map_err(|message| {
+        let place =
+            b.report.place.as_ref().map_or_else(String::new, |p| format!("{} {}行目 ", p.file, p.line));
+        Error::Input(vec![format!("{place}[report]: {message}")])
+    })?;
     let hash = input_hash(files);
-    typeset::pdf(source(&b, &w, Meta { input_hash: &hash }), &b.name)
+    typeset::pdf(source(&b, &w, scale, Meta { input_hash: &hash }), &b.name)
 }
 
 fn direction(d: Direction) -> &'static str {
@@ -40,26 +45,28 @@ fn verdict(ok: bool) -> &'static str {
 }
 
 /// Typst の本文を作る。入力から来た文字は必ず [`text`] を通す。
-pub(crate) fn source(b: &Building, w: &WallQuantity, meta: Meta) -> String {
+pub(crate) fn source(b: &Building, w: &WallQuantity, scale: u32, meta: Meta) -> String {
     let mut s = String::new();
     // String への書き込みは失敗しない
-    let _ = write_source(&mut s, b, w, meta);
+    let _ = write_source(&mut s, b, w, scale, meta);
     s
 }
 
-fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> std::fmt::Result {
+fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta: Meta) -> std::fmt::Result {
     let version = env!("CARGO_PKG_VERSION");
     let short = meta.input_hash.get(..16).unwrap_or(meta.input_hash);
+    let (paper, flipped) = (b.report.paper.kind, b.report.paper.landscape);
+    let [side, top, bottom] = plan::MARGIN;
     let rule = LineWidth::ExtraFine.mm();
     writeln!(
         s,
         r##"#let ng = rgb("#b3261e")
 #let sub = rgb("#555555")
 #set document(title: {title}, date: none)
-#set page(paper: "a4", margin: (x: 18mm, top: 20mm, bottom: 18mm),
+#set page(paper: "{paper}", flipped: {flipped}, margin: (x: {side}mm, top: {top}mm, bottom: {bottom}mm),
   header: text(size: 7.5pt, fill: sub)[#{name} #h(1fr) みんなの建築設計 {version}],
   footer: context text(size: 7.5pt, fill: sub)[入力 {short} #h(1fr) #counter(page).display("1 / 1", both: true)])
-#set text(font: "BIZ UDGothic", size: 9pt, lang: "ja", cjk-latin-spacing: none)
+#set text(font: "Noto Sans JP", size: 9pt, lang: "ja", cjk-latin-spacing: none)
 #set par(leading: 0.7em, justify: false)
 #set table(stroke: {rule}mm + rgb("#999999"), inset: (x: 5pt, y: 4pt))
 #show table.cell.where(y: 0): set text(weight: "bold")
@@ -149,7 +156,13 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, meta: Meta) -> s
     )?;
     specs(s, b, w)?;
     for i in [0, 1] {
-        writeln!(s, "#block(breakable: false)[*{}階* #v(1mm) #{}]\n", i + 1, plan::plan(b, w, i))?;
+        writeln!(
+            s,
+            "#block(breakable: false)[*{}階* #h(2mm) S=1/{scale}({}) #v(1mm) #{}]\n",
+            i + 1,
+            b.report.paper.name,
+            plan::plan(b, w, i, scale)
+        )?;
     }
     corrections(s, w)?;
     writeln!(s, "= 根拠\n")?;
@@ -298,7 +311,7 @@ mod tests {
     fn body(files: &Files) -> String {
         let b = bd_model::parse(files, bd_walls::TYPES).unwrap();
         let w = bd_wood::wall_quantity(&b).unwrap();
-        source(&b, &w, Meta { input_hash: "0123456789abcdef0123" })
+        source(&b, &w, plan::scale(&b, &w).unwrap(), Meta { input_hash: "0123456789abcdef0123" })
     }
 
     #[test]
@@ -329,9 +342,39 @@ mod tests {
         let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
         let w = bd_wood::wall_quantity(&b).unwrap();
         assert_eq!(w.lines[0].iter().filter(|l| l.direction == Direction::Y).count(), 26);
-        // 紙に収まらない分は図全体を縮める
-        assert!(!plan::plan(&b, &w, 0).starts_with("scale(100.00%"));
-        assert!(plan::plan(&b, &w, 1).starts_with("scale(100.00%"));
+        // 紙に収まらない分は、縮尺を変えずに集計表と文字を縮める
+        let scale = plan::scale(&b, &w).unwrap();
+        assert_eq!(scale, 50);
+        assert!(!plan::plan(&b, &w, 0, scale).starts_with("scale(100.0000%"));
+        assert!(plan::plan(&b, &w, 1, scale).starts_with("scale(100.0000%"));
+    }
+
+    #[test]
+    fn paper_and_scale_can_be_chosen() {
+        let with = |paper: &str, scale: &str| {
+            let mut f = sample();
+            let t = f.get_mut("project.toml").unwrap();
+            *t = t.replace("paper = \"A4\"", &format!("paper = \"{paper}\""));
+            *t = t.replace("scale = \"auto\"", &format!("scale = \"{scale}\""));
+            f
+        };
+        // 用紙 mm、選んだ縮尺、図に書く縮尺
+        for (paper, size, chosen, scale) in [
+            ("A4", [210.0, 297.0], "auto", 50),
+            ("A4横", [297.0, 210.0], "auto", 50),
+            ("A3", [297.0, 420.0], "auto", 30),
+            ("A3横", [420.0, 297.0], "1/100", 100),
+            ("A4", [210.0, 297.0], "1/200", 200),
+        ] {
+            let source = body(&with(paper, chosen));
+            assert!(source.contains(&format!("S=1/{scale}({paper})")), "{paper} {chosen}");
+            let (doc, warnings) = typeset::typeset(source).unwrap();
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let page = doc.pages()[0].frame.size();
+            assert!((page.x.to_mm() - size[0]).abs() < 0.01 && (page.y.to_mm() - size[1]).abs() < 0.01);
+        }
+        let Err(Error::Input(message)) = pdf(&with("A4", "1/20")) else { panic!("収まらない縮尺") };
+        assert!(message[0].contains("1/20") && message[0].contains("1/50"), "{message:?}");
     }
 
     #[test]

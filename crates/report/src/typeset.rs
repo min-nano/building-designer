@@ -32,8 +32,8 @@ impl std::error::Error for Error {}
 
 static FONTS: LazyLock<Vec<Font>> = LazyLock::new(|| {
     [
-        &include_bytes!("../../../assets/fonts/BIZUDGothic-Regular.ttf")[..],
-        &include_bytes!("../../../assets/fonts/BIZUDGothic-Bold.ttf")[..],
+        &include_bytes!("../../../assets/fonts/NotoSansJP-Regular.otf")[..],
+        &include_bytes!("../../../assets/fonts/NotoSansJP-Bold.otf")[..],
     ]
     .into_iter()
     .flat_map(|data| Font::iter(Bytes::new(data)))

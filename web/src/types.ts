@@ -45,8 +45,12 @@ export interface Building {
   /** 入力した壁の仕様。壁の spec はこの id を指す */
   wall_specs: { id: string; multiplier: number; name: string; type: string; layer: 'face' | 'brace' | 'frame'; needs_foot: boolean }[];
   floors: { walls: { id: string; spec: string }[] }[];
+  /** 計算書の用紙と縮尺の分母(null は自動) */
+  report: { paper: string; scale: number | null };
 }
 export interface Analysis {
   version: string; input_hash: string; files: string[]; diagnostics: Diagnostic[]; stops: Stop[];
+  /** [report] が書かれた場所。なければ null */
+  report_place: { file: string; path: string[] } | null;
   building: Building | null; bars: Bar[]; wall_quantity: WallQuantity | null;
 }

@@ -171,6 +171,10 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let roof = root.table("roof");
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
+    let report = match root.optional_table("report") {
+        Some(t) => report::ReportSetup::read(&t),
+        None => Some(report::ReportSetup::default()),
+    };
     root.finish();
 
     let grid = grid?;
@@ -206,6 +210,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         wall_combinations,
         floors: [f1?, f2?],
         roof_beams: roof_beams?,
+        report: report?,
         places,
     };
     check_columns(&b, docs);

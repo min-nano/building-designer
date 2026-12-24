@@ -10,6 +10,7 @@ pub mod edit;
 mod geometry;
 mod line;
 mod parse;
+pub mod report;
 pub mod shape;
 mod source;
 pub mod units;
@@ -89,6 +90,8 @@ pub struct Building {
     /// 1階、2階の順
     pub floors: [Floor; 2],
     pub roof_beams: Vec<Beam>,
+    /// 計算書の用紙と縮尺
+    pub report: report::ReportSetup,
     /// 部材の場所(例 "floors.1.columns.C1")→ 書かれたファイルと行
     #[serde(skip)]
     pub places: BTreeMap<String, Place>,
