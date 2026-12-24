@@ -73,9 +73,9 @@ pub trait WallElement: Debug + Send + Sync {
         false
     }
 
-    /// 計算書の平面図に描く形。`scale` は縮尺(実際の 1 mm が紙の上で何 mm か)。何も決めなければ極太線
-    fn symbol(&self, _at: &Placement, _scale: f64) -> Vec<Shape> {
-        vec![Shape::Line(LineWidth::ExtraThick, vec![[0.0, 0.0], [1.0, 0.0]])]
+    /// 計算書の平面図に描く形。寸法は `paper` で紙の上の長さに直す。何も決めなければ壁の芯の中線
+    fn symbol(&self, _at: &Placement, _paper: &Paper) -> Vec<Shape> {
+        vec![Shape::Line(LineWidth::Medium, vec![[0.0, 0.0], [1.0, 0.0]])]
     }
 
     /// 3D と IFC に描く立体。描かないものは空
@@ -107,8 +107,38 @@ pub enum Layer {
     Frame,
 }
 
-/// 配置された壁の寸法。長さは mm、壁に沿う位置は `from` の柱の芯から、高さは設計GLから測る
+/// 平面図の縮尺と、つぶれないように決めた大きさの下限
 #[derive(Debug, Clone, Copy)]
+pub struct Paper {
+    /// 実際の 1 mm が紙の上で何 mm か
+    scale: f64,
+    /// 図をあとで縮める率。下限は、縮めたあとの大きさで守る
+    fit: f64,
+}
+
+/// 柱の断面を描く大きさの下限 mm(紙の上)
+const MIN_COLUMN: f64 = 1.0;
+
+impl Paper {
+    pub fn new(scale: f64, fit: f64) -> Self {
+        Self { scale, fit }
+    }
+    /// 縮尺どおりの長さ
+    pub fn length(&self, mm: f64) -> f64 {
+        mm * self.scale
+    }
+    /// 柱の幅。小さい縮尺では下限の大きさにする。面材の位置もこれに合わせる
+    pub fn column(&self, mm: f64) -> f64 {
+        self.length(mm).max(MIN_COLUMN / self.fit)
+    }
+    /// 塗りつぶす板の厚さ。細線より細くしない
+    pub fn thickness(&self, mm: f64) -> f64 {
+        self.length(mm).max(LineWidth::Fine.mm() / self.fit)
+    }
+}
+
+/// 配置された壁の寸法。長さは mm、壁に沿う位置は `from` の柱の芯から、高さは設計GLから測る
+#[derive(Debug, Clone)]
 pub struct Placement {
     /// 柱の芯から芯までの長さ
     pub length: f64,
@@ -118,6 +148,8 @@ pub struct Placement {
     pub beam_tops: [f64; 2],
     /// 両端の柱の内面の位置
     pub inner: [f64; 2],
+    /// 柱と柱の間ごとの、内面から内面までの範囲。途中に柱がなければ1つで、`inner` と同じ
+    pub bays: Vec<[f64; 2]>,
     /// 下の横架材の天端と、上の横架材の下端の高さ
     pub clear: [f64; 2],
     /// 両端の柱の、壁に直交する方向の寸法の大きい方
@@ -134,6 +166,7 @@ impl Placement {
             storey_height: 2_800.0,
             beam_tops: [500.0, 3_300.0],
             inner: [52.5, 857.5],
+            bays: vec![[52.5, 857.5]],
             clear: [500.0, 3_120.0],
             column_width: 105.0,
             foot: Some(BraceFoot::From),
@@ -142,13 +175,15 @@ impl Placement {
 }
 
 /// 平面図の形。点は [壁に沿う位置, 壁からの距離] で、沿う位置は `from` を 0、`to` を 1 とする割合、
-/// 距離は紙の上の mm(実際の寸法に合わせるときは、縮尺 `scale` を掛ける)。面材では張る側が、ほかでは記号の文字と反対の側が正になる
+/// 距離は紙の上の mm(実際の寸法は [`Paper`] で直す)。面材では張る側が、ほかでは記号の文字と反対の側が正になる
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
     /// 折れ線
     Line(LineWidth, Vec<[f64; 2]>),
     /// 閉じた形の輪郭
     Polygon(LineWidth, Vec<[f64; 2]>),
+    /// 塗りつぶした形。面材のように、実際の厚さで描くもの
+    Fill(Vec<[f64; 2]>),
     /// 円。中心と半径 mm
     Circle(LineWidth, [f64; 2], f64),
 }
@@ -158,13 +193,15 @@ impl Shape {
     pub fn extent(&self) -> [f64; 2] {
         match self {
             Shape::Circle(width, [_, away], r) => [away - r - width.mm() / 2.0, away + r + width.mm() / 2.0],
-            Shape::Line(width, p) | Shape::Polygon(width, p) => {
-                let half = width.mm() / 2.0;
-                let all = p.iter().map(|p| p[1]);
-                all.fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], v| [a.min(v - half), b.max(v + half)])
-            }
+            Shape::Line(width, p) | Shape::Polygon(width, p) => range(p, width.mm() / 2.0),
+            Shape::Fill(p) => range(p, 0.0),
         }
     }
+}
+
+fn range(points: &[[f64; 2]], half: f64) -> [f64; 2] {
+    let all = points.iter().map(|p| p[1]);
+    all.fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], v| [a.min(v - half), b.max(v + half)])
 }
 
 /// 立体の役割。3D の色分けと、IFC の種類・名前を決める

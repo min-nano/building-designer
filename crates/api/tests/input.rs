@@ -97,13 +97,18 @@ fn wrong_wall_specs() {
         ("size", "name = \"N\", size", "知らない項目"),
         (
             r#""brace", size = [45, 90]"#,
-            r#""plywood", nail = "N50", spacing = [150, 150]"#,
+            r#""plywood", mount = "outset", nail = "N50", spacing = [150, 150]"#,
             "thickness がありません",
         ),
         (
             r#""brace", size = [45, 90]"#,
-            r#""plywood", thickness = 9, nail = "CN50", spacing = [150, 150]"#,
+            r#""plywood", mount = "outset", thickness = 9, nail = "CN50", spacing = [150, 150]"#,
             "告示の表に",
+        ),
+        (
+            r#""brace", size = [45, 90]"#,
+            r#""plywood", mount = "真壁", thickness = 9, nail = "N50", spacing = [150, 150]"#,
+            "inset",
         ),
     ] {
         one(&edited("project.toml", b, &b.replace(from, to)), "project.toml", "B = ", message);

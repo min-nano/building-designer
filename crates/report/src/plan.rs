@@ -7,7 +7,7 @@ use crate::direction;
 use crate::typeset::{self, text};
 use bd_model::shape::placement;
 use bd_model::units::Mm;
-use bd_model::wall::{Placement, Shape, WallElement};
+use bd_model::wall::{Paper, Placement, Shape, WallElement};
 use bd_model::{Building, Direction, EPS_MM, LineWidth, Point, Side, Wall};
 use bd_wood::{Judgement, MultiplierGroup, Segment, WallLine, WallQuantity, ceil_text, floor_text};
 use std::fmt::{Result, Write};
@@ -21,8 +21,6 @@ const CAPTION: f64 = 12.0;
 const SCALES: [u32; 15] = [20, 30, 50, 100, 150, 200, 250, 300, 400, 500, 600, 1_000, 2_000, 5_000, 10_000];
 /// 集計表と文字を縮めてよい限度。自動では、前から順に収まる縮尺を探す
 const FITS: [f64; 3] = [1.0, 0.8, 0.6];
-/// 柱の断面を描く大きさの下限。縮尺どおりでは、小さい縮尺でつぶれるため
-const MIN_COLUMN: f64 = 1.0;
 /// 通り名を囲む丸の直径と、文字に使える幅
 const BUBBLE: f64 = 5.5;
 const BUBBLE_TEXT: f64 = 4.6;
@@ -82,7 +80,7 @@ const SMALL_COLUMN: Pen = Pen(LineWidth::ExtraFine, "#000000", false);
 const SMALL: f64 = 1.5;
 const DIAGONAL: Pen = Pen(LineWidth::ExtraFine, "#000000", false);
 /// 壁の形の色
-const WALL: &str = "#2563a8";
+const WALL: &str = "#d7191c";
 /// 形と記号の文字の間 mm
 const CLEARANCE: f64 = 0.6;
 
@@ -357,6 +355,17 @@ impl Canvas<'_> {
         writeln!(self.s, "place(polygon(fill: {fill}, stroke: {stroke}, {}))", points.join(", "))
     }
 
+    /// 柱。白抜きの四角に対角線。輪郭の線の外側が柱の寸法になる
+    fn column(&mut self, (x, y): At, [w, h]: [f64; 2]) -> Result {
+        let pen = if w.min(h) * self.fit < SMALL { SMALL_COLUMN } else { COLUMN };
+        let line = pen.0.mm() / self.fit;
+        let (dx, dy) = ((w - line) / 2.0, (h - line) / 2.0);
+        let corners = [(x - dx, y - dy), (x + dx, y - dy), (x + dx, y + dy), (x - dx, y + dy)];
+        self.polygon(&corners, "white", pen)?;
+        self.line(corners[0], corners[2], DIAGONAL)?;
+        self.line(corners[1], corners[3], DIAGONAL)
+    }
+
     /// `center` を中心とする枠に文字を置く。`up` なら下から上へ読む向きにする。
     fn cell(&mut self, center: At, size: [f64; 2], align: &str, up: bool, body: &str) -> Result {
         let [w, h] = size;
@@ -388,6 +397,11 @@ fn draw_shapes(c: &mut Canvas, shapes: &[Shape], from: At, to: At, across: At) -
     for shape in shapes {
         match shape {
             Shape::Polygon(width, p) => c.polygon(&path(p), "none", Pen(*width, WALL, false))?,
+            Shape::Fill(p) => {
+                let points: Vec<String> =
+                    path(p).iter().map(|p| format!("({:.3}mm, {:.3}mm)", p.0, p.1)).collect();
+                writeln!(c.s, "place(polygon(fill: rgb(\"{WALL}\"), {}))", points.join(", "))?;
+            }
             Shape::Line(width, p) => c.path(&path(p), Pen(*width, WALL, false))?,
             Shape::Circle(width, center, r) => {
                 let stroke = c.stroke(Pen(*width, WALL, false));
@@ -414,13 +428,21 @@ fn extent(shapes: &[Shape]) -> [f64; 2] {
 pub fn symbol_sample(element: &dyn WallElement) -> String {
     const LENGTH: f64 = 12.0;
     let at = Placement::sample();
-    let shapes = element.symbol(&at, LENGTH / at.length);
+    let paper = Paper::new(LENGTH / at.length, 1.0);
+    let shapes = element.symbol(&at, &paper);
+    let half = paper.column(at.column_width) / 2.0;
     let [low, high] = extent(&shapes);
+    let (low, high) = (low.min(-half), high.max(half));
     let mut s = String::new();
-    let y = high + 0.4;
-    // String への書き込みは失敗しない
-    let _ = draw_shapes(&mut Canvas { s: &mut s, fit: 1.0 }, &shapes, (0.0, y), (LENGTH, y), (0.0, -1.0));
-    format!("box(width: {LENGTH}mm, height: {:.3}mm, {{\n{s}}})", high - low + 0.8)
+    let mut c = Canvas { s: &mut s, fit: 1.0 };
+    let (from, to) = ((half, high + 0.4), (half + LENGTH, high + 0.4));
+    // String への書き込みは失敗しない。両端の柱を添えて、大壁と真壁を見分けられるようにする
+    let _ = draw_shapes(&mut c, &shapes, from, to, (0.0, -1.0));
+    for center in [from, to] {
+        let _ = c.column(center, [half * 2.0; 2]);
+    }
+    let (width, height) = (LENGTH + half * 2.0, high - low + 0.8);
+    format!("box(width: {width:.3}mm, height: {height:.3}mm, {{\n{s}}})")
 }
 
 /// 7ポイントの太字の記号の幅 mm。文字ごとの幅を少し大きめに見積もる
@@ -441,11 +463,11 @@ fn symbol_offset(half: f64, reach: f64) -> f64 {
 
 /// 区間の形が、軸の正の側(`toward` が true)か負の側に出る大きさ mm。
 /// 面材でない要素は文字と反対側に描くので、文字の側には負の距離の形だけが出る
-fn reach(b: &Building, k: f64, storey: usize, segment: &Segment, toward: bool) -> f64 {
+fn reach(b: &Building, paper: &Paper, storey: usize, segment: &Segment, toward: bool) -> f64 {
     let walls = b.floors[storey].walls.iter().filter(|w| segment.walls.contains(&w.id));
     walls
         .filter_map(|w| {
-            let [low, high] = extent(&b.wall_spec(&w.spec)?.element.symbol(&placement(b, storey, w), k));
+            let [low, high] = extent(&b.wall_spec(&w.spec)?.element.symbol(&placement(b, storey, w), paper));
             Some(if w.side.is_some_and(|s| (s == Side::Plus) == toward) { high } else { -low })
         })
         .fold(0.0, f64::max)
@@ -525,6 +547,7 @@ impl Frame {
 /// 図の割り付け。長さは、集計表と文字を縮める前の紙の上の mm
 struct Layout<'w> {
     fit: f64,
+    paper: Paper,
     /// 実際の 1 mm の、縮める前の紙の上での長さ
     k: f64,
     /// 平面の左上の、実際の位置
@@ -555,6 +578,7 @@ impl<'w> Layout<'w> {
         };
         let ((x0, x1), (y0, y1)) = (range(&b.grid_x, |p| p.x.0), range(&b.grid_y, |p| p.y.0));
         let k = 1.0 / (f64::from(scale) * fit);
+        let paper = Paper::new(k, fit);
         let (width, height) = ((x1 - x0) * k, (y1 - y0) * k);
 
         // 平面の左上を原点として行の位置を決め、あとで全体をずらす
@@ -584,7 +608,7 @@ impl<'w> Layout<'w> {
             let of = w.segments[storey].iter().filter(move |s| s.direction == d);
             of.map(|s| {
                 let half = if d == Direction::Y { widest(s) / 2.0 } else { 1.5 };
-                symbol_offset(half, reach(b, k, storey, s, false)) + half + 1.5
+                symbol_offset(half, reach(b, &paper, storey, s, false)) + half + 1.5
             })
             .fold(3.5, f64::max)
         };
@@ -618,6 +642,7 @@ impl<'w> Layout<'w> {
             [(right + beside.width()).max(total_x + TOTAL), (top + height + bottom).max(total_y + TOTAL)];
         Self {
             fit,
+            paper,
             k,
             origin: (x0, y1),
             corner: (left, top),
@@ -642,7 +667,8 @@ impl<'w> Layout<'w> {
 fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &Layout) -> Result {
     let floor = &b.floors[storey];
     let Layout { fit, k, origin: (x0, y1), corner: (left, top), plan: [width, height], .. } = *layout;
-    let Layout { columns: (columns, xs), rows: (rows, ys), above, beside, dims_x, dims_y, .. } = layout;
+    let Layout { paper, columns: (columns, xs), rows: (rows, ys), above, beside, dims_x, dims_y, .. } =
+        layout;
     let ((total_x, total_y), size) = (layout.totals, layout.size);
     let at = |p: Point| layout.at(p);
 
@@ -715,7 +741,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         let away = label_side(segment.direction, (x, y));
         // 紙の上では Y の正の側が上になる
         let distance =
-            symbol_offset(half, reach(b, k, storey, segment, if up { away > 0.0 } else { away < 0.0 }));
+            symbol_offset(half, reach(b, paper, storey, segment, if up { away > 0.0 } else { away < 0.0 }));
         let center = if up { (x + away * distance, y) } else { (x, y + away * distance) };
         // 通り芯は隠してよいが、近くの壁を隠さないように、背景だけを先に描く
         let [bw, bh] = size;
@@ -734,7 +760,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         wall_shape(
             &mut c,
             b,
-            k,
+            paper,
             storey,
             wall,
             [at(wall.from), at(wall.to)],
@@ -742,16 +768,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         )?;
     }
     for column in b.columns_on(storey) {
-        let (x, y) = at(column.at);
-        let [w, h] = column.size.map(|v| (v.0 * k).max(MIN_COLUMN / fit));
-        // 白抜きの四角に対角線。輪郭の線の外側が柱の寸法になる
-        let pen = if w.min(h) * fit < SMALL { SMALL_COLUMN } else { COLUMN };
-        let line = pen.0.mm() / fit;
-        let (dx, dy) = ((w - line) / 2.0, (h - line) / 2.0);
-        let corners = [(x - dx, y - dy), (x + dx, y - dy), (x + dx, y + dy), (x - dx, y + dy)];
-        c.polygon(&corners, "white", pen)?;
-        c.line(corners[0], corners[2], DIAGONAL)?;
-        c.line(corners[1], corners[3], DIAGONAL)?;
+        c.column(at(column.at), column.size.map(|v| paper.column(v.0)))?;
     }
     for (center, size, t) in labels {
         c.cell(center, size, "center", false, &t)?;
@@ -766,7 +783,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
 fn wall_shape(
     c: &mut Canvas,
     b: &Building,
-    k: f64,
+    paper: &Paper,
     storey: usize,
     wall: &Wall,
     [from, to]: [At; 2],
@@ -781,7 +798,7 @@ fn wall_shape(
         None => -label,
     };
     let across = if vertical { (across, 0.0) } else { (0.0, across) };
-    draw_shapes(c, &spec.element.symbol(&placement(b, storey, wall), k), from, to, across)
+    draw_shapes(c, &spec.element.symbol(&placement(b, storey, wall), paper), from, to, across)
 }
 
 /// 集計表。通りから平行に引き出した線を折り、行の下線につなぐ。`origin` は通りの位置を返す。

@@ -183,7 +183,8 @@ K2 = { specs = ["A", "K", "A"], max = 5 }"#;
 
 #[test]
 fn the_type_decides_the_multiplier() {
-    let a = r#"A = { type = "plywood", thickness = 9, nail = "N50", spacing = [150, 150] }"#;
+    let a =
+        r#"A = { type = "plywood", mount = "outset", thickness = 9, nail = "N50", spacing = [150, 150] }"#;
     let w = ok(&edited("project.toml", a, &a.replace("N50", "CN50").replace("[150, 150]", "[75, 150]")));
     assert_eq!(w.specs[0].multiplier, 3.7);
     assert_eq!(w.specs[0].spec, "構造用合板 9mm(大壁、CN50@外周75・他150)");

@@ -1,6 +1,8 @@
 //! 筋かい1組。片側(`brace`)とたすき掛け(`cross-brace`)
 
-use bd_model::wall::{Layer, Placement, Reduction, Role, Shape, Solid, SpecInput, WallElement, WallType};
+use bd_model::wall::{
+    Layer, Paper, Placement, Reduction, Role, Shape, Solid, SpecInput, WallElement, WallType,
+};
 use bd_model::{BraceFoot, EPS_MM, LATER_AMENDMENT, LineWidth, Source};
 use std::sync::Arc;
 
@@ -92,10 +94,10 @@ impl WallElement for Brace {
         true
     }
     /// 壁の中心付近の直角三角形。下端のある側が低い。縮尺によらず、モジュール幅に対する高さが一定になる
-    fn symbol(&self, at: &Placement, scale: f64) -> Vec<Shape> {
+    fn symbol(&self, at: &Placement, paper: &Paper) -> Vec<Shape> {
         self.each(at, |foot_at_from| {
             let (low, high) = if foot_at_from { (0.3, 0.7) } else { (0.7, 0.3) };
-            Shape::Polygon(LineWidth::Medium, vec![[low, 0.0], [high, 0.0], [high, TRIANGLE * scale]])
+            Shape::Polygon(LineWidth::Medium, vec![[low, 0.0], [high, 0.0], [high, paper.length(TRIANGLE)]])
         })
     }
     fn solids(&self, at: &Placement) -> Vec<Solid> {
@@ -136,7 +138,7 @@ mod tests {
     fn the_triangle_keeps_its_ratio_to_the_module() {
         let b = Brace { multiplier: 2.0, size: [45.0, 90.0], cross: false };
         for (length, scale) in [(910.0, 0.024), (910.0, 0.007), (1820.0, 0.007)] {
-            let shapes = b.symbol(&Placement { length, ..Placement::sample() }, scale);
+            let shapes = b.symbol(&Placement { length, ..Placement::sample() }, &Paper::new(scale, 1.0));
             assert!(
                 ((shapes[0].extent()[1] - LineWidth::Medium.mm() / 2.0) / (910.0 * scale) - 0.2).abs()
                     < 1e-12

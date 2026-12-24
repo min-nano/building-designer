@@ -15,7 +15,7 @@ pub const TYPES: &[WallType] = &[plywood::TYPE, brace::SINGLE, brace::CROSS, exa
 mod tests {
     use super::*;
     use bd_model::BraceFoot;
-    use bd_model::wall::Placement;
+    use bd_model::wall::{Paper, Placement};
 
     #[test]
     fn keys_are_unique() {
@@ -29,31 +29,36 @@ mod tests {
     #[test]
     fn every_type_keeps_the_agreement() {
         for t in TYPES {
-            let rest = match t.key {
-                "plywood" => ", thickness = 9, nail = \"N50\", spacing = [150, 150]",
-                "brace" | "cross-brace" => ", size = [45, 90]",
-                _ => "",
+            let samples: &[&str] = match t.key {
+                "plywood" => &[
+                    ", mount = \"outset\", thickness = 9, nail = \"N50\", spacing = [150, 150]",
+                    ", mount = \"inset\", thickness = 9, nail = \"N50\", spacing = [150, 150]",
+                ],
+                "brace" | "cross-brace" => &[", size = [45, 90]"],
+                _ => &[""],
             };
-            let spec = bd_model::wall::read_spec(TYPES, &format!("S = {{ type = \"{}\"{rest} }}", t.key));
-            let element = spec.unwrap_or_else(|e| panic!("{}: {e:?}", t.key)).element;
-            assert!(!element.name().is_empty() && !element.source().title.is_empty());
-            assert!((0.1..=7.0).contains(&element.multiplier()));
-            let tall = Placement { storey_height: 3_600.0, ..Placement::sample() };
-            for foot in [BraceFoot::From, BraceFoot::To] {
-                let at = Placement { foot: element.needs_foot().then_some(foot), ..tall };
-                if let Some(r) = element.reduction(&at) {
-                    assert!(r.factor > 0.0 && r.factor <= 1.0 && !r.reason.is_empty());
-                }
-                assert!(!element.symbol(&at, 0.025).is_empty());
-                for shape in element.symbol(&at, 0.025) {
-                    let [low, high] = shape.extent();
-                    assert!(low >= -5.0 && high <= 5.0, "{}: 図の形が大きすぎます", t.key);
-                }
-                for s in element.solids(&at) {
-                    assert!(s.thickness > 0.0 && s.depth > 0.0 && s.from != s.to);
-                    for [along, z] in [s.from, s.to] {
-                        assert!((0.0..=at.length).contains(&along), "{}", t.key);
-                        assert!((at.beam_tops[0]..=at.beam_tops[1]).contains(&z), "{}", t.key);
+            for rest in samples {
+                let spec = bd_model::wall::read_spec(TYPES, &format!("S = {{ type = \"{}\"{rest} }}", t.key));
+                let element = spec.unwrap_or_else(|e| panic!("{}: {e:?}", t.key)).element;
+                assert!(!element.name().is_empty() && !element.source().title.is_empty());
+                assert!((0.1..=7.0).contains(&element.multiplier()));
+                let tall = Placement { storey_height: 3_600.0, ..Placement::sample() };
+                for foot in [BraceFoot::From, BraceFoot::To] {
+                    let at = Placement { foot: element.needs_foot().then_some(foot), ..tall.clone() };
+                    if let Some(r) = element.reduction(&at) {
+                        assert!(r.factor > 0.0 && r.factor <= 1.0 && !r.reason.is_empty());
+                    }
+                    assert!(!element.symbol(&at, &Paper::new(0.025, 1.0)).is_empty());
+                    for shape in element.symbol(&at, &Paper::new(0.025, 1.0)) {
+                        let [low, high] = shape.extent();
+                        assert!(low >= -5.0 && high <= 5.0, "{}: 図の形が大きすぎます", t.key);
+                    }
+                    for s in element.solids(&at) {
+                        assert!(s.thickness > 0.0 && s.depth > 0.0 && s.from != s.to);
+                        for [along, z] in [s.from, s.to] {
+                            assert!((0.0..=at.length).contains(&along), "{}", t.key);
+                            assert!((at.beam_tops[0]..=at.beam_tops[1]).contains(&z), "{}", t.key);
+                        }
                     }
                 }
             }

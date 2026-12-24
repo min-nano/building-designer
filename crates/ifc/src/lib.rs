@@ -433,6 +433,10 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
             e.shape = w.solid(profile, -bar.width / 2.0, bar.width);
             let bottom = add(add(bar.start, axis, half), Z, -bar.depth / 2.0);
             e.placement = w.in_storey(bar.level, bottom, normal, cross(Z, normal));
+            // 柱で分かれる面材は、2枚目から番号を足して見分ける
+            if bar.part > 0 {
+                e.key = format!("{}/part-{}", e.key, bar.part);
+            }
             e.class = "IFCWALL";
             e.predefined = "NOTDEFINED";
             e.object_type = Some("STANDARD");

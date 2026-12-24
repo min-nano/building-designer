@@ -108,11 +108,24 @@ pub fn wall_frame(b: &Building, storey: usize, w: &Wall) -> WallFrame {
 /// 壁の種類に渡す寸法
 pub fn placement(b: &Building, storey: usize, w: &Wall) -> Placement {
     let f = wall_frame(b, storey, w);
+    // 途中の柱の、壁に沿う位置と幅の半分
+    let along = |p: Point| (p.x.0 - w.from.x.0) * f.along[0] + (p.y.0 - w.from.y.0) * f.along[1];
+    let axis = usize::from(w.direction == Direction::Y);
+    let mut between: Vec<(f64, f64)> = b
+        .columns_on(storey)
+        .filter(|c| on_segment(c.at, w.from, w.to) && !c.at.same(w.from) && !c.at.same(w.to))
+        .map(|c| (along(c.at), c.size[axis].0 / 2.0))
+        .collect();
+    between.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let starts = std::iter::once(f.inner[0]).chain(between.iter().map(|(s, half)| s + half));
+    let ends = between.iter().map(|(s, half)| s - half).chain(std::iter::once(f.inner[1]));
+    let bays = starts.zip(ends).map(|(a, b)| [a, b]).filter(|[a, b]| b - a > EPS_MM).collect();
     Placement {
         length: w.length().0,
         storey_height: b.levels.storey_height(storey).0,
         beam_tops: [b.levels.beam_top(storey).0, b.levels.beam_top(storey + 1).0],
         inner: f.inner,
+        bays,
         clear: f.z,
         column_width: f.column_width,
         foot: w.foot,

@@ -57,8 +57,29 @@ fn members_keep_their_number_after_an_edit() {
 }
 
 #[test]
+fn an_inset_panel_is_split_by_the_columns() {
+    let spec = "N = { type = \"plywood\", mount = \"inset\", thickness = 9, nail = \"CN50\", spacing = [75, 150] }\nC = {";
+    let mut f = edited("project.toml", "C = {", spec);
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t
+        .replace("[columns]", "[columns]\nC12 = { at = \"X3 Y3\", size = [120, 120] }\nC13 = { at = \"X2 Y3\", size = [120, 120] }")
+        .replace("[walls]", "[walls]\nP1 = { spec = \"N\", from = \"X1 Y3\", to = \"X3 Y3\", side = \"+Y\" }");
+    let bars = bd_api::analyze(&f).bars;
+    let panels: Vec<_> = bars.iter().filter(|b| b.id == "P1").collect();
+    assert_eq!(panels.len(), 2);
+    // 柱の面(Y3 = 1820 から 60)から内側へ、厚さの半分
+    assert!(panels.iter().all(|p| p.start[1] == 1820.0 + 55.5));
+    assert_eq!((panels[0].end[0], panels[1].start[0]), (850.0, 970.0));
+    // 要素が2枚に分かれても、番号は重ならない
+    let ids = elements(&ifc(&f, T).unwrap());
+    assert_eq!(ids.len(), 55);
+    let unique: std::collections::HashSet<_> = ids.iter().map(|e| &e.0).collect();
+    assert_eq!(unique.len(), 55);
+}
+
+#[test]
 fn a_partition_has_a_panel_on_the_chosen_side() {
-    let spec = "N = { type = \"plywood\", thickness = 12.5, nail = \"N50\", spacing = [150, 150] }\nC = {";
+    let spec = "N = { type = \"plywood\", mount = \"outset\", thickness = 12.5, nail = \"N50\", spacing = [150, 150] }\nC = {";
     for (side, y) in [("+Y", 1820.0 + 66.25), ("-Y", 1820.0 - 66.25)] {
         let mut f = edited("project.toml", "C = {", spec);
         let t = f.get_mut("floor-1.toml").unwrap();

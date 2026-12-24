@@ -14,7 +14,7 @@ pub enum LineWidth {
     Medium,
     /// 太線。床の外形
     Thick,
-    /// 極太線。面材
+    /// 極太線。今は使う所がない
     ExtraThick,
 }
 

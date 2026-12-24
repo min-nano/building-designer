@@ -38,7 +38,7 @@ beam_top_drop = 28         # 床の仕上げ面から横架材の天端まで
 
 # 壁の仕様。面材1面、筋かい1組ごとに分け、階の walls で重ねて配置する。A、B、… は図に書く記号
 [wall_specs]
-A = { type = "plywood", thickness = 9, nail = "N50", spacing = [150, 150] }  # 間隔は外周、その他
+A = { type = "plywood", mount = "outset", thickness = 9, nail = "N50", spacing = [150, 150] }  # outset は大壁、inset は真壁。間隔は外周、その他
 B = { type = "brace", size = [45, 90] }
 C = { type = "cross-brace", size = [45, 90] }  # たすき掛け
 
