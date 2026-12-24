@@ -593,23 +593,13 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
     for (center, label) in bubbles {
         c.bubble(center, label)?;
     }
-    // 通り芯にない位置は、寸法線から一番近い柱か壁の端まで補助線を引く
-    let points = || {
-        let ends = floor.walls.iter().flat_map(|w| [w.from, w.to]);
-        b.columns_on(storey).map(|c| c.at).chain(ends)
-    };
+    // 通り芯にない柱と壁の端にも、基準線と同じように反対側まで補助線を引く。こちらは寸法線で止める
     let off = |grid: &[bd_model::GridLine], v: f64| grid.iter().all(|g| (g.position.0 - v).abs() >= EPS_MM);
-    for x in dims_x.held.iter().copied().filter(|x| off(&b.grid_x, *x)) {
-        let near =
-            points().filter(|p| (p.x.0 - x).abs() < EPS_MM).map(|p| p.y.0).fold(f64::INFINITY, f64::min);
-        let (x, y) = at(Point { x: Mm(x), y: Mm(near) });
-        c.line((x, y), (x, top + height + dims_x.line), GRID)?;
+    for x in dims_x.held.iter().filter(|x| off(&b.grid_x, **x)).map(|x| left + (x - x0) * k) {
+        c.line((x, top - 2.0), (x, top + height + dims_x.line), GRID)?;
     }
-    for y in dims_y.held.iter().copied().filter(|y| off(&b.grid_y, *y)) {
-        let near =
-            points().filter(|p| (p.y.0 - y).abs() < EPS_MM).map(|p| p.x.0).fold(f64::INFINITY, f64::min);
-        let (x, y) = at(Point { x: Mm(near), y: Mm(y) });
-        c.line((x, y), (left - dims_y.line, y), GRID)?;
+    for y in dims_y.held.iter().filter(|y| off(&b.grid_y, **y)).map(|y| top + (y1 - y) * k) {
+        c.line((left + width + 2.0, y), (left - dims_y.line, y), GRID)?;
     }
     dims_x.draw(&mut c, |x, away| (left + (x - x0) * k, top + height + away))?;
     dims_y.draw(&mut c, |y, away| (left - away, top + (y1 - y) * k))?;
