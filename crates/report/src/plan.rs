@@ -47,9 +47,9 @@ const TOTAL_GAP: f64 = 1.75;
 #[derive(Clone, Copy)]
 struct Pen(LineWidth, &'static str, bool);
 
-/// 寸法線と寸法補助線
+/// 寸法線
 const DIMENSION_PEN: Pen = Pen(LineWidth::Fine, "#999999", false);
-/// 基準線
+/// 基準線と寸法補助線
 const GRID: Pen = Pen(LineWidth::Fine, "#999999", true);
 const LEADER: Pen = Pen(LineWidth::Fine, "#777777", false);
 const OUTLINE: Pen = Pen(LineWidth::Thick, "#000000", false);
@@ -445,13 +445,13 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize) -> Result
         let near =
             points().filter(|p| (p.x.0 - x).abs() < EPS_MM).map(|p| p.y.0).fold(f64::INFINITY, f64::min);
         let (x, y) = at(Point { x: Mm(x), y: Mm(near) });
-        c.line((x, y), (x, top + height + dims_x.total), DIMENSION_PEN)?;
+        c.line((x, y), (x, top + height + dims_x.total), GRID)?;
     }
     for y in dims_y.held.iter().copied().filter(|y| off(&b.grid_y, *y)) {
         let near =
             points().filter(|p| (p.y.0 - y).abs() < EPS_MM).map(|p| p.x.0).fold(f64::INFINITY, f64::min);
         let (x, y) = at(Point { x: Mm(near), y: Mm(y) });
-        c.line((x, y), (left - dims_y.total, y), DIMENSION_PEN)?;
+        c.line((x, y), (left - dims_y.total, y), GRID)?;
     }
     dims_x.draw(&mut c, |x, away| (left + (x - x0) * k, top + height + away))?;
     dims_y.draw(&mut c, |y, away| (left - away, top + (y1 - y) * k))?;
