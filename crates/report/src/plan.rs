@@ -776,23 +776,10 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         c.cell(center, size, "center", false, &back)?;
         labels.push((center, size, t));
     }
-    // 下から順に、床、柱、壁、基準線と寸法線、文字を重ねる。基準線が柱に隠れないようにするため
+    // 下から順に、床、柱、基準線と寸法線、壁、文字を重ねる。基準線は柱に隠れず、壁は基準線に隠れない
     c.fill(&floor.outline.iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
     for column in b.columns_on(storey) {
         c.column(at(column.at), column.size.map(|v| paper.column(v.0)))?;
-    }
-    // 筋かいなどは、面材の上に重ねる
-    let (faces, inner): (Vec<&Wall>, Vec<&Wall>) = floor.walls.iter().partition(|w| w.side.is_some());
-    for wall in faces.into_iter().chain(inner) {
-        wall_shape(
-            &mut c,
-            b,
-            paper,
-            storey,
-            wall,
-            [at(wall.from), at(wall.to)],
-            label_side(wall.direction, at(wall.from)),
-        )?;
     }
     // 線をすべて引いてから丸を描き、外側の段へ向かう線が内側の丸を横切らないようにする
     let mut bubbles = Vec::new();
@@ -819,6 +806,19 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
     }
     dims_x.draw(&mut c, |x, away| (left + (x - x0) * k, top + height + away))?;
     dims_y.draw(&mut c, |y, away| (left - away, top + (y1 - y) * k))?;
+    // 筋かいなどは、面材の上に重ねる
+    let (faces, inner): (Vec<&Wall>, Vec<&Wall>) = floor.walls.iter().partition(|w| w.side.is_some());
+    for wall in faces.into_iter().chain(inner) {
+        wall_shape(
+            &mut c,
+            b,
+            paper,
+            storey,
+            wall,
+            [at(wall.from), at(wall.to)],
+            label_side(wall.direction, at(wall.from)),
+        )?;
+    }
     for (center, size, t) in labels {
         c.cell(center, size, "center", false, &t)?;
     }
