@@ -32,6 +32,9 @@ const BUBBLE_GAP: f64 = 0.4;
 const DIMENSION: f64 = 5.5;
 const DIGIT: f64 = 1.08;
 const DIMENSION_LINE: f64 = 2.3;
+/// 基準線が平面の端から出る長さと、その先で引き出し線が始まるまでの空き
+const OVERRUN: f64 = 2.0;
+const LEADER_GAP: f64 = 1.0;
 /// 引き出し線が、折れるまで通りと平行に延びる長さと、折れたあと集計表までの長さ
 const STUB: [f64; 2] = [6.0, 0.5];
 /// 引き出し線を斜めに引く幅の範囲。行が通りから離れるほど広く取り、線どうしの空きを保つ
@@ -582,12 +585,12 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
     let mut bubbles = Vec::new();
     for (l, level) in b.grid_x.iter().zip(&dims_x.names) {
         let center = (left + (l.position.0 - x0) * k, top + height + dims_x.name(*level));
-        c.line((center.0, top - 2.0), (center.0, center.1 - BUBBLE / 2.0), GRID)?;
+        c.line((center.0, top - OVERRUN), (center.0, center.1 - BUBBLE / 2.0), GRID)?;
         bubbles.push((center, &l.label));
     }
     for (l, level) in b.grid_y.iter().zip(&dims_y.names) {
         let center = (left - dims_y.name(*level), top + (y1 - l.position.0) * k);
-        c.line((center.0 + BUBBLE / 2.0, center.1), (left + width + 2.0, center.1), GRID)?;
+        c.line((center.0 + BUBBLE / 2.0, center.1), (left + width + OVERRUN, center.1), GRID)?;
         bubbles.push((center, &l.label));
     }
     for (center, label) in bubbles {
@@ -596,10 +599,10 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
     // 通り芯にない柱と壁の端にも、基準線と同じように反対側まで補助線を引く。こちらは寸法線で止める
     let off = |grid: &[bd_model::GridLine], v: f64| grid.iter().all(|g| (g.position.0 - v).abs() >= EPS_MM);
     for x in dims_x.held.iter().filter(|x| off(&b.grid_x, **x)).map(|x| left + (x - x0) * k) {
-        c.line((x, top - 2.0), (x, top + height + dims_x.line), GRID)?;
+        c.line((x, top - OVERRUN), (x, top + height + dims_x.line), GRID)?;
     }
     for y in dims_y.held.iter().filter(|y| off(&b.grid_y, **y)).map(|y| top + (y1 - y) * k) {
-        c.line((left + width + 2.0, y), (left - dims_y.line, y), GRID)?;
+        c.line((left + width + OVERRUN, y), (left - dims_y.line, y), GRID)?;
     }
     dims_x.draw(&mut c, |x, away| (left + (x - x0) * k, top + height + away))?;
     dims_y.draw(&mut c, |y, away| (left - away, top + (y1 - y) * k))?;
@@ -738,7 +741,12 @@ fn table(
             c.row(f, line, LINE, [("left", label), ("left", plain(6.5, &formula)), ("right", sum)])?;
         }
         let (line, under) = (origin(l), v + h / 2.0);
-        let points = [(-f.reach, line), (-f.bend - STUB[1], line), (-STUB[1], under), (TABLE, under)];
+        let points = [
+            (OVERRUN + LEADER_GAP - f.reach, line),
+            (-f.bend - STUB[1], line),
+            (-STUB[1], under),
+            (TABLE, under),
+        ];
         c.path(&points.map(|(u, v)| f.at(u, v)), LEADER)?;
     }
     Ok(())
