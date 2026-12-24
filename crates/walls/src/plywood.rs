@@ -75,7 +75,7 @@ const ROWS: [Row; 4] = [
 ];
 
 /// 大壁の輪郭の線。太いと中の空きが見えなくなる
-const OUTLINE: LineWidth = LineWidth::ExtraFine;
+const OUTLINE: LineWidth = LineWidth::Fine;
 
 /// 真壁の内側に並べる点の、壁に沿う幅と間隔の目安 mm(紙の上)
 const DOT: f64 = 0.2;
@@ -257,12 +257,12 @@ mod tests {
         let near = |[a, b]: [f64; 2], low: f64, high: f64| {
             assert!((a - low).abs() < 1e-9 && (b - high).abs() < 1e-9, "{a} {b}");
         };
-        // 大壁は、厚さの両側に 0.13 mm の線が付く。105 mm 角の柱の面は 1/50 で 1.05 mm、1/100 で 0.525 mm
-        near(range(Mount::Outset, 9.0, 50.0), 1.05, 1.49);
-        near(range(Mount::Outset, 12.0, 50.0), 1.05, 1.55);
+        // 大壁は、厚さの両側に 0.18 mm の線が付く。105 mm 角の柱の面は 1/50 で 1.05 mm、1/100 で 0.525 mm
+        near(range(Mount::Outset, 9.0, 50.0), 1.05, 1.59);
+        near(range(Mount::Outset, 12.0, 50.0), 1.05, 1.65);
         near(range(Mount::Inset, 12.0, 50.0), 0.57, 1.05);
-        near(range(Mount::Outset, 9.0, 100.0), 0.525, 0.965);
-        near(range(Mount::Outset, 12.0, 100.0), 0.525, 0.965);
+        near(range(Mount::Outset, 9.0, 100.0), 0.525, 1.065);
+        near(range(Mount::Outset, 12.0, 100.0), 0.525, 1.065);
         // 柱を下限の 1 mm で描く縮尺では、面材もその面に合わせる
         near(range(Mount::Inset, 9.0, 200.0), 0.14, 0.5);
     }
