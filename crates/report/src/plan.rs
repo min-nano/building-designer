@@ -72,7 +72,6 @@ const DIMENSION_PEN: Pen = Pen(LineWidth::Fine, "#999999", false);
 /// 基準線と寸法補助線
 const GRID: Pen = Pen(LineWidth::Fine, "#999999", true);
 const LEADER: Pen = Pen(LineWidth::Fine, "#777777", false);
-const OUTLINE: Pen = Pen(LineWidth::Thick, "#000000", false);
 /// 柱の輪郭。対角線がつぶれるほど小さい柱では、輪郭も極細線にする
 const COLUMN: Pen = Pen(LineWidth::Medium, "#000000", false);
 const SMALL_COLUMN: Pen = Pen(LineWidth::ExtraFine, "#000000", false);
@@ -706,9 +705,6 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
     }
     dims_x.draw(&mut c, |x, away| (left + (x - x0) * k, top + height + away))?;
     dims_y.draw(&mut c, |y, away| (left - away, top + (y1 - y) * k))?;
-    for (i, p) in floor.outline.iter().enumerate() {
-        c.line(at(*p), at(floor.outline[(i + 1) % floor.outline.len()]), OUTLINE)?;
-    }
     // 引き出し線が壁の文字に重ならないように、文字の背景より先に描く
     table(&mut c, *beside, rows, ys, |v| top + v, |l| top + (y1 - l.position.0) * k)?;
     table(&mut c, *above, columns, xs, |v| left + v, |l| left + (l.position.0 - x0) * k)?;

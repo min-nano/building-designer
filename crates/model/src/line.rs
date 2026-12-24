@@ -12,7 +12,7 @@ pub enum LineWidth {
     Fine,
     /// 中線。柱の輪郭、筋かいや製品の記号
     Medium,
-    /// 太線。床の外形
+    /// 太線。今は使う所がない
     Thick,
     /// 極太線。今は使う所がない
     ExtraThick,
