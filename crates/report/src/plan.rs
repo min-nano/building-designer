@@ -19,19 +19,21 @@ pub const MARGIN: [f64; 3] = [18.0, 20.0, 18.0];
 const CAPTION: f64 = 12.0;
 /// 自動で選ぶ縮尺の分母
 const SCALES: [u32; 15] = [20, 30, 50, 100, 150, 200, 250, 300, 400, 500, 600, 1_000, 2_000, 5_000, 10_000];
-/// 集計表と文字を縮めてよい限度。自動では、前から順に収まる縮尺を探す
-const FITS: [f64; 3] = [1.0, 0.8, 0.6];
-/// 通り名を囲む丸の直径と、文字に使える幅
+/// 文字の大きさの下限 pt。図を縮めたあとの大きさで守る
+const MIN_TEXT: f64 = 6.0;
+/// 図全体(平面の縮尺と線の太さを除く)を縮めてよい限度。集計表の小さい文字が下限になる率
+const LEAST_FIT: f64 = MIN_TEXT / SMALL_TEXT;
+/// 通り名を囲む丸の直径。長い名前が入らなければ、すべての丸を同じ大きさまで広げる
 const BUBBLE: f64 = 5.5;
-const BUBBLE_TEXT: f64 = 4.6;
+/// 丸の直径と、中の文字の幅との差
+const BUBBLE_PADDING: f64 = 0.9;
 /// 通り名の丸どうしの空き
 const BUBBLE_GAP: f64 = 0.4;
-/// 壁の記号の文字の高さ
+/// 壁の記号の文字の大きさ pt と、枠の高さ
+const LABEL_TEXT: f64 = 7.0;
 const LABEL: f64 = 3.0;
-/// 寸法の文字の大きさ pt と、1文字の幅、1段の高さ
-const DIMENSION: f64 = 5.5;
-const DIGIT: f64 = 1.08;
-const DIMENSION_LINE: f64 = 2.3;
+/// 寸法の文字の1段の高さ。文字は下限の大きさで書く
+const DIMENSION_LINE: f64 = 2.5;
 /// 基準線が平面の端から出る長さと、その先で引き出し線が始まるまでの空き
 const OVERRUN: f64 = 2.0;
 const LEADER_GAP: f64 = 1.0;
@@ -105,27 +107,22 @@ pub fn plan(b: &Building, w: &WallQuantity, storey: usize, scale: u32) -> String
 pub fn scale(b: &Building, w: &WallQuantity) -> std::result::Result<u32, String> {
     let smallest = |scale: u32| (0..b.floors.len()).map(|i| fit(b, w, i, scale)).fold(1.0, f64::min);
     let find = |least: f64| SCALES.into_iter().find(|n| smallest(*n) >= least);
-    // 通りがとても多いと、どの縮尺でも集計表が限度より小さくなる。そのときは一番大きくなる縮尺にする
-    let auto = FITS.into_iter().find_map(find).unwrap_or_else(|| {
-        let mut best = SCALES[0];
-        for n in SCALES {
-            if smallest(n) > smallest(best) + 0.01 {
-                best = n;
-            }
-        }
-        best
-    });
-    let Some(chosen) = b.report.scale else { return Ok(auto) };
-    if smallest(chosen) >= FITS[FITS.len() - 1].min(smallest(auto)) {
-        return Ok(chosen);
+    // 文字を縮めずに収まる縮尺を先に探す
+    let auto = find(1.0).or_else(|| find(LEAST_FIT));
+    let paper = b.report.paper.name;
+    match (b.report.scale, auto) {
+        (Some(chosen), _) if smallest(chosen) >= LEAST_FIT => Ok(chosen),
+        (Some(chosen), Some(auto)) => Err(format!(
+            "縮尺 1/{chosen} の図は {paper} の用紙に収まりません。小さい縮尺(自動なら 1/{auto})か、大きい用紙を選んでください"
+        )),
+        (None, Some(auto)) => Ok(auto),
+        (_, None) => Err(format!(
+            "壁のある通りが多く、文字を {MIN_TEXT} ポイントより小さくしないと {paper} の用紙に収まりません。大きい用紙か、別の向きを選んでください"
+        )),
     }
-    Err(format!(
-        "縮尺 1/{chosen} の図は {} の用紙に収まりません。小さい縮尺(自動なら 1/{auto})か、大きい用紙を選んでください",
-        b.report.paper.name
-    ))
 }
 
-/// 集計表と文字を縮める率。1 以下で、図が用紙に収まる一番大きい値。平面だけで用紙を超えるときは 0
+/// 集計表と文字を縮める率。1 以下で、図が用紙に収まる一番大きい値。限度まで縮めても収まらなければ 0
 fn fit(b: &Building, w: &WallQuantity, storey: usize, scale: u32) -> f64 {
     let [width, height] = b.report.paper.size;
     let room = [width - 2.0 * MARGIN[0], height - MARGIN[1] - MARGIN[2] - CAPTION];
@@ -136,8 +133,11 @@ fn fit(b: &Building, w: &WallQuantity, storey: usize, scale: u32) -> f64 {
     if fits(1.0) {
         return 1.0;
     }
-    let (mut low, mut high) = (0.0, 1.0);
-    for _ in 0..16 {
+    if !fits(LEAST_FIT) {
+        return 0.0;
+    }
+    let (mut low, mut high) = (LEAST_FIT, 1.0);
+    for _ in 0..12 {
         let middle = (low + high) / 2.0;
         if fits(middle) { low = middle } else { high = middle }
     }
@@ -178,6 +178,11 @@ fn held(b: &Building, storey: usize, of: fn(&Point) -> f64) -> Vec<f64> {
 
 /// 平面の1辺に沿う寸法線。距離はどれも平面の端から外へ測る
 struct Dimensions {
+    /// 文字の大きさ pt と、1段の高さ
+    text: f64,
+    row: f64,
+    /// 通り名の丸の直径
+    bubble: f64,
     /// 柱と壁の端の位置 mm(実際の寸法)
     held: Vec<f64>,
     /// 間隔ごとの、文字を置く段
@@ -194,40 +199,43 @@ struct Dimensions {
 }
 
 impl Dimensions {
-    /// `margin` は壁の記号が出る距離、`k` は縮尺
-    fn new(held: Vec<f64>, grid: &[bd_model::GridLine], k: f64, below: bool, margin: f64) -> Self {
-        let levels = levels(&held, k);
+    /// `margin` は壁の記号が出る距離、`k` は縮尺、`fit` は図をあとで縮める率
+    fn new(held: Vec<f64>, grid: &[bd_model::GridLine], k: f64, fit: f64, below: bool, margin: f64) -> Self {
+        let (text, row) = (MIN_TEXT / fit, DIMENSION_LINE / fit);
+        let longest = grid.iter().map(|g| typeset::width(text, false, &g.label)).fold(0.0, f64::max);
+        let bubble = BUBBLE.max(longest + BUBBLE_PADDING);
+        let levels = levels(&held, k, text);
         let count = levels.iter().max().map_or(0, |l| l + 1) as f64;
         // 文字は、読む向きで寸法線の上に書く。下の辺では平面の側、左の辺では外の側になる
         let (line, total, end) = if below {
-            let line = margin + DIMENSION_LINE;
-            let total = line + count * DIMENSION_LINE + 1.2;
+            let line = margin + row;
+            let total = line + count * row + 1.2;
             (line, total, total)
         } else {
-            let total = margin + count * DIMENSION_LINE + 1.0;
-            (margin, total, total + DIMENSION_LINE)
+            let total = margin + count * row + 1.0;
+            (margin, total, total + row)
         };
-        let label = end + 1.5 + BUBBLE / 2.0;
-        let names = bubble_levels(grid.iter().map(|g| g.position.0 * k));
-        Self { held, levels, below, line, total, names, label }
+        let label = end + 1.5 + bubble / 2.0;
+        let names = bubble_levels(grid.iter().map(|g| g.position.0 * k), bubble);
+        Self { text, row, bubble, held, levels, below, line, total, names, label }
     }
 
     /// 段の丸の中心の距離
     fn name(&self, level: usize) -> f64 {
-        self.label + level as f64 * (BUBBLE + BUBBLE_GAP)
+        self.label + level as f64 * (self.bubble + BUBBLE_GAP)
     }
 
     /// 一番外の丸の端の距離
     fn end(&self) -> f64 {
-        self.name(self.names.iter().copied().max().unwrap_or(0)) + BUBBLE / 2.0
+        self.name(self.names.iter().copied().max().unwrap_or(0)) + self.bubble / 2.0
     }
 
     /// 段の文字の中心の距離
     fn level(&self, level: usize) -> f64 {
         match (self.below, level) {
-            (true, 0) => self.line - DIMENSION_LINE / 2.0,
-            (true, l) => self.line + (l as f64 - 0.5) * DIMENSION_LINE,
-            (false, l) => self.line + (l as f64 + 0.5) * DIMENSION_LINE,
+            (true, 0) => self.line - self.row / 2.0,
+            (true, l) => self.line + (l as f64 - 0.5) * self.row,
+            (false, l) => self.line + (l as f64 + 0.5) * self.row,
         }
     }
 
@@ -237,10 +245,10 @@ impl Dimensions {
             for (i, pair) in points.windows(2).enumerate() {
                 c.line(at(pair[0], distance), at(pair[1], distance), DIMENSION_PEN)?;
                 let t = length_text(pair[1] - pair[0]);
-                let size = [text_width(&t), DIMENSION_LINE];
+                let size = [text_width(self.text, &t), self.row];
                 let center = at((pair[0] + pair[1]) / 2.0, text(i));
                 // 文字の下の基準線は隠す
-                let t = format!("box(fill: white, outset: (x: 0.3mm, y: 0.25mm), {})", plain(DIMENSION, &t));
+                let t = format!("box(fill: white, outset: (x: 0.3mm, y: 0.25mm), {})", plain(self.text, &t));
                 c.cell(center, size, "center", !self.below, &t)?;
             }
             for p in points {
@@ -251,7 +259,7 @@ impl Dimensions {
         chain(&self.held, self.line, &|i| self.level(self.levels[i]))?;
         if let [first, _, .., last] = self.held[..] {
             let side = if self.below { -0.5 } else { 0.5 };
-            chain(&[first, last], self.total, &|_| self.total + side * DIMENSION_LINE)?;
+            chain(&[first, last], self.total, &|_| self.total + side * self.row)?;
         }
         Ok(())
     }
@@ -261,16 +269,16 @@ fn length_text(mm: f64) -> String {
     format!("{}", (mm * 10.0).round() / 10.0)
 }
 
-fn text_width(t: &str) -> f64 {
-    t.chars().count() as f64 * DIGIT + 0.6
+fn text_width(size: f64, t: &str) -> f64 {
+    typeset::width(size, false, t) + 0.6
 }
 
 /// 寸法の文字を置く段。間隔に入る文字は 0 段目、入らない文字は重ならない段へ送る
-fn levels(held: &[f64], k: f64) -> Vec<usize> {
+fn levels(held: &[f64], k: f64, size: f64) -> Vec<usize> {
     // 段ごとの、文字が埋まっている端
     let mut filled: Vec<f64> = Vec::new();
     let pairs = held.windows(2).map(|p| {
-        let width = text_width(&length_text(p[1] - p[0]));
+        let width = text_width(size, &length_text(p[1] - p[0]));
         if width <= (p[1] - p[0]) * k {
             return 0;
         }
@@ -286,10 +294,10 @@ fn levels(held: &[f64], k: f64) -> Vec<usize> {
 }
 
 /// 通り名の丸を置く段。`positions` は紙の上の位置(小さい順)で、丸が重ならない一番内側の段を選ぶ
-fn bubble_levels(positions: impl Iterator<Item = f64>) -> Vec<usize> {
+fn bubble_levels(positions: impl Iterator<Item = f64>, bubble: f64) -> Vec<usize> {
     let mut last: Vec<f64> = Vec::new();
     let level = |at: f64| {
-        let free = last.iter().position(|v| at - v >= BUBBLE + BUBBLE_GAP).unwrap_or(last.len());
+        let free = last.iter().position(|v| at - v >= bubble + BUBBLE_GAP).unwrap_or(last.len());
         if free == last.len() {
             last.push(at);
         }
@@ -352,17 +360,18 @@ impl Canvas<'_> {
     }
 
     /// 丸で囲んだ通り名
-    fn bubble(&mut self, (x, y): At, label: &str) -> Result {
-        let (r, stroke) = (BUBBLE / 2.0, self.stroke(DIMENSION_PEN));
+    fn bubble(&mut self, (x, y): At, diameter: f64, label: &str) -> Result {
+        let (r, stroke) = (diameter / 2.0, self.stroke(DIMENSION_PEN));
         writeln!(
             self.s,
             "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {r}mm, fill: white, stroke: {stroke}))",
             x - r,
             y - r
         )?;
-        // 長い名前は、丸に入る大きさまで縮める。6.5 ポイントの幅は、7 ポイントの強調の見積もりで足りる
-        let size = 6.5 * (BUBBLE_TEXT / symbol_width(label)).min(1.0);
-        self.cell((x, y), [BUBBLE, BUBBLE], "center", false, &plain((size * 10.0).floor() / 10.0, label))
+        // 長い名前は、丸に入るように下限の大きさまで縮める
+        let room = (diameter - BUBBLE_PADDING) / typeset::width(SMALL_TEXT, false, label);
+        let size = (SMALL_TEXT * room.min(1.0)).max(MIN_TEXT / self.fit);
+        self.cell((x, y), [diameter, diameter], "center", false, &plain(size, label))
     }
 
     /// 折れ線
@@ -486,12 +495,6 @@ fn without(from: f64, to: f64, gaps: &[[f64; 2]]) -> Vec<[f64; 2]> {
     // 点にしか見えない切れ端は引かない
     out.retain(|[a, b]| b - a > 0.3);
     out
-}
-
-/// 7ポイントの強調の記号の幅 mm。文字ごとの幅を少し大きめに見積もる
-fn symbol_width(symbol: &str) -> f64 {
-    let width = |c: char| if c.is_ascii() && !matches!(c, 'W' | 'M' | 'm' | '@' | '%') { 1.75 } else { 2.5 };
-    symbol.chars().map(width).sum()
 }
 
 /// 壁の芯から記号の中心までの距離。`reach` は、文字の側に出る形の大きさ
@@ -646,8 +649,10 @@ impl<'w> Layout<'w> {
             of.map(|s| symbol_offset(reach(b, &paper, storey, s, false)) + LABEL / 2.0 + 1.5)
                 .fold(3.5, f64::max)
         };
-        let dims_y = Dimensions::new(held(b, storey, |p| p.y.0), &b.grid_y, k, false, margin(Direction::Y));
-        let dims_x = Dimensions::new(held(b, storey, |p| p.x.0), &b.grid_x, k, true, margin(Direction::X));
+        let dims_y =
+            Dimensions::new(held(b, storey, |p| p.y.0), &b.grid_y, k, fit, false, margin(Direction::Y));
+        let dims_x =
+            Dimensions::new(held(b, storey, |p| p.x.0), &b.grid_x, k, fit, true, margin(Direction::X));
         let left = dims_y.end().max(header - xs_first);
         let bottom = dims_x.end();
         let right = left + width + STUB[0] + bend_beside + STUB[1];
@@ -736,9 +741,9 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         };
         // 重なっている要素の記号は A+B と並べる。縦の壁では、寸法と同じく下から上へ読む向きにする
         let t = segment.symbols.join("+");
-        let long = symbol_width(&t) + 0.8;
+        let long = typeset::width(LABEL_TEXT, false, &t) + 0.8;
         let size = if up { [LABEL, long] } else { [long, LABEL] };
-        let t = format!("strong({})", plain(7.0, &t));
+        let t = plain(LABEL_TEXT, &t);
         let t = if up { format!("rotate(-90deg, reflow: true, {t})") } else { t };
         let away = label_side(segment.direction, (x, y));
         // 紙の上では Y の正の側が上になる
@@ -773,16 +778,16 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
     let mut bubbles = Vec::new();
     for (l, level) in b.grid_x.iter().zip(&dims_x.names) {
         let center = (left + (l.position.0 - x0) * k, top + height + dims_x.name(*level));
-        c.guide((center.0, top - OVERRUN), (center.0, center.1 - BUBBLE / 2.0), &labels)?;
-        bubbles.push((center, &l.label));
+        c.guide((center.0, top - OVERRUN), (center.0, center.1 - dims_x.bubble / 2.0), &labels)?;
+        bubbles.push((center, dims_x.bubble, &l.label));
     }
     for (l, level) in b.grid_y.iter().zip(&dims_y.names) {
         let center = (left - dims_y.name(*level), top + (y1 - l.position.0) * k);
-        c.guide((center.0 + BUBBLE / 2.0, center.1), (left + width + OVERRUN, center.1), &labels)?;
-        bubbles.push((center, &l.label));
+        c.guide((center.0 + dims_y.bubble / 2.0, center.1), (left + width + OVERRUN, center.1), &labels)?;
+        bubbles.push((center, dims_y.bubble, &l.label));
     }
-    for (center, label) in bubbles {
-        c.bubble(center, label)?;
+    for (center, diameter, label) in bubbles {
+        c.bubble(center, diameter, label)?;
     }
     // 通り芯にない柱と壁の端にも、基準線と同じように反対側まで補助線を引く。こちらは寸法線で止める
     let off = |grid: &[bd_model::GridLine], v: f64| grid.iter().all(|g| (g.position.0 - v).abs() >= EPS_MM);
@@ -907,19 +912,19 @@ mod tests {
 
     #[test]
     fn narrow_dimensions_move_to_free_levels() {
-        // 文字の幅は 910 と 100 が 3.84 mm、1820 が 4.92 mm
-        assert_eq!(levels(&[0.0, 910.0, 2730.0], 0.01), [0, 0]);
-        // 1 mm しかない間隔が続くと、空いている段へ順に送り、空けば戻る
-        assert_eq!(levels(&[0.0, 100.0, 200.0, 300.0, 400.0, 500.0], 0.01), [1, 2, 3, 4, 1]);
-        assert!(levels(&[0.0], 0.01).is_empty());
+        // 文字の幅は 910 と 120 が約 4.1 mm、1820 が約 5.3 mm
+        assert_eq!(levels(&[0.0, 910.0, 2730.0], 0.01, 6.0), [0, 0]);
+        // 1.2 mm しかない間隔が続くと、空いている段へ順に送り、空けば戻る
+        assert_eq!(levels(&[0.0, 120.0, 240.0, 360.0, 480.0, 600.0], 0.01, 6.0), [1, 2, 3, 4, 1]);
+        assert!(levels(&[0.0], 0.01, 6.0).is_empty());
         assert_eq!((length_text(910.0), length_text(1212.34)), ("910".into(), "1212.3".into()));
     }
 
     #[test]
     fn close_names_move_to_outer_levels() {
-        assert_eq!(bubble_levels([0.0, 6.0, 12.0].into_iter()), [0, 0, 0]);
-        assert_eq!(bubble_levels([0.0, 4.55, 9.1, 13.65].into_iter()), [0, 1, 0, 1]);
-        assert_eq!(bubble_levels([0.0, 1.0, 2.0, 8.0].into_iter()), [0, 1, 2, 0]);
+        assert_eq!(bubble_levels([0.0, 6.0, 12.0].into_iter(), BUBBLE), [0, 0, 0]);
+        assert_eq!(bubble_levels([0.0, 4.55, 9.1, 13.65].into_iter(), BUBBLE), [0, 1, 0, 1]);
+        assert_eq!(bubble_levels([0.0, 1.0, 2.0, 8.0].into_iter(), BUBBLE), [0, 1, 2, 0]);
     }
 
     #[test]

@@ -146,7 +146,8 @@ impl WallElement for Plywood {
     fn combines_by_notification(&self) -> bool {
         true
     }
-    /// 実際の厚さの塗りつぶし。大壁は柱の外側に通し、真壁は柱の面にそろえて柱の間に納める
+    /// 実際の厚さの塗りつぶし。大壁は柱の外側に通し、真壁は柱の間に納める。
+    /// 真壁の表は、大壁が柱の面から出るのと同じ分(面材の厚さ)だけ、柱の面から下げる
     fn symbol(&self, at: &Placement, paper: &Paper) -> Vec<Shape> {
         let (face, thickness) = (paper.column(at.column_width) / 2.0, paper.thickness(self.thickness));
         let strip = |[s0, s1]: [f64; 2], [low, high]: [f64; 2]| {
@@ -160,7 +161,10 @@ impl WallElement for Plywood {
                 let width = at.column_width;
                 let grown = (paper.column(width) - paper.length(width)) / 2.0 / paper.length(1.0);
                 let clear = |[a, b]: [f64; 2]| [a + grown, b - grown];
-                at.bays.iter().map(|bay| strip(clear(*bay), [face - thickness, face])).collect()
+                at.bays
+                    .iter()
+                    .map(|bay| strip(clear(*bay), [face - 2.0 * thickness, face - thickness]))
+                    .collect()
             }
         }
     }
@@ -181,9 +185,9 @@ impl WallElement for Plywood {
             Mount::Outset => {
                 vec![board([0.0, at.length], at.beam_tops, (at.column_width + self.thickness) / 2.0)]
             }
-            // 受材の奥行きは入力にないので、面材の表を柱の面にそろえる
+            // 受材の奥行きは入力にないので、図と同じく面材の厚さだけ柱の面から下げる
             Mount::Inset => {
-                let offset = (at.column_width - self.thickness) / 2.0;
+                let offset = at.column_width / 2.0 - 1.5 * self.thickness;
                 at.bays.iter().map(|bay| board(*bay, at.clear, offset)).collect()
             }
         }
@@ -228,11 +232,11 @@ mod tests {
         // 105 mm 角の柱の面は 1/50 で 1.05 mm、1/100 で 0.525 mm
         near(range(Mount::Outset, 9.0, 50.0), 1.05, 1.23);
         near(range(Mount::Outset, 12.0, 50.0), 1.05, 1.29);
-        near(range(Mount::Inset, 12.0, 50.0), 0.81, 1.05);
+        near(range(Mount::Inset, 12.0, 50.0), 0.57, 0.81);
         near(range(Mount::Outset, 9.0, 100.0), 0.525, 0.705);
         near(range(Mount::Outset, 12.0, 100.0), 0.525, 0.705);
         // 柱を下限の 1 mm で描く縮尺では、面材もその面に合わせる
-        near(range(Mount::Inset, 9.0, 200.0), 0.32, 0.5);
+        near(range(Mount::Inset, 9.0, 200.0), 0.14, 0.32);
     }
 
     #[test]
@@ -247,7 +251,7 @@ mod tests {
         };
         let solids = board.solids(&at);
         assert_eq!(board.symbol(&at, &Paper::new(0.02, 1.0)).len(), 2);
-        assert_eq!((solids.len(), solids[1].from[0], solids[1].offset), (2, 962.5, 48.0));
+        assert_eq!((solids.len(), solids[1].from[0], solids[1].offset), (2, 962.5, 39.0));
         assert_eq!(
             [solids[0].from[1] - solids[0].depth / 2.0, solids[0].from[1] + solids[0].depth / 2.0],
             at.clear

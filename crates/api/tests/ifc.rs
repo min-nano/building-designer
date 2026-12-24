@@ -67,8 +67,8 @@ fn an_inset_panel_is_split_by_the_columns() {
     let bars = bd_api::analyze(&f).bars;
     let panels: Vec<_> = bars.iter().filter(|b| b.id == "P1").collect();
     assert_eq!(panels.len(), 2);
-    // 柱の面(Y3 = 1820 から 60)から内側へ、厚さの半分
-    assert!(panels.iter().all(|p| p.start[1] == 1820.0 + 55.5));
+    // 柱の面(Y3 = 1820 から 60)から厚さの分だけ下げ、さらに厚さの半分
+    assert!(panels.iter().all(|p| p.start[1] == 1820.0 + 46.5));
     assert_eq!((panels[0].end[0], panels[1].start[0]), (850.0, 970.0));
     // 要素が2枚に分かれても、番号は重ならない
     let ids = elements(&ifc(&f, T).unwrap());

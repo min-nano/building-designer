@@ -229,7 +229,7 @@ fn specs(s: &mut String, b: &Building, w: &WallQuantity) -> std::fmt::Result {
         let shape = b.wall_spec(&x.symbol).map(|s| plan::symbol_sample(&*s.element)).unwrap_or_default();
         let multiplier = floor_text(x.multiplier, 2);
         let no = w.sources.iter().position(|o| *o == x.source).map_or(0, |i| i + 1);
-        writeln!(s, "[*#{}*], [#{shape}], [#{}], [{multiplier}], [{no}],", text(&x.symbol), text(&x.spec))?;
+        writeln!(s, "[#{}], [#{shape}], [#{}], [{multiplier}], [{no}],", text(&x.symbol), text(&x.spec))?;
     }
     writeln!(s, ")\n")
 }
@@ -328,29 +328,40 @@ mod tests {
     #[test]
     fn crowded_lines_fit_on_the_page() {
         // 近い位置に壁の列が何本もあり、行をずらして並べる建物
-        let mut f = sample();
-        let t = f.get_mut("project.toml").unwrap();
-        let (mut columns, mut walls) = (String::new(), String::new());
-        for i in 0..24 {
-            let x = 200 + i * 130;
-            for (n, y) in [(0, "Y2"), (1, "Y3")] {
-                columns += &format!("P{i}_{n} = {{ at = \"X1+{x} {y}\", size = [105, 105] }}\n");
+        let crowded = |count: usize| {
+            let mut f = sample();
+            let t = f.get_mut("project.toml").unwrap();
+            let (mut columns, mut walls) = (String::new(), String::new());
+            for i in 0..count {
+                let x = 200 + i * 130;
+                for (n, y) in [(0, "Y2"), (1, "Y3")] {
+                    columns += &format!("P{i}_{n} = {{ at = \"X1+{x} {y}\", size = [105, 105] }}\n");
+                }
+                walls += &format!("P{i} = {{ spec = \"C\", from = \"X1+{x} Y2\", to = \"X1+{x} Y3\" }}\n");
             }
-            walls += &format!("P{i} = {{ spec = \"C\", from = \"X1+{x} Y2\", to = \"X1+{x} Y3\" }}\n");
-        }
-        *t = t
-            .replace("[floors.1.columns]\n", &format!("[floors.1.columns]\n{columns}"))
-            .replace("[floors.1.walls]\n", &format!("[floors.1.walls]\n{walls}"));
+            *t = t
+                .replace("[floors.1.columns]\n", &format!("[floors.1.columns]\n{columns}"))
+                .replace("[floors.1.walls]\n", &format!("[floors.1.walls]\n{walls}"));
+            f
+        };
+        let f = crowded(23);
         let (_, warnings) = typeset::typeset(body(&f)).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
         let w = bd_wood::wall_quantity(&b).unwrap();
-        assert_eq!(w.lines[0].iter().filter(|l| l.direction == Direction::Y).count(), 26);
+        assert_eq!(w.lines[0].iter().filter(|l| l.direction == Direction::Y).count(), 25);
         // 紙に収まらない分は、縮尺を変えずに集計表と文字を縮める
         let scale = plan::scale(&b, &w).unwrap();
         assert_eq!(scale, 50);
         assert!(!plan::plan(&b, &w, 0, scale).starts_with("scale(100.0000%"));
         assert!(plan::plan(&b, &w, 1, scale).starts_with("scale(100.0000%"));
+        // 文字を下限より小さくはせず、用紙を選び直してもらう
+        let Err(Error::Input(message)) = pdf(&crowded(24)) else { panic!("収まらない集計表") };
+        assert!(message[0].contains("6 ポイント"), "{message:?}");
+        let mut wide = crowded(24);
+        let t = wide.get_mut("project.toml").unwrap();
+        *t = t.replace("paper = \"A4\"", "paper = \"A4横\"");
+        assert!(pdf(&wide).is_ok());
     }
 
     #[test]
