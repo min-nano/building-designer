@@ -199,7 +199,7 @@ pub enum BraceFoot {
 /// 入力に書いた壁の仕様1つ。面材1面、筋かい1組ごとに作り、同じ場所に重ねて配置する
 #[derive(Debug, Clone)]
 pub struct WallSpec {
-    /// 図に書く記号を兼ねる
+    /// 図に書く符号を兼ねる
     pub id: String,
     /// 種類([`wall::WallType`])の名前
     pub kind: &'static str,

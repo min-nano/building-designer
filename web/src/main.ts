@@ -198,8 +198,8 @@ function drawResult() {
       el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
       el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`))),
     el('h3', {}, '存在壁量'),
-    table(['記号', '壁の仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier.toFixed(2)])), el('br'),
-    ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '記号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
+    table(['符号', '仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier.toFixed(2)])), el('br'),
+    ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
       r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),
     el('h3', {}, '前提と、確かめていないこと'),

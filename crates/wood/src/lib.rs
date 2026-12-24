@@ -39,9 +39,11 @@ const WIND: Source =
     Source {
         title: "昭56建告1100号 第三第二号", checked_on: "2026-12-22", unverified: LATER_AMENDMENT
     };
-const EXISTING: Source =
+/// 存在壁量の求め方の根拠
+pub const EXISTING: Source =
     Source { title: "昭56建告1100号 第二", checked_on: "2026-12-22", unverified: LATER_AMENDMENT };
-const COMBINATION: Source = Source {
+/// 要素を重ねたときの倍率の足し方と上限の根拠
+pub const COMBINATION: Source = Source {
     title: "昭56建告1100号 第一第十三号、第十四号(別表第十一、第十二)、第二第十三号",
     checked_on: "2026-12-23",
     unverified: LATER_AMENDMENT,

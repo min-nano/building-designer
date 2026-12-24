@@ -401,7 +401,7 @@ impl Specs {
 fn read_spec(id: &str, t: &Table, types: &[WallType]) -> Option<WallSpec> {
     let width: usize = id.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
     if !(1..=MAX_SPEC_ID).contains(&width) || id.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        t.error_here(format!("id は図に書く記号です。空白のない、半角{MAX_SPEC_ID}文字までで書いてください"));
+        t.error_here(format!("id は図に書く符号です。空白のない、半角{MAX_SPEC_ID}文字までで書いてください"));
     }
     let key = t.string("type");
     let Some(kind) = types.iter().find(|k| Some(k.key) == key) else {

@@ -146,17 +146,20 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     for a in &w.assumptions {
         writeln!(s, "- #{}", text(a))?;
     }
+    for (note, _) in unverified(w.steps.iter().map(|x| (x.source, ""))) {
+        writeln!(s, "- #{}", text(&format!("必要壁量の根拠の告示は、{note}です。")))?;
+    }
 
     writeln!(s, "\n= 必要壁量\n")?;
     for x in &w.steps {
-        step(s, x, &w.sources)?;
+        step(s, x)?;
     }
 
     writeln!(s, "#pagebreak(weak: true)\n= 存在壁量\n")?;
     writeln!(
         s,
         "壁量 = 倍率 × 壁の長さ。X方向の壁は Y通りごとに図の右へ、Y方向の壁は X通りごとに図の上へ集計します。\
-         赤い形が耐力壁、対角線入りの四角が柱、薄い茶色が床で、寸法の単位は [mm]、文字は下の表の記号です。A+B のように並ぶ所は、要素が重なっていて、倍率を足します。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
+         赤い形が耐力壁、対角線入りの四角が柱、薄い茶色が床で、寸法の単位は [mm]、文字は下の表の符号です。A+B のように並ぶ所は、要素が重なっていて、倍率を足します。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
     )?;
     specs(s, b, w)?;
     for i in [0, 1] {
@@ -169,18 +172,6 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         )?;
     }
     corrections(s, w)?;
-    writeln!(s, "= 根拠\n")?;
-    writeln!(
-        s,
-        "「未確認」は、この版の作成時に確かめられていない点です。申請に使う前に最新の告示で確かめてください。\n"
-    )?;
-    writeln!(s, "#table(columns: (auto, 1.3fr, auto, 1fr), [番号], [根拠], [確認日], [未確認の点],")?;
-    for (i, x) in w.sources.iter().enumerate() {
-        let note = if x.unverified.is_empty() { "—" } else { x.unverified };
-        writeln!(s, "[{}], [#{}], [{}], [#{}],", i + 1, text(x.title), x.checked_on, text(note))?;
-    }
-    writeln!(s, ")\n")?;
-
     writeln!(s, "= 作成に使ったプログラムと入力\n")?;
     writeln!(s, "- みんなの建築設計 {version}(行列計算は使っていません)")?;
     writeln!(s, "- 入力ファイルの SHA-256: #{}", text(&spaced(meta.input_hash)))
@@ -207,12 +198,12 @@ fn judgement(s: &mut String, j: &Judgement) -> std::fmt::Result {
     )
 }
 
-fn step(s: &mut String, x: &Step, sources: &[bd_model::Source]) -> std::fmt::Result {
-    let no = sources.iter().position(|v| *v == x.source).map_or(0, |i| i + 1);
+fn step(s: &mut String, x: &Step) -> std::fmt::Result {
     writeln!(
         s,
-        "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(1fr) #text(size: 7.5pt, fill: sub)[根拠 {no}] \\\n#text(fill: sub)[#{}] \\\n#{} \\\n*#{}*]\n",
+        "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}] \\\n#text(fill: sub)[#{}] \\\n#{} \\\n*#{}*]\n",
         text(&x.title),
+        text(x.source.title),
         text(&x.formula),
         text(&format!("= {}", x.substitution)),
         text(&format!("= {}", x.result))
@@ -222,16 +213,48 @@ fn step(s: &mut String, x: &Step, sources: &[bd_model::Source]) -> std::fmt::Res
 fn specs(s: &mut String, b: &Building, w: &WallQuantity) -> std::fmt::Result {
     writeln!(
         s,
-        "#table(columns: (auto, auto, 1fr, auto, auto), align: (center, center, left, right, center),"
+        "#table(columns: (auto, auto, 1.2fr, auto, 1fr), align: (center, center, left, right, left),"
     )?;
-    writeln!(s, "table.header([記号], [図の形], [壁の仕様], [倍率], [根拠]),")?;
+    writeln!(s, "table.header([符号], [凡例], [仕様], [倍率], [根拠]),")?;
     for x in &w.specs {
         let shape = b.wall_spec(&x.symbol).map(|s| plan::symbol_sample(&*s.element)).unwrap_or_default();
         let multiplier = floor_text(x.multiplier, 2);
-        let no = w.sources.iter().position(|o| *o == x.source).map_or(0, |i| i + 1);
-        writeln!(s, "[#{}], [#{shape}], [#{}], [{multiplier}], [{no}],", text(&x.symbol), text(&x.spec))?;
+        writeln!(
+            s,
+            "[#{}], [#{shape}], [#{}], [{multiplier}], [#{}],",
+            text(&x.symbol),
+            text(&x.spec),
+            text(x.source.title)
+        )?;
     }
-    writeln!(s, ")\n")
+    writeln!(s, ")\n")?;
+    let mut notes = vec![format!("壁量の求め方: {}", bd_wood::EXISTING.title)];
+    if w.sources.contains(&bd_wood::COMBINATION) {
+        notes.push(format!("重ねたときの倍率: {}", bd_wood::COMBINATION.title));
+    }
+    let used = w.specs.iter().map(|x| (x.source, x.symbol.as_str()));
+    notes.extend(
+        unverified(used).into_iter().map(|(note, symbols)| format!("{}: {note}", symbols.join("、"))),
+    );
+    writeln!(s, "#text(size: 7.5pt)[")?;
+    for x in notes {
+        writeln!(s, "- #{}", text(&x))?;
+    }
+    writeln!(s, "]\n")
+}
+
+/// 根拠の確かめられていない点。同じ点は1つにまとめ、当てはまるものの名前を添える
+fn unverified<'a>(
+    used: impl Iterator<Item = (bd_model::Source, &'a str)>,
+) -> Vec<(&'static str, Vec<&'a str>)> {
+    let mut out: Vec<(&'static str, Vec<&'a str>)> = Vec::new();
+    for (source, name) in used.filter(|(x, _)| !x.unverified.is_empty()) {
+        match out.iter_mut().find(|(note, _)| *note == source.unverified) {
+            Some((_, names)) => names.push(name),
+            None => out.push((source.unverified, vec![name])),
+        }
+    }
+    out
 }
 
 /// 図の倍率が、仕様の倍率の和と違う所の説明
@@ -255,12 +278,12 @@ fn corrections(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
         }
     }
     for x in reasons {
-        writeln!(s, "#{}\n", text(x.reason))?;
+        writeln!(s, "#{}\n", text(&format!("{}({})", x.reason, x.source.title)))?;
         writeln!(
             s,
             "#table(columns: (auto, auto, 1fr, auto, auto), align: (center, center, left, right, right),"
         )?;
-        writeln!(s, "table.header([階], [記号], [壁], [#{}], [低減後の倍率]),", text(x.symbol))?;
+        writeln!(s, "table.header([階], [符号], [壁], [#{}], [低減後の倍率]),", text(x.symbol))?;
         for (storey, row, r, ids) in reduced.iter().filter(|(_, _, r, _)| r.reason == x.reason) {
             writeln!(
                 s,
@@ -279,9 +302,9 @@ fn corrections(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
         writeln!(s, "次の区間では、重なった倍率の和が上限を超えるため、上限の値を使います。\n")?;
         writeln!(
             s,
-            "#table(columns: (auto, auto, 1fr, 1fr, auto, auto, auto), align: (center, center, left, left, right, right, center),"
+            "#table(columns: (auto, auto, 1fr, 1fr, auto, auto, 1.6fr), align: (center, center, left, left, right, right, left),"
         )?;
-        writeln!(s, "table.header([階], [通り], [区間], [記号], [倍率の和], [上限], [上限の出所]),")?;
+        writeln!(s, "table.header([階], [通り], [区間], [符号], [倍率の和], [上限], [上限の出所]),")?;
         for (storey, segments) in w.segments.iter().enumerate() {
             for x in segments.iter().filter(capped) {
                 writeln!(
@@ -293,7 +316,7 @@ fn corrections(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
                     text(&x.symbols.join("+")),
                     floor_text(x.sum, 2),
                     floor_text(x.multiplier, 2),
-                    text(x.combination.as_deref().unwrap_or("告示"))
+                    text(x.combination.as_deref().unwrap_or(bd_wood::COMBINATION.title))
                 )?;
             }
         }
