@@ -74,6 +74,22 @@ const ROWS: [Row; 4] = [
     },
 ];
 
+/// 真壁の内側の凹凸の、山と谷それぞれの幅の目安 mm(紙の上)
+const NOTCH: f64 = 1.0;
+
+/// 帯の片側に、同じ幅の山と谷を並べた形。両端は山にし、谷の幅は `notch` に近い値で割り切る。
+/// `levels` は、平らな側、谷の底、山の先
+fn comb([a, b]: [f64; 2], notch: f64, [flat, valley, peak]: [f64; 3]) -> Shape {
+    let peaks = (((b - a) / notch + 1.0) / 2.0).round().max(1.0) as usize;
+    let steps = 2 * peaks - 1;
+    let along = |i: usize| a + (b - a) * i as f64 / steps as f64;
+    let teeth = (0..steps).flat_map(|i| {
+        let level = if i % 2 == 0 { peak } else { valley };
+        [[along(i), level], [along(i + 1), level]]
+    });
+    Shape::Fill([[b, flat], [a, flat]].into_iter().chain(teeth).collect())
+}
+
 struct Plywood {
     thickness: f64,
     nail: String,
@@ -147,7 +163,7 @@ impl WallElement for Plywood {
         true
     }
     /// 実際の厚さの塗りつぶし。大壁は柱の外側に通し、真壁は柱の間に納める。
-    /// 真壁の表は、大壁が柱の面から出るのと同じ分(面材の厚さ)だけ、柱の面から下げる
+    /// 真壁は表を柱の面にそろえ、受材のある内側に、同じ太さの点線を重ねて凹凸を付ける
     fn symbol(&self, at: &Placement, paper: &Paper) -> Vec<Shape> {
         let (face, thickness) = (paper.column(at.column_width) / 2.0, paper.thickness(self.thickness));
         let strip = |[s0, s1]: [f64; 2], [low, high]: [f64; 2]| {
@@ -161,9 +177,13 @@ impl WallElement for Plywood {
                 let width = at.column_width;
                 let grown = (paper.column(width) - paper.length(width)) / 2.0 / paper.length(1.0);
                 let clear = |[a, b]: [f64; 2]| [a + grown, b - grown];
+                let notch = NOTCH / paper.length(1.0);
                 at.bays
                     .iter()
-                    .map(|bay| strip(clear(*bay), [face - 2.0 * thickness, face - thickness]))
+                    .map(|bay| {
+                        let ends = clear(*bay).map(|s| s / at.length);
+                        comb(ends, notch / at.length, [face, face - thickness, face - 2.0 * thickness])
+                    })
                     .collect()
             }
         }
@@ -185,7 +205,7 @@ impl WallElement for Plywood {
             Mount::Outset => {
                 vec![board([0.0, at.length], at.beam_tops, (at.column_width + self.thickness) / 2.0)]
             }
-            // 表は柱の面にそろえる。図では見分けやすいように下げるが、3D と IFC は実際の納まりに合わせる
+            // 表は柱の面にそろえる
             Mount::Inset => {
                 let offset = (at.column_width - self.thickness) / 2.0;
                 at.bays.iter().map(|bay| board(*bay, at.clear, offset)).collect()
@@ -232,11 +252,26 @@ mod tests {
         // 105 mm 角の柱の面は 1/50 で 1.05 mm、1/100 で 0.525 mm
         near(range(Mount::Outset, 9.0, 50.0), 1.05, 1.23);
         near(range(Mount::Outset, 12.0, 50.0), 1.05, 1.29);
-        near(range(Mount::Inset, 12.0, 50.0), 0.57, 0.81);
+        near(range(Mount::Inset, 12.0, 50.0), 0.57, 1.05);
         near(range(Mount::Outset, 9.0, 100.0), 0.525, 0.705);
         near(range(Mount::Outset, 12.0, 100.0), 0.525, 0.705);
         // 柱を下限の 1 mm で描く縮尺では、面材もその面に合わせる
-        near(range(Mount::Inset, 9.0, 200.0), 0.14, 0.32);
+        near(range(Mount::Inset, 9.0, 200.0), 0.14, 0.5);
+    }
+
+    #[test]
+    fn the_inner_side_of_an_inset_board_is_notched() {
+        let points = |length, notch| match comb([0.0, length], notch, [3.0, 2.0, 1.0]) {
+            Shape::Fill(points) => points,
+            _ => unreachable!(),
+        };
+        // 山3つと谷2つ。両端は山
+        let p = points(5.0, 1.0);
+        assert_eq!(p.len(), 2 + 2 * 5);
+        assert_eq!((p[2], p[3], p[4]), ([0.0, 1.0], [1.0, 1.0], [1.0, 2.0]));
+        assert_eq!((p[10], p[11]), ([4.0, 1.0], [5.0, 1.0]));
+        // 短い壁では山1つだけになる
+        assert_eq!(points(0.4, 1.0).len(), 4);
     }
 
     #[test]
