@@ -131,9 +131,13 @@ impl Paper {
     pub fn column(&self, mm: f64) -> f64 {
         self.length(mm).max(MIN_COLUMN / self.fit)
     }
-    /// 塗りつぶす板の厚さ。細線より細くしない
+    /// 面材の厚さ。細線より細くしない
     pub fn thickness(&self, mm: f64) -> f64 {
-        self.length(mm).max(LineWidth::Fine.mm() / self.fit)
+        self.length(mm).max(self.line(LineWidth::Fine))
+    }
+    /// 線の太さ。図を縮めても変わらない分だけ、先に大きくしておく
+    pub fn line(&self, width: LineWidth) -> f64 {
+        width.mm() / self.fit
     }
 }
 

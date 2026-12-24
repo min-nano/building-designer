@@ -1,7 +1,7 @@
 //! 構造用合板1面。柱の外面に張る大壁と、柱の間に納める真壁(受材)がある
 
 use bd_model::wall::{Layer, Paper, Placement, Role, Shape, Solid, SpecInput, WallElement, WallType};
-use bd_model::{LATER_AMENDMENT, Source};
+use bd_model::{LATER_AMENDMENT, LineWidth, Source};
 use std::sync::Arc;
 
 pub const TYPE: WallType = WallType { key: "plywood", read };
@@ -73,6 +73,9 @@ const ROWS: [Row; 4] = [
         source: source("昭56建告1100号 第一第四号、別表第三(四)項"),
     },
 ];
+
+/// 大壁の輪郭の線。太いと中の空きが見えなくなる
+const OUTLINE: LineWidth = LineWidth::ExtraFine;
 
 /// 真壁の内側に並べる点の、壁に沿う幅と間隔の目安 mm(紙の上)
 const DOT: f64 = 0.2;
@@ -162,16 +165,19 @@ impl WallElement for Plywood {
     fn combines_by_notification(&self) -> bool {
         true
     }
-    /// 実際の厚さの塗りつぶし。大壁は柱の外側に通し、真壁は柱の間に納める。
+    /// 大壁は柱の外側に通し、中を塗らない四角で描く。柱の側は線の外側を柱の面に合わせ、
+    /// 線と線の間の空きを実際の厚さにする。真壁は柱の間に納め、実際の厚さで塗る。
     /// 真壁は表を柱の面にそろえ、受材のある内側に、小さい点を並べて凹凸を付ける
     fn symbol(&self, at: &Placement, paper: &Paper) -> Vec<Shape> {
         let (face, thickness) = (paper.column(at.column_width) / 2.0, paper.thickness(self.thickness));
-        let strip = |[s0, s1]: [f64; 2], [low, high]: [f64; 2]| {
-            let (a, b) = (s0 / at.length, s1 / at.length);
-            Shape::Fill(vec![[a, low], [b, low], [b, high], [a, high]])
-        };
         match self.row.mount {
-            Mount::Outset => vec![strip([0.0, at.length], [face, face + thickness])],
+            Mount::Outset => {
+                let line = paper.line(OUTLINE);
+                let end = line / 2.0 / paper.length(at.length);
+                let (low, high) = (face + line / 2.0, face + line * 1.5 + thickness);
+                let corners = vec![[end, low], [1.0 - end, low], [1.0 - end, high], [end, high]];
+                vec![Shape::Polygon(OUTLINE, corners)]
+            }
             Mount::Inset => {
                 // 下限の大きさで描く柱に重ならないように、太った分だけ端を縮める
                 let width = at.column_width;
@@ -251,12 +257,12 @@ mod tests {
         let near = |[a, b]: [f64; 2], low: f64, high: f64| {
             assert!((a - low).abs() < 1e-9 && (b - high).abs() < 1e-9, "{a} {b}");
         };
-        // 105 mm 角の柱の面は 1/50 で 1.05 mm、1/100 で 0.525 mm
-        near(range(Mount::Outset, 9.0, 50.0), 1.05, 1.23);
-        near(range(Mount::Outset, 12.0, 50.0), 1.05, 1.29);
+        // 大壁は、厚さの両側に 0.13 mm の線が付く。105 mm 角の柱の面は 1/50 で 1.05 mm、1/100 で 0.525 mm
+        near(range(Mount::Outset, 9.0, 50.0), 1.05, 1.49);
+        near(range(Mount::Outset, 12.0, 50.0), 1.05, 1.55);
         near(range(Mount::Inset, 12.0, 50.0), 0.57, 1.05);
-        near(range(Mount::Outset, 9.0, 100.0), 0.525, 0.705);
-        near(range(Mount::Outset, 12.0, 100.0), 0.525, 0.705);
+        near(range(Mount::Outset, 9.0, 100.0), 0.525, 0.965);
+        near(range(Mount::Outset, 12.0, 100.0), 0.525, 0.965);
         // 柱を下限の 1 mm で描く縮尺では、面材もその面に合わせる
         near(range(Mount::Inset, 9.0, 200.0), 0.14, 0.5);
     }
