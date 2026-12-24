@@ -41,9 +41,11 @@ const STUB: [f64; 2] = [6.0, 0.5];
 const BEND: [f64; 2] = [3.5, 7.5];
 /// 上の集計表と、右の集計表の見出しの間
 const CLEAR: f64 = 6.0;
-/// 集計表の欄の幅: 通り、倍率 × 長さ、壁量
-const FIELDS: [f64; 3] = [15.0, 24.0, 15.0];
-const TABLE: f64 = FIELDS[0] + FIELDS[1] + FIELDS[2];
+/// 集計表の欄の幅: 倍率 × 長さ、壁量
+const FIELDS: [f64; 2] = [24.0, 15.0];
+/// 通りの欄の、見出しの文字の幅と、一番長い通り名から次の欄までの空き。欄の幅は表ごとに決める
+const NAME_HEAD: f64 = 4.6;
+const NAME_GAP: f64 = 4.0;
 /// 集計表の1行の高さと、行の上下の余白
 const LINE: f64 = 3.1;
 const PADDING: f64 = 1.3;
@@ -53,7 +55,7 @@ const SPACING: f64 = 2.2;
 const TOTAL_LINE: f64 = 3.9;
 const TOTAL: f64 = TOTAL_LINE * 3.0;
 /// 最後の行の下線と合計欄の間。文字どうしの空きが、見出しと最初の行の間と同じになる値
-const TOTAL_GAP: f64 = 1.75;
+const TOTAL_GAP: f64 = 1.67;
 
 /// 線の太さ、色、一点鎖線かどうか
 #[derive(Clone, Copy)]
@@ -358,7 +360,7 @@ impl Canvas<'_> {
     /// 集計表の1行。`v` は行の中心
     fn row(&mut self, f: Frame, v: f64, h: f64, bodies: [(&str, String); 3]) -> Result {
         let mut u = 0.0;
-        for (width, (align, body)) in FIELDS.into_iter().zip(bodies) {
+        for (width, (align, body)) in f.fields().into_iter().zip(bodies) {
             self.cell(f.at(u + width / 2.0, v), [width - 2.0, h], align, f.up, &body)?;
             u += width;
         }
@@ -441,6 +443,16 @@ fn reach(b: &Building, k: f64, storey: usize, segment: &Segment, toward: bool) -
         .fold(0.0, f64::max)
 }
 
+/// 集計表の通りの欄の幅 mm。見出しか、一番長い通り名(7.5 ポイント)に合わせる
+fn name_field<'a>(labels: impl Iterator<Item = &'a str>) -> f64 {
+    let width = |c: char| match c {
+        'W' | 'M' | 'm' | '@' | '%' => 2.5,
+        c if c.is_ascii() => 1.5,
+        _ => 2.65,
+    };
+    labels.map(|t| t.chars().map(width).sum()).fold(NAME_HEAD, f64::max) + NAME_GAP
+}
+
 fn plain(size: f64, t: &str) -> String {
     format!("text(size: {size}pt, {})", text(t))
 }
@@ -454,10 +466,21 @@ struct Frame {
     reach: f64,
     /// 引き出し線の斜めの部分の幅
     bend: f64,
+    /// 通りの欄の幅
+    name: f64,
     up: bool,
 }
 
 impl Frame {
+    fn fields(self) -> [f64; 3] {
+        [self.name, FIELDS[0], FIELDS[1]]
+    }
+
+    /// 表の幅
+    fn width(self) -> f64 {
+        self.fields().iter().sum()
+    }
+
     fn at(self, u: f64, v: f64) -> At {
         if self.up { (v, self.start - u) } else { (self.start + u, v) }
     }
@@ -536,12 +559,22 @@ impl<'w> Layout<'w> {
         let right = left + width + STUB[0] + bend_beside + STUB[1];
         // 右の集計表の見出しは平面より上に出るので、上の集計表をその分だけ離す
         let gap_above = (STUB[0] + bend_above + STUB[1]).max(header - ys_first + CLEAR);
-        let top = TABLE + gap_above;
+        let name = |lines: &[&WallLine]| name_field(lines.iter().map(|l| l.label.as_str()));
+        let beside = Frame {
+            start: right,
+            reach: right - left - width,
+            bend: bend_beside,
+            name: name(&rows),
+            up: false,
+        };
+        let above = Frame { start: 0.0, reach: gap_above, bend: bend_above, name: name(&columns), up: true };
+        // 上の集計表は、紙の上端から表の幅だけ下がった所から上へ延びる
+        let above = Frame { start: above.width(), ..above };
+        let top = above.start + gap_above;
         // 合計は、最後の行のすぐ先に置く
         let (total_x, total_y) = (left + xs_last + TOTAL_GAP, top + ys_last + TOTAL_GAP);
-        let size = [(right + TABLE).max(total_x + TOTAL), (top + height + bottom).max(total_y + TOTAL)];
-        let beside = Frame { start: right, reach: right - left - width, bend: bend_beside, up: false };
-        let above = Frame { start: top - gap_above, reach: gap_above, bend: bend_above, up: true };
+        let size =
+            [(right + beside.width()).max(total_x + TOTAL), (top + height + bottom).max(total_y + TOTAL)];
         Self {
             fit,
             k,
@@ -745,7 +778,7 @@ fn table(
             (OVERRUN + LEADER_GAP - f.reach, line),
             (-f.bend - STUB[1], line),
             (-STUB[1], under),
-            (TABLE, under),
+            (f.width(), under),
         ];
         c.path(&points.map(|(u, v)| f.at(u, v)), LEADER)?;
     }
@@ -757,7 +790,8 @@ fn total(c: &mut Canvas, w: &WallQuantity, storey: usize, d: Direction, f: Frame
     let Some(j) = w.judgements.iter().find(|j| j.storey == storey + 1 && j.direction == d) else {
         return Ok(());
     };
-    let strong = |t: &str| format!("strong({})", plain(8.0, t));
+    // 文字の大きさは表の通り名と壁量に合わせ、太さだけで目立たせる
+    let strong = |t: &str| format!("strong({})", plain(7.5, t));
     let verdict = if j.ok { strong("OK") } else { format!("text(fill: ng, {})", strong("NG")) };
     // 見出しは左揃え。欄の幅は一番長い見出しと数値に合わせて決まり、全体を右に寄せる
     let cells = [
@@ -772,7 +806,7 @@ fn total(c: &mut Canvas, w: &WallQuantity, storey: usize, d: Direction, f: Frame
         "grid(columns: 2, rows: {TOTAL_LINE}mm, column-gutter: 2.5mm, align: (left + horizon, right + horizon), {})",
         cells.join(", ")
     );
-    c.cell(f.at(TABLE / 2.0, top + TOTAL / 2.0), [TABLE - 2.0, TOTAL], "right", f.up, &body)
+    c.cell(f.at(f.width() / 2.0, top + TOTAL / 2.0), [f.width() - 2.0, TOTAL], "right", f.up, &body)
 }
 
 #[cfg(test)]
@@ -808,6 +842,13 @@ mod tests {
         assert_eq!(bubble_levels([0.0, 6.0, 12.0].into_iter()), [0, 0, 0]);
         assert_eq!(bubble_levels([0.0, 4.55, 9.1, 13.65].into_iter()), [0, 1, 0, 1]);
         assert_eq!(bubble_levels([0.0, 1.0, 2.0, 8.0].into_iter()), [0, 1, 2, 0]);
+    }
+
+    #[test]
+    fn name_field_follows_the_longest_name() {
+        assert_eq!(name_field(["X1", "X5"].into_iter()), NAME_HEAD + NAME_GAP);
+        assert_eq!(name_field(["X1", "X4+455"].into_iter()), 9.0 + NAME_GAP);
+        assert_eq!(name_field(std::iter::empty()), NAME_HEAD + NAME_GAP);
     }
 
     #[test]
