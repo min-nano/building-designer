@@ -185,9 +185,9 @@ impl WallElement for Plywood {
             Mount::Outset => {
                 vec![board([0.0, at.length], at.beam_tops, (at.column_width + self.thickness) / 2.0)]
             }
-            // 受材の奥行きは入力にないので、図と同じく面材の厚さだけ柱の面から下げる
+            // 表は柱の面にそろえる。図では見分けやすいように下げるが、3D と IFC は実際の納まりに合わせる
             Mount::Inset => {
-                let offset = at.column_width / 2.0 - 1.5 * self.thickness;
+                let offset = (at.column_width - self.thickness) / 2.0;
                 at.bays.iter().map(|bay| board(*bay, at.clear, offset)).collect()
             }
         }
@@ -251,7 +251,7 @@ mod tests {
         };
         let solids = board.solids(&at);
         assert_eq!(board.symbol(&at, &Paper::new(0.02, 1.0)).len(), 2);
-        assert_eq!((solids.len(), solids[1].from[0], solids[1].offset), (2, 962.5, 39.0));
+        assert_eq!((solids.len(), solids[1].from[0], solids[1].offset), (2, 962.5, 48.0));
         assert_eq!(
             [solids[0].from[1] - solids[0].depth / 2.0, solids[0].from[1] + solids[0].depth / 2.0],
             at.clear
