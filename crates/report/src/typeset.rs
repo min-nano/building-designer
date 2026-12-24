@@ -3,8 +3,9 @@
 use std::sync::LazyLock;
 use typst::diag::{FileError, FileResult};
 use typst::foundations::{Bytes, Datetime, Duration, Smart};
+use typst::layout::Abs;
 use typst::syntax::{FileId, Source};
-use typst::text::{Font, FontBook};
+use typst::text::{Font, FontBook, FontInstance, FontVariant, FontVariations};
 use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World};
 use typst_layout::PagedDocument;
@@ -39,6 +40,21 @@ static FONTS: LazyLock<Vec<Font>> = LazyLock::new(|| {
     .flat_map(|data| Font::iter(Bytes::new(data)))
     .collect()
 });
+
+/// 幅を測るための、[`FONTS`] と同じ並びの書体
+static FACES: LazyLock<Vec<FontInstance>> = LazyLock::new(|| {
+    let of =
+        |f: &Font| f.clone().instantiate(FontVariant::default(), Abs::pt(10.0), &FontVariations::default());
+    FONTS.iter().map(of).collect()
+});
+
+/// 1行に置いた文字の幅 mm。`size` はポイント。字詰めと、和文と欧文の間の空きは数えない
+pub(crate) fn width(size: f64, bold: bool, t: &str) -> f64 {
+    let face = &FACES[usize::from(bold)];
+    // 書体にない文字は、全角1文字分とみなす
+    let advance = |c| face.ttf().glyph_index(c).and_then(|g| face.x_advance(g.0)).map_or(1.0, |v| v.get());
+    t.chars().map(advance).sum::<f64>() * Abs::pt(size).to_mm()
+}
 
 struct Paper {
     library: LazyHash<Library>,

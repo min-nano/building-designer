@@ -4,12 +4,12 @@
 //! 最後の行の先に方向ごとの合計を置き、壁量の列にそろえる。値は [`bd_wood::WallLine`] のもので、ここでは計算しない。
 
 use crate::direction;
-use crate::typeset::text;
+use crate::typeset::{self, text};
 use bd_model::shape::placement;
 use bd_model::units::Mm;
 use bd_model::wall::{Placement, Shape, WallElement};
 use bd_model::{Building, Direction, EPS_MM, LineWidth, Point, Side, Wall};
-use bd_wood::{Segment, WallLine, WallQuantity, ceil_text, floor_text};
+use bd_wood::{Judgement, MultiplierGroup, Segment, WallLine, WallQuantity, ceil_text, floor_text};
 use std::fmt::{Result, Write};
 
 // 紙の上の寸法 mm
@@ -41,11 +41,19 @@ const STUB: [f64; 2] = [6.0, 0.5];
 const BEND: [f64; 2] = [3.5, 7.5];
 /// 上の集計表と、右の集計表の見出しの間
 const CLEAR: f64 = 6.0;
-/// 集計表の欄の幅: 倍率 × 長さ、壁量
-const FIELDS: [f64; 2] = [24.0, 15.0];
-/// 通りの欄の、見出しの文字の幅と、一番長い通り名から次の欄までの空き。欄の幅は表ごとに決める
-const NAME_HEAD: f64 = 4.6;
-const NAME_GAP: f64 = 4.0;
+/// 集計表の見出し。欄の幅は表ごとに、見出しと値のうち一番長い文字に合わせる
+const HEADS: [&str; 3] = ["通り", "倍率 × 長さ [cm]", "壁量 [cm]"];
+/// 集計表の見出しと計算式、通り名と壁量と合計の文字の大きさ pt
+const SMALL_TEXT: f64 = 6.5;
+const TEXT: f64 = 7.5;
+/// 集計表の欄どうしの空きと、表の左右の余白
+const FIELD_GAP: f64 = 4.0;
+const SIDE: f64 = 1.0;
+/// 文字の枠に持たせるゆとり。幅の誤差で折り返さないようにする
+const SLACK: f64 = 0.2;
+/// 合計欄の、見出しと値の空きと、壁量充足率と判定の空き
+const TOTAL_GUTTER: f64 = 2.5;
+const VERDICT_GAP: f64 = 1.5;
 /// 集計表の1行の高さと、行の上下の余白
 const LINE: f64 = 3.1;
 const PADDING: f64 = 1.3;
@@ -360,8 +368,8 @@ impl Canvas<'_> {
     /// 集計表の1行。`v` は行の中心
     fn row(&mut self, f: Frame, v: f64, h: f64, bodies: [(&str, String); 3]) -> Result {
         let mut u = 0.0;
-        for (width, (align, body)) in f.fields().into_iter().zip(bodies) {
-            self.cell(f.at(u + width / 2.0, v), [width - 2.0, h], align, f.up, &body)?;
+        for (width, (align, body)) in f.fields.into_iter().zip(bodies) {
+            self.cell(f.at(u + width / 2.0, v), [width - 2.0 * SIDE, h], align, f.up, &body)?;
             u += width;
         }
         Ok(())
@@ -443,14 +451,46 @@ fn reach(b: &Building, k: f64, storey: usize, segment: &Segment, toward: bool) -
         .fold(0.0, f64::max)
 }
 
-/// 集計表の通りの欄の幅 mm。見出しか、一番長い通り名(7.5 ポイント)に合わせる
-fn name_field<'a>(labels: impl Iterator<Item = &'a str>) -> f64 {
-    let width = |c: char| match c {
-        'W' | 'M' | 'm' | '@' | '%' => 2.5,
-        c if c.is_ascii() => 1.5,
-        _ => 2.65,
-    };
-    labels.map(|t| t.chars().map(width).sum()).fold(NAME_HEAD, f64::max) + NAME_GAP
+/// 倍率 × 長さの欄の文字
+fn formula(g: &MultiplierGroup) -> String {
+    format!("{} × {}", floor_text(g.multiplier, 2), floor_text(g.length_cm, 1))
+}
+
+/// 合計欄の見出しと値
+fn total_texts(j: &Judgement) -> [(String, String); 3] {
+    [
+        (format!("{}方向の存在壁量合計", direction(j.direction)), floor_text(j.existing.0, 1)),
+        ("必要壁量".into(), ceil_text(j.required.0, 1)),
+        ("壁量充足率".into(), j.sufficiency_text.clone()),
+    ]
+}
+
+fn judgement(w: &WallQuantity, storey: usize, d: Direction) -> Option<&Judgement> {
+    w.judgements.iter().find(|j| j.storey == storey + 1 && j.direction == d)
+}
+
+/// 集計表の3つの欄の幅 mm。左右の余白を含む
+fn fields(lines: &[&WallLine], total: Option<&Judgement>) -> [f64; 3] {
+    let small = |t: &str| typeset::width(SMALL_TEXT, false, t);
+    let bold = |t: &str| typeset::width(TEXT, true, t);
+    let [mut name, mut length, mut quantity] = HEADS.map(|t| typeset::width(SMALL_TEXT, true, t));
+    for l in lines {
+        name = name.max(typeset::width(TEXT, false, &l.label));
+        length = l.groups.iter().map(|g| small(&formula(g))).fold(length, f64::max);
+        quantity = quantity.max(bold(&floor_text(l.quantity.0, 1)));
+    }
+    // 合計欄は壁量の列にそろえて表の幅に収める。表のほうが狭ければ、真ん中の欄を広げる
+    let totals = total.map_or(0.0, |j| {
+        let texts = total_texts(j);
+        let label = texts.iter().map(|t| bold(&t.0)).fold(0.0, f64::max);
+        let ratio = bold(&texts[2].0) + VERDICT_GAP + bold("NG");
+        // 「X方向」の X の後に、4分の1文字の空きが入る
+        let space = typeset::width(TEXT, true, "方") / 4.0;
+        let value = texts.iter().map(|t| bold(&t.1)).fold(0.0, f64::max);
+        (label + space).max(ratio) + TOTAL_GUTTER + value + SLACK + 2.0 * SIDE
+    });
+    let (name, quantity) = (name + FIELD_GAP, quantity + SLACK + 2.0 * SIDE);
+    [name, (length + FIELD_GAP).max(totals - name - quantity), quantity]
 }
 
 fn plain(size: f64, t: &str) -> String {
@@ -466,19 +506,15 @@ struct Frame {
     reach: f64,
     /// 引き出し線の斜めの部分の幅
     bend: f64,
-    /// 通りの欄の幅
-    name: f64,
+    /// 通り、倍率 × 長さ、壁量の欄の幅
+    fields: [f64; 3],
     up: bool,
 }
 
 impl Frame {
-    fn fields(self) -> [f64; 3] {
-        [self.name, FIELDS[0], FIELDS[1]]
-    }
-
     /// 表の幅
     fn width(self) -> f64 {
-        self.fields().iter().sum()
+        self.fields.iter().sum()
     }
 
     fn at(self, u: f64, v: f64) -> At {
@@ -559,15 +595,20 @@ impl<'w> Layout<'w> {
         let right = left + width + STUB[0] + bend_beside + STUB[1];
         // 右の集計表の見出しは平面より上に出るので、上の集計表をその分だけ離す
         let gap_above = (STUB[0] + bend_above + STUB[1]).max(header - ys_first + CLEAR);
-        let name = |lines: &[&WallLine]| name_field(lines.iter().map(|l| l.label.as_str()));
         let beside = Frame {
             start: right,
             reach: right - left - width,
             bend: bend_beside,
-            name: name(&rows),
+            fields: fields(&rows, judgement(w, storey, Direction::X)),
             up: false,
         };
-        let above = Frame { start: 0.0, reach: gap_above, bend: bend_above, name: name(&columns), up: true };
+        let above = Frame {
+            start: 0.0,
+            reach: gap_above,
+            bend: bend_above,
+            fields: fields(&columns, judgement(w, storey, Direction::Y)),
+            up: true,
+        };
         // 上の集計表は、紙の上端から表の幅だけ下がった所から上へ延びる
         let above = Frame { start: above.width(), ..above };
         let top = above.start + gap_above;
@@ -755,23 +796,27 @@ fn table(
     let Some((first, line)) = centers.first().zip(lines.first()) else { return Ok(()) };
     let header = LINE + PADDING;
     let top = shift(*first) - row_height(line) / 2.0;
-    let bold = |t: &str| format!("strong({})", plain(6.5, t));
-    let heads = [("left", bold("通り")), ("left", bold("倍率 × 長さ [cm]")), ("right", bold("壁量 [cm]"))];
+    let [name, length, quantity] = HEADS.map(|t| format!("strong({})", plain(SMALL_TEXT, t)));
+    let heads = [("left", name), ("left", length), ("right", quantity)];
     c.row(f, top - header / 2.0, header, heads)?;
     for (l, center) in lines.iter().zip(centers) {
         let (v, h) = (shift(*center), row_height(l));
         // 倍率ごとに1行使い、通り名は最初の行、小計は最後の行にそろえる
         let last = l.groups.len().saturating_sub(1);
         for (i, g) in l.groups.iter().enumerate() {
-            let formula = format!("{} × {}", floor_text(g.multiplier, 2), floor_text(g.length_cm, 1));
-            let label = if i == 0 { plain(7.5, &l.label) } else { String::from("[]") };
+            let label = if i == 0 { plain(TEXT, &l.label) } else { String::from("[]") };
             let sum = if i == last {
-                format!("strong({})", plain(7.5, &floor_text(l.quantity.0, 1)))
+                format!("strong({})", plain(TEXT, &floor_text(l.quantity.0, 1)))
             } else {
                 String::from("[]")
             };
             let line = v + (i as f64 - last as f64 / 2.0) * LINE;
-            c.row(f, line, LINE, [("left", label), ("left", plain(6.5, &formula)), ("right", sum)])?;
+            c.row(
+                f,
+                line,
+                LINE,
+                [("left", label), ("left", plain(SMALL_TEXT, &formula(g))), ("right", sum)],
+            )?;
         }
         let (line, under) = (origin(l), v + h / 2.0);
         let points = [
@@ -787,26 +832,18 @@ fn table(
 
 /// 方向ごとの合計と判定。値を壁量の列にそろえる。`top` は合計の行の始まり
 fn total(c: &mut Canvas, w: &WallQuantity, storey: usize, d: Direction, f: Frame, top: f64) -> Result {
-    let Some(j) = w.judgements.iter().find(|j| j.storey == storey + 1 && j.direction == d) else {
-        return Ok(());
-    };
+    let Some(j) = judgement(w, storey, d) else { return Ok(()) };
     // 文字の大きさは表の通り名と壁量に合わせ、太さだけで目立たせる
-    let strong = |t: &str| format!("strong({})", plain(7.5, t));
+    let strong = |t: &str| format!("strong({})", plain(TEXT, t));
     let verdict = if j.ok { strong("OK") } else { format!("text(fill: ng, {})", strong("NG")) };
     // 見出しは左揃え。欄の幅は一番長い見出しと数値に合わせて決まり、全体を右に寄せる
-    let cells = [
-        strong(&format!("{}方向の存在壁量合計", direction(d))),
-        strong(&floor_text(j.existing.0, 1)),
-        strong("必要壁量"),
-        strong(&ceil_text(j.required.0, 1)),
-        format!("{} + h(1.5mm) + {verdict}", strong("壁量充足率")),
-        strong(&j.sufficiency_text),
-    ];
+    let mut cells = total_texts(j).map(|(label, value)| [strong(&label), strong(&value)]);
+    let _ = write!(cells[2][0], " + h({VERDICT_GAP}mm) + {verdict}");
     let body = format!(
-        "grid(columns: 2, rows: {TOTAL_LINE}mm, column-gutter: 2.5mm, align: (left + horizon, right + horizon), {})",
-        cells.join(", ")
+        "grid(columns: 2, rows: {TOTAL_LINE}mm, column-gutter: {TOTAL_GUTTER}mm, align: (left + horizon, right + horizon), {})",
+        cells.concat().join(", ")
     );
-    c.cell(f.at(f.width() / 2.0, top + TOTAL / 2.0), [f.width() - 2.0, TOTAL], "right", f.up, &body)
+    c.cell(f.at(f.width() / 2.0, top + TOTAL / 2.0), [f.width() - 2.0 * SIDE, TOTAL], "right", f.up, &body)
 }
 
 #[cfg(test)]
@@ -845,10 +882,21 @@ mod tests {
     }
 
     #[test]
-    fn name_field_follows_the_longest_name() {
-        assert_eq!(name_field(["X1", "X5"].into_iter()), NAME_HEAD + NAME_GAP);
-        assert_eq!(name_field(["X1", "X4+455"].into_iter()), 9.0 + NAME_GAP);
-        assert_eq!(name_field(std::iter::empty()), NAME_HEAD + NAME_GAP);
+    fn fields_follow_the_longest_text() {
+        let line = |label: &str, multiplier, length_cm| WallLine {
+            direction: Direction::X,
+            position: Mm(0.0),
+            label: label.into(),
+            groups: vec![MultiplierGroup { multiplier, length_cm }],
+            quantity: bd_model::units::WallCm(multiplier * length_cm),
+        };
+        let (short, long) = (line("X1", 2.5, 91.0), line("X4+455", 2.5, 91.0));
+        let [name, length, quantity] = fields(&[&short], None);
+        assert_eq!(fields(&[], None), [name, length, quantity]);
+        let wide = fields(&[&short, &long], None);
+        assert!(wide[0] > name + 3.0 && wide[1..] == [length, quantity]);
+        let wide = fields(&[&short, &line("X1", 2.5, 1_234_567_890_123.4)], None);
+        assert!(wide[0] == name && wide[1] > length && wide[2] > quantity);
     }
 
     #[test]
