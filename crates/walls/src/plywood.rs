@@ -74,20 +74,20 @@ const ROWS: [Row; 4] = [
     },
 ];
 
-/// 真壁の内側の凹凸の、山と谷それぞれの幅の目安 mm(紙の上)
-const NOTCH: f64 = 1.0;
+/// 真壁の内側に並べる点の、壁に沿う幅と間隔の目安 mm(紙の上)
+const DOT: f64 = 0.2;
+const DOT_PITCH: f64 = 0.8;
 
-/// 帯の片側に、同じ幅の山と谷を並べた形。両端は山にし、谷の幅は `notch` に近い値で割り切る。
-/// `levels` は、平らな側、谷の底、山の先
-fn comb([a, b]: [f64; 2], notch: f64, [flat, valley, peak]: [f64; 3]) -> Shape {
-    let peaks = (((b - a) / notch + 1.0) / 2.0).round().max(1.0) as usize;
-    let steps = 2 * peaks - 1;
-    let along = |i: usize| a + (b - a) * i as f64 / steps as f64;
-    let teeth = (0..steps).flat_map(|i| {
-        let level = if i % 2 == 0 { peak } else { valley };
-        [[along(i), level], [along(i + 1), level]]
+/// 帯の片側に、小さい点を等間隔に付けた形。両端は間隔の半分だけ空ける。
+/// `levels` は、平らな側、点の付け根、点の先
+fn dotted([a, b]: [f64; 2], [dot, pitch]: [f64; 2], [flat, base, tip]: [f64; 3]) -> Shape {
+    let count = ((b - a) / pitch).round().max(1.0) as usize;
+    let dots = (0..count).flat_map(|i| {
+        let center = a + (b - a) * (i as f64 + 0.5) / count as f64;
+        let (low, high) = (center - dot / 2.0, center + dot / 2.0);
+        [[low, base], [low, tip], [high, tip], [high, base]]
     });
-    Shape::Fill([[b, flat], [a, flat]].into_iter().chain(teeth).collect())
+    Shape::Fill([[b, base], [b, flat], [a, flat], [a, base]].into_iter().chain(dots).collect())
 }
 
 struct Plywood {
@@ -163,7 +163,7 @@ impl WallElement for Plywood {
         true
     }
     /// 実際の厚さの塗りつぶし。大壁は柱の外側に通し、真壁は柱の間に納める。
-    /// 真壁は表を柱の面にそろえ、受材のある内側に、同じ太さの点線を重ねて凹凸を付ける
+    /// 真壁は表を柱の面にそろえ、受材のある内側に、小さい点を並べて凹凸を付ける
     fn symbol(&self, at: &Placement, paper: &Paper) -> Vec<Shape> {
         let (face, thickness) = (paper.column(at.column_width) / 2.0, paper.thickness(self.thickness));
         let strip = |[s0, s1]: [f64; 2], [low, high]: [f64; 2]| {
@@ -177,12 +177,14 @@ impl WallElement for Plywood {
                 let width = at.column_width;
                 let grown = (paper.column(width) - paper.length(width)) / 2.0 / paper.length(1.0);
                 let clear = |[a, b]: [f64; 2]| [a + grown, b - grown];
-                let notch = NOTCH / paper.length(1.0);
+                let sizes = [DOT, DOT_PITCH].map(|v| v / paper.length(1.0) / at.length);
+                let base = face - thickness;
+                let tip = base - paper.thickness(0.0);
                 at.bays
                     .iter()
                     .map(|bay| {
                         let ends = clear(*bay).map(|s| s / at.length);
-                        comb(ends, notch / at.length, [face, face - thickness, face - 2.0 * thickness])
+                        dotted(ends, sizes, [face, base, tip])
                     })
                     .collect()
             }
@@ -252,7 +254,7 @@ mod tests {
         // 105 mm 角の柱の面は 1/50 で 1.05 mm、1/100 で 0.525 mm
         near(range(Mount::Outset, 9.0, 50.0), 1.05, 1.23);
         near(range(Mount::Outset, 12.0, 50.0), 1.05, 1.29);
-        near(range(Mount::Inset, 12.0, 50.0), 0.57, 1.05);
+        near(range(Mount::Inset, 12.0, 50.0), 0.63, 1.05);
         near(range(Mount::Outset, 9.0, 100.0), 0.525, 0.705);
         near(range(Mount::Outset, 12.0, 100.0), 0.525, 0.705);
         // 柱を下限の 1 mm で描く縮尺では、面材もその面に合わせる
@@ -260,18 +262,18 @@ mod tests {
     }
 
     #[test]
-    fn the_inner_side_of_an_inset_board_is_notched() {
-        let points = |length, notch| match comb([0.0, length], notch, [3.0, 2.0, 1.0]) {
+    fn the_inner_side_of_an_inset_board_is_dotted() {
+        let points = |length| match dotted([0.0, length], [0.5, 1.0], [3.0, 2.0, 1.0]) {
             Shape::Fill(points) => points,
             _ => unreachable!(),
         };
-        // 山3つと谷2つ。両端は山
-        let p = points(5.0, 1.0);
-        assert_eq!(p.len(), 2 + 2 * 5);
-        assert_eq!((p[2], p[3], p[4]), ([0.0, 1.0], [1.0, 1.0], [1.0, 2.0]));
-        assert_eq!((p[10], p[11]), ([4.0, 1.0], [5.0, 1.0]));
-        // 短い壁では山1つだけになる
-        assert_eq!(points(0.4, 1.0).len(), 4);
+        // 点3つ。両端は間隔の半分だけ空く
+        let p = points(3.0);
+        assert_eq!(p.len(), 4 + 4 * 3);
+        assert_eq!(p[4..8], [[0.25, 2.0], [0.25, 1.0], [0.75, 1.0], [0.75, 2.0]]);
+        assert_eq!(p[15], [2.75, 2.0]);
+        // 短い壁でも点は1つ付く
+        assert_eq!(points(0.4).len(), 8);
     }
 
     #[test]
