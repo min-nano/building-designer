@@ -155,7 +155,13 @@ impl WallElement for Plywood {
         };
         match self.row.mount {
             Mount::Outset => vec![strip([0.0, at.length], [face, face + thickness])],
-            Mount::Inset => at.bays.iter().map(|bay| strip(*bay, [face - thickness, face])).collect(),
+            Mount::Inset => {
+                // 下限の大きさで描く柱に重ならないように、太った分だけ端を縮める
+                let width = at.column_width;
+                let grown = (paper.column(width) - paper.length(width)) / 2.0 / paper.length(1.0);
+                let clear = |[a, b]: [f64; 2]| [a + grown, b - grown];
+                at.bays.iter().map(|bay| strip(clear(*bay), [face - thickness, face])).collect()
+            }
         }
     }
     /// 大壁は上下の横架材の天端から天端まで、真壁は横架材の内法に入れる

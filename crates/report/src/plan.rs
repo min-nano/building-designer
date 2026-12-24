@@ -63,6 +63,9 @@ const TOTAL: f64 = TOTAL_LINE * 3.0;
 /// 最後の行の下線と合計欄の間。文字どうしの空きが、見出しと最初の行の間と同じになる値
 const TOTAL_GAP: f64 = 1.67;
 
+/// 壁の記号の文字。中心、枠の大きさ、本文
+type Label = (At, [f64; 2], String);
+
 /// 線の太さ、色、一点鎖線かどうか
 #[derive(Clone, Copy)]
 struct Pen(LineWidth, &'static str, bool);
@@ -78,6 +81,8 @@ const SMALL_COLUMN: Pen = Pen(LineWidth::ExtraFine, "#000000", false);
 /// 小さい柱とみなす幅 mm(紙の上)
 const SMALL: f64 = 1.5;
 const DIAGONAL: Pen = Pen(LineWidth::ExtraFine, "#000000", false);
+/// 床の色
+const FLOOR: &str = "#f8f2e9";
 /// 壁の形の色
 const WALL: &str = "#d7191c";
 /// 形と記号の文字の間 mm
@@ -313,6 +318,31 @@ impl Canvas<'_> {
         )
     }
 
+    /// 基準線か寸法補助線。縦か横に引き、壁の記号の文字の所は空ける
+    fn guide(&mut self, a: At, b: At, labels: &[Label]) -> Result {
+        let vertical = a.0 == b.0;
+        let split = |(x, y): At| if vertical { (y, x) } else { (x, y) };
+        let ((from, across), (to, _)) = (split(a), split(b));
+        let mut gaps: Vec<[f64; 2]> = labels
+            .iter()
+            .filter_map(|(center, [w, h], _)| {
+                let ((along, side), (long, wide)) = (split(*center), split((*w, *h)));
+                ((side - across).abs() < wide / 2.0).then_some([along - long / 2.0, along + long / 2.0])
+            })
+            .collect();
+        gaps.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        for [start, end] in without(from.min(to), from.max(to), &gaps) {
+            self.line(split((start, across)), split((end, across)), GRID)?;
+        }
+        Ok(())
+    }
+
+    /// 縁のない塗り
+    fn fill(&mut self, points: &[At], color: &str) -> Result {
+        let points: Vec<String> = points.iter().map(|p| format!("({:.3}mm, {:.3}mm)", p.0, p.1)).collect();
+        writeln!(self.s, "place(polygon(fill: rgb(\"{color}\"), {}))", points.join(", "))
+    }
+
     /// 寸法線の端の点
     fn dot(&mut self, (x, y): At) -> Result {
         const R: f64 = 0.35;
@@ -396,11 +426,7 @@ fn draw_shapes(c: &mut Canvas, shapes: &[Shape], from: At, to: At, across: At) -
     for shape in shapes {
         match shape {
             Shape::Polygon(width, p) => c.polygon(&path(p), "none", Pen(*width, WALL, false))?,
-            Shape::Fill(p) => {
-                let points: Vec<String> =
-                    path(p).iter().map(|p| format!("({:.3}mm, {:.3}mm)", p.0, p.1)).collect();
-                writeln!(c.s, "place(polygon(fill: rgb(\"{WALL}\"), {}))", points.join(", "))?;
-            }
+            Shape::Fill(p) => c.fill(&path(p), WALL)?,
             Shape::Line(width, p) => c.path(&path(p), Pen(*width, WALL, false))?,
             Shape::Circle(width, center, r) => {
                 let stroke = c.stroke(Pen(*width, WALL, false));
@@ -442,6 +468,22 @@ pub fn symbol_sample(element: &dyn WallElement) -> String {
     }
     let (width, height) = (LENGTH + half * 2.0, high - low + 0.8);
     format!("box(width: {width:.3}mm, height: {height:.3}mm, {{\n{s}}})")
+}
+
+/// `from` から `to` までの範囲から、`gaps`(始まりの小さい順)を除いた残り
+fn without(from: f64, to: f64, gaps: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut out = Vec::new();
+    let mut start = from;
+    for [a, b] in gaps {
+        if *a > start {
+            out.push([start, a.min(to)]);
+        }
+        start = start.max(*b);
+    }
+    out.push([start, to]);
+    // 点にしか見えない切れ端は引かない
+    out.retain(|[a, b]| b - a > 0.3);
+    out
 }
 
 /// 7ポイントの太字の記号の幅 mm。文字ごとの幅を少し大きめに見積もる
@@ -680,31 +722,6 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
     )?;
     let mut c = Canvas { s, fit };
 
-    // 線をすべて引いてから丸を描き、外側の段へ向かう線が内側の丸を横切らないようにする
-    let mut bubbles = Vec::new();
-    for (l, level) in b.grid_x.iter().zip(&dims_x.names) {
-        let center = (left + (l.position.0 - x0) * k, top + height + dims_x.name(*level));
-        c.line((center.0, top - OVERRUN), (center.0, center.1 - BUBBLE / 2.0), GRID)?;
-        bubbles.push((center, &l.label));
-    }
-    for (l, level) in b.grid_y.iter().zip(&dims_y.names) {
-        let center = (left - dims_y.name(*level), top + (y1 - l.position.0) * k);
-        c.line((center.0 + BUBBLE / 2.0, center.1), (left + width + OVERRUN, center.1), GRID)?;
-        bubbles.push((center, &l.label));
-    }
-    for (center, label) in bubbles {
-        c.bubble(center, label)?;
-    }
-    // 通り芯にない柱と壁の端にも、基準線と同じように反対側まで補助線を引く。こちらは寸法線で止める
-    let off = |grid: &[bd_model::GridLine], v: f64| grid.iter().all(|g| (g.position.0 - v).abs() >= EPS_MM);
-    for x in dims_x.held.iter().filter(|x| off(&b.grid_x, **x)).map(|x| left + (x - x0) * k) {
-        c.line((x, top - OVERRUN), (x, top + height + dims_x.line), GRID)?;
-    }
-    for y in dims_y.held.iter().filter(|y| off(&b.grid_y, **y)).map(|y| top + (y1 - y) * k) {
-        c.line((left + width + OVERRUN, y), (left - dims_y.line, y), GRID)?;
-    }
-    dims_x.draw(&mut c, |x, away| (left + (x - x0) * k, top + height + away))?;
-    dims_y.draw(&mut c, |y, away| (left - away, top + (y1 - y) * k))?;
     // 引き出し線が壁の文字に重ならないように、文字の背景より先に描く
     table(&mut c, *beside, rows, ys, |v| top + v, |l| top + (y1 - l.position.0) * k)?;
     table(&mut c, *above, columns, xs, |v| left + v, |l| left + (l.position.0 - x0) * k)?;
@@ -715,7 +732,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         let (low, edge) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
         if low == edge { -1.0 } else { 1.0 }
     };
-    let mut labels = Vec::new();
+    let mut labels: Vec<Label> = Vec::new();
     for segment in &w.segments[storey] {
         let up = segment.direction == Direction::Y;
         let middle = (segment.span[0] + segment.span[1]) / 2.0;
@@ -739,16 +756,16 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         let distance =
             symbol_offset(half, reach(b, paper, storey, segment, if up { away > 0.0 } else { away < 0.0 }));
         let center = if up { (x + away * distance, y) } else { (x, y + away * distance) };
-        // 通り芯は隠してよいが、近くの壁を隠さないように、背景だけを先に描く
+        // 引き出し線だけを隠す背景。このあと床を塗るので、平面の中では見えない
         let [bw, bh] = size;
-        c.cell(
-            center,
-            size,
-            "center",
-            false,
-            &format!("box(fill: white, width: {bw:.3}mm, height: {bh:.3}mm)"),
-        )?;
+        let back = format!("box(fill: white, width: {bw:.3}mm, height: {bh:.3}mm)");
+        c.cell(center, size, "center", false, &back)?;
         labels.push((center, size, t));
+    }
+    // 下から順に、床、柱、壁、基準線と寸法線、文字を重ねる。基準線が柱に隠れないようにするため
+    c.fill(&floor.outline.iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
+    for column in b.columns_on(storey) {
+        c.column(at(column.at), column.size.map(|v| paper.column(v.0)))?;
     }
     // 筋かいなどは、面材の上に重ねる
     let (faces, inner): (Vec<&Wall>, Vec<&Wall>) = floor.walls.iter().partition(|w| w.side.is_some());
@@ -763,9 +780,31 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
             label_side(wall.direction, at(wall.from)),
         )?;
     }
-    for column in b.columns_on(storey) {
-        c.column(at(column.at), column.size.map(|v| paper.column(v.0)))?;
+    // 線をすべて引いてから丸を描き、外側の段へ向かう線が内側の丸を横切らないようにする
+    let mut bubbles = Vec::new();
+    for (l, level) in b.grid_x.iter().zip(&dims_x.names) {
+        let center = (left + (l.position.0 - x0) * k, top + height + dims_x.name(*level));
+        c.guide((center.0, top - OVERRUN), (center.0, center.1 - BUBBLE / 2.0), &labels)?;
+        bubbles.push((center, &l.label));
     }
+    for (l, level) in b.grid_y.iter().zip(&dims_y.names) {
+        let center = (left - dims_y.name(*level), top + (y1 - l.position.0) * k);
+        c.guide((center.0 + BUBBLE / 2.0, center.1), (left + width + OVERRUN, center.1), &labels)?;
+        bubbles.push((center, &l.label));
+    }
+    for (center, label) in bubbles {
+        c.bubble(center, label)?;
+    }
+    // 通り芯にない柱と壁の端にも、基準線と同じように反対側まで補助線を引く。こちらは寸法線で止める
+    let off = |grid: &[bd_model::GridLine], v: f64| grid.iter().all(|g| (g.position.0 - v).abs() >= EPS_MM);
+    for x in dims_x.held.iter().filter(|x| off(&b.grid_x, **x)).map(|x| left + (x - x0) * k) {
+        c.guide((x, top - OVERRUN), (x, top + height + dims_x.line), &labels)?;
+    }
+    for y in dims_y.held.iter().filter(|y| off(&b.grid_y, **y)).map(|y| top + (y1 - y) * k) {
+        c.guide((left + width + OVERRUN, y), (left - dims_y.line, y), &labels)?;
+    }
+    dims_x.draw(&mut c, |x, away| (left + (x - x0) * k, top + height + away))?;
+    dims_y.draw(&mut c, |y, away| (left - away, top + (y1 - y) * k))?;
     for (center, size, t) in labels {
         c.cell(center, size, "center", false, &t)?;
     }
@@ -892,6 +931,15 @@ mod tests {
         assert_eq!(bubble_levels([0.0, 6.0, 12.0].into_iter()), [0, 0, 0]);
         assert_eq!(bubble_levels([0.0, 4.55, 9.1, 13.65].into_iter()), [0, 1, 0, 1]);
         assert_eq!(bubble_levels([0.0, 1.0, 2.0, 8.0].into_iter()), [0, 1, 2, 0]);
+    }
+
+    #[test]
+    fn guides_leave_room_for_labels() {
+        assert_eq!(without(0.0, 10.0, &[]), [[0.0, 10.0]]);
+        assert_eq!(without(0.0, 10.0, &[[2.0, 4.0], [3.0, 5.0]]), [[0.0, 2.0], [5.0, 10.0]]);
+        // 端にかかる空きと、範囲の外の空き
+        assert_eq!(without(0.0, 10.0, &[[-3.0, -1.0], [-1.0, 1.0], [9.0, 12.0]]), [[1.0, 9.0]]);
+        assert_eq!(without(0.0, 10.0, &[[12.0, 14.0]]), [[0.0, 10.0]]);
     }
 
     #[test]
