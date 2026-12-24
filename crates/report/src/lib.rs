@@ -41,7 +41,7 @@ fn direction(d: Direction) -> &'static str {
 }
 
 fn verdict(ok: bool) -> &'static str {
-    if ok { "OK" } else { "#text(fill: ng, weight: \"bold\")[NG]" }
+    if ok { "OK" } else { "#text(fill: ng)[*NG*]" }
 }
 
 /// Typst の本文を作る。入力から来た文字は必ず [`text`] を通す。
@@ -58,6 +58,8 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     let (paper, flipped) = (b.report.paper.kind, b.report.paper.landscape);
     let [side, top, bottom] = plan::MARGIN;
     let rule = LineWidth::ExtraFine.mm();
+    let [normal, strong] = typeset::WEIGHTS;
+    let delta = strong - normal;
     writeln!(
         s,
         r##"#let ng = rgb("#b3261e")
@@ -66,16 +68,18 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
 #set page(paper: "{paper}", flipped: {flipped}, margin: (x: {side}mm, top: {top}mm, bottom: {bottom}mm),
   header: text(size: 7.5pt, fill: sub)[#{name} #h(1fr) みんなの建築設計 {version}],
   footer: context text(size: 7.5pt, fill: sub)[入力 {short} #h(1fr) #counter(page).display("1 / 1", both: true)])
-#set text(font: "Noto Sans JP", size: 9pt, lang: "ja", cjk-latin-spacing: none)
+#set text(font: "Noto Sans JP", weight: {normal}, size: 9pt, lang: "ja", cjk-latin-spacing: none)
 #set par(leading: 0.7em, justify: false)
 #set table(stroke: {rule}mm + rgb("#999999"), inset: (x: 5pt, y: 4pt))
-#show table.cell.where(y: 0): set text(weight: "bold")
+#show table.cell.where(y: 0): set text(weight: {strong})
+#set strong(delta: {delta})
 #set heading(numbering: "1.")
+#show heading: set text(weight: {strong})
 #show heading.where(level: 1): set text(size: 12pt)
 #show heading.where(level: 1): set block(above: 1.6em, below: 0.8em)
 #show heading.where(level: 2): set text(size: 10pt)
 #show heading.where(level: 2): set block(above: 1.4em, below: 0.8em)
-#text(size: 18pt, weight: "bold")[壁量計算書]
+#text(size: 18pt, weight: {strong})[壁量計算書]
 #v(2mm)
 #text(size: 11pt)[#{name}]
 "##,

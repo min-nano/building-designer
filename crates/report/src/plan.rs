@@ -358,7 +358,7 @@ impl Canvas<'_> {
             x - r,
             y - r
         )?;
-        // 長い名前は、丸に入る大きさまで縮める。6.5 ポイントの幅は、7 ポイントの太字の見積もりで足りる
+        // 長い名前は、丸に入る大きさまで縮める。6.5 ポイントの幅は、7 ポイントの強調の見積もりで足りる
         let size = 6.5 * (BUBBLE_TEXT / symbol_width(label)).min(1.0);
         self.cell((x, y), [BUBBLE, BUBBLE], "center", false, &plain((size * 10.0).floor() / 10.0, label))
     }
@@ -486,7 +486,7 @@ fn without(from: f64, to: f64, gaps: &[[f64; 2]]) -> Vec<[f64; 2]> {
     out
 }
 
-/// 7ポイントの太字の記号の幅 mm。文字ごとの幅を少し大きめに見積もる
+/// 7ポイントの強調の記号の幅 mm。文字ごとの幅を少し大きめに見積もる
 fn symbol_width(symbol: &str) -> f64 {
     let width = |c: char| if c.is_ascii() && !matches!(c, 'W' | 'M' | 'm' | '@' | '%') { 1.75 } else { 2.5 };
     symbol.chars().map(width).sum()
@@ -535,22 +535,20 @@ fn judgement(w: &WallQuantity, storey: usize, d: Direction) -> Option<&Judgement
 /// 集計表の3つの欄の幅 mm。左右の余白を含む
 fn fields(lines: &[&WallLine], total: Option<&Judgement>) -> [f64; 3] {
     let small = |t: &str| typeset::width(SMALL_TEXT, false, t);
-    let bold = |t: &str| typeset::width(TEXT, true, t);
+    let strong = |t: &str| typeset::width(TEXT, true, t);
     let [mut name, mut length, mut quantity] = HEADS.map(|t| typeset::width(SMALL_TEXT, true, t));
     for l in lines {
         name = name.max(typeset::width(TEXT, false, &l.label));
         length = l.groups.iter().map(|g| small(&formula(g))).fold(length, f64::max);
-        quantity = quantity.max(bold(&floor_text(l.quantity.0, 1)));
+        quantity = quantity.max(strong(&floor_text(l.quantity.0, 1)));
     }
     // 合計欄は壁量の列にそろえて表の幅に収める。表のほうが狭ければ、真ん中の欄を広げる
     let totals = total.map_or(0.0, |j| {
         let texts = total_texts(j);
-        let label = texts.iter().map(|t| bold(&t.0)).fold(0.0, f64::max);
-        let ratio = bold(&texts[2].0) + VERDICT_GAP + bold("NG");
-        // 「X方向」の X の後に、4分の1文字の空きが入る
-        let space = typeset::width(TEXT, true, "方") / 4.0;
-        let value = texts.iter().map(|t| bold(&t.1)).fold(0.0, f64::max);
-        (label + space).max(ratio) + TOTAL_GUTTER + value + SLACK + 2.0 * SIDE
+        let label = texts.iter().map(|t| strong(&t.0)).fold(0.0, f64::max);
+        let ratio = strong(&texts[2].0) + VERDICT_GAP + strong("NG");
+        let value = texts.iter().map(|t| strong(&t.1)).fold(0.0, f64::max);
+        label.max(ratio) + TOTAL_GUTTER + value + SLACK + 2.0 * SIDE
     });
     let (name, quantity) = (name + FIELD_GAP, quantity + SLACK + 2.0 * SIDE);
     [name, (length + FIELD_GAP).max(totals - name - quantity), quantity]

@@ -5,7 +5,7 @@ use typst::diag::{FileError, FileResult};
 use typst::foundations::{Bytes, Datetime, Duration, Smart};
 use typst::layout::Abs;
 use typst::syntax::{FileId, Source};
-use typst::text::{Font, FontBook, FontInstance, FontVariant, FontVariations};
+use typst::text::{Font, FontBook, FontInstance, FontVariant, FontVariations, FontWeight};
 use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World};
 use typst_layout::PagedDocument;
@@ -31,26 +31,25 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// 標準の文字と、見出しや強調の文字の太さ。書体は 100〜900 のどの太さにもなる
+pub(crate) const WEIGHTS: [u16; 2] = [300, 500];
+
 static FONTS: LazyLock<Vec<Font>> = LazyLock::new(|| {
-    [
-        &include_bytes!("../../../assets/fonts/NotoSansJP-Regular.otf")[..],
-        &include_bytes!("../../../assets/fonts/NotoSansJP-Bold.otf")[..],
-    ]
-    .into_iter()
-    .flat_map(|data| Font::iter(Bytes::new(data)))
-    .collect()
+    let data = &include_bytes!("../../../assets/fonts/NotoSansJP-VariableFont_wght.ttf")[..];
+    Font::iter(Bytes::new(data)).collect()
 });
 
-/// 幅を測るための、[`FONTS`] と同じ並びの書体
-static FACES: LazyLock<Vec<FontInstance>> = LazyLock::new(|| {
-    let of =
-        |f: &Font| f.clone().instantiate(FontVariant::default(), Abs::pt(10.0), &FontVariations::default());
-    FONTS.iter().map(of).collect()
+/// 幅を測るための、[`WEIGHTS`] の太さの書体
+static FACES: LazyLock<[FontInstance; 2]> = LazyLock::new(|| {
+    WEIGHTS.map(|weight| {
+        let variant = FontVariant { weight: FontWeight::from_number(weight), ..FontVariant::default() };
+        FONTS[0].clone().instantiate(variant, Abs::pt(10.0), &FontVariations::default())
+    })
 });
 
-/// 1行に置いた文字の幅 mm。`size` はポイント。字詰めと、和文と欧文の間の空きは数えない
-pub(crate) fn width(size: f64, bold: bool, t: &str) -> f64 {
-    let face = &FACES[usize::from(bold)];
+/// 1行に置いた文字の幅 mm。`size` はポイント。字詰めは数えない
+pub(crate) fn width(size: f64, strong: bool, t: &str) -> f64 {
+    let face = &FACES[usize::from(strong)];
     // 書体にない文字は、全角1文字分とみなす
     let advance = |c| face.ttf().glyph_index(c).and_then(|g| face.x_advance(g.0)).map_or(1.0, |v| v.get());
     t.chars().map(advance).sum::<f64>() * Abs::pt(size).to_mm()
