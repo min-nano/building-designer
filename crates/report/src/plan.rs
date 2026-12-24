@@ -461,8 +461,8 @@ fn extent(shapes: &[Shape]) -> [f64; 2] {
     all.fold([0.0, 0.0], |a, b| [a[0].min(b[0]), a[1].max(b[1])])
 }
 
-/// 仕様の表に載せる形の見本
-pub fn symbol_sample(element: &dyn WallElement) -> String {
+/// 仕様の表に載せる形の見本と、その高さ mm
+pub fn symbol_sample(element: &dyn WallElement) -> (String, f64) {
     const LENGTH: f64 = 12.0;
     let at = Placement::sample();
     let paper = Paper::new(LENGTH / at.length, 1.0);
@@ -479,7 +479,7 @@ pub fn symbol_sample(element: &dyn WallElement) -> String {
         let _ = c.column(center, [half * 2.0; 2]);
     }
     let (width, height) = (LENGTH + half * 2.0, high - low + 0.8);
-    format!("box(width: {width:.3}mm, height: {height:.3}mm, {{\n{s}}})")
+    (format!("box(width: {width:.3}mm, height: {height:.3}mm, {{\n{s}}})"), height)
 }
 
 /// `from` から `to` までの範囲から、`gaps`(始まりの小さい順)を除いた残り

@@ -214,11 +214,15 @@ fn step(s: &mut String, x: &Step) -> std::fmt::Result {
 fn specs(s: &mut String, b: &Building, w: &WallQuantity) -> std::fmt::Result {
     writeln!(
         s,
-        "#table(columns: (auto, auto, 1.2fr, auto, 1fr), align: (center, center, left, right, left),"
+        "#table(columns: (auto, auto, 1.2fr, auto, 1fr), align: (center + horizon, center + horizon, left + horizon, right + horizon, left + horizon),"
     )?;
     writeln!(s, "table.header([符号], [凡例], [仕様], [倍率], [根拠]),")?;
-    for x in &w.specs {
-        let shape = b.wall_spec(&x.symbol).map(|s| plan::symbol_sample(&*s.element)).unwrap_or_default();
+    // 行の高さをそろえるため、どの凡例にも一番高い形と同じ高さを取る。仕様が折り返す行だけは高くなる
+    let samples = w.specs.iter().map(|x| b.wall_spec(&x.symbol).map(|s| plan::symbol_sample(&*s.element)));
+    let samples: Vec<(String, f64)> = samples.map(Option::unwrap_or_default).collect();
+    let tallest = samples.iter().map(|x| x.1).fold(0.0, f64::max);
+    for (x, (shape, _)) in w.specs.iter().zip(samples) {
+        let shape = format!("box(height: {tallest:.3}mm, align(horizon, {shape}))");
         let multiplier = floor_text(x.multiplier, 2);
         writeln!(
             s,
