@@ -20,3 +20,14 @@
 ## 画面
 
 [web/test/e2e.mjs](../web/test/e2e.mjs) が、Chromium で、計算結果の表示、3Dでの部材の選択と寸法の変更、誤りの表示、IFC と PDF の書き出し、スマートフォンの幅での表示を確かめます。Safari と、実機のタッチ操作は確かめていません。
+
+## テストカバレッジ
+
+CI が Rust のテスト(`cargo test` と同じ範囲)のカバレッジを測り、[Codecov](https://codecov.io/gh/min-nano/building-designer) へ送ります。数値は参考で、下がっても PR は止めません。画面のコード(TypeScript)と、ブラウザで動かしたときの wasm は測っていません。
+
+手元では、[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) を入れて次で測れます。
+
+```sh
+rustup component add llvm-tools-preview
+cargo llvm-cov --workspace
+```
