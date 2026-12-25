@@ -1,6 +1,6 @@
 # 見本。sample-2x2 と同じ建物を、モジュールに分けて書いたもの。
 format = 1
-import = "frame.toml"      # 通り芯と高さ
+import = ["frame.toml", "floor-1.toml", "floor-2.toml", "roof.toml"]  # 通り芯、1階、2階、小屋
 id = "sample-2x2"          # IFCの番号の元。物件ごとに変え、途中で変えない
 name = "見本 総2階 2間×2間"
 
@@ -8,45 +8,28 @@ standard_shear_coefficient = 0.2   # 標準せん断力係数 Co。指定され�
 wind_wall_quantity_per_area = 50   # 見付面積に乗じる値 cm/m²。強風の指定区域では規則の値
 height = 7.2               # 建築物の高さ m
 
-# 地震力に対する必要壁量の求め方。"loads" は loads の表に書いた重さ、"spreadsheet" は表計算ツールと同じ計算
-seismic_wall_quantity_method = "loads"
-
 # 計算書の用紙と、図の縮尺
 [report]
 paper = "A4"               # A4、A4横、A3、A3横
 scale = "auto"             # "1/100" のように選べる。auto は用紙に収まる縮尺
 
-# 求め方が "loads" のときに使う、床面積あたりに直した重さ kN/m²
+# 重さ kN/m²。どの面積あたりかは項目ごとに違う
 [loads]
-roof = 0.95                # G1 屋根
-ceiling_insulation = 0.05  # D1 天井断熱材
-solar = 0.0                # D2 太陽光発電設備等
-outer_wall = 1.20          # G2 外壁
-inner_wall = 0.20          # G3 内壁
-wall_insulation = 0.07     # D3 外壁断熱材
-window = 0.05              # D4 高断熱窓
-floor = 0.60               # G4 床
-live = 0.60                # P1 積載(地震用)
+aggregation = "outline"    # 集計の仕方。outline は建物の外形から、rectangle は長方形と仮定(表計算ツールと同じ)
+roof_area_ratio = 1.3      # 床面積に対する屋根面の面積の比(勾配と軒の出による)
+opening_ratio = 0.09       # 外壁の面積に対する開口の比
+roof = 0.74                # G1 屋根。屋根面あたり、小屋組と天井を含む
+solar = 0.0                # D2 太陽光発電設備等。屋根面あたり
+ceiling_insulation = 0.10  # D1 天井断熱材。床面積あたり
+outer_wall = 0.60          # G2 外壁。壁面あたり
+wall_insulation = 0.07     # D3 外壁断熱材。壁面あたり
+window = 0.40              # D4 窓。開口面あたり
+inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m のときの値
+floor = 0.61               # G4 床。床面積あたり
+live = 0.60                # P1 積載(地震用)。床面積あたり
 
-# 求め方が "spreadsheet" のときに使う、表計算ツールで選ぶ仕様
-[spreadsheet]
-roof = "slate"             # tile 瓦(ふき土無)、slate スレート、metal 金属板
-outer_wall = "siding"      # mud 土塗り壁等、mortar モルタル等、siding サイディング、metal 金属板、clapboard 下見板
-solar = "none"             # none なし、standard あり、{ mass = 500 } 設備の全質量 kg
-ceiling_insulation = "standard"  # standard 初期値、{ density = 24, thickness = 400 } 密度 kg/m³ と厚さ mm
-wall_insulation = "standard"     # 同上。付加断熱は additional = { density = 35, thickness = 50 } を書き足す
-
-# 壁の仕様。面材1面、筋かい1組ごとに分け、階の walls で重ねて配置する。A、B、… は図に書く符号
+# 壁の仕様。面材1面、筋かい1組ごとに分け、walls で重ねて配置する。A、B、… は図に書く符号
 [wall_specs]
 A = { type = "plywood", mount = "outset", thickness = 9, nail = "N50", spacing = [150, 150] }  # outset は大壁、inset は真壁。間隔は外周、その他
-B = { type = "brace", size = [45, 90] }
-C = { type = "cross-brace", size = [45, 90] }  # たすき掛け
-
-[floors.1]
-import = "floor-1.toml"
-
-[floors.2]
-import = "floor-2.toml"
-
-[roof]
-import = "roof.toml"
+B = { type = "timber-brace", arrangement = "single", size = [45, 90] }
+C = { type = "timber-brace", arrangement = "crossed", size = [45, 90] }  # 木材の筋かい。single は片側、crossed はたすき掛け

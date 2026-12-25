@@ -6,7 +6,7 @@
 mod step;
 
 use bd_model::shape::{Bar, Kind, Vec3, add, bars, cross, length, sub, unit, wall_frame};
-use bd_model::{Building, area};
+use bd_model::{Building, Level, area};
 use std::collections::BTreeMap;
 use step::{Lines, Ref, list, real, reals, text};
 use uuid::Uuid;
@@ -18,7 +18,12 @@ const NAMESPACE: Uuid = Uuid::from_u128(0x6d2c_90a4_41f7_4c0e_9b53_7f2a_85d1_0e3
 const SLAB_THICKNESS: f64 = 28.0;
 
 const Z: Vec3 = [0.0, 0.0, 1.0];
-const STOREY: [&str; 3] = ["1FL", "2FL", "RFL"];
+
+/// IFC の階の名前。高さは床の仕上げ面などの基準高さなので、"1F" は "1FL" と書く
+fn storey_name(level: &Level) -> String {
+    let name = &level.name;
+    if name.ends_with('F') { format!("{name}L") } else { name.clone() }
+}
 
 /// 書き出しの日時。このクレートは時計を読まないので、呼び出し側が渡す。
 #[derive(Debug, Clone, Copy)]
@@ -60,9 +65,9 @@ struct Writer {
     /// 部材の種類(名前 → 種類の行と、それを使う部材)
     types: BTreeMap<String, (Ref, Vec<Ref>)>,
     /// 階ごとの部材
-    contained: [Vec<Ref>; 3],
+    contained: Vec<Vec<Ref>>,
     storey_placement: Vec<Ref>,
-    storey_z: [f64; 3],
+    storey_z: Vec<f64>,
 }
 
 impl Writer {
@@ -234,9 +239,9 @@ pub fn write(b: &Building, now: Timestamp) -> String {
         owner,
         context: owner, // すぐ下で置き換える
         types: BTreeMap::new(),
-        contained: Default::default(),
+        contained: vec![Vec::new(); b.levels.len()],
         storey_placement: Vec::new(),
-        storey_z: [b.levels.floor_1.0, b.levels.floor_2.0, b.levels.eaves.0],
+        storey_z: b.levels.iter().map(|l| l.reference_level.0).collect(),
     };
     let x = [1.0, 0.0, 0.0];
     let world = w.axis([0.0; 3], Z, x);
@@ -259,15 +264,17 @@ pub fn write(b: &Building, now: Timestamp) -> String {
     ));
 
     let mut storeys = Vec::new();
-    for (i, name) in STOREY.iter().enumerate() {
+    for (i, level) in b.levels.iter().enumerate() {
+        let name = storey_name(level);
         let z = w.storey_z[i];
         let at = w.placement(Some(building_at), [0.0, 0.0, z], Z, x);
         w.storey_placement.push(at);
         let id = w.guid(&format!("storey/{name}"));
-        storeys.push(
-            w.lines
-                .push(format!("IFCBUILDINGSTOREY({id},{owner},'{name}',$,$,{at},$,$,.ELEMENT.,{})", real(z))),
-        );
+        storeys.push(w.lines.push(format!(
+            "IFCBUILDINGSTOREY({id},{owner},{},$,$,{at},$,$,.ELEMENT.,{})",
+            text(&name),
+            real(z)
+        )));
     }
     for (key, parent, children) in [
         ("site", project, vec![site]),
@@ -288,7 +295,7 @@ pub fn write(b: &Building, now: Timestamp) -> String {
 
     for (i, storey) in storeys.iter().enumerate() {
         if !w.contained[i].is_empty() {
-            let id = w.guid(&format!("contained/{}", STOREY[i]));
+            let id = w.guid(&format!("contained/{}", storey_name(&b.levels[i])));
             let members = list(&w.contained[i]);
             w.lines.push(format!("IFCRELCONTAINEDINSPATIALSTRUCTURE({id},{owner},$,$,{members},{storey})"));
         }
@@ -346,16 +353,17 @@ fn grid(w: &mut Writer, b: &Building, context: Ref) {
 
 /// 床版。下端を横架材の天端に合わせる。
 fn slabs(w: &mut Writer, b: &Building) {
-    for (level, floor) in b.floors.iter().enumerate() {
+    for (level, l) in b.levels.iter().enumerate() {
+        let Some(floor) = &l.floor else { continue };
         if area(&floor.outline).0 <= 0.0 {
             continue;
         }
         let points: Vec<[f64; 2]> = floor.outline.iter().map(|p| [p.x.0, p.y.0]).collect();
         let profile = w.polygon(&points);
         let shape = w.solid(profile, 0.0, SLAB_THICKNESS);
-        let placement = w.in_storey(level, [0.0, 0.0, b.levels.beam_top(level).0], Z, [1.0, 0.0, 0.0]);
+        let placement = w.in_storey(level, [0.0, 0.0, l.beam_top().0], Z, [1.0, 0.0, 0.0]);
         w.element(Element {
-            key: format!("{}/slab", STOREY[level]),
+            key: format!("{}/slab", storey_name(l)),
             class: "IFCSLAB",
             name: "床版".into(),
             object_type: None,
@@ -372,7 +380,7 @@ fn slabs(w: &mut Writer, b: &Building) {
 
 /// `double` は、同じ要素に同じ種類の部品がほかにもあること
 fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
-    let storey = STOREY[bar.level];
+    let storey = storey_name(&b.levels[bar.level]);
     let id = &bar.id;
     let no = format!("{storey}_{id}");
     let axis = unit(sub(bar.end, bar.start));
@@ -382,14 +390,14 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
         let mut p = vec![
             ("Width", format!("IFCPOSITIVELENGTHMEASURE({})", real(bar.width))),
             ("Height", format!("IFCPOSITIVELENGTHMEASURE({})", real(bar.depth))),
-            ("StartingStorey", format!("IFCLABEL('{storey}')")),
+            ("StartingStorey", format!("IFCLABEL({})", text(&storey))),
         ];
-        p.extend(end.map(|e| ("EndStorey", format!("IFCLABEL('{e}')"))));
+        p.extend(end.map(|e| ("EndStorey", format!("IFCLABEL({})", text(e)))));
         p
     };
-    let wall = || b.floors.get(bar.level)?.walls.iter().find(|w| w.id == *id);
+    let wall = || b.walls.iter().find(|w| w.id == *id);
     let mut e = Element {
-        key: format!("{storey}/{}/{id}", bar.table),
+        key: format!("{}/{id}", bar.table),
         class: "IFCBEAM",
         name: String::new(),
         object_type: None,
@@ -403,7 +411,7 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
     };
     match bar.kind {
         Kind::Column => {
-            let through = b.floors[bar.level].columns.iter().any(|c| c.id == *id && c.through);
+            let end = b.columns.iter().find(|c| c.id == *id).map(|c| storey_name(&b.levels[c.top.level]));
             let profile = w.rectangle(bar.width, bar.depth);
             e.shape = w.solid(profile, 0.0, len);
             e.placement = w.in_storey(bar.level, bar.start, Z, [1.0, 0.0, 0.0]);
@@ -411,10 +419,10 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
             e.predefined = "COLUMN";
             e.name = format!("柱:{no}");
             e.type_name = format!("木柱:{section}");
-            e.properties = dimension(Some(STOREY[if through { 2 } else { bar.level + 1 }]));
+            e.properties = dimension(end.as_deref());
         }
         Kind::Beam => {
-            let kind = b.beams_at(bar.level).iter().find(|g| g.id == *id).map_or("", |g| &g.kind);
+            let kind = b.beams.iter().find(|g| g.id == *id).map_or("", |g| &g.kind);
             let profile = w.rectangle(bar.width, bar.depth);
             e.shape = w.solid(profile, 0.0, len);
             e.placement = w.in_storey(bar.level, bar.start, axis, cross(bar.up, axis));
@@ -424,7 +432,7 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
         }
         Kind::Panel => {
             let Some(wall) = wall() else { return };
-            let f = wall_frame(b, bar.level, wall);
+            let f = wall_frame(b, wall);
             // 屋外側と屋内側を、壁芯からの向きで見分ける
             let outside = dot(sub(bar.start, [wall.from.x.0, wall.from.y.0, 0.0]), f.outward) > 0.0;
             let normal = if outside { f.outward } else { f.outward.map(|v| -v) };
@@ -446,7 +454,7 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
         }
         Kind::Brace => {
             let Some(wall) = wall() else { return };
-            let f = wall_frame(b, bar.level, wall);
+            let f = wall_frame(b, wall);
             let origin = [wall.from.x.0, wall.from.y.0, 0.0];
             let flat = |p: Vec3| [dot(sub(p, origin), f.along), p[2]];
             // 端を柱と横架材の内面で切り落とす

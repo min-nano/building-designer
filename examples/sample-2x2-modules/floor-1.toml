@@ -1,35 +1,39 @@
+[levels.1F]
+reference_level = 550      # 基準高さ mm(設計GLから。ここでは床の仕上げ面)
+beam_top_offset = -28      # 基準高さからの梁天端高さ mm(1階は土台。下がりは負)
 outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
 
 # 見付面積 m²(床から1.35 m以下を除き、上の階を含む)
 wind_area = { x = 17.6, y = 17.6 }
 
+# 柱。四隅は小屋まで届く通し柱
 [columns]
-C1 = { at = "X1 Y1", size = [120, 120], through = true }
-C2 = { at = "X5 Y1", size = [120, 120], through = true }
-C3 = { at = "X5 Y5", size = [120, 120], through = true }
-C4 = { at = "X1 Y5", size = [120, 120], through = true }
-C5 = { at = "X2 Y1", size = [120, 120] }
-C6 = { at = "X4 Y1", size = [120, 120] }
-C7 = { at = "X2 Y5", size = [120, 120] }
-C8 = { at = "X4 Y5", size = [120, 120] }
-C9 = { at = "X1 Y3", size = [120, 120] }
-C10 = { at = "X5 Y2", size = [120, 120] }
-C11 = { at = "X5 Y4", size = [120, 120] }
+C1 = { at = "X1 Y1", bottom = "1F", top = "RF", size = [120, 120] }
+C2 = { at = "X5 Y1", bottom = "1F", top = "RF", size = [120, 120] }
+C3 = { at = "X5 Y5", bottom = "1F", top = "RF", size = [120, 120] }
+C4 = { at = "X1 Y5", bottom = "1F", top = "RF", size = [120, 120] }
+C5 = { at = "X2 Y1", bottom = "1F", top = "2F", size = [120, 120] }
+C6 = { at = "X4 Y1", bottom = "1F", top = "2F", size = [120, 120] }
+C7 = { at = "X2 Y5", bottom = "1F", top = "2F", size = [120, 120] }
+C8 = { at = "X4 Y5", bottom = "1F", top = "2F", size = [120, 120] }
+C9 = { at = "X1 Y3", bottom = "1F", top = "2F", size = [120, 120] }
+C10 = { at = "X5 Y2", bottom = "1F", top = "2F", size = [120, 120] }
+C11 = { at = "X5 Y4", bottom = "1F", top = "2F", size = [120, 120] }
 
 [walls]
-W1 = { spec = "A", from = "X1 Y1", to = "X2 Y1", side = "-Y" }
-W2 = { spec = "A", from = "X4 Y1", to = "X5 Y1", side = "-Y" }
-W3 = { spec = "A", from = "X1 Y5", to = "X2 Y5", side = "+Y" }
-W9 = { spec = "B", from = "X1 Y5", to = "X2 Y5", foot = "to" }
-W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", side = "+Y" }
-W5 = { spec = "A", from = "X1 Y1", to = "X1 Y3", side = "-X" }
-W6 = { spec = "A", from = "X1 Y3", to = "X1 Y5", side = "-X" }
-W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2", side = "+X" }
-W8 = { spec = "C", from = "X5 Y4", to = "X5 Y5" }
+W1 = { spec = "A", from = "X1 Y1", to = "X2 Y1", bottom = "1F", top = "2F", side = "-Y" }
+W2 = { spec = "A", from = "X4 Y1", to = "X5 Y1", bottom = "1F", top = "2F", side = "-Y" }
+W3 = { spec = "A", from = "X1 Y5", to = "X2 Y5", bottom = "1F", top = "2F", side = "+Y" }
+W9 = { spec = "B", from = "X1 Y5", to = "X2 Y5", bottom = "1F", top = "2F", foot = "to" }
+W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", bottom = "1F", top = "2F", side = "+Y" }
+W5 = { spec = "A", from = "X1 Y1", to = "X1 Y3", bottom = "1F", top = "2F", side = "-X" }
+W6 = { spec = "A", from = "X1 Y3", to = "X1 Y5", bottom = "1F", top = "2F", side = "-X" }
+W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2", bottom = "1F", top = "2F", side = "+X" }
+W8 = { spec = "C", from = "X5 Y4", to = "X5 Y5", bottom = "1F", top = "2F" }
 
 # 土台
 [beams]
-D1 = { kind = "土台", from = "X1 Y1", to = "X5 Y1", size = [120, 120] }
-D2 = { kind = "土台", from = "X5 Y1", to = "X5 Y5", size = [120, 120] }
-D3 = { kind = "土台", from = "X1 Y5", to = "X5 Y5", size = [120, 120] }
-D4 = { kind = "土台", from = "X1 Y1", to = "X1 Y5", size = [120, 120] }
+D1 = { kind = "土台", from = "X1 Y1", to = "X5 Y1", top = "1F", size = [120, 120] }
+D2 = { kind = "土台", from = "X5 Y1", to = "X5 Y5", top = "1F", size = [120, 120] }
+D3 = { kind = "土台", from = "X1 Y5", to = "X5 Y5", top = "1F", size = [120, 120] }
+D4 = { kind = "土台", from = "X1 Y1", to = "X1 Y5", top = "1F", size = [120, 120] }

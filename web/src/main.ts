@@ -109,14 +109,17 @@ function drawMember() {
   box.hidden = !bar;
   if (!bar) { selected = null; return; }
   const id = bar.id, size = bar.table !== 'walls';
-  const row = bar.table === 'walls' ? analysis.wall_quantity?.walls[bar.level]?.find((w) => w.id === id) : undefined;
+  const row = bar.table === 'walls' ? analysis.wall_quantity?.walls.flat().find((w) => w.id === id) : undefined;
   const parts: Node[] = [el('h2', {}, `${KIND[bar.kind]} ${id}`)];
   if (row) {
     const spec = analysis.wall_quantity?.specs.find((x) => x.symbol === row.symbol)?.spec ?? '';
     parts.push(el('p', {}, `${spec}(倍率 ${row.multiplier.toFixed(2)}、長さ ${Math.round(row.length_mm)} mm)`));
   }
+  if (analysis.wall_quantity?.uncounted.includes(id) && bar.table === 'walls') {
+    parts.push(el('p', {}, '階の途中で終わるか階をまたぐので、存在壁量に算入していません'));
+  }
   if (bar.table === 'walls') {
-    const now = analysis.building.floors[bar.level]?.walls.find((x) => x.id === id)?.spec;
+    const now = analysis.building.walls.find((x) => x.id === id)?.spec;
     // 向きの書き方(side、foot)が同じ、同じ種類の仕様だけを選べるようにする
     const specs = analysis.building.wall_specs;
     const mine = specs.find((x) => x.id === now);
@@ -142,16 +145,16 @@ function drawMember() {
   if (focused === 'spec' || focused?.startsWith('size')) document.getElementById(focused)?.focus();
 }
 
-// ---- 地震力に対する必要壁量の求め方 ----
-function seismicMethod(): HTMLElement {
-  const now = analysis.building!.seismic.method, place = analysis.seismic_place!;
-  const options: [string, string][] = [['loads', '入力した重さで計算'], ['spreadsheet', '表計算ツールと同じ計算']];
-  const select = el('select', { id: 'seismic-method' }, ...options.map(([value, name]) => el('option', { value, selected: value === now }, name))) as HTMLSelectElement;
+// ---- 重さの集計の仕方 ----
+function loadAggregation(): HTMLElement {
+  const now = analysis.building!.loads.aggregation, place = analysis.aggregation_place!;
+  const options: [string, string][] = [['outline', '建物の外形から'], ['rectangle', '長方形と仮定(表計算ツールと同じ)']];
+  const select = el('select', { id: 'aggregation' }, ...options.map(([value, name]) => el('option', { value, selected: value === now }, name))) as HTMLSelectElement;
   select.onchange = () => {
     change({ ...files, [place.file]: engine.setValue(files[place.file]!, place.path, JSON.stringify(select.value)) });
-    document.getElementById('seismic-method')?.focus();
+    document.getElementById('aggregation')?.focus();
   };
-  return el('div', { className: 'size' }, el('label', {}, '地震の必要壁量', select));
+  return el('div', { className: 'size' }, el('label', {}, '重さの集計', select));
 }
 
 // ---- 計算書の用紙と縮尺 ----
@@ -200,7 +203,7 @@ function drawResult() {
   const nodes: Node[] = [
     el('h2', { className: w.ok ? 'ok' : 'ng' }, w.ok ? '壁量は足りています' : `壁量が足りません(${ng.map((j) => `${j.storey}階${j.direction.toUpperCase()}方向`).join('、')})`),
     el('p', {}, '確かめたのは壁量だけです。壁の配置や柱、接合部、基礎は計算していません。'),
-    seismicMethod(),
+    loadAggregation(),
     reportSetup(),
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
       `${j.storey}階 ${j.direction.toUpperCase()}`, up(j.required), down(j.existing), j.sufficiency_text,

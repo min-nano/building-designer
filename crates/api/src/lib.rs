@@ -21,8 +21,8 @@ pub struct Analysis {
     pub stops: Vec<Stop>,
     /// `[report]` が書かれた場所。画面からの編集に使う
     pub report_place: Option<bd_model::Place>,
-    /// 地震力に対する必要壁量の求め方が書かれた場所。画面からの編集に使う
-    pub seismic_place: Option<bd_model::Place>,
+    /// 重さの集計の仕方が書かれた場所。画面からの編集に使う
+    pub aggregation_place: Option<bd_model::Place>,
     pub building: Option<Building>,
     pub bars: Vec<Bar>,
     pub wall_quantity: Option<WallQuantity>,
@@ -36,7 +36,7 @@ pub fn analyze(files: &Files) -> Analysis {
         diagnostics: Vec::new(),
         stops: Vec::new(),
         report_place: None,
-        seismic_place: None,
+        aggregation_place: None,
         building: None,
         bars: Vec::new(),
         wall_quantity: None,
@@ -45,7 +45,7 @@ pub fn analyze(files: &Files) -> Analysis {
         Err(e) => out.diagnostics = e,
         Ok(b) => {
             out.report_place = b.report.place.clone();
-            out.seismic_place = Some(b.seismic_place.clone());
+            out.aggregation_place = Some(b.loads.aggregation_place.clone());
             match bd_wood::wall_quantity(&b) {
                 Ok(w) => out.wall_quantity = Some(w),
                 Err(s) => out.stops = s,

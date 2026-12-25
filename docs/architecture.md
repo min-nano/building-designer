@@ -4,7 +4,7 @@
 examples/            見本の建物(架空)
 crates/
   model/             建物データの型、TOML の読み取りと検査、部材の形
-  walls/             壁の種類のプラグイン(面材、筋かい、製品)
+  walls/             壁の種類のプラグイン(面材、木材の筋かい、製品)
   wood/              木造の仕様規定の計算と計算過程
   ifc/               IFC2x3 の書き出し
   report/            計算書PDF(Typst)

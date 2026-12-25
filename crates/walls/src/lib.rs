@@ -2,14 +2,14 @@
 //!
 //! 本体([`bd_model`] から先)は、ここにある名前や値を知らない。足し方は docs/wall-types.md にある。
 
-mod brace;
 mod example_damper;
 mod plywood;
+mod timber_brace;
 
 use bd_model::wall::WallType;
 
 /// 使える種類。ここに足すと、入力・計算・計算書・3D・IFC のすべてで使える
-pub const TYPES: &[WallType] = &[plywood::TYPE, brace::SINGLE, brace::CROSS, example_damper::TYPE];
+pub const TYPES: &[WallType] = &[plywood::TYPE, timber_brace::TYPE, example_damper::TYPE];
 
 #[cfg(test)]
 mod tests {
@@ -34,7 +34,10 @@ mod tests {
                     ", mount = \"outset\", thickness = 9, nail = \"N50\", spacing = [150, 150]",
                     ", mount = \"inset\", thickness = 9, nail = \"N50\", spacing = [150, 150]",
                 ],
-                "brace" | "cross-brace" => &[", size = [45, 90]"],
+                "timber-brace" => &[
+                    ", arrangement = \"single\", size = [45, 90]",
+                    ", arrangement = \"crossed\", size = [45, 90]",
+                ],
                 _ => &[""],
             };
             for rest in samples {

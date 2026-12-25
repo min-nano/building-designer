@@ -60,24 +60,21 @@ fn any_section_can_be_a_module() {
 
 #[test]
 fn one_module_can_be_used_twice_and_added_to() {
-    // 1階と2階で同じ柱を読み込み、それぞれの表に書き足す
+    // 1階と2階で同じ外形を読み込み、それぞれの表に書き足す
     let one = read("sample-2x2");
     let text = &one["project.toml"];
-    let (rest, second) = cut(text, "[floors.2.columns]");
-    let (rest, first) = cut(&rest, "[floors.1.columns]");
-    let through: String = first.lines().filter(|l| l.contains("through")).map(|l| format!("{l}\n")).collect();
-    let rest = rest
-        .replace("[floors.1.columns]", &format!("[floors.1.columns]\nimport = [\"columns.toml\"]\n{through}"))
-        .replace("[floors.2.columns]", "[floors.2.columns]\nimport = \"columns.toml\"");
-    let f = files(&[("project.toml", &rest), ("columns.toml", &second)]);
-    assert_eq!(result(&f)[1], result(&one)[1]);
+    let outline = "outline = [\"X1 Y1\", \"X5 Y1\", \"X5 Y5\", \"X1 Y5\"]\n";
+    assert_eq!(text.matches(outline).count(), 2);
+    let text = text.replace(outline, "import = \"outline.toml\"\n");
+    let f = files(&[("project.toml", &text), ("outline.toml", outline)]);
+    assert_eq!(result(&f), result(&one));
 }
 
 #[test]
 fn a_member_knows_where_it_is_written() {
     let f = sample();
     let a = analyze(&f);
-    let bar = a.bars.iter().find(|b| b.item == "roof.beams.R5").unwrap();
+    let bar = a.bars.iter().find(|b| b.item == "beams.R5").unwrap();
     assert_eq!((bar.place.file.as_str(), bar.place.path.join(".")), ("roof.toml", "beams.R5".into()));
     assert!(f["roof.toml"].lines().nth(bar.place.line - 1).unwrap().starts_with("R5"));
     assert_eq!(a.files, ["project.toml", "frame.toml", "floor-1.toml", "floor-2.toml", "roof.toml"]);
@@ -94,7 +91,11 @@ fn reports_wrong_imports_once() {
         ("3", "のように書いてください"),
         ("\"project.toml\"", "自分自身"),
     ] {
-        let f = edited("project.toml", "import = \"frame.toml\"", &format!("import = {name}"));
+        let f = edited(
+            "project.toml",
+            "import = [\"frame.toml\", ",
+            &format!("import = [{name}, \"frame.toml\", "),
+        );
         let m = messages(&f);
         assert_eq!(m.len(), 1, "{m:?}");
         assert!(m[0].starts_with("project.toml:3: import: ") && m[0].contains(message), "{m:?}");
@@ -108,16 +109,16 @@ fn finds_loops_and_duplicates() {
     f.insert("more.toml".into(), "import = \"roof.toml\"\n".into());
     let m = messages(&f);
     assert_eq!(m.len(), 1, "{m:?}");
-    assert!(m[0].starts_with("more.toml:1: roof.import: ") && m[0].contains("自分自身"));
+    assert!(m[0].starts_with("more.toml:1: import: ") && m[0].contains("自分自身"));
 
     // 見出しの表どうしは合わせ、同じ部材や値が2つあれば誤りにする
-    let extra = "[beams]\nR5 = { kind = \"小屋梁\", from = \"X2 Y1\", to = \"X2 Y5\", size = [120, 210] }\n";
+    let extra = "[beams]\nR5 = { kind = \"小屋梁\", from = \"X2 Y1\", to = \"X2 Y5\", top = \"RF\", size = [120, 210] }\n";
     f.insert("more.toml".into(), extra.into());
     let m = messages(&f);
     assert_eq!(m.len(), 1, "{m:?}");
-    assert!(m[0].starts_with("more.toml:2: roof.beams.R5: roof.toml の"), "{m:?}");
+    assert!(m[0].starts_with("more.toml:2: beams.R5: roof.toml の"), "{m:?}");
     f.insert("more.toml".into(), extra.replace("R5", "R6"));
-    assert_eq!(analyze(&f).building.unwrap().roof_beams.len(), 6);
+    assert_eq!(analyze(&f).building.unwrap().beams.len(), 15);
 }
 
 #[test]

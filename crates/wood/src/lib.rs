@@ -1,18 +1,17 @@
 //! 木造の仕様規定の計算。この版は2階建ての壁量計算だけを行う。
 //!
 //! 計算の各段は [`Step`] に式・代入・結果・根拠として残し、計算書と画面の両方が同じ記録を使う。
-//! 途中の値は丸めない(表計算ツールと同じ計算を選んだときの必要壁量を除く)。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
+//! 途中の値は丸めない(重さの集計で長方形と仮定するときの必要壁量を除く)。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
 
-mod loads;
-mod spreadsheet;
+mod seismic;
 
-use bd_model::seismic::SeismicMethod;
+use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
-use bd_model::units::{Mm, SquareMeter, WallCm};
+use bd_model::units::{Mm, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
     Building, Direction, EPS_MM, GridLine, LATER_AMENDMENT, Source, Wall, WallCombination, WallSpec,
-    contains_region, floor_item,
+    contains_region,
 };
 use serde::Serialize;
 
@@ -156,8 +155,10 @@ pub struct Judgement {
 pub struct WallQuantity {
     /// 荷重から必要壁量までの計算過程
     pub steps: Vec<Step>,
-    /// 1階、2階に配置した要素
+    /// 1階、2階に配置した要素。上下端がその階の横架材の天端にそろうもの
     pub walls: [Vec<WallRow>; 2],
+    /// 階の途中で終わるか階をまたぐので、存在壁量に算入していない壁の id
+    pub uncounted: Vec<String>,
     /// 1階、2階の、要素の重なりが同じ区間
     pub segments: [Vec<Segment>; 2],
     /// 使った壁の仕様。入力に書かれた順
@@ -178,7 +179,7 @@ pub struct Stop {
     pub file: String,
     /// 1 から数えた行番号
     pub line: usize,
-    /// 該当する項目(例 "floors.1.walls.W1")
+    /// 該当する項目(例 "walls.W1")
     pub item: String,
     pub message: String,
 }
@@ -215,11 +216,15 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         let at = b.place(&item);
         Stop { file: at.file, line: at.line, item, message }
     };
-    // 表計算ツールは、2階が1階より大きい場合の重さの式も持つ
-    let overhang = !contains_region(&b.floors[0].outline, &b.floors[1].outline);
-    if overhang && matches!(b.seismic, SeismicMethod::Loads(_)) {
+    if b.storeys() != 2 {
+        let message = format!("{}階建てです。この版の壁量計算は2階建てだけに対応しています", b.storeys());
+        return Err(vec![stop("levels".into(), message)]);
+    }
+    // 長方形と仮定する集計は、2階が1階より大きい場合の決まりも持つ
+    let overhang = !contains_region(b.outline(0), b.outline(1));
+    if overhang && b.loads.aggregation == Aggregation::Outline {
         stops.push(stop(
-            "floors.2.outline".into(),
+            format!("levels.{}.outline", b.levels[1].name),
             "2階が1階の外側に張り出しています。重さの式が張り出しを想定していないため計算しません".into(),
         ));
     }
@@ -229,12 +234,12 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let mut used = Vec::new();
     let walls = [0, 1].map(|storey| {
         let row = |w: &Wall| {
-            let row = wall_row(b, storey, w)?;
+            let row = wall_row(b, w)?;
             used.extend(b.wall_spec(&w.spec).map(|s| s.element.source()));
             used.extend(row.reduction.as_ref().map(|r| r.source));
             Some(row)
         };
-        b.floors[storey].walls.iter().filter_map(row).collect::<Vec<_>>()
+        b.storey_walls(storey).filter_map(row).collect::<Vec<_>>()
     });
 
     let mut segments: [Vec<Segment>; 2] = Default::default();
@@ -242,7 +247,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         match find_segments(b, storey, &walls[storey]) {
             Ok(v) => *out = v,
             Err(e) => {
-                stops.extend(e.into_iter().map(|(id, m)| stop(floor_item(storey, "walls", &id), m)));
+                stops.extend(e.into_iter().map(|(id, m)| stop(format!("walls.{id}"), m)));
             }
         }
     }
@@ -253,14 +258,11 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         used.push(COMBINATION);
     }
 
-    let (mut steps, seismic) = match &b.seismic {
-        SeismicMethod::Loads(l) => loads::required(b, l),
-        SeismicMethod::Spreadsheet(input) => spreadsheet::required(b, input),
-    };
+    let (mut steps, seismic) = seismic::required(b);
     let mut judgements = Vec::new();
-    for storey in [0, 1] {
+    let wind_areas = b.levels.iter().filter_map(|l| Some(l.floor.as_ref()?.wind_area));
+    for (storey, area) in wind_areas.enumerate() {
         for direction in [Direction::X, Direction::Y] {
-            let area = b.floors[storey].wind_area;
             let (name, area) = match direction {
                 Direction::X => ("X", area.x),
                 Direction::Y => ("Y", area.y),
@@ -290,7 +292,9 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let placed = |s: &&WallSpec| walls.iter().flatten().any(|w| w.symbol == s.id);
     let specs: Vec<&WallSpec> = b.wall_specs.iter().filter(placed).collect();
     let lines = [0, 1].map(|storey| wall_lines(&segments[storey]));
-    let assumptions = assumptions(b, &specs, &segments);
+    let counted = |w: &Wall| walls.iter().flatten().any(|r| r.id == w.id);
+    let uncounted: Vec<String> = b.walls.iter().filter(|w| !counted(w)).map(|w| w.id.clone()).collect();
+    let assumptions = assumptions(b, &specs, &segments, &uncounted);
     let specs = specs
         .into_iter()
         .map(|s| SpecRow {
@@ -300,7 +304,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             source: s.element.source(),
         })
         .collect();
-    Ok(WallQuantity { steps, walls, segments, specs, lines, judgements, sources, assumptions, ok })
+    Ok(WallQuantity { steps, walls, uncounted, segments, specs, lines, judgements, sources, assumptions, ok })
 }
 
 /// 1つの線の上にある壁を、要素の重なりが変わる位置で区切る。`rows` は `walls` と同じ並び。
@@ -310,9 +314,9 @@ fn find_segments(
     storey: usize,
     rows: &[WallRow],
 ) -> Result<Vec<Segment>, Vec<(String, String)>> {
-    let walls = &b.floors[storey].walls;
+    let walls: Vec<&Wall> = b.storey_walls(storey).collect();
     let mut lines: Vec<(Direction, f64)> = Vec::new();
-    for w in walls {
+    for w in &walls {
         let line = w.span().1;
         if !lines.iter().any(|l| l.0 == w.direction && (l.1 - line).abs() < EPS_MM) {
             lines.push((w.direction, line));
@@ -329,6 +333,7 @@ fn find_segments(
         };
         let mut on_line: Vec<(&Wall, &WallRow)> = walls
             .iter()
+            .copied()
             .zip(rows)
             .filter(|(w, _)| w.direction == direction && (w.span().1 - position).abs() < EPS_MM)
             .collect();
@@ -475,29 +480,9 @@ fn judge(storey: usize, direction: Direction, seismic: WallCm, wind: WallCm, exi
     }
 }
 
-/// 各階の床面積を求める段
-fn area_steps(af: [SquareMeter; 2]) -> [Step; 2] {
-    [0, 1].map(|i| {
-        step(
-            format!("area-{}", i + 1),
-            format!("{}階の床面積 Af{}", i + 1, i + 1),
-            "床の外形で囲む面積",
-            format!("floors.{}.outline による", i + 1),
-            af[i].0,
-            format!("{:.2} [m²]", af[i].0),
-            LW,
-        )
-    })
-}
-
-/// 層せん断力分布係数 Ai
-fn ai(alpha: f64, t: f64) -> f64 {
-    1.0 + (1.0 / alpha.sqrt() - alpha) * 2.0 * t / (1.0 + 3.0 * t)
-}
-
-fn wall_row(b: &Building, storey: usize, w: &Wall) -> Option<WallRow> {
+fn wall_row(b: &Building, w: &Wall) -> Option<WallRow> {
     let element = &b.wall_spec(&w.spec)?.element;
-    let reduction = element.reduction(&placement(b, storey, w));
+    let reduction = element.reduction(&placement(b, w));
     Some(WallRow {
         id: w.id.clone(),
         symbol: w.spec.clone(),
@@ -508,7 +493,12 @@ fn wall_row(b: &Building, storey: usize, w: &Wall) -> Option<WallRow> {
     })
 }
 
-fn assumptions(b: &Building, specs: &[&WallSpec], segments: &[Vec<Segment>; 2]) -> Vec<String> {
+fn assumptions(
+    b: &Building,
+    specs: &[&WallSpec],
+    segments: &[Vec<Segment>; 2],
+    uncounted: &[String],
+) -> Vec<String> {
     let mut v: Vec<String> = [
         "確かめたのは壁量だけです。壁の配置(四分割法)、柱の小径、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。",
         "床面積は outline で囲む面積です。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
@@ -520,10 +510,19 @@ fn assumptions(b: &Building, specs: &[&WallSpec], segments: &[Vec<Segment>; 2]) 
     ]
     .map(String::from)
     .into();
-    v.extend(match b.seismic {
-        SeismicMethod::Loads(_) => loads::ASSUMPTIONS.map(String::from).to_vec(),
-        SeismicMethod::Spreadsheet(_) => spreadsheet::assumptions(b),
-    });
+    if !uncounted.is_empty() {
+        v.insert(
+            0,
+            format!(
+                "壁 {} は、上端か下端が階の横架材の天端にそろっていない(階の途中にあるか、階をまたぐ)ため、存在壁量に算入せず、図にも描いていません。",
+                uncounted.join("、")
+            ),
+        );
+    }
+    v.extend(seismic::assumptions(b));
+    if !contains_region(b.outline(0), b.outline(1)) {
+        v.push("2階が1階の外側に張り出しています。張り出しを支える部材は確かめていません。".into());
+    }
     if b.standard_shear_coefficient < 0.3 {
         v.push(format!(
             "標準せん断力係数は {} です。特定行政庁が指定する軟弱地盤の区域では 0.3 が必要です。",
@@ -556,6 +555,7 @@ fn assumptions(b: &Building, specs: &[&WallSpec], segments: &[Vec<Segment>; 2]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::seismic::ai;
 
     #[test]
     fn rounding_is_on_the_safe_side() {

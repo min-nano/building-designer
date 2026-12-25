@@ -23,12 +23,12 @@ fn value(w: &WallQuantity, id: &str) -> f64 {
 #[test]
 fn sample_matches_hand_calculation() {
     let w = ok(&sample());
-    near(value(&w, "weight-1"), 59.358208);
-    near(value(&w, "weight-2"), 23.319296);
+    near(value(&w, "weight-1"), 72.5290384);
+    near(value(&w, "weight-2"), 28.040594400000003);
     near(value(&w, "ai-1"), 1.0);
-    near(value(&w, "ai-2"), 1.3152422819864107);
-    near(value(&w, "seismic-1"), 605.696);
-    near(value(&w, "seismic-2"), 312.9645314832304);
+    near(value(&w, "ai-2"), 1.3202437464672405);
+    near(value(&w, "seismic-1"), 740.0922285714287);
+    near(value(&w, "seismic-2"), 377.75938167167686);
     let existing: Vec<f64> = w.judgements.iter().map(|j| j.existing.0).collect();
     // 1階X: 91×2.5×3 + 91×(2.5+2)、1階Y: 182×2.5×2 + 91×2.5 + 91×4
     for (a, b) in existing.iter().zip([1092.0, 1501.5, 910.0, 910.0]) {
@@ -39,27 +39,30 @@ fn sample_matches_hand_calculation() {
     near(w.judgements[0].required.0, 880.0);
 }
 
-const METHOD: &str = "seismic_wall_quantity_method = \"loads\"";
+const OUTLINE: &str = "aggregation = \"outline\"";
+const RECTANGLE: &str = "aggregation = \"rectangle\"";
 
-/// 期待値は、実物の表計算ツールに見本の値を入れた結果(1階 40、2階 22)と床面積の積
+/// 期待値は、実物の表計算ツールに見本の値(屋根はツールの割増済みの 1000 N/m²)を入れた結果と床面積の積
 #[test]
-fn sample_matches_the_spreadsheet() {
-    let f = edited("project.toml", METHOD, &METHOD.replace("loads", "spreadsheet"));
+fn sample_matches_the_published_tool() {
+    let mut f = edited("project.toml", OUTLINE, RECTANGLE);
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace("roof_area_ratio = 1.3", "roof_area_ratio = 1.0").replace("roof = 0.74", "roof = 1.00");
     let w = ok(&f);
-    near(value(&w, "sheet-weight-1"), 3.832857142857143);
+    near(value(&w, "weight-1"), 3.832857142857143 * 13.2496);
     near(value(&w, "seismic-1"), 40.0 * 13.2496);
     near(value(&w, "seismic-2"), 22.0 * 13.2496);
-    // 風圧力に対する必要壁量と存在壁量は、求め方によらない
-    let loads = ok(&sample());
-    for (a, b) in w.judgements.iter().zip(&loads.judgements) {
+    // 風圧力に対する必要壁量と存在壁量は、重さの集計によらない
+    let outline = ok(&sample());
+    for (a, b) in w.judgements.iter().zip(&outline.judgements) {
         assert_eq!((a.wind.0, a.existing.0), (b.wind.0, b.existing.0));
     }
     assert!(w.assumptions.iter().any(|a| a.contains("6 m × 16.5 m")));
-    assert!(!loads.assumptions.iter().any(|a| a.contains("16.5")));
+    assert!(!outline.assumptions.iter().any(|a| a.contains("16.5")));
 }
 
 #[test]
-fn only_the_spreadsheet_accepts_an_overhang() {
+fn only_the_rectangle_accepts_an_overhang() {
     let mut f = sample();
     let t = f.get_mut("frame.toml").unwrap();
     *t = t.replace("X5 = 3640", "X5 = 3640, X6 = 4550");
@@ -68,9 +71,9 @@ fn only_the_spreadsheet_accepts_an_overhang() {
     let a = analyze(&f);
     assert!(a.wall_quantity.is_none() && a.stops[0].message.contains("張り出して"));
     let t = f.get_mut("project.toml").unwrap();
-    *t = t.replace(METHOD, &METHOD.replace("loads", "spreadsheet"));
+    *t = t.replace(OUTLINE, RECTANGLE);
     let w = ok(&f);
-    near(value(&w, "sheet-area-ratio"), 1.25);
+    near(value(&w, "area-2"), 4.55 * 3.64);
     assert!(w.assumptions.iter().any(|a| a.contains("張り出して")));
 }
 
@@ -104,7 +107,11 @@ fn uses_the_symbols_of_the_input() {
 
 #[test]
 fn unused_specs_are_not_listed() {
-    let f = edited("project.toml", "C = {", "D = { type = \"brace\", size = [30, 90] }\nC = {");
+    let f = edited(
+        "project.toml",
+        "C = {",
+        "D = { type = \"timber-brace\", arrangement = \"single\", size = [30, 90] }\nC = {",
+    );
     assert_eq!(ok(&f).specs.len(), 3);
 }
 
@@ -125,10 +132,10 @@ fn smaller_second_floor() {
     set(&mut f, "floor-1.toml", r#"["X1 Y1", "X7 Y1", "X7 Y6", "X1 Y6"]"#);
     set(&mut f, "floor-2.toml", r#"["X1 Y1", "X6 Y1", "X6 Y6", "X1 Y6"]"#);
     let w = ok(&f);
-    near(value(&w, "weight-1"), 271.36);
-    near(value(&w, "weight-2"), 84.48);
-    near(value(&w, "seismic-1"), 2768.979591836735);
-    near(value(&w, "seismic-2"), 1196.6867098478183);
+    near(value(&w, "weight-1"), 241.6553428571429);
+    near(value(&w, "weight-2"), 80.01203142857143);
+    near(value(&w, "seismic-1"), 2465.8708454810503);
+    near(value(&w, "seismic-2"), 1117.5300306194747);
     assert!(!w.ok);
 }
 
@@ -137,8 +144,8 @@ fn partition(specs: &str, walls: &str) -> bd_api::Files {
     let mut f = edited("project.toml", "C = {", &format!("{specs}\nC = {{"));
     let t = f.get_mut("floor-1.toml").unwrap();
     let columns = r#"[columns]
-C12 = { at = "X2 Y3", size = [120, 120] }
-C13 = { at = "X3 Y3", size = [120, 120] }"#;
+C12 = { at = "X2 Y3", bottom = "1F", top = "2F", size = [120, 120] }
+C13 = { at = "X3 Y3", bottom = "1F", top = "2F", size = [120, 120] }"#;
     *t = t.replace("[columns]", columns).replace("[walls]", &format!("[walls]\n{walls}"));
     f
 }
@@ -150,14 +157,15 @@ fn y3(w: &WallQuantity) -> Vec<(String, String, f64, f64)> {
 }
 
 const BOTH: &str = r#"
-P1 = { spec = "A", from = "X1 Y3", to = "X3 Y3", side = "+Y" }
-P2 = { spec = "A", from = "X1 Y3", to = "X3 Y3", side = "-Y" }
+P1 = { spec = "A", from = "X1 Y3", to = "X3 Y3", bottom = "1F", top = "2F", side = "+Y" }
+P2 = { spec = "A", from = "X1 Y3", to = "X3 Y3", bottom = "1F", top = "2F", side = "-Y" }
 "#;
 
 #[test]
 fn overlapping_elements_are_added_by_segment() {
     // 両面の面材は2スパン、筋かいは X1〜X2 だけ
-    let brace = r#"P3 = { spec = "B", from = "X2 Y3", to = "X1 Y3", foot = "to" }"#;
+    let brace =
+        r#"P3 = { spec = "B", from = "X2 Y3", to = "X1 Y3", bottom = "1F", top = "2F", foot = "to" }"#;
     let w = ok(&partition("", &format!("{BOTH}{brace}")));
     let expected = [("X1-X2", "A+A+B", 7.0, 7.0), ("X2-X3", "A+A", 5.0, 5.0)];
     assert_eq!(y3(&w), expected.map(|(a, b, c, d)| (a.into(), b.into(), c, d)));
@@ -172,14 +180,14 @@ fn overlapping_elements_are_added_by_segment() {
 #[test]
 fn the_sum_is_capped_only_where_elements_overlap() {
     // 2.5 + 2.5 + 4.0 = 9.0 → 7.0
-    let cross = r#"P3 = { spec = "C", from = "X1 Y3", to = "X2 Y3" }"#;
+    let cross = r#"P3 = { spec = "C", from = "X1 Y3", to = "X2 Y3", bottom = "1F", top = "2F" }"#;
     let w = ok(&partition("", &format!("{BOTH}{cross}")));
     let expected = [("X1-X2", "A+A+C", 9.0, 7.0), ("X2-X3", "A+A", 5.0, 5.0)];
     assert_eq!(y3(&w), expected.map(|(a, b, c, d)| (a.into(), b.into(), c, d)));
 }
 
 const DAMPER: &str = r#"K = { type = "example-damper" }"#;
-const DAMPER_WALL: &str = r#"P3 = { spec = "K", from = "X1 Y3", to = "X2 Y3" }"#;
+const DAMPER_WALL: &str = r#"P3 = { spec = "K", from = "X1 Y3", to = "X2 Y3", bottom = "1F", top = "2F" }"#;
 
 #[test]
 fn a_named_spec_needs_a_permitted_combination() {
@@ -201,7 +209,7 @@ fn a_named_spec_needs_a_permitted_combination() {
     ] {
         let a = analyze(&stacked(list));
         assert_eq!(a.stops.len(), 1, "{list} {:?}", a.diagnostics);
-        assert_eq!(a.stops[0].item, "floors.1.walls.P3");
+        assert_eq!(a.stops[0].item, "walls.P3");
         assert!(a.stops[0].message.contains("X1〜X2 の A + A + K"), "{}", a.stops[0].message);
     }
     // 3.5 + 2.5 + 2.5 = 8.5 を、書いた上限までとする
@@ -230,13 +238,31 @@ fn the_type_decides_the_multiplier() {
     }
 }
 
+/// 梁天端の高さを、2階と屋根で変える。横架材の天端は 522、3310、6052 mm
+#[test]
+fn beam_tops_can_differ_by_floor() {
+    let mut f = edited("floor-2.toml", "beam_top_offset = -28", "beam_top_offset = -40");
+    let t = f.get_mut("roof.toml").unwrap();
+    *t = t.replace("beam_top_offset = 0", "beam_top_offset = 30");
+    let a = analyze(&f);
+    let b = a.building.unwrap();
+    assert_eq!([0, 1].map(|i| b.storey_height(i).0), [2788.0, 2742.0]);
+    let bottom = |item: &str| a.bars.iter().find(|b| b.item == item).unwrap().start[2];
+    assert_eq!((bottom("columns.C5"), bottom("columns.C25")), (522.0, 3310.0));
+}
+
 #[test]
 fn tall_storey_reduces_braces_only() {
     // 1階の階高 3400 mm、柱間 910 mm → αh = 3.5×910/3400
     let alpha = 3.5 * 910.0 / 3400.0;
     let mut f = partition(DAMPER, DAMPER_WALL);
-    let t = f.get_mut("frame.toml").unwrap();
-    *t = t.replace("floor_2 = 3350", "floor_2 = 3950").replace("eaves = 6022", "eaves = 6622");
+    for (name, from, to) in [
+        ("floor-2.toml", "reference_level = 3350", "reference_level = 3950"),
+        ("roof.toml", "= 6022", "= 6622"),
+    ] {
+        let t = f.get_mut(name).unwrap();
+        *t = t.replace(from, to);
+    }
     let w = ok(&f);
     let row = |id: &str| w.walls[0].iter().find(|r| r.id == id).unwrap();
     near(row("W8").multiplier, 4.0 * alpha);
@@ -258,10 +284,10 @@ fn no_walls_in_a_direction_is_ng() {
         .lines()
         .filter(|l| {
             !(l.starts_with('W')
-                && !l.contains("W1 ")
-                && !l.contains("W2 ")
-                && !l.contains("W3 ")
-                && !l.contains("W4 "))
+                && !l.contains("W21 ")
+                && !l.contains("W22 ")
+                && !l.contains("W23 ")
+                && !l.contains("W24 "))
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -276,5 +302,5 @@ fn stops_outside_the_supported_range() {
     let overhang = edited("floor-2.toml", r#""X5 Y5", "X1 Y5"]"#, r#""X5 Y5+910", "X1 Y5+910"]"#);
     let a = analyze(&overhang);
     assert!(a.wall_quantity.is_none());
-    assert_eq!(a.stops[0].item, "floors.2.outline");
+    assert_eq!(a.stops[0].item, "levels.2F.outline");
 }

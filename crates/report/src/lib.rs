@@ -6,8 +6,7 @@ mod typeset;
 
 pub use typeset::Error;
 
-use bd_model::seismic::{Insulation, SeismicMethod, Solar};
-use bd_model::units::KnPerM2;
+use bd_model::seismic::{Aggregation, Loads};
 use bd_model::wall::Reduction;
 use bd_model::{Building, Direction, LineWidth, input_hash};
 use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
@@ -114,7 +113,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     writeln!(s, ")\n")?;
 
     writeln!(s, "= 建物の概要と入力値\n")?;
-    let h = |i| b.levels.storey_height(i).0;
+    let h = |i| b.storey_height(i).0;
     let mut rows: Vec<(&str, String)> = vec![
         ("構造・階数", "木造軸組構法 2階建て".into()),
         ("建築物の高さ h", format!("{} [m]", b.height.0)),
@@ -122,7 +121,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         ("標準せん断力係数 Co", b.standard_shear_coefficient.to_string()),
         ("見付面積に乗じる値", format!("{} [cm/m²]", b.wind_wall_quantity_per_area)),
     ];
-    rows.extend(seismic_rows(&b.seismic));
+    rows.extend(load_rows(&b.loads));
     writeln!(s, "#columns(2, gutter: 6mm)[")?;
     for (i, half) in rows.chunks(rows.len().div_ceil(2)).enumerate() {
         if i > 0 {
@@ -134,13 +133,10 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         }
         writeln!(s, ")")?;
     }
-    let note = match b.seismic {
-        SeismicMethod::Loads(_) => "重さは、床面積あたりに直した入力値です。",
-        SeismicMethod::Spreadsheet(_) => {
-            "屋根から下は、表計算ツールで選ぶ仕様です。重さは「必要壁量」の章に示します。建築物の高さ h は入力値で、表計算ツールの計算には使いません。"
-        }
-    };
-    writeln!(s, "]\n{note}\n")?;
+    writeln!(
+        s,
+        "]\n重さは、かっこの中の面積 1 m² あたりの入力値です。内壁は階高 2.8 m のときの値で、階高に比例させます。\n"
+    )?;
 
     writeln!(s, "= 前提と、この版で確かめていないこと\n")?;
     for a in &w.assumptions {
@@ -177,47 +173,30 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     writeln!(s, "- 入力ファイルの SHA-256: #{}", text(&spaced(meta.input_hash)))
 }
 
-/// 地震力に対する必要壁量の求め方と、そのための入力値
-fn seismic_rows(method: &SeismicMethod) -> Vec<(&'static str, String)> {
-    const METHOD: &str = "地震力の必要壁量";
-    let layer = |l: &Insulation| format!("{} [kg/m³] {} [mm]", l.density, l.thickness);
-    match method {
-        SeismicMethod::Loads(l) => {
-            let row = |name, v: KnPerM2| (name, format!("{} [kN/m²]", v.0));
-            vec![
-                (METHOD, "入力した重さで計算".into()),
-                row("屋根 G1", l.roof),
-                row("外壁 G2", l.outer_wall),
-                row("内壁 G3", l.inner_wall),
-                row("床 G4", l.floor),
-                row("積載(地震用) P1", l.live),
-                row("天井(屋根)断熱材 D1", l.ceiling_insulation),
-                row("太陽光発電設備等 D2", l.solar),
-                row("外壁断熱材 D3", l.wall_insulation),
-                row("高断熱窓 D4", l.window),
-            ]
-        }
-        SeismicMethod::Spreadsheet(x) => vec![
-            (METHOD, "表計算ツールと同じ計算".into()),
-            ("屋根", x.roof.name.into()),
-            ("外壁", x.outer_wall.name.into()),
-            (
-                "太陽光発電設備等",
-                match x.solar {
-                    Solar::None => "なし".into(),
-                    Solar::Standard => "あり(初期値)".into(),
-                    Solar::Mass(kg) => format!("全質量 {kg} [kg]"),
-                },
-            ),
-            ("天井断熱材", x.ceiling_insulation.as_ref().map_or("初期値".into(), layer)),
-            (
-                "外壁断熱材",
-                x.wall_insulation
-                    .as_ref()
-                    .map_or("初期値".into(), |l| l.iter().map(layer).collect::<Vec<_>>().join(" + ")),
-            ),
-        ],
-    }
+/// 重さと、その集計の条件
+fn load_rows(l: &Loads) -> Vec<(&'static str, String)> {
+    let aggregation = match l.aggregation {
+        Aggregation::Outline => "建物の外形から",
+        Aggregation::Rectangle => "長方形と仮定",
+    };
+    let weights = [
+        ("屋根 G1(屋根面)", l.roof),
+        ("太陽光発電設備等 D2(屋根面)", l.solar),
+        ("天井断熱材 D1(床面積)", l.ceiling_insulation),
+        ("外壁 G2(壁面)", l.outer_wall),
+        ("外壁断熱材 D3(壁面)", l.wall_insulation),
+        ("窓 D4(開口面)", l.window),
+        ("内壁 G3(床面積)", l.inner_wall),
+        ("床 G4(床面積)", l.floor),
+        ("積載(地震用) P1(床面積)", l.live),
+    ];
+    let mut rows = vec![
+        ("重さの集計", aggregation.to_string()),
+        ("屋根面の面積の比", l.roof_area_ratio.to_string()),
+        ("開口の比", l.opening_ratio.to_string()),
+    ];
+    rows.extend(weights.map(|(name, v)| (name, format!("{} [kN/m²]", v.0))));
+    rows
 }
 
 /// 長い番号を折り返せるように区切る
@@ -406,13 +385,17 @@ mod tests {
             for i in 0..count {
                 let x = 200 + i * 130;
                 for (n, y) in [(0, "Y2"), (1, "Y3")] {
-                    columns += &format!("P{i}_{n} = {{ at = \"X1+{x} {y}\", size = [105, 105] }}\n");
+                    columns += &format!(
+                        "P{i}_{n} = {{ at = \"X1+{x} {y}\", bottom = \"1F\", top = \"2F\", size = [105, 105] }}\n"
+                    );
                 }
-                walls += &format!("P{i} = {{ spec = \"C\", from = \"X1+{x} Y2\", to = \"X1+{x} Y3\" }}\n");
+                walls += &format!(
+                    "P{i} = {{ spec = \"C\", from = \"X1+{x} Y2\", to = \"X1+{x} Y3\", bottom = \"1F\", top = \"2F\" }}\n"
+                );
             }
             *t = t
-                .replace("[floors.1.columns]\n", &format!("[floors.1.columns]\n{columns}"))
-                .replace("[floors.1.walls]\n", &format!("[floors.1.walls]\n{walls}"));
+                .replace("[columns]\n", &format!("[columns]\n{columns}"))
+                .replace("[walls]\n", &format!("[walls]\n{walls}"));
             f
         };
         let f = crowded(23);

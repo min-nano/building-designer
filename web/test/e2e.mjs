@@ -65,7 +65,7 @@ try {
   await page.press('#size1', 'Tab');
   const roof = await page.evaluate(() => window.app.files()['project.toml']);
   assert.match(roof, /R5 = .*size = \[120, 240\]/);
-  assert.match(roof, /# 小屋の横架材/);
+  assert.match(roof, /# 横架材。top は天端/);
   await shot(page, 'selected');
   await page.click('#undo');
   assert.match(await page.evaluate(() => window.app.files()['project.toml']), /R5 = .*size = \[120, 210\]/);
@@ -73,13 +73,20 @@ try {
   // 壁の仕様を選び直すと、入力の spec だけが変わり、壁量に反映される
   const start = await page.inputValue('#text');
   await page.fill('#text', start.replace('B = { type', 'D = { type = "plywood", mount = "outset", thickness = 9, nail = "CN50", spacing = [75, 150] }\nB = { type'));
-  await page.evaluate(() => window.app.viewer.onSelect(window.app.analysis().bars.find((b) => b.item === 'floors.1.walls.W1')));
+  await page.evaluate(() => window.app.viewer.onSelect(window.app.analysis().bars.find((b) => b.item === 'walls.W1')));
   assert.equal(await page.inputValue('#spec'), 'A');
   assert.deepEqual(await page.locator('#spec option').evaluateAll((o) => o.map((x) => x.value)), ['A', 'D']);
   await page.selectOption('#spec', 'D');
-  assert.match(await page.evaluate(() => window.app.files()['project.toml']), /W1 = \{ spec = "D", from = "X1 Y1", to = "X2 Y1", side = "-Y" \}/);
+  assert.match(await page.evaluate(() => window.app.files()['project.toml']), /W1 = \{ spec = "D", from = "X1 Y1", to = "X2 Y1", bottom = "1F", top = "2F", side = "-Y" \}/);
   assert.match(await page.textContent('#result table'), /1201\.2/); // 1092 + 91×(3.7−2.5)
   await shot(page, 'wall');
+  await page.fill('#text', start);
+
+  // 階の途中で終わる壁は、存在壁量に算入していないことを部材の欄にも書く
+  await page.fill('#text', start.replace('[walls]\n', '[walls]\nQ1 = { spec = "A", from = "X2 Y1", to = "X4 Y1", bottom = "1F", top = "1F+900", side = "-Y" }\n'));
+  await page.evaluate(() => window.app.viewer.onSelect(window.app.analysis().bars.find((b) => b.item === 'walls.Q1')));
+  assert.match(await page.textContent('#member'), /算入していません/);
+  await shot(page, 'uncounted');
   await page.fill('#text', start);
 
   // 用紙と縮尺を選ぶと、入力の [report] だけが変わる。なければ書き足す
@@ -93,13 +100,13 @@ try {
   await shot(page, 'report-setup');
   await page.fill('#text', start);
 
-  // 地震力に対する必要壁量の求め方を選ぶと、入力の1項目だけが変わり、計算し直す
-  assert.equal(await page.inputValue('#seismic-method'), 'loads');
-  await page.selectOption('#seismic-method', 'spreadsheet');
-  assert.equal(await page.inputValue('#text'), start.replace('seismic_wall_quantity_method = "loads"', 'seismic_wall_quantity_method = "spreadsheet"'));
-  assert.match(await page.textContent('#step-lw-1 summary'), /床面積に乗ずる値 Lw1\d+ \[cm\/m²\]/);
-  await shot(page, 'spreadsheet');
-  await page.selectOption('#seismic-method', 'loads');
+  // 重さの集計の仕方を選ぶと、入力の1項目だけが変わり、計算し直す
+  assert.equal(await page.inputValue('#aggregation'), 'outline');
+  await page.selectOption('#aggregation', 'rectangle');
+  assert.equal(await page.inputValue('#text'), start.replace('aggregation = "outline"', 'aggregation = "rectangle"'));
+  assert.match(await page.textContent('#step-lw-1 summary'), /床面積あたりの必要壁量 Lw1\d+ \[cm\/m²\]/);
+  await shot(page, 'rectangle');
+  await page.selectOption('#aggregation', 'outline');
   assert.equal(await page.inputValue('#text'), start);
 
   // 誤りを書くと行を示し、計算と書き出しを止める。直すと戻る
@@ -110,7 +117,7 @@ try {
   await page.click('#problems button');
   assert.match(await page.evaluate(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart, t.selectionEnd); }), /^W2 = .*X9/);
   await shot(page, 'error');
-  await page.fill('#text', good.replace(/\[floors\.1\.walls\][^[]*/, (t) => t.replace(/^W[12349] = .*\n/gm, '')));
+  await page.fill('#text', good.replace(/\[walls\][^[]*/, (t) => t.replace(/^W[12349] = .*\n/gm, '')));
   assert.match(await page.textContent('#result h2'), /足りません\(1階X方向\)/);
   await page.fill('#text', good);
 
