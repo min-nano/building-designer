@@ -19,7 +19,7 @@ pub mod wall;
 
 pub use diag::Diagnostic;
 pub use doc::{ENTRY, load, used_files};
-pub use geometry::{Point, area, contains_region, on_segment};
+pub use geometry::{Point, area, contains_region, on_segment, perimeter};
 pub use line::LineWidth;
 pub use parse::parse;
 pub use source::{LATER_AMENDMENT, Source};
@@ -29,7 +29,7 @@ use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use units::{KnPerM2, Meter, Mm, SquareMeter};
+use units::{Meter, Mm, SquareMeter};
 use wall::WallElement;
 
 /// 長さの一致とみなす許容差 mm
@@ -42,7 +42,7 @@ pub const FORMAT: i64 = 1;
 pub type Files = BTreeMap<String, String>;
 
 /// 項目が書かれた場所
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Place {
     pub file: String,
     /// 1 から数えた行番号
@@ -81,11 +81,7 @@ pub struct Building {
     pub wind_wall_quantity_per_area: f64,
     /// 建築物の高さ
     pub height: Meter,
-    /// 地震力に対する必要壁量の求め方と、そのための重さ
-    pub seismic: seismic::SeismicMethod,
-    /// 求め方を選ぶ項目が書かれた場所
-    #[serde(skip)]
-    pub seismic_place: Place,
+    pub loads: seismic::Loads,
     pub grid_x: Vec<GridLine>,
     pub grid_y: Vec<GridLine>,
     pub levels: Levels,
@@ -100,29 +96,6 @@ pub struct Building {
     /// 部材の場所(例 "floors.1.columns.C1")→ 書かれたファイルと行
     #[serde(skip)]
     pub places: BTreeMap<String, Place>,
-}
-
-/// 床面積あたりの重さ。記号は国土交通省の補足資料に合わせる。
-#[derive(Debug, Clone, Copy, Serialize)]
-pub struct Loads {
-    /// G1 屋根
-    pub roof: KnPerM2,
-    /// D1 天井(屋根)断熱材
-    pub ceiling_insulation: KnPerM2,
-    /// D2 太陽光発電設備等
-    pub solar: KnPerM2,
-    /// G2 外壁
-    pub outer_wall: KnPerM2,
-    /// G3 内壁
-    pub inner_wall: KnPerM2,
-    /// D3 外壁断熱材
-    pub wall_insulation: KnPerM2,
-    /// D4 高断熱窓
-    pub window: KnPerM2,
-    /// G4 床
-    pub floor: KnPerM2,
-    /// P1 積載(地震用)
-    pub live: KnPerM2,
 }
 
 #[derive(Debug, Clone, Serialize)]

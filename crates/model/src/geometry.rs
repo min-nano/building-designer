@@ -23,6 +23,11 @@ pub fn area(p: &[Point]) -> SquareMeter {
     SquareMeter(s.abs() / 2.0 / 1e6)
 }
 
+/// 多角形の周長
+pub fn perimeter(p: &[Point]) -> Mm {
+    edges(p).map(|(a, b)| Mm((b.x.0 - a.x.0).hypot(b.y.0 - a.y.0))).sum()
+}
+
 pub(crate) fn edges(p: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
     p.iter().enumerate().map(|(i, a)| (*a, p[(i + 1) % p.len()]))
 }
@@ -73,9 +78,10 @@ mod tests {
     }
 
     #[test]
-    fn area_of_l_shape() {
+    fn area_and_perimeter_of_l_shape() {
         let l = poly(&[(0., 0.), (4000., 0.), (4000., 2000.), (2000., 2000.), (2000., 3000.), (0., 3000.)]);
         assert!((area(&l).0 - 10.0).abs() < 1e-12);
+        assert!((perimeter(&l).0 - 14_000.0).abs() < 1e-9);
     }
 
     #[test]

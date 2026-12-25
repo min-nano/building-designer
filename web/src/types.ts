@@ -47,14 +47,14 @@ export interface Building {
   floors: { walls: { id: string; spec: string }[] }[];
   /** 計算書の用紙と縮尺の分母(null は自動) */
   report: { paper: string; scale: number | null };
-  /** 地震力に対する必要壁量の求め方 */
-  seismic: { method: 'loads' | 'spreadsheet' };
+  /** 重さの集計の仕方 */
+  loads: { aggregation: 'outline' | 'rectangle' };
 }
 export interface Analysis {
   version: string; input_hash: string; files: string[]; diagnostics: Diagnostic[]; stops: Stop[];
   /** [report] が書かれた場所。なければ null */
   report_place: { file: string; path: string[] } | null;
-  /** 地震力に対する必要壁量の求め方が書かれた場所 */
-  seismic_place: { file: string; path: string[] } | null;
+  /** 重さの集計の仕方が書かれた場所 */
+  aggregation_place: { file: string; path: string[] } | null;
   building: Building | null; bars: Bar[]; wall_quantity: WallQuantity | null;
 }

@@ -1,14 +1,13 @@
 //! 木造の仕様規定の計算。この版は2階建ての壁量計算だけを行う。
 //!
 //! 計算の各段は [`Step`] に式・代入・結果・根拠として残し、計算書と画面の両方が同じ記録を使う。
-//! 途中の値は丸めない(表計算ツールと同じ計算を選んだときの必要壁量を除く)。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
+//! 途中の値は丸めない(重さの集計で長方形と仮定するときの必要壁量を除く)。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
 
-mod loads;
-mod spreadsheet;
+mod seismic;
 
-use bd_model::seismic::SeismicMethod;
+use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
-use bd_model::units::{Mm, SquareMeter, WallCm};
+use bd_model::units::{Mm, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
     Building, Direction, EPS_MM, GridLine, LATER_AMENDMENT, Source, Wall, WallCombination, WallSpec,
@@ -215,9 +214,9 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         let at = b.place(&item);
         Stop { file: at.file, line: at.line, item, message }
     };
-    // 表計算ツールは、2階が1階より大きい場合の重さの式も持つ
+    // 長方形と仮定する集計は、2階が1階より大きい場合の決まりも持つ
     let overhang = !contains_region(&b.floors[0].outline, &b.floors[1].outline);
-    if overhang && matches!(b.seismic, SeismicMethod::Loads(_)) {
+    if overhang && b.loads.aggregation == Aggregation::Outline {
         stops.push(stop(
             "floors.2.outline".into(),
             "2階が1階の外側に張り出しています。重さの式が張り出しを想定していないため計算しません".into(),
@@ -253,10 +252,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         used.push(COMBINATION);
     }
 
-    let (mut steps, seismic) = match &b.seismic {
-        SeismicMethod::Loads(l) => loads::required(b, l),
-        SeismicMethod::Spreadsheet(input) => spreadsheet::required(b, input),
-    };
+    let (mut steps, seismic) = seismic::required(b);
     let mut judgements = Vec::new();
     for storey in [0, 1] {
         for direction in [Direction::X, Direction::Y] {
@@ -475,26 +471,6 @@ fn judge(storey: usize, direction: Direction, seismic: WallCm, wind: WallCm, exi
     }
 }
 
-/// 各階の床面積を求める段
-fn area_steps(af: [SquareMeter; 2]) -> [Step; 2] {
-    [0, 1].map(|i| {
-        step(
-            format!("area-{}", i + 1),
-            format!("{}階の床面積 Af{}", i + 1, i + 1),
-            "床の外形で囲む面積",
-            format!("floors.{}.outline による", i + 1),
-            af[i].0,
-            format!("{:.2} [m²]", af[i].0),
-            LW,
-        )
-    })
-}
-
-/// 層せん断力分布係数 Ai
-fn ai(alpha: f64, t: f64) -> f64 {
-    1.0 + (1.0 / alpha.sqrt() - alpha) * 2.0 * t / (1.0 + 3.0 * t)
-}
-
 fn wall_row(b: &Building, storey: usize, w: &Wall) -> Option<WallRow> {
     let element = &b.wall_spec(&w.spec)?.element;
     let reduction = element.reduction(&placement(b, storey, w));
@@ -520,10 +496,10 @@ fn assumptions(b: &Building, specs: &[&WallSpec], segments: &[Vec<Segment>; 2]) 
     ]
     .map(String::from)
     .into();
-    v.extend(match b.seismic {
-        SeismicMethod::Loads(_) => loads::ASSUMPTIONS.map(String::from).to_vec(),
-        SeismicMethod::Spreadsheet(_) => spreadsheet::assumptions(b),
-    });
+    v.extend(seismic::assumptions(b));
+    if !contains_region(&b.floors[0].outline, &b.floors[1].outline) {
+        v.push("2階が1階の外側に張り出しています。張り出しを支える部材は確かめていません。".into());
+    }
     if b.standard_shear_coefficient < 0.3 {
         v.push(format!(
             "標準せん断力係数は {} です。特定行政庁が指定する軟弱地盤の区域では 0.3 が必要です。",
@@ -556,6 +532,7 @@ fn assumptions(b: &Building, specs: &[&WallSpec], segments: &[Vec<Segment>; 2]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::seismic::ai;
 
     #[test]
     fn rounding_is_on_the_safe_side() {

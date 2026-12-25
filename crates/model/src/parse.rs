@@ -5,7 +5,7 @@
 
 use crate::doc::{Docs, Table};
 use crate::geometry::{edges, on_segment};
-use crate::units::{KnPerM2, Meter, Mm, SquareMeter};
+use crate::units::{Meter, Mm, SquareMeter};
 use crate::wall::{Layer, SpecInput, WallType};
 use crate::*;
 use std::ops::RangeInclusive;
@@ -190,7 +190,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         t.finish();
         beams
     });
-    let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, seismic) = project?;
+    let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, loads) = project?;
     let levels = levels?;
     if height.0 * 1000.0 < levels.beam_top(2).0 {
         root.error("height", "建築物の高さが、小屋の横架材の天端([roof] の reference_level + beam_top_offset)より低くなっています");
@@ -202,8 +202,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         standard_shear_coefficient,
         wind_wall_quantity_per_area,
         height,
-        seismic,
-        seismic_place: root.place_of("seismic_wall_quantity_method"),
+        loads,
         levels,
         grid_x: grid.x,
         grid_y: grid.y,
@@ -222,7 +221,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     Some(b)
 }
 
-type Project = (String, String, f64, f64, Meter, seismic::SeismicMethod);
+type Project = (String, String, f64, f64, Meter, seismic::Loads);
 
 fn read_project(t: &Table) -> Option<Project> {
     if let Some(item) = t.required("format") {
@@ -236,28 +235,8 @@ fn read_project(t: &Table) -> Option<Project> {
     let co = t.number("standard_shear_coefficient", 0.2..=0.3);
     let wind = t.number("wind_wall_quantity_per_area", 50.0..=75.0);
     let height = t.number("height", 1.0..=16.0).map(Meter);
-    let seismic = seismic::SeismicMethod::read(t, read_loads);
-    Some((id?, name?, co?, wind?, height?, seismic?))
-}
-
-fn read_loads(l: &Table) -> Option<Loads> {
-    let v = |k: &str| l.number(k, 0.0..=20.0).map(KnPerM2);
-    let (roof, ceiling_insulation, solar) = (v("roof"), v("ceiling_insulation"), v("solar"));
-    let (outer_wall, inner_wall) = (v("outer_wall"), v("inner_wall"));
-    let (wall_insulation, window) = (v("wall_insulation"), v("window"));
-    let (floor, live) = (v("floor"), v("live"));
-    l.finish();
-    Some(Loads {
-        roof: roof?,
-        ceiling_insulation: ceiling_insulation?,
-        solar: solar?,
-        outer_wall: outer_wall?,
-        inner_wall: inner_wall?,
-        wall_insulation: wall_insulation?,
-        window: window?,
-        floor: floor?,
-        live: live?,
-    })
+    let loads = t.table("loads").and_then(|l| seismic::Loads::read(&l));
+    Some((id?, name?, co?, wind?, height?, loads?))
 }
 
 /// 高さは、1階、2階、屋根の表に同じ項目で書く

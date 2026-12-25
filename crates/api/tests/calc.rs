@@ -23,12 +23,12 @@ fn value(w: &WallQuantity, id: &str) -> f64 {
 #[test]
 fn sample_matches_hand_calculation() {
     let w = ok(&sample());
-    near(value(&w, "weight-1"), 59.358208);
-    near(value(&w, "weight-2"), 23.319296);
+    near(value(&w, "weight-1"), 72.5290384);
+    near(value(&w, "weight-2"), 28.040594400000003);
     near(value(&w, "ai-1"), 1.0);
-    near(value(&w, "ai-2"), 1.3152422819864107);
-    near(value(&w, "seismic-1"), 605.696);
-    near(value(&w, "seismic-2"), 312.9645314832304);
+    near(value(&w, "ai-2"), 1.3202437464672405);
+    near(value(&w, "seismic-1"), 740.0922285714287);
+    near(value(&w, "seismic-2"), 377.75938167167686);
     let existing: Vec<f64> = w.judgements.iter().map(|j| j.existing.0).collect();
     // 1階X: 91×2.5×3 + 91×(2.5+2)、1階Y: 182×2.5×2 + 91×2.5 + 91×4
     for (a, b) in existing.iter().zip([1092.0, 1501.5, 910.0, 910.0]) {
@@ -39,27 +39,30 @@ fn sample_matches_hand_calculation() {
     near(w.judgements[0].required.0, 880.0);
 }
 
-const METHOD: &str = "seismic_wall_quantity_method = \"loads\"";
+const OUTLINE: &str = "aggregation = \"outline\"";
+const RECTANGLE: &str = "aggregation = \"rectangle\"";
 
-/// 期待値は、実物の表計算ツールに見本の値を入れた結果(1階 40、2階 22)と床面積の積
+/// 期待値は、実物の表計算ツールに見本の値(屋根はツールの割増済みの 1000 N/m²)を入れた結果と床面積の積
 #[test]
-fn sample_matches_the_spreadsheet() {
-    let f = edited("project.toml", METHOD, &METHOD.replace("loads", "spreadsheet"));
+fn sample_matches_the_published_tool() {
+    let mut f = edited("project.toml", OUTLINE, RECTANGLE);
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace("roof_area_ratio = 1.3", "roof_area_ratio = 1.0").replace("roof = 0.74", "roof = 1.00");
     let w = ok(&f);
-    near(value(&w, "sheet-weight-1"), 3.832857142857143);
+    near(value(&w, "weight-1"), 3.832857142857143 * 13.2496);
     near(value(&w, "seismic-1"), 40.0 * 13.2496);
     near(value(&w, "seismic-2"), 22.0 * 13.2496);
-    // 風圧力に対する必要壁量と存在壁量は、求め方によらない
-    let loads = ok(&sample());
-    for (a, b) in w.judgements.iter().zip(&loads.judgements) {
+    // 風圧力に対する必要壁量と存在壁量は、重さの集計によらない
+    let outline = ok(&sample());
+    for (a, b) in w.judgements.iter().zip(&outline.judgements) {
         assert_eq!((a.wind.0, a.existing.0), (b.wind.0, b.existing.0));
     }
     assert!(w.assumptions.iter().any(|a| a.contains("6 m × 16.5 m")));
-    assert!(!loads.assumptions.iter().any(|a| a.contains("16.5")));
+    assert!(!outline.assumptions.iter().any(|a| a.contains("16.5")));
 }
 
 #[test]
-fn only_the_spreadsheet_accepts_an_overhang() {
+fn only_the_rectangle_accepts_an_overhang() {
     let mut f = sample();
     let t = f.get_mut("frame.toml").unwrap();
     *t = t.replace("X5 = 3640", "X5 = 3640, X6 = 4550");
@@ -68,9 +71,9 @@ fn only_the_spreadsheet_accepts_an_overhang() {
     let a = analyze(&f);
     assert!(a.wall_quantity.is_none() && a.stops[0].message.contains("張り出して"));
     let t = f.get_mut("project.toml").unwrap();
-    *t = t.replace(METHOD, &METHOD.replace("loads", "spreadsheet"));
+    *t = t.replace(OUTLINE, RECTANGLE);
     let w = ok(&f);
-    near(value(&w, "sheet-area-ratio"), 1.25);
+    near(value(&w, "area-2"), 4.55 * 3.64);
     assert!(w.assumptions.iter().any(|a| a.contains("張り出して")));
 }
 
@@ -125,10 +128,10 @@ fn smaller_second_floor() {
     set(&mut f, "floor-1.toml", r#"["X1 Y1", "X7 Y1", "X7 Y6", "X1 Y6"]"#);
     set(&mut f, "floor-2.toml", r#"["X1 Y1", "X6 Y1", "X6 Y6", "X1 Y6"]"#);
     let w = ok(&f);
-    near(value(&w, "weight-1"), 271.36);
-    near(value(&w, "weight-2"), 84.48);
-    near(value(&w, "seismic-1"), 2768.979591836735);
-    near(value(&w, "seismic-2"), 1196.6867098478183);
+    near(value(&w, "weight-1"), 241.6553428571429);
+    near(value(&w, "weight-2"), 80.01203142857143);
+    near(value(&w, "seismic-1"), 2465.8708454810503);
+    near(value(&w, "seismic-2"), 1117.5300306194747);
     assert!(!w.ok);
 }
 

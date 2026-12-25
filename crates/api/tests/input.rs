@@ -21,7 +21,7 @@ fn one(files: &bd_api::Files, file: &str, line_has: &str, message_has: &str) {
 #[test]
 fn points_at_the_wrong_line() {
     for (file, from, to, message) in [
-        ("project.toml", "roof = 0.95", "rooof = 0.95", ""),
+        ("project.toml", "\nroof = 0.74", "\nrooof = 0.74", ""),
         ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = 2.0 ", "範囲外"),
         ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = nan ", "数値"),
         ("project.toml", "height = 7.2", "height = 5.0", "小屋の横架材の天端"),
@@ -123,39 +123,16 @@ fn wrong_wall_specs() {
 }
 
 #[test]
-fn wrong_seismic_methods() {
-    let method = "seismic_wall_quantity_method = \"loads\"";
+fn wrong_loads() {
     for (from, to, line, message) in [
-        (method, "seismic_wall_quantity_method = \"table\"", "table", "spreadsheet"),
-        // 選んでいない方の表も調べる
-        (r#"roof = "slate""#, r#"roof = "straw""#, "straw", "瓦屋根"),
-        (r#"solar = "none""#, "solar = 500", "solar", "mass"),
-        (r#"solar = "none""#, "solar = { kg = 500, mass = 500 }", "solar", "知らない項目"),
-        (r#"ceiling_insulation = "standard""#, "ceiling_insulation = 24", "ceiling", "density"),
-        (
-            r#"ceiling_insulation = "standard""#,
-            "ceiling_insulation = { density = 24, thickness = 400, additional = { density = 24, thickness = 50 } }",
-            "ceiling",
-            "知らない項目",
-        ),
-        (
-            r#"wall_insulation = "standard""#,
-            "wall_insulation = { density = 24, thickness = 100, additional = { density = 35 } }",
-            "wall_insulation",
-            "thickness がありません",
-        ),
+        (r#"aggregation = "outline""#, r#"aggregation = "actual""#, "aggregation", "rectangle"),
+        ("roof_area_ratio = 1.3", "roof_area_ratio = 0.9", "roof_area_ratio", "範囲外"),
+        ("opening_ratio = 0.09", "opening_ratio = 9", "opening_ratio", "範囲外"),
+        // N/m² で書いた間違い
+        ("outer_wall = 0.60", "outer_wall = 600", "outer_wall", "範囲外"),
     ] {
         one(&edited("project.toml", from, to), "project.toml", line, message);
     }
-    // 選んだ方の表がなければ計算しない。選んでいない方は省ける
-    let text = sample()["project.toml"].clone();
-    let table = &text[text.find("[spreadsheet]").unwrap()..text.find("# 壁の仕様").unwrap()];
-    let mut f = edited("project.toml", table, "");
-    assert!(analyze(&f).wall_quantity.is_some());
-    let t = f.get_mut("project.toml").unwrap();
-    *t = t.replace(method, "seismic_wall_quantity_method = \"spreadsheet\"");
-    let a = analyze(&f);
-    assert!(a.diagnostics.len() == 1 && a.diagnostics[0].message.contains("spreadsheet がありません"));
 }
 
 #[test]
