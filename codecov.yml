@@ -1,9 +1,0 @@
-# カバレッジは参考として示し、下がっても PR を止めない
-coverage:
-  status:
-    project:
-      default:
-        informational: true
-    patch:
-      default:
-        informational: true

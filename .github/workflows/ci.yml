@@ -47,9 +47,6 @@ jobs:
   coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    permissions:
-      contents: read
-      id-token: write # Codecov への送信の認証に使う(鍵を登録しなくてよい)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -71,16 +68,8 @@ jobs:
             cargo llvm-cov report --color never
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Codecov へ送る
-        if: github.event_name != 'merge_group' # main に入ったときに送るので、キューの中では送らない
-        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
-        with:
-          use_oidc: true
-          files: lcov.info
-          disable_search: true
-          fail_ci_if_error: true
       - name: Coveralls へ送る
-        if: github.event_name != 'merge_group'
+        if: github.event_name != 'merge_group' # main に入ったときに送るので、キューの中では送らない
         uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
         with:
           coverage-reporter-version: v0.6.22
