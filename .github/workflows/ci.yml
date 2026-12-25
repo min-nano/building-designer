@@ -152,6 +152,8 @@ jobs:
 
   # 検査とテストの結果を1つのチェックにまとめる。Coveralls の集計は外部のサービスの都合で失敗しうるので含めない。
   # macOS は、実行機が割り当てられずに始まらなかったとき(abandoned)だけ、警告を出して通す。テストの失敗は通さない
+  # abandoned は GitHub の資料の一覧(success・failure・cancelled・skipped)にないが、実際の実行の needs に入っていた値
+  # (実行 51782970304 の result の記録)。GitHub が値を変えたときは、通さない側に倒れる
   result:
     needs: [test, test-macos, coverage, web]
     if: always()
