@@ -11,6 +11,7 @@
   },
   "devDependencies": {
     "esbuild": "^0.25.0",
+    "monocart-coverage-reports": "^3.3.3",
     "typescript": "^5.9.0"
   }
 }

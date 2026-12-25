@@ -25,11 +25,17 @@
 
 ## テストカバレッジ
 
-CI が Rust のテスト(`cargo test` と同じ範囲)のカバレッジを測り、[Coveralls](https://coveralls.io/github/min-nano/building-designer) へ送ります。結果の表は、CI の実行結果のページにも出します。数値は参考で、下がっても PR は止めません。画面のコード(TypeScript)と、ブラウザで動かしたときの wasm は測っていません。
+CI が Rust のテスト(`cargo test` と同じ範囲)と、画面(TypeScript)のブラウザのテストのカバレッジを測り、1つにまとめて [Coveralls](https://coveralls.io/github/min-nano/building-designer) へ送ります。数値は参考で、下がっても PR は止めません。表は、CI の実行結果でも見られます(Rust は実行結果のページ、画面は `web` の記録)。
 
-手元では、[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) を入れて次で測れます。
+次のものは測っていません。
+
+- `web/src/report-worker.ts`。画面とは別の処理(Web Worker)で動くためです。テストでは動かしていますが、数値には入りません
+- ブラウザで動かしたときの wasm
+
+手元では、次で測れます。Rust には [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) が要ります。画面は、先に `npm run wasm` と Playwright の用意が要ります。
 
 ```sh
 rustup component add llvm-tools-preview
 cargo llvm-cov --workspace
+cd web && COVERAGE=1 npm run build && COVERAGE=1 node test/e2e.mjs
 ```

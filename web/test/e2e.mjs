@@ -1,5 +1,6 @@
 // 本物のブラウザで、画面・計算・3D・書き出しが通ることを確かめる。
 // 使い方: npm run build のあと node test/e2e.mjs [画像の保存先]
+// 環境変数 COVERAGE を付けて両方を動かすと、カバレッジを web/coverage/lcov.info に書く。
 import assert from 'node:assert/strict';
 import { createReadStream, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -21,9 +22,22 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 // 日本語のファイル名を受け取るには UTF-8 の環境が要る
 const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' }, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 
+// カバレッジは、ページを読み直すと消えるので、その前と最後に集める
+const { CoverageReport } = process.env.COVERAGE ? await import('monocart-coverage-reports') : {};
+const report = CoverageReport && new CoverageReport({
+  outputDir: `${import.meta.dirname}/../coverage`,
+  reports: ['lcovonly', 'console-details'],
+  entryFilter: (e) => e.url.endsWith('/main.js'),
+  sourceFilter: (path) => !path.includes('/gen/'),
+  sourcePath: (path) => `web/${path.slice(path.indexOf('src/'))}`,
+});
+const startCoverage = async (page) => { if (report) await page.coverage.startJSCoverage(); };
+const collectCoverage = async (page) => { if (report) await report.add(await page.coverage.stopJSCoverage()); };
+
 async function open(options) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
+  await startCoverage(page);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('favicon')) errors.push(m.text()); });
@@ -135,6 +149,8 @@ try {
 
   // 再読み込みしても書きかけが残る
   await page.fill('#text', `${good}# 書きかけ\n`);
+  await collectCoverage(page);
+  await startCoverage(page);
   await page.reload();
   await page.waitForFunction(() => window.app?.analysis().wall_quantity);
   assert.match(await page.evaluate(() => window.app.files()['project.toml']), /# 書きかけ/);
@@ -172,6 +188,7 @@ try {
     console.log(`計算書PDF ${n}回目 ${Date.now() - t} ms、${pdf.data.length} バイト`);
   }
   assert.deepEqual(errors, []);
+  await collectCoverage(page);
 
   const phone = await open({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true, colorScheme: 'dark' });
   await settle(phone.page);
@@ -183,6 +200,8 @@ try {
     await shot(phone.page, `phone-${v}`);
   }
   assert.deepEqual(phone.errors, []);
+  await collectCoverage(phone.page);
+  await report?.generate();
   console.log('画面の確認はすべて通りました');
 } finally {
   await browser.close();
