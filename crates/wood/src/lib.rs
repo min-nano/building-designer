@@ -10,8 +10,8 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Building, Direction, EPS_MM, GridLine, LATER_AMENDMENT, Source, Wall, WallCombination, WallSpec,
-    contains_region,
+    Building, Direction, EPS_MM, Floor, GridLine, LATER_AMENDMENT, MemberRole, Source, Wall, WallCombination,
+    WallSpec,
 };
 use serde::Serialize;
 
@@ -216,15 +216,40 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         let at = b.place(&item);
         Stop { file: at.file, line: at.line, item, message }
     };
-    if b.storeys() != 2 {
-        let message = format!("{}階建てです。この版の壁量計算は2階建てだけに対応しています", b.storeys());
-        return Err(vec![stop("levels".into(), message)]);
+    if b.storeys.len() != 2 {
+        let message = format!("{}階建てです。この版の壁量計算は2階建てだけに対応しています", b.storeys.len());
+        return Err(vec![stop("storeys".into(), message)]);
     }
     // 長方形と仮定する集計は、2階が1階より大きい場合の決まりも持つ
-    let overhang = !contains_region(b.outline(0), b.outline(1));
+    let [first, second] = [0, 1].map(|i| b.storey_region(i));
+    for (i, region) in [&first, &second].into_iter().enumerate() {
+        let name = &b.storeys[i].name;
+        if region.is_empty() {
+            stops.push(stop(
+                format!("storeys.{name}"),
+                format!("{name} の bottom の高さに床がありません。floors に書いてください"),
+            ));
+        } else if region.has_hole() {
+            let item = b.storey_floors(i).next().map_or(String::new(), |f| format!("floors.{}", f.id));
+            stops.push(stop(
+                item,
+                format!("{name} の床が、床のない部分を囲んでいます。吹抜けか中庭かで外壁の重さが変わるため計算しません"),
+            ));
+        }
+    }
+    let on_storey = |f: &Floor| (0..2).any(|i| f.height.same(b.storey_range(i)[0]));
+    for f in b.floors.iter().filter(|f| !on_storey(f)) {
+        stops.push(stop(
+            format!("floors.{}", f.id),
+            "階の横架材の天端にそろっていない床(小屋裏、屋上、段差のある床など)の面積と重さは、まだ計算できません".into(),
+        ));
+    }
+    let overhang = !first.contains(&second);
     if overhang && b.loads.aggregation == Aggregation::Outline {
         stops.push(stop(
-            format!("levels.{}.outline", b.levels[1].name),
+            b.storey_floors(1)
+                .find(|f| !first.contains(&f.region()))
+                .map_or(String::new(), |f| format!("floors.{}", f.id)),
             "2階が1階の外側に張り出しています。重さの式が張り出しを想定していないため計算しません".into(),
         ));
     }
@@ -260,8 +285,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
 
     let (mut steps, seismic) = seismic::required(b);
     let mut judgements = Vec::new();
-    let wind_areas = b.levels.iter().filter_map(|l| Some(l.floor.as_ref()?.wind_area));
-    for (storey, area) in wind_areas.enumerate() {
+    for (storey, area) in b.storeys.iter().map(|s| s.wind_area).enumerate() {
         for direction in [Direction::X, Direction::Y] {
             let (name, area) = match direction {
                 Direction::X => ("X", area.x),
@@ -501,7 +525,7 @@ fn assumptions(
 ) -> Vec<String> {
     let mut v: Vec<String> = [
         "確かめたのは壁量だけです。壁の配置(四分割法)、柱の小径、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。",
-        "床面積は outline で囲む面積です。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
+        "床面積は、floors に書いた床の外形で囲む面積の合計です。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "見付面積は入力値です。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",
@@ -519,8 +543,19 @@ fn assumptions(
             ),
         );
     }
+    let ids = |role, inclined: bool| {
+        let of = b.members.iter().filter(|m| m.role == role && (!inclined || !m.is_vertical()));
+        of.map(|m| m.id.as_str()).collect::<Vec<_>>().join("、")
+    };
+    let (columns, diagonals) = (ids(MemberRole::Column, true), ids(MemberRole::Diagonal, false));
+    if !columns.is_empty() {
+        v.push(format!("傾いた柱 {columns} は、耐力壁の端の柱として扱っていません。図では、その階でいちばん低い所の位置に描いています。"));
+    }
+    if !diagonals.is_empty() {
+        v.push(format!("斜材 {diagonals} は、存在壁量に算入せず、図にも描いていません。"));
+    }
     v.extend(seismic::assumptions(b));
-    if !contains_region(b.outline(0), b.outline(1)) {
+    if !b.storey_region(0).contains(&b.storey_region(1)) {
         v.push("2階が1階の外側に張り出しています。張り出しを支える部材は確かめていません。".into());
     }
     if b.standard_shear_coefficient < 0.3 {

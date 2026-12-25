@@ -60,12 +60,12 @@ try {
   await settle(page);
   const at = await page.evaluate(() => window.app.viewer.locate(window.app.analysis().bars.find((b) => b.id === 'R5')));
   await page.mouse.click(canvas.x + at[0], canvas.y + at[1]);
-  assert.match(await page.textContent('#member h2'), /横架材 R5/);
+  assert.match(await page.textContent('#member h2'), /小屋梁 R5/);
   await page.fill('#size1', '240');
   await page.press('#size1', 'Tab');
   const roof = await page.evaluate(() => window.app.files()['project.toml']);
   assert.match(roof, /R5 = .*size = \[120, 240\]/);
-  assert.match(roof, /# 横架材。top は天端/);
+  assert.match(roof, /# 小屋の横架材/);
   await shot(page, 'selected');
   await page.click('#undo');
   assert.match(await page.evaluate(() => window.app.files()['project.toml']), /R5 = .*size = \[120, 210\]/);
@@ -77,13 +77,25 @@ try {
   assert.equal(await page.inputValue('#spec'), 'A');
   assert.deepEqual(await page.locator('#spec option').evaluateAll((o) => o.map((x) => x.value)), ['A', 'D']);
   await page.selectOption('#spec', 'D');
-  assert.match(await page.evaluate(() => window.app.files()['project.toml']), /W1 = \{ spec = "D", from = "X1 Y1", to = "X2 Y1", bottom = "1F", top = "2F", side = "-Y" \}/);
+  assert.match(await page.evaluate(() => window.app.files()['project.toml']), /W1 = \{ spec = "D", from = \["X1", "Y1"\], to = \["X2", "Y1"\], bottom = "1F土台", top = "2F梁", side = "-Y" \}/);
   assert.match(await page.textContent('#result table'), /1201\.2/); // 1092 + 91×(3.7−2.5)
   await shot(page, 'wall');
   await page.fill('#text', start);
 
+  // 斜めの部材は、同じ形でも role で呼び名が変わる
+  for (const role of ['柱', '斜材']) {
+    await page.fill('#text', start.replace('[members]\n', `[members]\nS1 = { role = "${role}", from = ["X2", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], alignment = "center", size = [120, 120] }\n`));
+    await page.evaluate(() => window.app.viewer.onSelect(window.app.analysis().bars.find((b) => b.item === 'members.S1')));
+    assert.equal(await page.textContent('#member h2'), `${role} S1`);
+    assert.match(await page.textContent('#member .size'), /幅.*せい/);
+  }
+  await page.click('button[data-angle=front]');
+  await settle(page);
+  await shot(page, 'inclined');
+  await page.fill('#text', start);
+
   // 階の途中で終わる壁は、存在壁量に算入していないことを部材の欄にも書く
-  await page.fill('#text', start.replace('[walls]\n', '[walls]\nQ1 = { spec = "A", from = "X2 Y1", to = "X4 Y1", bottom = "1F", top = "1F+900", side = "-Y" }\n'));
+  await page.fill('#text', start.replace('[walls]\n', '[walls]\nQ1 = { spec = "A", from = ["X2", "Y1"], to = ["X4", "Y1"], bottom = "1F土台", top = { level = "1F土台", offset = 900 }, side = "-Y" }\n'));
   await page.evaluate(() => window.app.viewer.onSelect(window.app.analysis().bars.find((b) => b.item === 'walls.Q1')));
   assert.match(await page.textContent('#member'), /算入していません/);
   await shot(page, 'uncounted');
@@ -111,13 +123,13 @@ try {
 
   // 誤りを書くと行を示し、計算と書き出しを止める。直すと戻る
   const good = await page.inputValue('#text');
-  await page.fill('#text', good.replace('W2 = { spec = "A", from = "X4 Y1"', 'W2 = { spec = "A", from = "X9 Y1"'));
+  await page.fill('#text', good.replace('W2 = { spec = "A", from = ["X4", "Y1"]', 'W2 = { spec = "A", from = ["X9", "Y1"]'));
   assert.match(await page.textContent('#problems'), /project\.toml \d+行目.*X9/);
   assert.ok(await page.isDisabled('#ifc') && await page.isDisabled('#pdf') && await page.isVisible('#stale'));
   await page.click('#problems button');
   assert.match(await page.evaluate(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart, t.selectionEnd); }), /^W2 = .*X9/);
   await shot(page, 'error');
-  await page.fill('#text', good.replace(/\[walls\][^[]*/, (t) => t.replace(/^W[12349] = .*\n/gm, '')));
+  await page.fill('#text', good.replace(/\[walls\][^]*/, (t) => t.replace(/^W[12349] = .*\n/gm, '')));
   assert.match(await page.textContent('#result h2'), /足りません\(1階X方向\)/);
   await page.fill('#text', good);
 

@@ -105,7 +105,7 @@ pub fn plan(b: &Building, w: &WallQuantity, storey: usize, scale: u32) -> String
 
 /// 図の縮尺の分母。どの階も同じにする。入力で選んだ縮尺が用紙に収まらなければ、理由を返す
 pub fn scale(b: &Building, w: &WallQuantity) -> std::result::Result<u32, String> {
-    let smallest = |scale: u32| (0..b.storeys()).map(|i| fit(b, w, i, scale)).fold(1.0, f64::min);
+    let smallest = |scale: u32| (0..b.storeys.len()).map(|i| fit(b, w, i, scale)).fold(1.0, f64::min);
     let find = |least: f64| SCALES.into_iter().find(|n| smallest(*n) >= least);
     // 文字を縮めずに収まる縮尺を先に探す
     let auto = find(1.0).or_else(|| find(LEAST_FIT));
@@ -168,7 +168,7 @@ fn bend(ends: impl Iterator<Item = (f64, f64)>) -> f64 {
 
 /// 寸法を押さえる位置。その階の柱と壁の端を、小さい順に並べる
 fn held(b: &Building, storey: usize, of: fn(&Point) -> f64) -> Vec<f64> {
-    let columns = b.columns_between(b.storey_range(storey)).map(|c| of(&c.at));
+    let columns = b.columns_on_plan(storey).map(|(at, _)| of(&at));
     let ends = b.storey_walls(storey).flat_map(|w| [of(&w.from), of(&w.to)]);
     let mut all: Vec<f64> = columns.chain(ends).collect();
     all.sort_by(f64::total_cmp);
@@ -611,10 +611,10 @@ struct Layout<'w> {
 
 impl<'w> Layout<'w> {
     fn new(b: &Building, w: &'w WallQuantity, storey: usize, scale: u32, fit: f64) -> Self {
-        let outline = b.outline(storey);
+        let corners = || b.storey_floors(storey).flat_map(|f| &f.outline);
         // 通り芯と床がすべて入る範囲
         let range = |grid: &[bd_model::GridLine], of: fn(&Point) -> f64| {
-            let all = grid.iter().map(|g| g.position.0).chain(outline.iter().map(of));
+            let all = grid.iter().map(|g| g.position.0).chain(corners().map(of));
             all.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)))
         };
         let ((x0, x1), (y0, y1)) = (range(&b.grid_x, |p| p.x.0), range(&b.grid_y, |p| p.y.0));
@@ -732,8 +732,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         if low == edge { -1.0 } else { 1.0 }
     };
     let mut fixed: Vec<Rect> = Vec::new();
-    for column in b.columns_between(b.storey_range(storey)) {
-        fixed.push(Rect::around(at(column.at), column.size.map(|v| paper.column(v.0))));
+    for (position, size) in b.columns_on_plan(storey) {
+        fixed.push(Rect::around(at(position), size.map(|v| paper.column(v.0))));
     }
     for wall in &walls {
         let ends = [at(wall.from), at(wall.to)];
@@ -776,9 +776,11 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         labels.push((center, size, t));
     }
     // 下から順に、床、柱、基準線と寸法線、壁、文字を重ねる。基準線は柱に隠れず、壁は基準線に隠れない
-    c.fill(&b.outline(storey).iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
-    for column in b.columns_between(b.storey_range(storey)) {
-        c.column(at(column.at), column.size.map(|v| paper.column(v.0)))?;
+    for floor in b.storey_floors(storey) {
+        c.fill(&floor.outline.iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
+    }
+    for (position, size) in b.columns_on_plan(storey) {
+        c.column(at(position), size.map(|v| paper.column(v.0)))?;
     }
     // 線をすべて引いてから丸を描き、外側の段へ向かう線が内側の丸を横切らないようにする
     let mut bubbles = Vec::new();

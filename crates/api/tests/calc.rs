@@ -67,7 +67,10 @@ fn only_the_rectangle_accepts_an_overhang() {
     let t = f.get_mut("frame.toml").unwrap();
     *t = t.replace("X5 = 3640", "X5 = 3640, X6 = 4550");
     let t = f.get_mut("floor-2.toml").unwrap();
-    *t = t.replace(r#"["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]"#, r#"["X1 Y1", "X6 Y1", "X6 Y5", "X1 Y5"]"#);
+    *t = t.replace(
+        r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#,
+        r#"[["X1", "Y1"], ["X6", "Y1"], ["X6", "Y5"], ["X1", "Y5"]]"#,
+    );
     let a = analyze(&f);
     assert!(a.wall_quantity.is_none() && a.stops[0].message.contains("張り出して"));
     let t = f.get_mut("project.toml").unwrap();
@@ -127,10 +130,10 @@ fn smaller_second_floor() {
     }
     let set = |f: &mut bd_api::Files, name: &str, outline: &str| {
         let t = f.get_mut(name).unwrap();
-        *t = t.replace(r#"["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]"#, outline);
+        *t = t.replace(r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#, outline);
     };
-    set(&mut f, "floor-1.toml", r#"["X1 Y1", "X7 Y1", "X7 Y6", "X1 Y6"]"#);
-    set(&mut f, "floor-2.toml", r#"["X1 Y1", "X6 Y1", "X6 Y6", "X1 Y6"]"#);
+    set(&mut f, "floor-1.toml", r#"[["X1", "Y1"], ["X7", "Y1"], ["X7", "Y6"], ["X1", "Y6"]]"#);
+    set(&mut f, "floor-2.toml", r#"[["X1", "Y1"], ["X6", "Y1"], ["X6", "Y6"], ["X1", "Y6"]]"#);
     let w = ok(&f);
     near(value(&w, "weight-1"), 241.6553428571429);
     near(value(&w, "weight-2"), 80.01203142857143);
@@ -143,10 +146,10 @@ fn smaller_second_floor() {
 fn partition(specs: &str, walls: &str) -> bd_api::Files {
     let mut f = edited("project.toml", "C = {", &format!("{specs}\nC = {{"));
     let t = f.get_mut("floor-1.toml").unwrap();
-    let columns = r#"[columns]
-C12 = { at = "X2 Y3", bottom = "1F", top = "2F", size = [120, 120] }
-C13 = { at = "X3 Y3", bottom = "1F", top = "2F", size = [120, 120] }"#;
-    *t = t.replace("[columns]", columns).replace("[walls]", &format!("[walls]\n{walls}"));
+    let columns = r#"[members]
+C12 = { role = "柱", from = ["X2", "Y3", "1F土台"], to = ["X2", "Y3", "2F梁"], size = [120, 120] }
+C13 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], size = [120, 120] }"#;
+    *t = t.replace("[members]", columns).replace("[walls]", &format!("[walls]\n{walls}"));
     f
 }
 
@@ -157,15 +160,14 @@ fn y3(w: &WallQuantity) -> Vec<(String, String, f64, f64)> {
 }
 
 const BOTH: &str = r#"
-P1 = { spec = "A", from = "X1 Y3", to = "X3 Y3", bottom = "1F", top = "2F", side = "+Y" }
-P2 = { spec = "A", from = "X1 Y3", to = "X3 Y3", bottom = "1F", top = "2F", side = "-Y" }
+P1 = { spec = "A", from = ["X1", "Y3"], to = ["X3", "Y3"], bottom = "1F土台", top = "2F梁", side = "+Y" }
+P2 = { spec = "A", from = ["X1", "Y3"], to = ["X3", "Y3"], bottom = "1F土台", top = "2F梁", side = "-Y" }
 "#;
 
 #[test]
 fn overlapping_elements_are_added_by_segment() {
     // 両面の面材は2スパン、筋かいは X1〜X2 だけ
-    let brace =
-        r#"P3 = { spec = "B", from = "X2 Y3", to = "X1 Y3", bottom = "1F", top = "2F", foot = "to" }"#;
+    let brace = r#"P3 = { spec = "B", from = ["X2", "Y3"], to = ["X1", "Y3"], bottom = "1F土台", top = "2F梁", foot = "to" }"#;
     let w = ok(&partition("", &format!("{BOTH}{brace}")));
     let expected = [("X1-X2", "A+A+B", 7.0, 7.0), ("X2-X3", "A+A", 5.0, 5.0)];
     assert_eq!(y3(&w), expected.map(|(a, b, c, d)| (a.into(), b.into(), c, d)));
@@ -180,14 +182,16 @@ fn overlapping_elements_are_added_by_segment() {
 #[test]
 fn the_sum_is_capped_only_where_elements_overlap() {
     // 2.5 + 2.5 + 4.0 = 9.0 → 7.0
-    let cross = r#"P3 = { spec = "C", from = "X1 Y3", to = "X2 Y3", bottom = "1F", top = "2F" }"#;
+    let cross =
+        r#"P3 = { spec = "C", from = ["X1", "Y3"], to = ["X2", "Y3"], bottom = "1F土台", top = "2F梁" }"#;
     let w = ok(&partition("", &format!("{BOTH}{cross}")));
     let expected = [("X1-X2", "A+A+C", 9.0, 7.0), ("X2-X3", "A+A", 5.0, 5.0)];
     assert_eq!(y3(&w), expected.map(|(a, b, c, d)| (a.into(), b.into(), c, d)));
 }
 
 const DAMPER: &str = r#"K = { type = "example-damper" }"#;
-const DAMPER_WALL: &str = r#"P3 = { spec = "K", from = "X1 Y3", to = "X2 Y3", bottom = "1F", top = "2F" }"#;
+const DAMPER_WALL: &str =
+    r#"P3 = { spec = "K", from = ["X1", "Y3"], to = ["X2", "Y3"], bottom = "1F土台", top = "2F梁" }"#;
 
 #[test]
 fn a_named_spec_needs_a_permitted_combination() {
@@ -241,14 +245,14 @@ fn the_type_decides_the_multiplier() {
 /// 梁天端の高さを、2階と屋根で変える。横架材の天端は 522、3310、6052 mm
 #[test]
 fn beam_tops_can_differ_by_floor() {
-    let mut f = edited("floor-2.toml", "beam_top_offset = -28", "beam_top_offset = -40");
-    let t = f.get_mut("roof.toml").unwrap();
-    *t = t.replace("beam_top_offset = 0", "beam_top_offset = 30");
+    let mut f = edited("frame.toml", r#"base = "2FL", offset = -28"#, r#"base = "2FL", offset = -40"#);
+    let t = f.get_mut("frame.toml").unwrap();
+    *t = t.replace("height = 6022", "height = 6052");
     let a = analyze(&f);
     let b = a.building.unwrap();
     assert_eq!([0, 1].map(|i| b.storey_height(i).0), [2788.0, 2742.0]);
     let bottom = |item: &str| a.bars.iter().find(|b| b.item == item).unwrap().start[2];
-    assert_eq!((bottom("columns.C5"), bottom("columns.C25")), (522.0, 3310.0));
+    assert_eq!((bottom("members.C5"), bottom("members.C25")), (522.0, 3310.0));
 }
 
 #[test]
@@ -256,13 +260,8 @@ fn tall_storey_reduces_braces_only() {
     // 1階の階高 3400 mm、柱間 910 mm → αh = 3.5×910/3400
     let alpha = 3.5 * 910.0 / 3400.0;
     let mut f = partition(DAMPER, DAMPER_WALL);
-    for (name, from, to) in [
-        ("floor-2.toml", "reference_level = 3350", "reference_level = 3950"),
-        ("roof.toml", "= 6022", "= 6622"),
-    ] {
-        let t = f.get_mut(name).unwrap();
-        *t = t.replace(from, to);
-    }
+    let t = f.get_mut("frame.toml").unwrap();
+    *t = t.replace("height = 3350", "height = 3950").replace("height = 6022", "height = 6622");
     let w = ok(&f);
     let row = |id: &str| w.walls[0].iter().find(|r| r.id == id).unwrap();
     near(row("W8").multiplier, 4.0 * alpha);
@@ -299,8 +298,73 @@ fn no_walls_in_a_direction_is_ng() {
 
 #[test]
 fn stops_outside_the_supported_range() {
-    let overhang = edited("floor-2.toml", r#""X5 Y5", "X1 Y5"]"#, r#""X5 Y5+910", "X1 Y5+910"]"#);
+    let overhang = edited(
+        "floor-2.toml",
+        r#"["X5", "Y5"], ["X1", "Y5"]]"#,
+        r#"{ at = ["X5", "Y5"], offset = [0, 910] }, { at = ["X1", "Y5"], offset = [0, 910] }]"#,
+    );
     let a = analyze(&overhang);
     assert!(a.wall_quantity.is_none());
-    assert_eq!(a.stops[0].item, "levels.2F.outline");
+    assert_eq!(a.stops[0].item, "floors.F2");
+}
+
+/// 2階の床を2つに分けた見本
+fn split_floor(parts: &str) -> bd_api::Files {
+    edited(
+        "floor-2.toml",
+        r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }"#,
+        &format!("{parts}\n"),
+    )
+}
+
+#[test]
+fn floors_of_a_storey_are_added() {
+    // 分けて書いても、面積、外周、必要壁量は1枚のときと同じ
+    let one = ok(&sample());
+    let two = split_floor(
+        r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }
+F3 = { level = "2F梁", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]] }"#,
+    );
+    let w = ok(&two);
+    for id in ["area-2", "wall-area-2", "seismic-1", "seismic-2"] {
+        near(value(&w, id), value(&one, id));
+    }
+    // 1枚を減らすと、面積も減る
+    let half = split_floor(
+        r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }"#,
+    );
+    near(value(&ok(&half), "area-2"), 3.64 * 1.82);
+}
+
+#[test]
+fn stops_where_a_floor_cannot_be_counted() {
+    for (parts, item, message) in [
+        ("", "storeys.2F", "2F の bottom の高さに床がありません"),
+        // まわりだけに床がある
+        (
+            r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y2"], ["X1", "Y2"]] }
+F3 = { level = "2F梁", outline = [["X1", "Y4"], ["X5", "Y4"], ["X5", "Y5"], ["X1", "Y5"]] }
+F4 = { level = "2F梁", outline = [["X1", "Y2"], ["X2", "Y2"], ["X2", "Y4"], ["X1", "Y4"]] }
+F5 = { level = "2F梁", outline = [["X4", "Y2"], ["X5", "Y2"], ["X5", "Y4"], ["X4", "Y4"]] }"#,
+            "floors.F2",
+            "吹抜けか中庭か",
+        ),
+        (
+            r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
+F3 = { level = "2F梁", offset = [0, 0, 1200], outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y3"], ["X1", "Y3"]] }"#,
+            "floors.F3",
+            "小屋裏、屋上、段差",
+        ),
+        (
+            r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
+F3 = { level = "RFL", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y3"], ["X1", "Y3"]] }"#,
+            "floors.F3",
+            "屋上",
+        ),
+    ] {
+        let a = analyze(&split_floor(parts));
+        assert!(a.diagnostics.is_empty() && a.wall_quantity.is_none(), "{:?}", a.diagnostics);
+        assert_eq!((a.stops.len(), a.stops[0].item.as_str()), (1, item), "{:?}", a.stops);
+        assert!(a.stops[0].message.contains(message), "{}", a.stops[0].message);
+    }
 }

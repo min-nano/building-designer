@@ -10,6 +10,8 @@ pub type Vec3 = [f64; 3];
 pub enum Kind {
     Column,
     Beam,
+    /// 柱にも横架材にも数えない斜めの部材
+    Diagonal,
     Panel,
     Brace,
     /// 壁の中に納まる、そのほかの部品
@@ -21,19 +23,20 @@ pub enum Kind {
 /// 右手系で side = up × 材軸 とする。
 #[derive(Debug, Clone, Serialize)]
 pub struct Bar {
-    /// 入力での場所(例 "columns.C1")
+    /// 入力での場所(例 "members.C1")
     pub item: String,
     #[serde(flatten)]
     pub place: Place,
-    /// 書かれた表(columns、walls、beams)と ID
+    /// 書かれた表(members、walls)と ID
     pub table: &'static str,
     pub id: String,
     pub kind: Kind,
-    /// 同じ壁の要素の中での順番と、部品の名前([`Role::Device`] だけ)
+    /// 同じ壁の要素の中での順番
     pub part: usize,
-    pub part_name: &'static str,
-    /// 属する階([`Building::levels`] の番号)。横架材は天端、ほかは下端に書かれた階
-    pub level: usize,
+    /// 線材の役割か、壁の部品の名前([`Role::Device`] だけ)
+    pub name: &'static str,
+    /// 属する階([`Building::storey_levels`] の番号)。低い方の端で決める
+    pub storey: usize,
     pub start: Vec3,
     pub end: Vec3,
     pub width: f64,
@@ -62,7 +65,13 @@ const Z: Vec3 = [0.0, 0.0, 1.0];
 
 /// 高さ `z` に天端をそろえて、柱や壁の上に載る横架材のせい。なければ 0。
 fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
-    let over = b.beams.iter().filter(|g| g.top.same(z) && on_segment(p, g.from, g.to));
+    let top = |m: &Member| match m.alignment {
+        Alignment::Top => m.from.height.z,
+        Alignment::Center => m.from.height.z + Mm(m.size[1].0 / 2.0),
+    };
+    let over = b.members.iter().filter(|m| {
+        m.is_horizontal() && (top(m).0 - z.0).abs() < EPS_MM && on_segment(p, m.from.at, m.to.at)
+    });
     over.map(|g| g.size[1].0).fold(0.0, f64::max)
 }
 
@@ -85,16 +94,19 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
     let (a, n) = if w.direction == Direction::X { (0, 1) } else { (1, 0) };
     // 途中で継いでいれば、大きい方の寸法に合わせる
     let column = |p: Point| {
-        let at = b.columns_between([w.bottom.z, w.top.z]).filter(|c| c.at.same(p));
+        let at = b.columns_between([w.bottom.z, w.top.z]).filter(|c| c.from.at.same(p));
         at.fold([0.0f64; 2], |s, c| [s[0].max(c.size[0].0), s[1].max(c.size[1].0)])
     };
     let (c0, c1) = (column(w.from), column(w.to));
     // 壁の中点から法線方向に少し動いた点が床の内側なら、反対側が屋外
     let normal = cross(along, Z);
     let mid = [(w.from.x.0 + w.to.x.0) / 2.0, (w.from.y.0 + w.to.y.0) / 2.0];
-    let outline =
-        (0..=w.bottom.level).rev().map(|i| b.outline(i)).find(|o| !o.is_empty()).unwrap_or_default();
-    let inside = geometry::inside(mid[0] + normal[0], mid[1] + normal[1], outline);
+    let region = |storey| {
+        let floors = b.floors.iter().filter(move |f| b.storey_of(f.height) == storey);
+        floors.map(|f| f.outline.as_slice()).collect::<Region>()
+    };
+    let region = (0..=b.storey_of(w.bottom)).rev().map(region).find(|r| !r.is_empty()).unwrap_or_default();
+    let inside = region.contains_point(mid[0] + normal[0], mid[1] + normal[1]);
     let outward = if inside { normal.map(|v| -v) } else { normal };
     let over = |p| beam_depth_over(b, w.top.z, p);
     WallFrame {
@@ -114,8 +126,8 @@ pub fn placement(b: &Building, w: &Wall) -> Placement {
     let axis = usize::from(w.direction == Direction::Y);
     let mut between: Vec<(f64, f64)> = b
         .columns_between([w.bottom.z, w.top.z])
-        .filter(|c| on_segment(c.at, w.from, w.to) && !c.at.same(w.from) && !c.at.same(w.to))
-        .map(|c| (along(c.at), c.size[axis].0 / 2.0))
+        .filter(|c| on_segment(c.from.at, w.from, w.to) && !c.from.at.same(w.from) && !c.from.at.same(w.to))
+        .map(|c| (along(c.from.at), c.size[axis].0 / 2.0))
         .collect();
     between.sort_by(|a, b| a.0.total_cmp(&b.0));
     let starts = std::iter::once(f.inner[0]).chain(between.iter().map(|(s, half)| s + half));
@@ -136,41 +148,42 @@ pub fn placement(b: &Building, w: &Wall) -> Placement {
 /// 床以外の部材の立体
 pub fn bars(b: &Building) -> Vec<Bar> {
     let mut out = Vec::new();
-    for g in &b.beams {
-        let z = g.top.z.0 - g.size[1].0 / 2.0;
-        let item = format!("beams.{}", g.id);
+    for m in &b.members {
+        let item = format!("members.{}", m.id);
+        let point = |e: End| [e.at.x.0, e.at.y.0, e.height.z.0];
+        let [low, high] = m.low_high();
+        // 横架材は書かれた向きのまま、ほかは低い方から描く
+        let (mut start, mut end) = (point(low), point(high));
+        let up = if m.is_vertical() {
+            // 上端に天端のそろう横架材があれば、その下で止める
+            end[2] -= beam_depth_over(b, high.height.z, high.at);
+            [0.0, 1.0, 0.0]
+        } else {
+            // 材軸を含む鉛直面の中で、材軸に直交する上向き
+            let axis = unit(sub(end, start));
+            unit(add(Z, axis, -axis[2]))
+        };
+        if m.alignment == Alignment::Top {
+            [start, end] = [start, end].map(|p| add(p, up, -m.size[1].0 / 2.0));
+        }
         out.push(Bar {
             place: b.place(&item),
             item,
-            table: "beams",
-            id: g.id.clone(),
-            kind: Kind::Beam,
+            table: "members",
+            id: m.id.clone(),
+            kind: match m.role {
+                MemberRole::Column => Kind::Column,
+                MemberRole::Diagonal => Kind::Diagonal,
+                MemberRole::Beam(_) => Kind::Beam,
+            },
             part: 0,
-            part_name: "",
-            level: g.top.level,
-            start: [g.from.x.0, g.from.y.0, z],
-            end: [g.to.x.0, g.to.y.0, z],
-            width: g.size[0].0,
-            depth: g.size[1].0,
-            up: Z,
-        });
-    }
-    for c in &b.columns {
-        let item = format!("columns.{}", c.id);
-        out.push(Bar {
-            place: b.place(&item),
-            item,
-            table: "columns",
-            id: c.id.clone(),
-            kind: Kind::Column,
-            part: 0,
-            part_name: "",
-            level: c.bottom.level,
-            start: [c.at.x.0, c.at.y.0, c.bottom.z.0],
-            end: [c.at.x.0, c.at.y.0, c.top.z.0 - beam_depth_over(b, c.top.z, c.at)],
-            width: c.size[0].0,
-            depth: c.size[1].0,
-            up: [0.0, 1.0, 0.0],
+            name: m.role.label(),
+            storey: b.storey_of(low.height),
+            start,
+            end,
+            width: m.size[0].0,
+            depth: m.size[1].0,
+            up,
         });
     }
     for w in &b.walls {
@@ -186,7 +199,7 @@ pub fn bars(b: &Building) -> Vec<Bar> {
         for (part, solid) in spec.element.solids(&placement(b, w)).into_iter().enumerate() {
             let at = |[s, z]: [f64; 2]| add(add(add(origin, f.along, s), Z, z), across, solid.offset);
             let (start, end) = (at(solid.from), at(solid.to));
-            let (kind, part_name, up) = match solid.role {
+            let (kind, name, up) = match solid.role {
                 Role::Panel => (Kind::Panel, "", Z),
                 Role::Brace => (Kind::Brace, "", cross(unit(sub(end, start)), f.outward)),
                 Role::Device(name) => (Kind::Device, name, cross(unit(sub(end, start)), f.outward)),
@@ -198,8 +211,8 @@ pub fn bars(b: &Building) -> Vec<Bar> {
                 id: w.id.clone(),
                 kind,
                 part,
-                part_name,
-                level: w.bottom.level,
+                name,
+                storey: b.storey_of(w.bottom),
                 start,
                 end,
                 width: solid.thickness,

@@ -386,15 +386,15 @@ mod tests {
                 let x = 200 + i * 130;
                 for (n, y) in [(0, "Y2"), (1, "Y3")] {
                     columns += &format!(
-                        "P{i}_{n} = {{ at = \"X1+{x} {y}\", bottom = \"1F\", top = \"2F\", size = [105, 105] }}\n"
+                        "P{i}_{n} = {{ role = \"柱\", from = [\"X1\", \"{y}\", \"1F土台\"], to = [\"X1\", \"{y}\", \"2F梁\"], offset = [{x}, 0, 0], size = [105, 105] }}\n"
                     );
                 }
                 walls += &format!(
-                    "P{i} = {{ spec = \"C\", from = \"X1+{x} Y2\", to = \"X1+{x} Y3\", bottom = \"1F\", top = \"2F\" }}\n"
+                    "P{i} = {{ spec = \"C\", from = [\"X1\", \"Y2\"], to = [\"X1\", \"Y3\"], bottom = \"1F土台\", top = \"2F梁\", offset = [{x}, 0, 0] }}\n"
                 );
             }
             *t = t
-                .replace("[columns]\n", &format!("[columns]\n{columns}"))
+                .replace("[members]\n", &format!("[members]\n{columns}"))
                 .replace("[walls]\n", &format!("[walls]\n{walls}"));
             f
         };

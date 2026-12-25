@@ -38,78 +38,83 @@ A = { type = "plywood", mount = "outset", thickness = 9, nail = "N50", spacing =
 B = { type = "timber-brace", arrangement = "single", size = [45, 90] }
 C = { type = "timber-brace", arrangement = "crossed", size = [45, 90] }  # 木材の筋かい。single は片側、crossed はたすき掛け
 
-# 階と小屋の高さ。低い順に書き、最後は小屋。部材の下端と上端(bottom、top)は、この名前で指す。
-# "2F" は 2F の梁天端、"2F-300" はそこから 300 mm 下
-[levels.1F]
-reference_level = 550      # 基準高さ mm(設計GLから。ここでは床の仕上げ面)
-beam_top_offset = -28      # 基準高さからの梁天端高さ mm(1階は土台。下がりは負)
-outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
+# 高さの基準に名前を付ける。階とは別に、必要なだけ決めてよい。
+# height は設計GLから。base と offset は、ほかのレベルからのずれで、基準を変えると一緒に動く。単位は mm
+[levels]
+1FL = { height = 550 }                    # 1階の床の仕上げ面
+"1F土台" = { base = "1FL", offset = -28 }   # 土台の天端
+2FL = { height = 3350 }
+"2F梁" = { base = "2FL", offset = -28 }     # 2階の床梁の天端
+RFL = { height = 6022 }                   # 小屋の横架材(軒桁、小屋梁)の天端
 
-# 見付面積 m²(床から1.35 m以下を除き、上の階を含む)
-wind_area = { x = 17.6, y = 17.6 }
+# 階。低い順。floor_level は床の基準の高さ、bottom と top は、その階の床と天井の横架材の天端。
+# wind_area は見付面積 m²(床から1.35 m以下を除き、上の階を含む)
+[storeys]
+1F = { floor_level = "1FL", bottom = "1F土台", top = "2F梁", wind_area = { x = 17.6, y = 17.6 } }
+2F = { floor_level = "2FL", bottom = "2F梁", top = "RFL", wind_area = { x = 7.6, y = 7.6 } }
 
-[levels.2F]
-reference_level = 3350
-beam_top_offset = -28
-outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
-wind_area = { x = 7.6, y = 7.6 }
+# 位置は、通りとレベルの名前を並べて指す。名前から外れるときは、offset にずれを mm で書く。
+#   部材全体をずらす: offset = [X, Y, 高さ] を足す
+#   片方の端だけずらす: from = { at = ["X3", "Y1", "2F梁"], offset = [455, 0, 0] }
 
-[levels.RF]
-reference_level = 6022     # ここでは小屋の横架材(軒桁、小屋梁)の天端
-beam_top_offset = 0
+# 床。level は下の横架材の天端
+[floors]
+F1 = { level = "1F土台", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
+F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
 
-# 柱。C1〜C4 は小屋まで届く通し柱
-[columns]
-C1 = { at = "X1 Y1", bottom = "1F", top = "RF", size = [120, 120] }
-C2 = { at = "X5 Y1", bottom = "1F", top = "RF", size = [120, 120] }
-C3 = { at = "X5 Y5", bottom = "1F", top = "RF", size = [120, 120] }
-C4 = { at = "X1 Y5", bottom = "1F", top = "RF", size = [120, 120] }
-C5 = { at = "X2 Y1", bottom = "1F", top = "2F", size = [120, 120] }
-C6 = { at = "X4 Y1", bottom = "1F", top = "2F", size = [120, 120] }
-C7 = { at = "X2 Y5", bottom = "1F", top = "2F", size = [120, 120] }
-C8 = { at = "X4 Y5", bottom = "1F", top = "2F", size = [120, 120] }
-C9 = { at = "X1 Y3", bottom = "1F", top = "2F", size = [120, 120] }
-C10 = { at = "X5 Y2", bottom = "1F", top = "2F", size = [120, 120] }
-C11 = { at = "X5 Y4", bottom = "1F", top = "2F", size = [120, 120] }
-C25 = { at = "X2 Y1", bottom = "2F", top = "RF", size = [120, 120] }
-C26 = { at = "X4 Y1", bottom = "2F", top = "RF", size = [120, 120] }
-C27 = { at = "X2 Y5", bottom = "2F", top = "RF", size = [120, 120] }
-C28 = { at = "X4 Y5", bottom = "2F", top = "RF", size = [120, 120] }
-C29 = { at = "X1 Y3", bottom = "2F", top = "RF", size = [120, 120] }
-C30 = { at = "X5 Y2", bottom = "2F", top = "RF", size = [120, 120] }
-C31 = { at = "X5 Y4", bottom = "2F", top = "RF", size = [120, 120] }
+# 柱と横架材。役割は role で決める。from と to は両端の位置と高さで、C1〜C4 は小屋まで届く通し柱。
+# alignment は、両端を結ぶ線が断面のどこを通るか。top は天端
+[members]
+# 1階から立つ柱と土台
+C1 = { role = "柱", from = ["X1", "Y1", "1F土台"], to = ["X1", "Y1", "RFL"], size = [120, 120] }
+C2 = { role = "柱", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y1", "RFL"], size = [120, 120] }
+C3 = { role = "柱", from = ["X5", "Y5", "1F土台"], to = ["X5", "Y5", "RFL"], size = [120, 120] }
+C4 = { role = "柱", from = ["X1", "Y5", "1F土台"], to = ["X1", "Y5", "RFL"], size = [120, 120] }
+C5 = { role = "柱", from = ["X2", "Y1", "1F土台"], to = ["X2", "Y1", "2F梁"], size = [120, 120] }
+C6 = { role = "柱", from = ["X4", "Y1", "1F土台"], to = ["X4", "Y1", "2F梁"], size = [120, 120] }
+C7 = { role = "柱", from = ["X2", "Y5", "1F土台"], to = ["X2", "Y5", "2F梁"], size = [120, 120] }
+C8 = { role = "柱", from = ["X4", "Y5", "1F土台"], to = ["X4", "Y5", "2F梁"], size = [120, 120] }
+C9 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], size = [120, 120] }
+C10 = { role = "柱", from = ["X5", "Y2", "1F土台"], to = ["X5", "Y2", "2F梁"], size = [120, 120] }
+C11 = { role = "柱", from = ["X5", "Y4", "1F土台"], to = ["X5", "Y4", "2F梁"], size = [120, 120] }
+D1 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X5", "Y1", "1F土台"], alignment = "top", size = [120, 120] }
+D2 = { role = "土台", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y5", "1F土台"], alignment = "top", size = [120, 120] }
+D3 = { role = "土台", from = ["X1", "Y5", "1F土台"], to = ["X5", "Y5", "1F土台"], alignment = "top", size = [120, 120] }
+D4 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X1", "Y5", "1F土台"], alignment = "top", size = [120, 120] }
+# 2階から立つ柱と床梁
+C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2", "Y1", "RFL"], size = [120, 120] }
+C26 = { role = "柱", from = ["X4", "Y1", "2F梁"], to = ["X4", "Y1", "RFL"], size = [120, 120] }
+C27 = { role = "柱", from = ["X2", "Y5", "2F梁"], to = ["X2", "Y5", "RFL"], size = [120, 120] }
+C28 = { role = "柱", from = ["X4", "Y5", "2F梁"], to = ["X4", "Y5", "RFL"], size = [120, 120] }
+C29 = { role = "柱", from = ["X1", "Y3", "2F梁"], to = ["X1", "Y3", "RFL"], size = [120, 120] }
+C30 = { role = "柱", from = ["X5", "Y2", "2F梁"], to = ["X5", "Y2", "RFL"], size = [120, 120] }
+C31 = { role = "柱", from = ["X5", "Y4", "2F梁"], to = ["X5", "Y4", "RFL"], size = [120, 120] }
+G1 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y1", "2F梁"], alignment = "top", size = [120, 240] }
+G2 = { role = "胴差", from = ["X5", "Y1", "2F梁"], to = ["X5", "Y5", "2F梁"], alignment = "top", size = [120, 180] }
+G3 = { role = "胴差", from = ["X1", "Y5", "2F梁"], to = ["X5", "Y5", "2F梁"], alignment = "top", size = [120, 240] }
+G4 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X1", "Y5", "2F梁"], alignment = "top", size = [120, 180] }
+G5 = { role = "床大梁", from = ["X3", "Y1", "2F梁"], to = ["X3", "Y5", "2F梁"], alignment = "top", size = [120, 270] }
+# 小屋の横架材
+R1 = { role = "軒桁", from = ["X1", "Y1", "RFL"], to = ["X5", "Y1", "RFL"], alignment = "top", size = [120, 180] }
+R2 = { role = "小屋梁", from = ["X5", "Y1", "RFL"], to = ["X5", "Y5", "RFL"], alignment = "top", size = [120, 180] }
+R3 = { role = "軒桁", from = ["X1", "Y5", "RFL"], to = ["X5", "Y5", "RFL"], alignment = "top", size = [120, 180] }
+R4 = { role = "小屋梁", from = ["X1", "Y1", "RFL"], to = ["X1", "Y5", "RFL"], alignment = "top", size = [120, 180] }
+R5 = { role = "小屋梁", from = ["X3", "Y1", "RFL"], to = ["X3", "Y5", "RFL"], alignment = "top", size = [120, 210] }
 
 [walls]
-W1 = { spec = "A", from = "X1 Y1", to = "X2 Y1", bottom = "1F", top = "2F", side = "-Y" }
-W2 = { spec = "A", from = "X4 Y1", to = "X5 Y1", bottom = "1F", top = "2F", side = "-Y" }
-W3 = { spec = "A", from = "X1 Y5", to = "X2 Y5", bottom = "1F", top = "2F", side = "+Y" }
-W9 = { spec = "B", from = "X1 Y5", to = "X2 Y5", bottom = "1F", top = "2F", foot = "to" }
-W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", bottom = "1F", top = "2F", side = "+Y" }
-W5 = { spec = "A", from = "X1 Y1", to = "X1 Y3", bottom = "1F", top = "2F", side = "-X" }
-W6 = { spec = "A", from = "X1 Y3", to = "X1 Y5", bottom = "1F", top = "2F", side = "-X" }
-W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2", bottom = "1F", top = "2F", side = "+X" }
-W8 = { spec = "C", from = "X5 Y4", to = "X5 Y5", bottom = "1F", top = "2F" }
-W21 = { spec = "A", from = "X1 Y1", to = "X2 Y1", bottom = "2F", top = "RF", side = "-Y" }
-W22 = { spec = "A", from = "X4 Y1", to = "X5 Y1", bottom = "2F", top = "RF", side = "-Y" }
-W23 = { spec = "A", from = "X1 Y5", to = "X2 Y5", bottom = "2F", top = "RF", side = "+Y" }
-W24 = { spec = "A", from = "X4 Y5", to = "X5 Y5", bottom = "2F", top = "RF", side = "+Y" }
-W25 = { spec = "A", from = "X1 Y1", to = "X1 Y3", bottom = "2F", top = "RF", side = "-X" }
-W27 = { spec = "A", from = "X5 Y1", to = "X5 Y2", bottom = "2F", top = "RF", side = "+X" }
-W28 = { spec = "A", from = "X5 Y4", to = "X5 Y5", bottom = "2F", top = "RF", side = "+X" }
-
-# 横架材。top は天端。土台、2階の床梁、小屋の横架材
-[beams]
-D1 = { kind = "土台", from = "X1 Y1", to = "X5 Y1", top = "1F", size = [120, 120] }
-D2 = { kind = "土台", from = "X5 Y1", to = "X5 Y5", top = "1F", size = [120, 120] }
-D3 = { kind = "土台", from = "X1 Y5", to = "X5 Y5", top = "1F", size = [120, 120] }
-D4 = { kind = "土台", from = "X1 Y1", to = "X1 Y5", top = "1F", size = [120, 120] }
-G1 = { kind = "胴差", from = "X1 Y1", to = "X5 Y1", top = "2F", size = [120, 240] }
-G2 = { kind = "胴差", from = "X5 Y1", to = "X5 Y5", top = "2F", size = [120, 180] }
-G3 = { kind = "胴差", from = "X1 Y5", to = "X5 Y5", top = "2F", size = [120, 240] }
-G4 = { kind = "胴差", from = "X1 Y1", to = "X1 Y5", top = "2F", size = [120, 180] }
-G5 = { kind = "床大梁", from = "X3 Y1", to = "X3 Y5", top = "2F", size = [120, 270] }
-R1 = { kind = "軒桁", from = "X1 Y1", to = "X5 Y1", top = "RF", size = [120, 180] }
-R2 = { kind = "小屋梁", from = "X5 Y1", to = "X5 Y5", top = "RF", size = [120, 180] }
-R3 = { kind = "軒桁", from = "X1 Y5", to = "X5 Y5", top = "RF", size = [120, 180] }
-R4 = { kind = "小屋梁", from = "X1 Y1", to = "X1 Y5", top = "RF", size = [120, 180] }
-R5 = { kind = "小屋梁", from = "X3 Y1", to = "X3 Y5", top = "RF", size = [120, 210] }
+W1 = { spec = "A", from = ["X1", "Y1"], to = ["X2", "Y1"], bottom = "1F土台", top = "2F梁", side = "-Y" }
+W2 = { spec = "A", from = ["X4", "Y1"], to = ["X5", "Y1"], bottom = "1F土台", top = "2F梁", side = "-Y" }
+W3 = { spec = "A", from = ["X1", "Y5"], to = ["X2", "Y5"], bottom = "1F土台", top = "2F梁", side = "+Y" }
+W9 = { spec = "B", from = ["X1", "Y5"], to = ["X2", "Y5"], bottom = "1F土台", top = "2F梁", foot = "to" }
+W4 = { spec = "A", from = ["X4", "Y5"], to = ["X5", "Y5"], bottom = "1F土台", top = "2F梁", side = "+Y" }
+W5 = { spec = "A", from = ["X1", "Y1"], to = ["X1", "Y3"], bottom = "1F土台", top = "2F梁", side = "-X" }
+W6 = { spec = "A", from = ["X1", "Y3"], to = ["X1", "Y5"], bottom = "1F土台", top = "2F梁", side = "-X" }
+W7 = { spec = "A", from = ["X5", "Y1"], to = ["X5", "Y2"], bottom = "1F土台", top = "2F梁", side = "+X" }
+W8 = { spec = "C", from = ["X5", "Y4"], to = ["X5", "Y5"], bottom = "1F土台", top = "2F梁" }
+W21 = { spec = "A", from = ["X1", "Y1"], to = ["X2", "Y1"], bottom = "2F梁", top = "RFL", side = "-Y" }
+W22 = { spec = "A", from = ["X4", "Y1"], to = ["X5", "Y1"], bottom = "2F梁", top = "RFL", side = "-Y" }
+W23 = { spec = "A", from = ["X1", "Y5"], to = ["X2", "Y5"], bottom = "2F梁", top = "RFL", side = "+Y" }
+W24 = { spec = "A", from = ["X4", "Y5"], to = ["X5", "Y5"], bottom = "2F梁", top = "RFL", side = "+Y" }
+W25 = { spec = "A", from = ["X1", "Y1"], to = ["X1", "Y3"], bottom = "2F梁", top = "RFL", side = "-X" }
+W27 = { spec = "A", from = ["X5", "Y1"], to = ["X5", "Y2"], bottom = "2F梁", top = "RFL", side = "+X" }
+W28 = { spec = "A", from = ["X5", "Y4"], to = ["X5", "Y5"], bottom = "2F梁", top = "RFL", side = "+X" }

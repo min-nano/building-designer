@@ -4,7 +4,8 @@ import { LAYERS, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const ENTRY = 'project.toml';
-const KIND = { column: '柱', beam: '横架材', panel: '耐力壁(面材)', brace: '耐力壁(筋かい)', device: '耐力壁(部品)', slab: '床' };
+// 線材は、入力の role の名前で呼ぶ
+const KIND = { panel: '耐力壁(面材)', brace: '耐力壁(筋かい)', device: '耐力壁(部品)', slab: '床' };
 const DRAFT = 'building-designer/draft';
 const text = $<HTMLTextAreaElement>('text');
 
@@ -110,7 +111,7 @@ function drawMember() {
   if (!bar) { selected = null; return; }
   const id = bar.id, size = bar.table !== 'walls';
   const row = bar.table === 'walls' ? analysis.wall_quantity?.walls.flat().find((w) => w.id === id) : undefined;
-  const parts: Node[] = [el('h2', {}, `${KIND[bar.kind]} ${id}`)];
+  const parts: Node[] = [el('h2', {}, `${bar.kind in KIND ? KIND[bar.kind as keyof typeof KIND] : bar.name} ${id}`)];
   if (row) {
     const spec = analysis.wall_quantity?.specs.find((x) => x.symbol === row.symbol)?.spec ?? '';
     parts.push(el('p', {}, `${spec}(倍率 ${row.multiplier.toFixed(2)}、長さ ${Math.round(row.length_mm)} mm)`));
@@ -129,7 +130,7 @@ function drawMember() {
     parts.push(el('div', { className: 'size' }, el('label', {}, '仕様', select)));
   }
   if (size) {
-    const names = bar.kind === 'beam' ? ['幅', 'せい'] : ['X', 'Y'], now = [bar.width, bar.depth];
+    const names = bar.start[0] === bar.end[0] && bar.start[1] === bar.end[1] ? ['X', 'Y'] : ['幅', 'せい'], now = [bar.width, bar.depth];
     const inputs = names.map((n, i) => el('input', { id: `size${i}`, type: 'number', step: 15, value: String(now[i]), inputMode: 'numeric' }) as HTMLInputElement);
     const apply = () => {
       if (inputs.some((i) => !Number.isFinite(i.valueAsNumber))) return;

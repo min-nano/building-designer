@@ -1,16 +1,16 @@
 // Rust の crates/api が返す JSON の型
 export type Files = Record<string, string>;
 export type Vec3 = [number, number, number];
-export type Kind = 'column' | 'beam' | 'panel' | 'brace' | 'device' | 'slab';
+export type Kind = 'column' | 'beam' | 'diagonal' | 'panel' | 'brace' | 'device' | 'slab';
 
 export interface Diagnostic { file: string; line: number; message: string }
 export interface Stop { file: string; line: number; item: string; message: string }
 export interface Bar {
-  /** 入力での場所(例 "columns.C1") */
+  /** 入力での場所(例 "members.C1") */
   item: string;
   /** 書かれたファイルと行、その中での場所 */
   file: string; line: number; path: string[];
-  table: 'columns' | 'walls' | 'beams'; id: string; kind: Kind; level: number;
+  table: 'members' | 'walls'; id: string; kind: Kind; name: string; storey: number;
   start: Vec3; end: Vec3; width: number; depth: number; up: Vec3;
 }
 export interface Source { title: string; checked_on: string; unverified: string }
