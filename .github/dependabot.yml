@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # 自動レビューの Claude Agent SDK(scripts/review/requirements.txt)。関係の深いパッケージの版が食い違わないよう、
+  # 1つの PR にまとめる。インストールできるかは review.yml の setup ジョブが確かめる
+  - package-ecosystem: pip
+    directory: /scripts/review
+    schedule:
+      interval: weekly
+    groups:
+      review:
+        patterns: ["*"]
