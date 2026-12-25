@@ -353,23 +353,20 @@ fn grid(w: &mut Writer, b: &Building, context: Ref) {
 
 /// 床版。下端を横架材の天端に合わせる。
 fn slabs(w: &mut Writer, b: &Building) {
-    for (level, l) in b.levels.iter().enumerate() {
-        let Some(floor) = &l.floor else { continue };
-        if area(&floor.outline).0 <= 0.0 {
-            continue;
-        }
+    for floor in b.floors.iter().filter(|f| area(&f.outline).0 > 0.0) {
+        let level = floor.height.level;
         let points: Vec<[f64; 2]> = floor.outline.iter().map(|p| [p.x.0, p.y.0]).collect();
         let profile = w.polygon(&points);
         let shape = w.solid(profile, 0.0, SLAB_THICKNESS);
-        let placement = w.in_storey(level, [0.0, 0.0, l.beam_top().0], Z, [1.0, 0.0, 0.0]);
+        let placement = w.in_storey(level, [0.0, 0.0, floor.height.z.0], Z, [1.0, 0.0, 0.0]);
         w.element(Element {
-            key: format!("{}/slab", storey_name(l)),
+            key: format!("floors/{}", floor.id),
             class: "IFCSLAB",
-            name: "床版".into(),
+            name: format!("床版:{}_{}", storey_name(&b.levels[level]), floor.id),
             object_type: None,
             type_name: "床版".into(),
             predefined: "FLOOR",
-            tag: format!("slab-{}", level + 1),
+            tag: floor.id.clone(),
             level,
             placement,
             shape,

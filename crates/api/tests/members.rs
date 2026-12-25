@@ -125,8 +125,8 @@ fn three_storeys_are_read_but_not_calculated() {
     let p = f.get_mut("project.toml").unwrap();
     *p = p.replace("height = 7.2 ", "height = 10.2 ");
     let r = f.get_mut("roof.toml").unwrap();
-    *r = r.replace("[levels.RF]\nreference_level = 6022", "[levels.3F]\nreference_level = 6022\noutline = [\"X1 Y1\", \"X5 Y1\", \"X5 Y5\", \"X1 Y5\"]\nwind_area = { x = 1, y = 1 }\n#")
-        + "[levels.RF]\nreference_level = 8800\nbeam_top_offset = 0\n";
+    *r = r.replace("[levels.RF]\nreference_level = 6022", "[levels.3F]\nreference_level = 6022\n#")
+        + "[levels.RF]\nreference_level = 8800\nbeam_top_offset = 0\n[wind_area]\n3F = { x = 1, y = 1 }\n";
     for name in ["floor-1.toml", "floor-2.toml", "roof.toml"] {
         let t = f.get_mut(name).unwrap();
         *t = t.replace(" RF\"", " 3F\"").replace("\"RF\"", "\"3F\"");

@@ -103,8 +103,25 @@ fn points_at_the_wrong_line() {
             r#"C29 = { role = "柱", from = "X1 Y3 2F-300""#,
             "C9 と同じ位置で、高さも",
         ),
-        ("floor-2.toml", r#"wind_area = { x = 7.6, y = 7.6 }"#, "", "wind_area がありません"),
-        ("roof.toml", "beam_top_offset = 0", "outline = []\nbeam_top_offset = 0", "小屋の横架材を指す"),
+        (
+            "floor-2.toml",
+            r#"2F = { x = 7.6, y = 7.6 }"#,
+            "RF = { x = 1, y = 1 }\n2F = { x = 7.6, y = 7.6 }",
+            "見付面積は書きません",
+        ),
+        (
+            "floor-2.toml",
+            r#"2F = { x = 7.6, y = 7.6 }"#,
+            "3F = { x = 1, y = 1 }\n2F = { x = 7.6, y = 7.6 }",
+            "levels に \"3F\" がありません",
+        ),
+        (
+            "floor-2.toml",
+            r#"F2 = { height = "2F""#,
+            r#"F2 = { height = "3F""#,
+            "levels に \"3F\" がありません",
+        ),
+        ("floor-2.toml", r#"F2 = { height = "2F""#, r#"F2 = { height = "1F""#, "F1 と同じ高さで重なって"),
         ("roof.toml", r#"R1 = { role = "軒桁""#, r#"R1 = { role = "けた""#, "どれか"),
         (
             "roof.toml",
@@ -151,6 +168,13 @@ fn points_at_the_wrong_line() {
             );
         }
     }
+}
+
+#[test]
+fn every_storey_needs_a_wind_area() {
+    // 表がいくつかのファイルに分かれていれば、最初に書かれた所を示す
+    let f = edited("floor-2.toml", "2F = { x = 7.6, y = 7.6 }", "");
+    one(&f, "floor-1.toml", "[wind_area]", "wind_area.2F がありません");
 }
 
 #[test]
@@ -289,7 +313,7 @@ fn rejects_crossing_outline() {
         let f = edited("floor-2.toml", r#"["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]"#, outline);
         let a = analyze(&f);
         assert!(
-            a.diagnostics.iter().any(|d| d.message.starts_with("levels.2F.outline")),
+            a.diagnostics.iter().any(|d| d.message.starts_with("floors.F2.outline")),
             "{outline} {:?}",
             a.diagnostics
         );

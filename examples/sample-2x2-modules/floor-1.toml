@@ -1,10 +1,14 @@
 [levels.1F]
 reference_level = 550      # 基準高さ mm(設計GLから。ここでは床の仕上げ面)
 beam_top_offset = -28      # 基準高さからの梁天端高さ mm(1階は土台。下がりは負)
-outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
 
-# 見付面積 m²(床から1.35 m以下を除き、上の階を含む)
-wind_area = { x = 17.6, y = 17.6 }
+# 床。height は下の横架材の天端
+[floors]
+F1 = { height = "1F", outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"] }
+
+# 階ごとの見付面積 m²(床から1.35 m以下を除き、上の階を含む)
+[wind_area]
+1F = { x = 17.6, y = 17.6 }
 
 # 柱と横架材。役割は role で決める。from と to は両端の位置と高さで、C1〜C4 は小屋まで届く通し柱。
 # alignment は、両端を結ぶ線が断面のどこを通るか。top は天端

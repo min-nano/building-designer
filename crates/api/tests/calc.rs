@@ -302,5 +302,64 @@ fn stops_outside_the_supported_range() {
     let overhang = edited("floor-2.toml", r#""X5 Y5", "X1 Y5"]"#, r#""X5 Y5+910", "X1 Y5+910"]"#);
     let a = analyze(&overhang);
     assert!(a.wall_quantity.is_none());
-    assert_eq!(a.stops[0].item, "levels.2F.outline");
+    assert_eq!(a.stops[0].item, "floors.F2");
+}
+
+/// 2階の床を2つに分けた見本
+fn split_floor(parts: &str) -> bd_api::Files {
+    edited(
+        "floor-2.toml",
+        r#"F2 = { height = "2F", outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"] }"#,
+        &format!("{parts}\n"),
+    )
+}
+
+#[test]
+fn floors_of_a_storey_are_added() {
+    // 分けて書いても、面積、外周、必要壁量は1枚のときと同じ
+    let one = ok(&sample());
+    let two = split_floor(
+        r#"F2 = { height = "2F", outline = ["X1 Y1", "X3 Y1", "X3 Y5", "X1 Y5"] }
+F3 = { height = "2F", outline = ["X3 Y1", "X5 Y1", "X5 Y5", "X3 Y5"] }"#,
+    );
+    let w = ok(&two);
+    for id in ["area-2", "wall-area-2", "seismic-1", "seismic-2"] {
+        near(value(&w, id), value(&one, id));
+    }
+    // 1枚を減らすと、面積も減る
+    let half = split_floor(r#"F2 = { height = "2F", outline = ["X1 Y1", "X3 Y1", "X3 Y5", "X1 Y5"] }"#);
+    near(value(&ok(&half), "area-2"), 3.64 * 1.82);
+}
+
+#[test]
+fn stops_where_a_floor_cannot_be_counted() {
+    for (parts, item, message) in [
+        ("", "levels", "2F の高さに床がありません"),
+        // まわりだけに床がある
+        (
+            r#"F2 = { height = "2F", outline = ["X1 Y1", "X5 Y1", "X5 Y2", "X1 Y2"] }
+F3 = { height = "2F", outline = ["X1 Y4", "X5 Y4", "X5 Y5", "X1 Y5"] }
+F4 = { height = "2F", outline = ["X1 Y2", "X2 Y2", "X2 Y4", "X1 Y4"] }
+F5 = { height = "2F", outline = ["X4 Y2", "X5 Y2", "X5 Y4", "X4 Y4"] }"#,
+            "floors.F2",
+            "吹抜けか中庭か",
+        ),
+        (
+            r#"F2 = { height = "2F", outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"] }
+F3 = { height = "2F+1200", outline = ["X1 Y1", "X3 Y1", "X3 Y3", "X1 Y3"] }"#,
+            "floors.F3",
+            "小屋裏、屋上、段差",
+        ),
+        (
+            r#"F2 = { height = "2F", outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"] }
+F3 = { height = "RF", outline = ["X1 Y1", "X3 Y1", "X3 Y3", "X1 Y3"] }"#,
+            "floors.F3",
+            "屋上",
+        ),
+    ] {
+        let a = analyze(&split_floor(parts));
+        assert!(a.diagnostics.is_empty() && a.wall_quantity.is_none(), "{:?}", a.diagnostics);
+        assert_eq!((a.stops.len(), a.stops[0].item.as_str()), (1, item), "{:?}", a.stops);
+        assert!(a.stops[0].message.contains(message), "{}", a.stops[0].message);
+    }
 }

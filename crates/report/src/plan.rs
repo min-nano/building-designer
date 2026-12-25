@@ -611,10 +611,10 @@ struct Layout<'w> {
 
 impl<'w> Layout<'w> {
     fn new(b: &Building, w: &'w WallQuantity, storey: usize, scale: u32, fit: f64) -> Self {
-        let outline = b.outline(storey);
+        let corners = || b.storey_floors(storey).flat_map(|f| &f.outline);
         // 通り芯と床がすべて入る範囲
         let range = |grid: &[bd_model::GridLine], of: fn(&Point) -> f64| {
-            let all = grid.iter().map(|g| g.position.0).chain(outline.iter().map(of));
+            let all = grid.iter().map(|g| g.position.0).chain(corners().map(of));
             all.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)))
         };
         let ((x0, x1), (y0, y1)) = (range(&b.grid_x, |p| p.x.0), range(&b.grid_y, |p| p.y.0));
@@ -776,7 +776,9 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         labels.push((center, size, t));
     }
     // 下から順に、床、柱、基準線と寸法線、壁、文字を重ねる。基準線は柱に隠れず、壁は基準線に隠れない
-    c.fill(&b.outline(storey).iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
+    for floor in b.storey_floors(storey) {
+        c.fill(&floor.outline.iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
+    }
     for (position, size) in b.columns_on_plan(storey) {
         c.column(at(position), size.map(|v| paper.column(v.0)))?;
     }

@@ -19,7 +19,7 @@ pub mod wall;
 
 pub use diag::Diagnostic;
 pub use doc::{ENTRY, load, used_files};
-pub use geometry::{Point, area, contains_region, on_segment, perimeter};
+pub use geometry::{Point, Region, area, on_segment};
 pub use line::LineWidth;
 pub use parse::parse;
 pub use source::{LATER_AMENDMENT, Source};
@@ -81,6 +81,9 @@ pub struct Building {
     pub grid_y: Vec<GridLine>,
     /// 階と小屋の高さ。低い順で、最後は小屋
     pub levels: Vec<Level>,
+    pub floors: Vec<Floor>,
+    /// 階ごとの見付面積。1階から
+    pub wind_areas: Vec<WindArea>,
     /// 壁の仕様。書かれた順
     pub wall_specs: Vec<WallSpec>,
     pub wall_combinations: Vec<WallCombination>,
@@ -109,8 +112,6 @@ pub struct Level {
     pub reference_level: Mm,
     /// 基準高さから横架材の天端までの高さ。下がっていれば負
     pub beam_top_offset: Mm,
-    /// 床。いちばん上の小屋にはない
-    pub floor: Option<Floor>,
 }
 
 impl Level {
@@ -120,11 +121,20 @@ impl Level {
     }
 }
 
+/// 床1枚
 #[derive(Debug, Clone, Serialize)]
 pub struct Floor {
+    pub id: String,
+    /// 下にある横架材の天端
+    pub height: Height,
     /// 床の外形(閉じる点は書かない)
     pub outline: Vec<Point>,
-    pub wind_area: WindArea,
+}
+
+impl Floor {
+    pub fn region(&self) -> Region<'_> {
+        Region::from_iter([self.outline.as_slice()])
+    }
 }
 
 /// 部材の端の高さ。入力の "2F-300" は、2F の横架材の天端から 300 mm 下
@@ -354,9 +364,14 @@ impl Building {
         let [bottom, top] = self.storey_range(storey);
         top - bottom
     }
-    /// 床の外形。床がなければ空
-    pub fn outline(&self, level: usize) -> &[Point] {
-        self.levels[level].floor.as_ref().map_or(&[], |f| &f.outline)
+    /// 階の床の高さ(横架材の天端)にそろう床
+    pub fn storey_floors(&self, storey: usize) -> impl Iterator<Item = &Floor> {
+        let z = self.levels[storey].beam_top();
+        self.floors.iter().filter(move |f| f.height.same(z))
+    }
+    /// 階の床を合わせた範囲
+    pub fn storey_region(&self, storey: usize) -> Region<'_> {
+        self.storey_floors(storey).map(|f| f.outline.as_slice()).collect()
     }
     /// 上下の範囲の中に少しでもある、鉛直な柱。耐力壁の端や途中の柱になれるもの
     pub fn columns_between(&self, range: [Mm; 2]) -> impl Iterator<Item = &Member> {

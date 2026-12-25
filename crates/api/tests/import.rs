@@ -63,10 +63,15 @@ fn one_module_can_be_used_twice_and_added_to() {
     // 1階と2階で同じ外形を読み込み、それぞれの表に書き足す
     let one = read("sample-2x2");
     let text = &one["project.toml"];
-    let outline = "outline = [\"X1 Y1\", \"X5 Y1\", \"X5 Y5\", \"X1 Y5\"]\n";
-    assert_eq!(text.matches(outline).count(), 2);
-    let text = text.replace(outline, "import = \"outline.toml\"\n");
-    let f = files(&[("project.toml", &text), ("outline.toml", outline)]);
+    let outline = "outline = [\"X1 Y1\", \"X5 Y1\", \"X5 Y5\", \"X1 Y5\"]";
+    let mut rest = text.replace("[floors]\n", "");
+    for n in [1, 2] {
+        let line = format!("F{n} = {{ height = \"{n}F\", {outline} }}\n");
+        assert!(rest.contains(&line));
+        rest = rest.replace(&line, "");
+        rest += &format!("\n[floors.F{n}]\nheight = \"{n}F\"\nimport = \"outline.toml\"\n");
+    }
+    let f = files(&[("project.toml", &rest), ("outline.toml", outline)]);
     assert_eq!(result(&f), result(&one));
 }
 
