@@ -54,8 +54,7 @@ const FIELD_GAP: f64 = 4.0;
 const SIDE: f64 = 1.0;
 /// 文字の枠に持たせるゆとり。幅の誤差で折り返さないようにする
 const SLACK: f64 = 0.2;
-/// 合計欄の、見出しと値の空きと、壁量充足率と判定の空き
-const TOTAL_GUTTER: f64 = 2.5;
+/// 合計欄の、壁量充足率と判定の空き
 const VERDICT_GAP: f64 = 1.5;
 /// 集計表の1行の高さと、行の上下の余白
 const LINE: f64 = 3.1;
@@ -545,16 +544,16 @@ fn fields(lines: &[&WallLine], total: Option<&Judgement>) -> [f64; 3] {
         length = l.groups.iter().map(|g| small(&formula(g))).fold(length, f64::max);
         quantity = quantity.max(strong(&floor_text(l.quantity.0, 1)));
     }
-    // 合計欄は壁量の列にそろえて表の幅に収める。表のほうが狭ければ、真ん中の欄を広げる
-    let totals = total.map_or(0.0, |j| {
+    // 合計欄の値は壁量の欄、見出しは壁量の欄より前に収める。表のほうが狭ければ、真ん中の欄を広げる
+    let mut heading: f64 = 0.0;
+    if let Some(j) = total {
         let texts = total_texts(j);
-        let label = texts.iter().map(|t| strong(&t.0)).fold(0.0, f64::max);
-        let ratio = strong(&texts[2].0) + VERDICT_GAP + strong("NG");
-        let value = texts.iter().map(|t| strong(&t.1)).fold(0.0, f64::max);
-        label.max(ratio) + TOTAL_GUTTER + value + SLACK + 2.0 * SIDE
-    });
+        quantity = texts.iter().map(|t| strong(&t.1)).fold(quantity, f64::max);
+        heading = texts.iter().map(|t| strong(&t.0)).fold(0.0, f64::max);
+        heading = heading.max(strong(&texts[2].0) + VERDICT_GAP + strong("NG")) + SLACK + 2.0 * SIDE;
+    }
     let (name, quantity) = (name + FIELD_GAP, quantity + SLACK + 2.0 * SIDE);
-    [name, (length + FIELD_GAP).max(totals - name - quantity), quantity]
+    [name, (length + FIELD_GAP).max(heading - name), quantity]
 }
 
 fn plain(size: f64, t: &str) -> String {
@@ -930,14 +929,20 @@ fn total(c: &mut Canvas, w: &WallQuantity, storey: usize, d: Direction, f: Frame
     // 文字の大きさは表の通り名と壁量に合わせ、太さだけで目立たせる
     let strong = |t: &str| format!("strong({})", plain(TEXT, t));
     let verdict = if j.ok { strong("OK") } else { format!("text(fill: ng, {})", strong("NG")) };
-    // 見出しは左揃え。欄の幅は一番長い見出しと数値に合わせて決まり、全体を右に寄せる
-    let mut cells = total_texts(j).map(|(label, value)| [strong(&label), strong(&value)]);
-    let _ = write!(cells[2][0], " + h({VERDICT_GAP}mm) + {verdict}");
-    let body = format!(
-        "grid(columns: 2, rows: {TOTAL_LINE}mm, column-gutter: {TOTAL_GUTTER}mm, align: (left + horizon, right + horizon), {})",
-        cells.concat().join(", ")
-    );
-    c.cell(f.at(f.width() / 2.0, top + TOTAL / 2.0), [f.width() - 2.0 * SIDE, TOTAL], "right", f.up, &body)
+    // 見出しは左揃えにしてまとめ、壁量の欄のすぐ前に寄せる
+    let texts = total_texts(j);
+    let mut headings = texts.each_ref().map(|t| strong(&t.0));
+    let _ = write!(headings[2], " + h({VERDICT_GAP}mm) + {verdict}");
+    let values = texts.each_ref().map(|t| strong(&t.1));
+    let [name, length, quantity] = f.fields;
+    for (start, width, align, texts) in
+        [(0.0, name + length, "left", headings), (name + length, quantity, "right", values)]
+    {
+        let body = format!("grid(rows: {TOTAL_LINE}mm, align: {align} + horizon, {})", texts.join(", "));
+        let center = f.at(start + width / 2.0, top + TOTAL / 2.0);
+        c.cell(center, [width - 2.0 * SIDE, TOTAL], "right", f.up, &body)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1000,6 +1005,22 @@ mod tests {
         assert!(wide[0] > name + 3.0 && wide[1..] == [length, quantity]);
         let wide = fields(&[&short, &line("X1", 2.5, 1_234_567_890_123.4)], None);
         assert!(wide[0] == name && wide[1] > length && wide[2] > quantity);
+
+        // 合計欄の見出しは、壁量の欄にかからない
+        let total = Judgement {
+            storey: 1,
+            direction: Direction::X,
+            seismic: bd_model::units::WallCm(0.0),
+            wind: bd_model::units::WallCm(0.0),
+            required: bd_model::units::WallCm(880.0),
+            existing: bd_model::units::WallCm(1_234_567.8),
+            sufficiency: Some(1.24),
+            sufficiency_text: "1.24".into(),
+            ok: true,
+        };
+        let wide = fields(&[&short], Some(&total));
+        assert!(wide[0] + wide[1] >= typeset::width(TEXT, true, "X方向の存在壁量合計") + 2.0 * SIDE);
+        assert!(wide[2] >= typeset::width(TEXT, true, "1234567.8") + 2.0 * SIDE);
     }
 
     #[test]
