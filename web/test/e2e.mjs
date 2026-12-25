@@ -1,5 +1,6 @@
 // 本物のブラウザで、画面・計算・3D・書き出しが通ることを確かめる。
 // 使い方: npm run build のあと node test/e2e.mjs [画像の保存先]
+// 環境変数 COVERAGE を付けて両方を動かすと、カバレッジを web/coverage/lcov.info に書く。
 import assert from 'node:assert/strict';
 import { createReadStream, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -21,9 +22,22 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 // 日本語のファイル名を受け取るには UTF-8 の環境が要る
 const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' }, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 
+// カバレッジは、ページを読み直すと消えるので、その前と最後に集める
+const { CoverageReport } = process.env.COVERAGE ? await import('monocart-coverage-reports') : {};
+const report = CoverageReport && new CoverageReport({
+  outputDir: `${import.meta.dirname}/../coverage`,
+  reports: ['lcovonly', 'console-details'],
+  entryFilter: (e) => e.url.endsWith('/main.js'),
+  sourceFilter: (path) => !path.includes('/gen/'),
+  sourcePath: (path) => `web/${path.slice(path.indexOf('src/'))}`,
+});
+const startCoverage = async (page) => { if (report) await page.coverage.startJSCoverage(); };
+const collectCoverage = async (page) => { if (report) await report.add(await page.coverage.stopJSCoverage()); };
+
 async function open(options, before) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
+  await startCoverage(page);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('favicon')) errors.push(m.text()); });
@@ -46,7 +60,7 @@ try {
   assert.match(await page.textContent('#result table'), /880\.0/);
 
   // 描いた画面が背景だけではないこと
-  const colors = await page.evaluate(() => {
+  const countColors = () => page.evaluate(() => {
     const c = document.getElementById('canvas'), x = new OffscreenCanvas(c.width, c.height).getContext('2d');
     window.app.viewer.draw();
     return new Promise((ok) => requestAnimationFrame(() => {
@@ -56,7 +70,21 @@ try {
       ok(s.size);
     }));
   });
+  const colors = await countColors();
   assert.ok(colors > 8, `色の数 ${colors}`);
+  // 描画の環境が失われても、戻れば描き直す
+  await page.evaluate(async () => {
+    const c = document.getElementById('canvas'), lost = c.getContext('webgl2').getExtension('WEBGL_lose_context');
+    const next = (type) => new Promise((ok) => c.addEventListener(type, () => setTimeout(ok), { once: true }));
+    const gone = next('webglcontextlost');
+    lost.loseContext();
+    await gone;
+    const back = next('webglcontextrestored');
+    lost.restoreContext();
+    await back;
+  });
+  await settle(page);
+  assert.equal(await countColors(), colors);
 
   // 3Dで梁を選び、せいを変えると、入力の該当行だけが変わる
   const canvas = await page.locator('#canvas').boundingBox();
@@ -105,6 +133,28 @@ try {
   await shot(page, 'uncounted');
   await page.fill('#text', start);
 
+  // 柱は断面を X と Y で示す。空の寸法では変えず、Enter で変えたあとも同じ欄で続けられる
+  await page.evaluate(() => window.app.viewer.onSelect(window.app.analysis().bars.find((b) => b.item === 'members.C9')));
+  assert.deepEqual(await page.locator('#member .size label').allTextContents(), ['X', 'Y']);
+  await page.fill('#size0', '');
+  await page.press('#size0', 'Enter');
+  assert.equal(await page.inputValue('#text'), start);
+  await page.fill('#size0', '105');
+  await page.press('#size0', 'Enter');
+  assert.match(await page.inputValue('#text'), /^C9 = .*size = \[105, 120\]/m);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'size0');
+  await page.fill('#text', start);
+
+  // 続けて打った文字は、1回でまとめて取り消す
+  await page.waitForTimeout(1300);
+  await page.evaluate(() => {
+    const t = document.getElementById('text');
+    for (const c of '# メモ') { t.value += c; t.dispatchEvent(new Event('input')); }
+  });
+  assert.equal(await page.inputValue('#text'), `${start}# メモ`);
+  await page.click('#undo');
+  assert.equal(await page.inputValue('#text'), start);
+
   // 用紙と縮尺を選ぶと、入力の [report] だけが変わる。なければ書き足す
   assert.deepEqual([await page.inputValue('#paper'), await page.inputValue('#scale')], ['A4', 'auto']);
   await page.selectOption('#paper', 'A3横');
@@ -114,6 +164,10 @@ try {
   await page.selectOption('#scale', '1/200');
   assert.match(await page.inputValue('#text'), /\n\[report\]\npaper = "A4"\nscale = "1\/200"\n$/);
   await shot(page, 'report-setup');
+  // 最後に改行がない入力でも、前の行につなげない
+  await page.fill('#text', start.replace(/\n[^\n]*\n\[report\][^[]*/, '\n').trimEnd());
+  await page.selectOption('#paper', 'A3');
+  assert.match(await page.inputValue('#text'), /\}\n\n[^\n]*\n\[report\]\npaper = "A3"\n/);
   await page.fill('#text', start);
 
   // 重さの集計の仕方を選ぶと、入力の1項目だけが変わり、計算し直す
@@ -167,14 +221,15 @@ try {
   assert.ok(Math.hypot(...panned.t.map((v, i) => v - turned.t[i])) > 0.1);
 
   // ホイールは拡大、トラックパッドの2本指は移動、ピンチは拡大。Safari のピンチと回転は gesture で届く
-  const wheel = (init) => page.evaluate((e) => {
+  const wheel = (...events) => page.evaluate((list) => {
     const c = document.getElementById('canvas'), b = c.getBoundingClientRect();
-    c.dispatchEvent(new WheelEvent('wheel', { cancelable: true, clientX: b.x + b.width / 2, clientY: b.y + b.height / 2, ...e }));
+    for (const e of list) c.dispatchEvent(new WheelEvent('wheel', { cancelable: true, clientX: b.x + b.width / 2, clientY: b.y + b.height / 2, ...e }));
     return structuredClone(window.app.viewer.cam);
-  }, init);
+  }, events);
+  const pause = () => page.waitForTimeout(300); // 続けて回したとはみなされないように待つ
   const zoomed = await wheel({ deltaY: -3, deltaMode: 1 });
   assert.ok(zoomed.d < panned.d);
-  await page.waitForTimeout(300); // 続けて回したとはみなされないように待つ
+  await pause();
   const slid = await wheel({ deltaX: 30, deltaY: 12 });
   assert.ok(slid.d === zoomed.d && Math.hypot(...slid.t.map((v, i) => v - zoomed.t[i])) > 0.01);
   const pinched = await wheel({ deltaY: 10, ctrlKey: true });
@@ -189,13 +244,29 @@ try {
   near(gestured.d, pinched.d / 2);
   near(gestured.y, pinched.y - Math.PI / 2);
 
+  // マウスの1目盛りは拡大。続く小さい値も、同じ操作の途中なら移動に切り替えない
+  await pause();
+  const notch = { deltaY: 100, wheelDeltaY: -120 }, small = { deltaY: 3, wheelDeltaY: -9 };
+  const out = await wheel(notch, small);
+  near(out.d, gestured.d * Math.exp(103 * 0.0022));
+  await pause();
+  const moved = await wheel(small);
+  assert.ok(moved.d === out.d && Math.hypot(...moved.t.map((v, i) => v - out.t[i])) > 0);
+  // トラックパッドで Alt を押すと回す
+  await pause();
+  near((await wheel({ deltaX: 10, deltaY: 5, altKey: true })).y, moved.y + 0.06);
+  // 1ページ分の指定でも、1回で動く量には上限がある
+  await pause();
+  near((await wheel({ deltaY: 1, deltaMode: 2 })).d, moved.d * Math.exp(120 * 0.0022));
+
   // キーで回す・拡大する・選択を外す
   await page.focus('#canvas');
+  const unkeyed = await camera(page);
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('+');
   const keyed = await camera(page);
-  near(keyed.y, gestured.y - 13 * 0.006);
-  near(keyed.d, gestured.d * 0.88);
+  near(keyed.y, unkeyed.y - 13 * 0.006);
+  near(keyed.d, unkeyed.d * 0.88);
 
   // 部材のダブルクリックで近づき、何もない所のダブルクリックで全体に戻る。Esc で選択を外す
   await page.click('button[data-angle=top]');
@@ -213,6 +284,23 @@ try {
   await page.mouse.dblclick(canvas.x + canvas.width - 5, canvas.y + canvas.height / 2);
   await settle(page);
   near((await camera(page)).d, home.d);
+
+  // 側面から見る
+  await page.click('button[data-angle=side]');
+  await settle(page);
+  const side = await camera(page);
+  near(side.y, 0);
+  near(side.p, 0);
+
+  // 選んだ部材を入力から消すと、部材の欄も閉じる
+  await page.click('button[data-angle=top]');
+  await settle(page);
+  const chosen = await beam();
+  await page.mouse.click(canvas.x + chosen[0], canvas.y + chosen[1]);
+  assert.match(await page.textContent('#member h2'), /R5/);
+  await page.fill('#text', start.replace(/^R5 = .*\n/m, ''));
+  assert.ok(await page.isHidden('#member'));
+  await page.fill('#text', start);
 
   // 隠した種類の部材は選べず、通り芯を隠すと名前も消える
   const layer = (name) => page.click(`#layers button:has-text("${name}")`);
@@ -243,6 +331,8 @@ try {
 
   // 再読み込みしても書きかけが残る
   await page.fill('#text', `${good}# 書きかけ\n`);
+  await collectCoverage(page);
+  await startCoverage(page);
   await page.reload();
   await page.waitForFunction(() => window.app?.analysis().wall_quantity);
   assert.match(await page.evaluate(() => window.app.files()['project.toml']), /# 書きかけ/);
@@ -267,6 +357,11 @@ try {
   await page.click('#problems p button');
   assert.equal(await page.textContent('#tabs [aria-selected=true]'), 'project');
 
+  // ファイルを選ばずに閉じたときは、何も変えない
+  const names = await page.evaluate(() => Object.keys(window.app.files()));
+  await page.evaluate(() => document.getElementById('files').dispatchEvent(new Event('change')));
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.app.files())), names);
+
   // 書き出し
   const download = async (id) => {
     const [d] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), page.click(id)]);
@@ -286,6 +381,7 @@ try {
   const saved = await page.evaluate(() => window.saved);
   assert.ok(saved[0] === ifc.name && saved[1] > 10_000, String(saved));
   assert.deepEqual(errors, []);
+  await collectCoverage(page);
 
   const phone = await open({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true, colorScheme: 'dark' });
   await settle(phone.page);
@@ -309,6 +405,25 @@ try {
   await touch('touchEnd');
   await phone.page.waitForFunction(() => !window.app.viewer.running);
   near((await camera(phone.page)).d, flicked.d / 2);
+  // 2本指のあとに残った1本では回さない
+  await touch('touchStart', [-40, 0], [40, 0]);
+  await touch('touchMove', [-40, 0]);
+  const left = await camera(phone.page);
+  await touch('touchMove', [20, 0]);
+  await touch('touchEnd');
+  assert.equal((await camera(phone.page)).y, left.y);
+  // 滑っている間に触れると止まるだけで、部材は選ばない。取り消された操作でも選ばない
+  await phone.page.click('button[data-angle=top]');
+  await settle(phone.page);
+  await touch('touchStart', [-40, 0]);
+  for (const x of [-20, 0, 20, 40]) await touch('touchMove', [x, 0]);
+  await touch('touchEnd');
+  await touch('touchStart', [0, 0]);
+  assert.equal(await phone.page.evaluate(() => window.app.viewer.glide), null);
+  await touch('touchEnd');
+  await touch('touchStart', [0, 0]);
+  await touch('touchCancel');
+  assert.ok(await phone.page.isHidden('#member'));
   for (const v of ['input', 'result']) {
     await phone.page.click(`#views button[data-to=${v}]`);
     assert.ok(await phone.page.isVisible(`#${v}`) && !(await phone.page.isVisible('#model')));
@@ -316,20 +431,31 @@ try {
     await shot(phone.page, `phone-${v}`);
   }
   assert.deepEqual(phone.errors, []);
+  await collectCoverage(phone.page);
 
   // 保存した書きかけが壊れていれば、見本で始める
   const broken = await open({}, () => localStorage.setItem('building-designer/draft', '{'));
   assert.match(await broken.page.textContent('#result h2'), /足りています/);
   assert.deepEqual(broken.errors, []);
+  // 計算書を作る処理を読み込めなければ理由を示し、つながればやり直せる
+  await broken.page.route('**/report-worker.js', (r) => r.abort());
+  await broken.page.click('#pdf');
+  await broken.page.waitForFunction(() => /計算書を作れませんでした/.test(document.getElementById('toast').textContent));
+  await broken.page.unroute('**/report-worker.js');
+  await Promise.all([broken.page.waitForEvent('download', { timeout: 60_000 }), broken.page.click('#pdf')]);
+  await collectCoverage(broken.page);
 
-  // 3Dを使えない環境でも、理由を示して計算は続ける
+  // 3Dも書きかけの保存も使えない環境でも、理由を示して計算は続ける
   const flat = await open({}, () => {
+    Storage.prototype.setItem = () => { throw new Error('保存できない'); };
     const get = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return type === 'webgl2' ? null : get.call(this, type, ...rest); };
   });
   assert.match(await flat.page.textContent('#toast'), /3D表示\(WebGL2\)を使えません/);
   assert.match(await flat.page.textContent('#result h2'), /足りています/);
   assert.deepEqual(flat.errors, []);
+  await collectCoverage(flat.page);
+  await report?.generate();
   console.log('画面の確認はすべて通りました');
 } finally {
   await browser.close();

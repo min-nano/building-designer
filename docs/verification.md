@@ -21,4 +21,21 @@
 
 ## 画面
 
-[web/test/e2e.mjs](../web/test/e2e.mjs) が、Chromium で、計算結果の表示、3Dでの部材の選択と寸法の変更、誤りの表示、IFC と PDF の書き出し、スマートフォンの幅での表示を確かめます。Safari と、実機のタッチ操作は確かめていません。
+[web/test/e2e.mjs](../web/test/e2e.mjs) が、Chromium で、計算結果の表示、3Dでの部材の選択と寸法の変更、誤りの表示、IFC と PDF の書き出し、スマートフォンの幅での表示を確かめます。3Dの操作(マウス、ホイール、キー、タッチ)と、書き出しの失敗、3Dや保存を使えない環境での動きも、ブラウザで作ったイベントで確かめます。Safari と、実機のタッチ操作は確かめていません。
+
+## テストカバレッジ
+
+CI が Rust のテスト(`cargo test` と同じ範囲)と、画面(TypeScript)のブラウザのテストのカバレッジを測り、1つにまとめて [Coveralls](https://coveralls.io/github/min-nano/building-designer) へ送ります。数値は参考で、下がっても PR は止めません。表は、CI の実行結果でも見られます(Rust は実行結果のページ、画面は `web` の記録)。
+
+次のものは測っていません。
+
+- `web/src/report-worker.ts`。画面とは別の処理(Web Worker)で動くためです。テストでは動かしていますが、数値には入りません
+- ブラウザで動かしたときの wasm
+
+手元では、次で測れます。Rust には [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) が要ります。画面は、先に `npm run wasm` と Playwright の用意が要ります。
+
+```sh
+rustup component add llvm-tools-preview
+cargo llvm-cov --workspace
+cd web && COVERAGE=1 npm run build && COVERAGE=1 node test/e2e.mjs
+```

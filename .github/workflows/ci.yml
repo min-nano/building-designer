@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 
@@ -43,9 +44,45 @@ jobs:
           pip install ifcopenshell==0.9.0.post1 pytest
           python scripts/check_ifc.py
 
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: coverage-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-llvm-cov@0.9.4
+      - name: テストカバレッジを測る
+        shell: bash # パイプの途中の失敗も拾う
+        run: |
+          rustup component add llvm-tools-preview
+          cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
+          {
+            echo '```'
+            cargo llvm-cov report --color never
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Coveralls へ送る
+        if: github.event_name != 'merge_group' # main に入ったときに送るので、キューの中では送らない
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        with:
+          coverage-reporter-version: v0.6.22
+          format: lcov
+          file: lcov.info
+          flag-name: rust
+          parallel: true
+
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      COVERAGE: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -75,3 +112,24 @@ jobs:
           npm install --no-save playwright
           npx playwright install --with-deps chromium
           node test/e2e.mjs
+      - name: Coveralls へ送る
+        if: github.event_name != 'merge_group'
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        with:
+          coverage-reporter-version: v0.6.22
+          format: lcov
+          file: web/coverage/lcov.info
+          flag-name: web
+          parallel: true
+
+  # Rust と画面のカバレッジを1つにまとめる
+  coveralls:
+    needs: [coverage, web]
+    if: github.event_name != 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        with:
+          coverage-reporter-version: v0.6.22
+          parallel-finished: true
