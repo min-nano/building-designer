@@ -98,17 +98,23 @@ impl WallElement for Brace {
     /// 柱の幅に収まる細い三角形。とがった先が下端の側を向く。たすき掛けは、先を合わせた2つにする
     fn symbol(&self, at: &Placement, paper: &Paper) -> Vec<Shape> {
         let height = paper.column(at.column_width) * HEIGHT;
-        // 小さい三角形では、中の空きがつぶれないように線を細くする
+        // 小さい三角形では、中の空きがつぶれないように線を細くし、向きが分かるように底辺を柱の幅まで延ばす
         let thin = height < 8.0 * paper.line(LineWidth::ExtraFine);
         let pen = if thin { LineWidth::ExtraFine } else { LineWidth::Fine };
         let half = (height - paper.line(pen)) / 2.0;
         let length = TRIANGLE / at.length;
         let shift = if self.cross { 0.0 } else { length / 2.0 };
-        self.each(at, |foot_at_from| {
+        let edge = paper.column(at.column_width) / 2.0;
+        let shapes = self.each(at, |foot_at_from| {
             let toward = if foot_at_from { 1.0 } else { -1.0 };
             let (tip, base) = (0.5 - toward * shift, 0.5 + toward * (length - shift));
-            Shape::Polygon(pen, vec![[tip, 0.0], [base, -half], [base, half]])
-        })
+            let mut shapes = vec![Shape::Polygon(pen, vec![[tip, 0.0], [base, -half], [base, half]])];
+            if thin {
+                shapes.push(Shape::Line(pen, vec![[base, -edge], [base, edge]]));
+            }
+            shapes
+        });
+        shapes.into_iter().flatten().collect()
     }
     fn solids(&self, at: &Placement) -> Vec<Solid> {
         let ([s0, s1], [z0, z1]) = (at.inner, at.clear);
@@ -158,6 +164,13 @@ mod tests {
                 (high - low - 0.6 * paper.column(at.column_width)).abs() < 1e-9 && (low + high).abs() < 1e-9
             );
             assert!(matches!(&shapes[0], Shape::Polygon(p, _) if *p == pen));
+            // 小さい縮尺だけ、底辺を柱の面まで延ばす。柱の幅からは出さない
+            let edge = paper.column(at.column_width) / 2.0;
+            match &shapes[1..] {
+                [] => assert_eq!(pen, LineWidth::Fine),
+                [Shape::Line(_, p)] => assert_eq!((p[0][1], p[1][1]), (-edge, edge)),
+                other => panic!("{other:?}"),
+            }
         }
     }
 
