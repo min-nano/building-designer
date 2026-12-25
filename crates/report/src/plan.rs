@@ -32,7 +32,7 @@ const BUBBLE_PADDING: f64 = 0.9;
 const BUBBLE_GAP: f64 = 0.4;
 /// 壁の記号の文字の大きさ pt と、枠の高さ
 const LABEL_TEXT: f64 = 7.0;
-const LABEL: f64 = 3.0;
+const LABEL: f64 = 2.5;
 /// 寸法の文字の1段の高さ。文字は下限の大きさで書く
 const DIMENSION_LINE: f64 = 2.5;
 /// 基準線が平面の端から出る長さと、その先で引き出し線が始まるまでの空き
@@ -91,7 +91,7 @@ const FLOOR: &str = "#f8f2e9";
 /// 壁の形の色
 const WALL: &str = "#d7191c";
 /// 形と記号の文字の間 mm
-const CLEARANCE: f64 = 0.6;
+const CLEARANCE: f64 = 0.2;
 
 type At = (f64, f64);
 
@@ -501,7 +501,7 @@ fn without(from: f64, to: f64, gaps: &[[f64; 2]]) -> Vec<[f64; 2]> {
 /// 壁の芯から記号の中心までの距離。`reach` は、文字の側に出る形の大きさ
 fn symbol_offset(reach: f64) -> f64 {
     let half = LABEL / 2.0;
-    (half + 0.9).max(reach + half + CLEARANCE)
+    half + reach.max(0.3) + CLEARANCE
 }
 
 /// 区間の形が、軸の正の側(`toward` が true)か負の側に出る大きさ mm。
