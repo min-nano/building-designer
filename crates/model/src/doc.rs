@@ -7,7 +7,7 @@ use crate::{Diagnostic, Files, Place};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
-use toml_edit::{Document, Item, TableLike};
+use toml_edit::{Document, Item, TableLike, Value};
 
 /// 最初に読むファイル
 pub const ENTRY: &str = "project.toml";
@@ -341,6 +341,16 @@ impl<'a> Table<'a> {
             parts.push(Part { doc: p.doc, table, path, line: line_in(p, key), chain: p.chain.clone() });
         }
         Some(Table::new(self.docs, self.name(key), parts))
+    }
+
+    /// 配列の項目の `index` 番目に書かれた { }
+    pub fn element(&self, key: &str, index: usize, value: &'a Value) -> Option<Table<'a>> {
+        let table = value.as_inline_table()?;
+        let (p, _) = self.part_of(key)?;
+        let mut path = p.path.clone();
+        path.extend([key.to_string(), index.to_string()]);
+        let part = Part { doc: p.doc, table, path, line: p.doc.line(value.span()), chain: p.chain.clone() };
+        Some(Table::new(self.docs, format!("{}[{index}]", self.name(key)), vec![part]))
     }
 
     /// `import` を除く項目の名前。書かれた順で、重複はない

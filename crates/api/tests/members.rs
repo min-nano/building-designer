@@ -31,9 +31,9 @@ fn messages(f: &Files) -> Vec<String> {
 
 #[test]
 fn a_column_ends_where_it_is_written() {
-    let columns = r#"P1 = { role = "柱", from = "X2 Y3 1F", to = "X2 Y3 RF", size = [120, 120] }
-P2 = { role = "柱", from = "X3 Y3 1F", to = "X3 Y3 2F", size = [120, 120] }
-P3 = { role = "柱", from = "X4 Y3 2F-300", to = "X4 Y3 RF-450", size = [120, 120] }"#;
+    let columns = r#"P1 = { role = "柱", from = ["X2", "Y3", "1F土台"], to = ["X2", "Y3", "RFL"], size = [120, 120] }
+P2 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], size = [120, 120] }
+P3 = { role = "柱", from = { at = ["X4", "Y3", "2F梁"], offset = [0, 0, -300] }, to = { at = ["X4", "Y3", "RFL"], offset = [0, 0, -450] }, size = [120, 120] }"#;
     let a = analyze(&with(columns, ""));
     // P1 の上には横架材がない。P2 は床大梁 G5(せい 270)の下で止まる
     assert_eq!(heights(&a, "members.P1"), [TOPS[0], TOPS[2]]);
@@ -45,15 +45,15 @@ P3 = { role = "柱", from = "X4 Y3 2F-300", to = "X4 Y3 RF-450", size = [120, 12
 
 #[test]
 fn a_beam_can_be_lowered() {
-    let g5 = r#"from = "X3 Y1 2F", to = "X3 Y5 2F""#;
-    let f = edited("floor-2.toml", g5, r#"from = "X3 Y1 2F-300", to = "X3 Y5 2F-300""#);
+    let g5 = r#"from = ["X3", "Y1", "2F梁"], to = ["X3", "Y5", "2F梁"]"#;
+    let f = edited("floor-2.toml", g5, &format!("{g5}, offset = [0, 0, -300]"));
     let a = analyze(&f);
     assert_eq!(heights(&a, "members.G5"), [TOPS[1] - 300.0 - 135.0; 2]);
 }
 
 /// Y3 通りの、1階から小屋までの通し柱2本
-const TALL: &str = r#"P1 = { role = "柱", from = "X2 Y3 1F", to = "X2 Y3 RF", size = [120, 120] }
-P2 = { role = "柱", from = "X3 Y3 1F", to = "X3 Y3 RF", size = [120, 120] }"#;
+const TALL: &str = r#"P1 = { role = "柱", from = ["X2", "Y3", "1F土台"], to = ["X2", "Y3", "RFL"], size = [120, 120] }
+P2 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "RFL"], size = [120, 120] }"#;
 
 #[test]
 fn only_walls_of_one_storey_are_counted() {
@@ -61,15 +61,19 @@ fn only_walls_of_one_storey_are_counted() {
     assert!(before.uncounted.is_empty());
     let wall = |id: &str, bottom: &str, top: &str| {
         format!(
-            "{id} = {{ spec = \"A\", from = \"X2 Y3\", to = \"X3 Y3\", bottom = \"{bottom}\", top = \"{top}\", side = \"+Y\" }}\n"
+            "{id} = {{ spec = \"A\", from = [\"X2\", \"Y3\"], to = [\"X3\", \"Y3\"], bottom = {bottom}, top = {top}, side = \"+Y\" }}\n"
         )
     };
     // 腰壁、垂れ壁、階をまたぐ壁。どれも算入せず、id を知らせる
     for (bottom, top, z) in [
-        ("1F", "1F+900", [TOPS[0], TOPS[0] + 900.0]),
-        ("2F-600", "2F", [TOPS[1] - 600.0, TOPS[1]]),
-        ("1F", "RF", [TOPS[0], TOPS[2]]),
-        ("1F+1400", "2F+1400", [TOPS[0] + 1400.0, TOPS[1] + 1400.0]),
+        (r#""1F土台""#, r#"{ level = "1F土台", offset = 900 }"#, [TOPS[0], TOPS[0] + 900.0]),
+        (r#"{ level = "2F梁", offset = -600 }"#, r#""2F梁""#, [TOPS[1] - 600.0, TOPS[1]]),
+        (r#""1F土台""#, r#""RFL""#, [TOPS[0], TOPS[2]]),
+        (
+            r#"{ level = "1F土台", offset = 1400 }"#,
+            r#"{ level = "2F梁", offset = 1400 }"#,
+            [TOPS[0] + 1400.0, TOPS[1] + 1400.0],
+        ),
     ] {
         let f = with(TALL, &wall("Q1", bottom, top));
         let a = analyze(&f);
@@ -84,32 +88,40 @@ fn only_walls_of_one_storey_are_counted() {
         assert!((middle - half - z[0]).abs() < 1e-9 && (middle + half - z[1]).abs() < 1e-9);
         assert!(ifc(&f, Timestamp { unix_seconds: 0 }).is_ok());
     }
-    // 梁天端までの距離で書いても、階の高さにそろえば算入する
-    let a = analyze(&with(TALL, &wall("Q1", "2F-2800", "1F+2800")));
+    // ほかのレベルからのずれで書いても、階の高さにそろえば算入する
+    let a = analyze(&with(
+        TALL,
+        &wall("Q1", r#"{ level = "2F梁", offset = -2800 }"#, r#"{ level = "1F土台", offset = 2800 }"#),
+    ));
     let w = a.wall_quantity.unwrap();
     assert!(w.uncounted.is_empty());
     assert_eq!(w.judgements[0].existing.0, before.judgements[0].existing.0 + 91.0 * 2.5);
     // 上下に並べた壁は、同じ面でも重なりにならない
-    let stacked = wall("Q1", "1F", "1F+900") + &wall("Q2", "1F+900", "2F");
+    let stacked = wall("Q1", r#""1F土台""#, r#"{ level = "1F土台", offset = 900 }"#)
+        + &wall("Q2", r#"{ level = "1F土台", offset = 900 }"#, r#""2F梁""#);
     assert!(messages(&with(TALL, &stacked)).is_empty());
-    let stacked = wall("Q1", "1F", "1F+900") + &wall("Q2", "1F+800", "2F");
+    let stacked = wall("Q1", r#""1F土台""#, r#"{ level = "1F土台", offset = 900 }"#)
+        + &wall("Q2", r#"{ level = "1F土台", offset = 800 }"#, r#""2F梁""#);
     assert!(messages(&with(TALL, &stacked))[0].contains("Q1 と同じ面で重なって"));
 }
 
 #[test]
 fn a_wall_needs_columns_over_its_height() {
-    let wall = r#"Q1 = { spec = "A", from = "X2 Y3", to = "X3 Y3", bottom = "1F", top = "RF", side = "+Y" }"#;
+    let wall = r#"Q1 = { spec = "A", from = ["X2", "Y3"], to = ["X3", "Y3"], bottom = "1F土台", top = "RFL", side = "+Y" }"#;
     // 上下に継いだ柱でもよい
     let joined = TALL.replace(
-        r#"P2 = { role = "柱", from = "X3 Y3 1F", to = "X3 Y3 RF""#,
-        r#"P3 = { role = "柱", from = "X3 Y3 2F", to = "X3 Y3 RF", size = [120, 120] }
-P2 = { role = "柱", from = "X3 Y3 1F", to = "X3 Y3 2F""#,
+        r#"P2 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "RFL"]"#,
+        r#"P3 = { role = "柱", from = ["X3", "Y3", "2F梁"], to = ["X3", "Y3", "RFL"], size = [120, 120] }
+P2 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"]"#,
     );
     assert!(messages(&with(&joined, wall)).is_empty());
-    let gap = joined.replace("X3 Y3 2F\", to = \"X3 Y3 RF", "X3 Y3 2F+300\", to = \"X3 Y3 RF");
+    let gap = joined.replace(
+        r#"P3 = { role = "柱", from = ["X3", "Y3", "2F梁"]"#,
+        r#"P3 = { role = "柱", from = { at = ["X3", "Y3", "2F梁"], offset = [0, 0, 300] }"#,
+    );
     let short = TALL.replace(
-        r#"role = "柱", from = "X3 Y3 1F", to = "X3 Y3 RF""#,
-        r#"role = "柱", from = "X3 Y3 1F", to = "X3 Y3 2F""#,
+        r#"role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "RFL"]"#,
+        r#"role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"]"#,
     );
     for columns in [gap, short] {
         let m = messages(&with(&columns, wall));
@@ -124,17 +136,20 @@ fn three_storeys_are_read_but_not_calculated() {
     let mut f = sample();
     let p = f.get_mut("project.toml").unwrap();
     *p = p.replace("height = 7.2 ", "height = 10.2 ");
-    let r = f.get_mut("roof.toml").unwrap();
-    *r = r.replace("[levels.RF]\nreference_level = 6022", "[levels.3F]\nreference_level = 6022\n#")
-        + "[levels.RF]\nreference_level = 8800\nbeam_top_offset = 0\n[wind_area]\n3F = { x = 1, y = 1 }\n";
+    let r = f.get_mut("frame.toml").unwrap();
+    *r = r
+        .replace("[storeys]\n", "\"3F梁\" = { height = 6022 }\n[storeys]\n")
+        .replace("RFL = { height = 6022 }", "RFL = { height = 8800 }")
+        .replace(r#"top = "RFL""#, r#"top = "3F梁""#)
+        + r#"3F = { floor_level = "3F梁", bottom = "3F梁", top = "RFL", wind_area = { x = 1, y = 1 } }"#;
     for name in ["floor-1.toml", "floor-2.toml", "roof.toml"] {
         let t = f.get_mut(name).unwrap();
-        *t = t.replace(" RF\"", " 3F\"").replace("\"RF\"", "\"3F\"");
+        *t = t.replace("\"RFL\"", "\"3F梁\"");
     }
     let t = f.get_mut("floor-1.toml").unwrap();
     *t = t.replace(
-        r#"C2 = { role = "柱", from = "X5 Y1 1F", to = "X5 Y1 3F""#,
-        r#"C2 = { role = "柱", from = "X5 Y1 1F", to = "X5 Y1 RF""#,
+        r#"C2 = { role = "柱", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y1", "3F梁"]"#,
+        r#"C2 = { role = "柱", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y1", "RFL"]"#,
     );
     let a = analyze(&f);
     assert_eq!(heights(&a, "members.C1")[1], 6022.0 - 180.0);
@@ -152,7 +167,7 @@ fn axis(a: &Analysis, id: &str) -> [[f64; 3]; 2] {
 #[test]
 fn an_inclined_member_keeps_its_line() {
     // X に 1820、Z に 2800 上がる部材を、中心と上面で押さえる
-    let line = r#"from = "X3 Y3 1F", to = "X5 Y3 2F", size = [90, 120]"#;
+    let line = r#"from = ["X3", "Y3", "1F土台"], to = ["X5", "Y3", "2F梁"], size = [90, 120]"#;
     let members = format!(
         "S1 = {{ role = \"斜材\", alignment = \"center\", {line} }}\nS2 = {{ role = \"小屋梁\", alignment = \"top\", {} }}",
         line.replace("Y3", "Y4")
@@ -168,7 +183,7 @@ fn an_inclined_member_keeps_its_line() {
         }
     }
     // 上から書いても、低い方の端から同じ形になる
-    let turned = r#"S1 = { role = "斜材", alignment = "center", from = "X5 Y3 2F", to = "X3 Y3 1F", size = [90, 120] }"#;
+    let turned = r#"S1 = { role = "斜材", alignment = "center", from = ["X5", "Y3", "2F梁"], to = ["X3", "Y3", "1F土台"], size = [90, 120] }"#;
     assert_eq!(axis(&analyze(&with(turned, "")), "S1"), axis(&a, "S1"));
 }
 
@@ -182,7 +197,7 @@ fn the_role_decides_what_counts_as_a_column() {
     let member = |role: &str| {
         with(
             &format!(
-                "S1 = {{ role = \"{role}\", from = \"X3 Y3 1F\", to = \"X4 Y3 2F\", alignment = \"center\", size = [120, 120] }}"
+                "S1 = {{ role = \"{role}\", from = [\"X3\", \"Y3\", \"1F土台\"], to = [\"X4\", \"Y3\", \"2F梁\"], alignment = \"center\", size = [120, 120] }}"
             ),
             "",
         )
@@ -212,7 +227,7 @@ fn the_role_decides_what_counts_as_a_column() {
 fn an_inclined_column_is_drawn_at_its_lowest_point_of_the_storey() {
     // 1階から小屋まで X に 1820 傾く柱。幅は傾く向きに直交する
     let f = with(
-        r#"S1 = { role = "柱", from = "X2 Y3 1F", to = "X4 Y3 RF", alignment = "center", size = [90, 120] }"#,
+        r#"S1 = { role = "柱", from = ["X2", "Y3", "1F土台"], to = ["X4", "Y3", "RFL"], alignment = "center", size = [90, 120] }"#,
         "",
     );
     let b = analyze(&f).building.unwrap();

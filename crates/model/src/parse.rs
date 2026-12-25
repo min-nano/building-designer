@@ -5,14 +5,15 @@
 
 use crate::doc::{Docs, Table};
 use crate::geometry::{edges, on_segment};
-use crate::units::{Meter, Mm, SquareMeter};
+use crate::position::Frame;
+use crate::units::{Meter, Mm};
 use crate::wall::{Layer, SpecInput, WallType};
 use crate::*;
 use std::ops::RangeInclusive;
 use toml_edit::{Item, Value};
 
 /// 部材の場所(例 "members.C1")と、書かれたファイル・行
-type Places = BTreeMap<String, Place>;
+pub(crate) type Places = BTreeMap<String, Place>;
 
 impl<'a> Table<'a> {
     pub fn number(&self, key: &str, range: RangeInclusive<f64>) -> Option<f64> {
@@ -20,7 +21,7 @@ impl<'a> Table<'a> {
         self.check_number(key, v, &range)
     }
 
-    fn check_number(&self, key: &str, v: Option<f64>, range: &RangeInclusive<f64>) -> Option<f64> {
+    pub fn check_number(&self, key: &str, v: Option<f64>, range: &RangeInclusive<f64>) -> Option<f64> {
         match v {
             Some(v) if range.contains(&v) => Some(v),
             Some(v) => {
@@ -65,7 +66,11 @@ impl<'a> Table<'a> {
     }
 
     /// この表に並ぶ「ID = { … }」を1件ずつ読む
-    fn rows<T>(&self, places: &mut Places, mut read: impl FnMut(&str, &Table<'a>) -> Option<T>) -> Vec<T> {
+    pub fn rows<T>(
+        &self,
+        places: &mut Places,
+        mut read: impl FnMut(&str, &Table<'a>) -> Option<T>,
+    ) -> Vec<T> {
         let mut out = Vec::new();
         for id in self.keys() {
             if let Some(row) = self.optional_table(id) {
@@ -78,112 +83,9 @@ impl<'a> Table<'a> {
     }
 }
 
-fn number(v: Option<&Value>) -> Option<f64> {
+pub(crate) fn number(v: Option<&Value>) -> Option<f64> {
     let v = v?;
     v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).filter(|v| v.is_finite())
-}
-
-/// 通り芯。"X3+455 Y1" のような位置を座標に直す。
-struct Grid {
-    x: Vec<GridLine>,
-    y: Vec<GridLine>,
-}
-
-impl Grid {
-    fn point(&self, text: &str) -> Result<Point, String> {
-        let parts: Vec<&str> = text.split_whitespace().collect();
-        let [x, y] = parts[..] else {
-            return Err(format!(
-                "位置 \"{text}\" は \"X1 Y1\" のように、X通りとY通りを空白で区切って書いてください"
-            ));
-        };
-        Ok(Point { x: Self::axis(&self.x, x, "X")?, y: Self::axis(&self.y, y, "Y")? })
-    }
-
-    fn axis(lines: &[GridLine], text: &str, which: &str) -> Result<Mm, String> {
-        let split = text.find(['+', '-']).unwrap_or(text.len());
-        let (label, offset) = text.split_at(split);
-        let line = lines
-            .iter()
-            .find(|l| l.label == label)
-            .ok_or_else(|| format!("{which}通りに \"{label}\" がありません"))?;
-        if offset.is_empty() {
-            return Ok(line.position);
-        }
-        Ok(line.position + read_offset(offset)?)
-    }
-}
-
-/// 階の高さ。"2F-300" のような位置を高さに直す
-struct Heights {
-    /// 名前と横架材の天端。読めなかった階は None にして、使った部材の側で重ねて知らせない
-    list: Vec<(String, Option<Mm>)>,
-    /// 読めなかった部分があり、ない名前を誤りと言えない
-    incomplete: bool,
-}
-
-impl Heights {
-    fn find(&self, text: &str) -> Result<Option<Height>, String> {
-        let (name, offset) = text.split_at(text.find(['+', '-']).unwrap_or(text.len()));
-        let Some(level) = self.list.iter().position(|(n, _)| n == name) else {
-            if self.incomplete {
-                return Ok(None);
-            }
-            let known: Vec<&str> = self.list.iter().map(|(n, _)| n.as_str()).collect();
-            return Err(format!("levels に \"{name}\" がありません({} のどれか)", known.join("、")));
-        };
-        let offset = if offset.is_empty() { Mm(0.0) } else { read_offset(offset)? };
-        Ok(self.list[level].1.map(|top| Height { level, z: top + offset }))
-    }
-}
-
-fn read_offset(text: &str) -> Result<Mm, String> {
-    match text.parse::<f64>() {
-        Ok(v) if v.is_finite() && v.abs() <= 100_000.0 => Ok(Mm(v)),
-        _ => Err(format!("ずれ \"{text}\" は \"+455\" のように mm で書いてください")),
-    }
-}
-
-impl Table<'_> {
-    fn height(&self, key: &str, heights: &Heights) -> Option<Height> {
-        let text = self.string(key)?;
-        heights.find(text).unwrap_or_else(|m| {
-            self.error(key, m);
-            None
-        })
-    }
-
-    /// 下端と上端
-    fn vertical(&self, heights: &Heights) -> Option<(Height, Height)> {
-        let (bottom, top) = (self.height("bottom", heights), self.height("top", heights));
-        let (bottom, top) = (bottom?, top?);
-        if top.z.0 - bottom.z.0 < 1.0 {
-            self.error("top", "上端は下端(bottom)より高くしてください");
-            return None;
-        }
-        Some((bottom, top))
-    }
-
-    /// 線材の端。"X1 Y1 2F-300" のように、平面の位置と高さを続けて書く
-    fn end(&self, key: &str, grid: &Grid, heights: &Heights) -> Option<End> {
-        let text = self.string(key)?;
-        let parts: Vec<&str> = text.split_whitespace().collect();
-        let [x, y, z] = parts[..] else {
-            self.error(
-                key,
-                format!("位置 \"{text}\" は \"X1 Y1 2F\" のように、X通り、Y通り、高さを空白で区切って書いてください"),
-            );
-            return None;
-        };
-        let at = grid.point(&format!("{x} {y}")).map_err(|m| self.error(key, m)).ok();
-        let height = heights.find(z).map_err(|m| self.error(key, m)).ok().flatten();
-        Some(End { at: at?, height: height? })
-    }
-
-    fn point(&self, key: &str, grid: &Grid) -> Option<Point> {
-        let text = self.string(key)?;
-        grid.point(text).map_err(|m| self.error(key, m)).ok()
-    }
 }
 
 /// 入力を読み、誤りがなければ建物データを返す。
@@ -200,19 +102,8 @@ pub fn parse(files: &Files, types: &[WallType]) -> Result<Building, Vec<Diagnost
 fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let root = docs.root()?;
     let project = read_project(&root);
-    let grid = root.table("grid").and_then(|g| {
-        let (x, y) = (read_grid(&g, "x"), read_grid(&g, "y"));
-        g.finish();
-        Some(Grid { x: x?, y: y? })
-    });
-    let levels = root.table("levels");
-    // 読み込めないファイルがあれば、階の名前の間違いや、どれが最後の階かは言えない
-    let incomplete = root.is_broken() || levels.as_ref().is_none_or(Table::is_broken);
-    let level_tables = levels.as_ref().map_or_else(Vec::new, |t| read_level_tables(t, incomplete));
-    let heights =
-        Heights { list: level_tables.iter().map(|l| (l.name.clone(), l.beam_top())).collect(), incomplete };
+    let [grid, levels, storeys] = ["grid", "levels", "storeys"].map(|key| root.table(key));
     let tables = ["floors", "members", "walls"].map(|key| root.optional_table(key));
-    let wind_table = root.table("wind_area");
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
     let report = match root.optional_table("report") {
@@ -221,32 +112,26 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     };
     root.finish();
 
-    let grid = grid?;
     let mut places = Places::new();
+    // 読み込めないファイルがあれば、レベルの名前の間違いは言えない
+    let frame = Frame::read(grid, levels, root.is_broken(), &mut places);
+    let storeys = storeys.and_then(|t| storey::read(&t, &frame, &mut places));
     let specs = specs.map_or_else(Specs::missing, |t| Specs::read(&t, types, &mut places));
     let wall_combinations =
         combinations.map_or_else(Vec::new, |t| t.rows(&mut places, |id, c| read_combination(id, c, &specs)));
-    // 途中で止めず、すべての階の誤りを知らせる
-    let read_levels: Vec<Option<Level>> = level_tables.into_iter().map(LevelTable::finish).collect();
-    let wind_areas = wind_table.and_then(|t| read_wind_areas(&t, &heights));
-    places.extend(levels.as_ref().map(|t| ("levels".to_string(), t.place())));
     let [floors, members, walls] = tables;
-    let floors =
-        floors.map_or_else(Vec::new, |t| t.rows(&mut places, |id, f| read_floor(id, f, &grid, &heights)));
-    let members =
-        members.map_or_else(Vec::new, |t| t.rows(&mut places, |id, m| read_member(id, m, &grid, &heights)));
-    let walls = walls
-        .map_or_else(Vec::new, |t| t.rows(&mut places, |id, w| read_wall(id, w, &grid, &heights, &specs)));
+    let floors = floors.map_or_else(Vec::new, |t| t.rows(&mut places, |id, f| read_floor(id, f, &frame)));
+    let members = members.map_or_else(Vec::new, |t| t.rows(&mut places, |id, m| read_member(id, m, &frame)));
+    let walls =
+        walls.map_or_else(Vec::new, |t| t.rows(&mut places, |id, w| read_wall(id, w, &frame, &specs)));
     let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, loads) = project?;
-    let levels = read_levels.into_iter().collect::<Option<Vec<Level>>>()?;
-    let top = levels.last().filter(|_| levels.len() >= 2)?;
-    if height.0 * 1000.0 < top.beam_top().0 {
+    let storeys = storeys?;
+    let (grid_x, grid_y, levels) = frame.finish(&storeys)?;
+    let top = &levels[storeys.last()?.top];
+    if height.0 * 1000.0 < top.z.0 {
         root.error(
             "height",
-            format!(
-                "建築物の高さが、levels.{} の横架材の天端(reference_level + beam_top_offset)より低くなっています",
-                top.name
-            ),
+            format!("建築物の高さが、いちばん上の階の上端 {} より低くなっています", top.name),
         );
     }
 
@@ -258,12 +143,12 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         height,
         loads,
         levels,
-        grid_x: grid.x,
-        grid_y: grid.y,
+        storeys,
+        grid_x,
+        grid_y,
         wall_specs: specs.list.into_iter().filter_map(|(_, s)| s).collect(),
         wall_combinations,
         floors,
-        wind_areas: wind_areas?,
         members,
         walls,
         report: report?,
@@ -296,133 +181,19 @@ fn read_project(t: &Table) -> Option<Project> {
     Some((id?, name?, co?, wind?, height?, loads?))
 }
 
-/// 階1つの表と、先に読んだ高さ。部材の高さを直すのに要る
-struct LevelTable<'a> {
-    table: Table<'a>,
-    name: String,
-    reference_level: Option<Mm>,
-    beam_top_offset: Option<Mm>,
+fn read_floor(id: &str, f: &Table, frame: &Frame) -> Option<Floor> {
+    let shift = f.shift("offset");
+    let (height, outline) = (
+        f.level("level", frame).and_then(|level| Some(Height { level, z: frame.z(level)? })),
+        read_outline(f, frame),
+    );
+    let (shift, height, outline) = (shift?, height?, outline?);
+    let outline = outline.into_iter().map(|p| shift.point(p)).collect();
+    Some(Floor { id: id.to_string(), height: shift.height(height), outline })
 }
 
-fn read_level_tables<'a>(t: &Table<'a>, incomplete: bool) -> Vec<LevelTable<'a>> {
-    let mut list: Vec<LevelTable> = Vec::new();
-    for name in t.keys() {
-        if name.contains(['+', '-']) || name.contains(char::is_whitespace) || name.is_empty() {
-            t.error(name, "階の名前に +、-、空白は使えません");
-        }
-        let Some(table) = t.optional_table(name) else { continue };
-        let level = LevelTable {
-            name: name.to_string(),
-            reference_level: table.number("reference_level", 0.0..=16_000.0).map(Mm),
-            beam_top_offset: table.number("beam_top_offset", -600.0..=600.0).map(Mm),
-            table,
-        };
-        if let Some((below, h)) = list
-            .last()
-            .and_then(|below| Some((below, level.beam_top()?.0 - below.beam_top()?.0)))
-            .filter(|(_, h)| !(2_000.0..=6_000.0).contains(h))
-        {
-            level.table.error(
-                "reference_level",
-                format!(
-                    "{} の階高が {h} mm になります(2000〜6000 mm)。levels は低い順に書いてください",
-                    below.name
-                ),
-            );
-        }
-        list.push(level);
-    }
-    if list.len() < 2 && !incomplete {
-        t.error_here("階と小屋を合わせて2つ以上必要です");
-    }
-    list
-}
-
-impl LevelTable<'_> {
-    fn beam_top(&self) -> Option<Mm> {
-        Some(self.reference_level? + self.beam_top_offset?)
-    }
-
-    fn finish(self) -> Option<Level> {
-        self.table.finish();
-        Some(Level {
-            name: self.name,
-            reference_level: self.reference_level?,
-            beam_top_offset: self.beam_top_offset?,
-        })
-    }
-}
-
-fn read_grid(g: &Table, key: &str) -> Option<Vec<GridLine>> {
-    let t = g.table(key)?;
-    let mut lines: Vec<GridLine> = Vec::new();
-    for label in t.keys() {
-        let item = t.optional(label)?;
-        if label.contains(['+', '-']) || label.contains(char::is_whitespace) || label.is_empty() {
-            t.error(label, "通り名に +、-、空白は使えません");
-        }
-        let Some(v) = t.check_number(label, number(item.as_value()), &(-1e6..=1e6)) else { continue };
-        if lines.last().is_some_and(|l| v - l.position.0 < 1.0) {
-            t.error(label, "通り芯は位置の小さい順に、1 mm 以上離して書いてください");
-        }
-        lines.push(GridLine { label: label.to_string(), position: Mm(v) });
-    }
-    if lines.len() < 2 {
-        g.error(key, "通り芯は2本以上必要です");
-        return None;
-    }
-    Some(lines)
-}
-
-/// 階ごとの見付面積。いちばん上の小屋を除く、すべての階に要る
-fn read_wind_areas(t: &Table, heights: &Heights) -> Option<Vec<WindArea>> {
-    let storeys = heights.list.len().saturating_sub(1);
-    for name in t.keys() {
-        match heights.list.iter().position(|(n, _)| n == name) {
-            _ if heights.incomplete => {}
-            None => t.error(name, format!("levels に \"{name}\" がありません")),
-            Some(i) if i == storeys => {
-                t.error(name, "いちばん上の高さは小屋なので、見付面積は書きません");
-            }
-            Some(_) => {}
-        }
-    }
-    let read = |name: &str| {
-        let w = if heights.incomplete { t.optional_table(name) } else { t.table(name) }?;
-        let (x, y) = (w.number("x", 0.0..=1_000.0), w.number("y", 0.0..=1_000.0));
-        w.finish();
-        Some(WindArea { x: SquareMeter(x?), y: SquareMeter(y?) })
-    };
-    let areas: Vec<Option<WindArea>> = heights.list[..storeys].iter().map(|(name, _)| read(name)).collect();
-    // ない階の名前は、上で知らせてある
-    t.ignore_rest();
-    areas.into_iter().collect()
-}
-
-fn read_floor(id: &str, f: &Table, grid: &Grid, heights: &Heights) -> Option<Floor> {
-    let (height, outline) = (f.height("height", heights), read_outline(f, grid));
-    Some(Floor { id: id.to_string(), height: height?, outline: outline? })
-}
-
-fn read_outline(t: &Table, grid: &Grid) -> Option<Vec<Point>> {
-    let Some(array) = t.required("outline")?.as_array() else {
-        t.error("outline", "[\"X1 Y1\", \"X5 Y1\", …] のように角の位置を並べてください");
-        return None;
-    };
-    let mut points = Vec::new();
-    for v in array {
-        match v
-            .as_str()
-            .ok_or_else(|| "角の位置は文字列で書いてください".to_string())
-            .and_then(|s| grid.point(s))
-        {
-            Ok(p) => points.push(p),
-            Err(m) => {
-                t.error_at("outline", v.span(), m);
-                return None;
-            }
-        }
-    }
+fn read_outline(t: &Table, frame: &Frame) -> Option<Vec<Point>> {
+    let points = t.points("outline", frame)?;
     let n = points.len();
     let parallel =
         |(a, b): (Point, Point)| ((a.x.0 - b.x.0).abs() < EPS_MM) != ((a.y.0 - b.y.0).abs() < EPS_MM);
@@ -548,7 +319,7 @@ fn read_combination(id: &str, t: &Table, specs: &Specs) -> Option<WallCombinatio
     Some(WallCombination { id: id.to_string(), specs: slots, max: max? })
 }
 
-fn read_member(id: &str, m: &Table, grid: &Grid, heights: &Heights) -> Option<Member> {
+fn read_member(id: &str, m: &Table, frame: &Frame) -> Option<Member> {
     let role = m.string("role").and_then(|name| {
         let role = MemberRole::ALL.into_iter().find(|r| r.label() == name);
         if role.is_none() {
@@ -557,10 +328,12 @@ fn read_member(id: &str, m: &Table, grid: &Grid, heights: &Heights) -> Option<Me
         }
         role
     });
-    let (from, to) = (m.end("from", grid, heights), m.end("to", grid, heights));
+    let shift = m.shift("offset");
+    let (from, to) = (m.end("from", frame), m.end("to", frame));
     let size = m.size("size", 15.0..=1_000.0);
     let alignment = m.optional_string("alignment");
-    let (from, to) = (from?, to?);
+    let (shift, from, to) = (shift?, from?, to?);
+    let [from, to] = [from, to].map(|e| End { at: shift.point(e.at), height: shift.height(e.height) });
     let (vertical, horizontal) = (from.at.same(to.at), from.height.same(to.height.z));
     if vertical && horizontal {
         m.error("to", "from と同じ位置です");
@@ -591,9 +364,10 @@ fn read_member(id: &str, m: &Table, grid: &Grid, heights: &Heights) -> Option<Me
     Some(Member { id: id.to_string(), role: role?, from, to, alignment, size: size? })
 }
 
-fn read_wall(id: &str, w: &Table, grid: &Grid, heights: &Heights, specs: &Specs) -> Option<Wall> {
-    let vertical = w.vertical(heights);
-    let (from, to) = (w.point("from", grid), w.point("to", grid));
+fn read_wall(id: &str, w: &Table, frame: &Frame, specs: &Specs) -> Option<Wall> {
+    let shift = w.shift("offset");
+    let (bottom, top) = (w.height("bottom", frame), w.height("top", frame));
+    let (from, to) = (w.point("from", frame), w.point("to", frame));
     let spec = w.string("spec").and_then(|id| match specs.get(id) {
         Some(spec) => spec.as_ref(),
         None => {
@@ -604,7 +378,14 @@ fn read_wall(id: &str, w: &Table, grid: &Grid, heights: &Heights, specs: &Specs)
         }
     });
     let (side, foot) = (w.optional_string("side"), w.optional_string("foot"));
-    let (from, to) = (from?, to?);
+    let vertical = bottom.zip(top).filter(|(bottom, top)| {
+        let above = top.z.0 - bottom.z.0 > 1.0;
+        if !above {
+            w.error("top", "上端は下端(bottom)より高くしてください");
+        }
+        above
+    });
+    let (shift, from, to) = (shift?, shift?.point(from?), shift?.point(to?));
     let (dx, dy) = ((to.x.0 - from.x.0).abs(), (to.y.0 - from.y.0).abs());
     let direction = match (dx < EPS_MM, dy < EPS_MM) {
         (false, true) => Direction::X,
@@ -650,7 +431,7 @@ fn read_wall(id: &str, w: &Table, grid: &Grid, heights: &Heights, specs: &Specs)
         }
         None
     };
-    let (bottom, top) = vertical?;
+    let (bottom, top) = vertical.map(|(bottom, top)| (shift.height(bottom), shift.height(top)))?;
     Some(Wall { id: id.to_string(), spec: spec.id.clone(), from, to, bottom, top, direction, side, foot })
 }
 

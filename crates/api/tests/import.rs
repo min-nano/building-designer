@@ -63,13 +63,13 @@ fn one_module_can_be_used_twice_and_added_to() {
     // 1階と2階で同じ外形を読み込み、それぞれの表に書き足す
     let one = read("sample-2x2");
     let text = &one["project.toml"];
-    let outline = "outline = [\"X1 Y1\", \"X5 Y1\", \"X5 Y5\", \"X1 Y5\"]";
+    let outline = "outline = [[\"X1\", \"Y1\"], [\"X5\", \"Y1\"], [\"X5\", \"Y5\"], [\"X1\", \"Y5\"]]";
     let mut rest = text.replace("[floors]\n", "");
-    for n in [1, 2] {
-        let line = format!("F{n} = {{ height = \"{n}F\", {outline} }}\n");
+    for (n, beam) in [(1, "1F土台"), (2, "2F梁")] {
+        let line = format!("F{n} = {{ level = \"{beam}\", {outline} }}\n");
         assert!(rest.contains(&line));
         rest = rest.replace(&line, "");
-        rest += &format!("\n[floors.F{n}]\nheight = \"{n}F\"\nimport = \"outline.toml\"\n");
+        rest += &format!("\n[floors.F{n}]\nlevel = \"{beam}\"\nimport = \"outline.toml\"\n");
     }
     let f = files(&[("project.toml", &rest), ("outline.toml", outline)]);
     assert_eq!(result(&f), result(&one));
@@ -117,7 +117,7 @@ fn finds_loops_and_duplicates() {
     assert!(m[0].starts_with("more.toml:1: import: ") && m[0].contains("自分自身"));
 
     // 見出しの表どうしは合わせ、同じ部材や値が2つあれば誤りにする
-    let extra = "[members]\nR5 = { role = \"小屋梁\", from = \"X2 Y1 RF\", to = \"X2 Y5 RF\", alignment = \"top\", size = [120, 210] }\n";
+    let extra = "[members]\nR5 = { role = \"小屋梁\", from = [\"X2\", \"Y1\", \"RFL\"], to = [\"X2\", \"Y5\", \"RFL\"], alignment = \"top\", size = [120, 210] }\n";
     f.insert("more.toml".into(), extra.into());
     let m = messages(&f);
     assert_eq!(m.len(), 1, "{m:?}");

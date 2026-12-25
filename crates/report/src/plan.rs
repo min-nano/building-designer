@@ -105,7 +105,7 @@ pub fn plan(b: &Building, w: &WallQuantity, storey: usize, scale: u32) -> String
 
 /// 図の縮尺の分母。どの階も同じにする。入力で選んだ縮尺が用紙に収まらなければ、理由を返す
 pub fn scale(b: &Building, w: &WallQuantity) -> std::result::Result<u32, String> {
-    let smallest = |scale: u32| (0..b.storeys()).map(|i| fit(b, w, i, scale)).fold(1.0, f64::min);
+    let smallest = |scale: u32| (0..b.storeys.len()).map(|i| fit(b, w, i, scale)).fold(1.0, f64::min);
     let find = |least: f64| SCALES.into_iter().find(|n| smallest(*n) >= least);
     // 文字を縮めずに収まる縮尺を先に探す
     let auto = find(1.0).or_else(|| find(LEAST_FIT));

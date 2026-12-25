@@ -10,7 +10,7 @@ export interface Bar {
   item: string;
   /** 書かれたファイルと行、その中での場所 */
   file: string; line: number; path: string[];
-  table: 'members' | 'walls'; id: string; kind: Kind; name: string; level: number;
+  table: 'members' | 'walls'; id: string; kind: Kind; name: string; storey: number;
   start: Vec3; end: Vec3; width: number; depth: number; up: Vec3;
 }
 export interface Source { title: string; checked_on: string; unverified: string }

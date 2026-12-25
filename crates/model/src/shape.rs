@@ -35,8 +35,8 @@ pub struct Bar {
     pub part: usize,
     /// 線材の役割か、壁の部品の名前([`Role::Device`] だけ)
     pub name: &'static str,
-    /// 属する階([`Building::levels`] の番号)。低い方の端に書かれた階
-    pub level: usize,
+    /// 属する階([`Building::storey_levels`] の番号)。低い方の端で決める
+    pub storey: usize,
     pub start: Vec3,
     pub end: Vec3,
     pub width: f64,
@@ -101,11 +101,11 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
     // 壁の中点から法線方向に少し動いた点が床の内側なら、反対側が屋外
     let normal = cross(along, Z);
     let mid = [(w.from.x.0 + w.to.x.0) / 2.0, (w.from.y.0 + w.to.y.0) / 2.0];
-    let region = |level| {
-        let floors = b.floors.iter().filter(move |f| f.height.level == level);
+    let region = |storey| {
+        let floors = b.floors.iter().filter(move |f| b.storey_of(f.height) == storey);
         floors.map(|f| f.outline.as_slice()).collect::<Region>()
     };
-    let region = (0..=w.bottom.level).rev().map(region).find(|r| !r.is_empty()).unwrap_or_default();
+    let region = (0..=b.storey_of(w.bottom)).rev().map(region).find(|r| !r.is_empty()).unwrap_or_default();
     let inside = region.contains_point(mid[0] + normal[0], mid[1] + normal[1]);
     let outward = if inside { normal.map(|v| -v) } else { normal };
     let over = |p| beam_depth_over(b, w.top.z, p);
@@ -178,7 +178,7 @@ pub fn bars(b: &Building) -> Vec<Bar> {
             },
             part: 0,
             name: m.role.label(),
-            level: low.height.level,
+            storey: b.storey_of(low.height),
             start,
             end,
             width: m.size[0].0,
@@ -212,7 +212,7 @@ pub fn bars(b: &Building) -> Vec<Bar> {
                 kind,
                 part,
                 name,
-                level: w.bottom.level,
+                storey: b.storey_of(w.bottom),
                 start,
                 end,
                 width: solid.thickness,

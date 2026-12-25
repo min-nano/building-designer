@@ -216,18 +216,18 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         let at = b.place(&item);
         Stop { file: at.file, line: at.line, item, message }
     };
-    if b.storeys() != 2 {
-        let message = format!("{}階建てです。この版の壁量計算は2階建てだけに対応しています", b.storeys());
-        return Err(vec![stop("levels".into(), message)]);
+    if b.storeys.len() != 2 {
+        let message = format!("{}階建てです。この版の壁量計算は2階建てだけに対応しています", b.storeys.len());
+        return Err(vec![stop("storeys".into(), message)]);
     }
     // 長方形と仮定する集計は、2階が1階より大きい場合の決まりも持つ
     let [first, second] = [0, 1].map(|i| b.storey_region(i));
     for (i, region) in [&first, &second].into_iter().enumerate() {
-        let name = &b.levels[i].name;
+        let name = &b.storeys[i].name;
         if region.is_empty() {
             stops.push(stop(
-                "levels".into(),
-                format!("{name} の高さに床がありません。floors に書いてください"),
+                format!("storeys.{name}"),
+                format!("{name} の bottom の高さに床がありません。floors に書いてください"),
             ));
         } else if region.has_hole() {
             let item = b.storey_floors(i).next().map_or(String::new(), |f| format!("floors.{}", f.id));
@@ -237,7 +237,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             ));
         }
     }
-    let on_storey = |f: &Floor| (0..2).any(|i| f.height.same(b.levels[i].beam_top()));
+    let on_storey = |f: &Floor| (0..2).any(|i| f.height.same(b.storey_range(i)[0]));
     for f in b.floors.iter().filter(|f| !on_storey(f)) {
         stops.push(stop(
             format!("floors.{}", f.id),
@@ -285,7 +285,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
 
     let (mut steps, seismic) = seismic::required(b);
     let mut judgements = Vec::new();
-    for (storey, area) in b.wind_areas.iter().enumerate() {
+    for (storey, area) in b.storeys.iter().map(|s| s.wind_area).enumerate() {
         for direction in [Direction::X, Direction::Y] {
             let (name, area) = match direction {
                 Direction::X => ("X", area.x),
