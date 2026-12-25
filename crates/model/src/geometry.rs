@@ -205,6 +205,20 @@ mod tests {
         ];
         assert!(region(&ring.each_ref().map(|p| p.as_slice())).has_hole());
         assert!(!region(&[&ring[0], &ring[1], &ring[2]]).has_hole());
+        // 外から奥まで続く入り組んだ切り欠きは、囲まれた部分ではない
+        let bent = poly(&[
+            (0., 0.),
+            (4000., 0.),
+            (4000., 1000.),
+            (1000., 1000.),
+            (1000., 2000.),
+            (2000., 2000.),
+            (2000., 3000.),
+            (4000., 3000.),
+            (4000., 4000.),
+            (0., 4000.),
+        ]);
+        assert!(!region(&[&bent]).has_hole());
         assert!(region(&[&ring[0]]).overlaps(&region(&[&square(500., 500., 3000., 1000.)])));
     }
 }

@@ -1,0 +1,156 @@
+//! 実際のコマンドを動かし、終了コードと出力を確かめる。
+
+#![allow(clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const SAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sample-2x2");
+
+struct Outcome {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+fn run(args: &[&str]) -> Outcome {
+    let o = Command::new(env!("CARGO_BIN_EXE_building-designer")).args(args).output().unwrap();
+    let text = |b: Vec<u8>| String::from_utf8(b).unwrap();
+    Outcome { code: o.status.code().unwrap(), out: text(o.stdout), err: text(o.stderr) }
+}
+
+/// このテストだけが使う空のフォルダ
+fn folder(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// 見本を書き換えた物件のフォルダ
+fn edited(name: &str, edit: impl Fn(&str) -> String) -> String {
+    let dir = folder(name);
+    let text = std::fs::read_to_string(format!("{SAMPLE}/project.toml")).unwrap();
+    let new = edit(&text);
+    assert_ne!(text, new, "書き換える場所がない");
+    std::fs::write(dir.join("project.toml"), new).unwrap();
+    dir.to_str().unwrap().into()
+}
+
+/// 通り芯の名前を間違えた物件
+fn mistaken(name: &str) -> String {
+    edited(name, |t| t.replace(r#"W1 = { spec = "A", from = ["X1""#, r#"W1 = { spec = "A", from = ["X9""#))
+}
+
+/// 2階の床がなく、対応範囲の外にある物件
+fn unsupported(name: &str) -> String {
+    edited(name, |t| t.lines().filter(|l| !l.starts_with("F2 = ")).collect::<Vec<_>>().join("\n"))
+}
+
+/// 1階X方向の壁が足りない物件
+fn short(name: &str) -> String {
+    let walls = ["W1 ", "W2 ", "W3 ", "W4 ", "W9 "];
+    let keep = |l: &&str| !walls.iter().any(|w| l.starts_with(w));
+    edited(name, |t| t.lines().filter(keep).collect::<Vec<_>>().join("\n"))
+}
+
+fn json(o: &Outcome) -> serde_json::Value {
+    serde_json::from_str(&o.out).unwrap()
+}
+
+#[test]
+fn check_reports_mistakes_with_their_lines() {
+    let o = run(&["check", SAMPLE]);
+    assert_eq!((o.code, o.out.trim(), o.err.as_str()), (0, "誤りはありません", ""));
+
+    let dir = mistaken("check-mistaken");
+    let text = std::fs::read_to_string(format!("{dir}/project.toml")).unwrap();
+    let line = text.lines().position(|l| l.starts_with("W1 = ")).unwrap() + 1;
+    let o = run(&["check", &dir]);
+    assert_eq!((o.code, o.out.as_str()), (2, ""));
+    assert!(o.err.contains("project.toml") && o.err.contains(&line.to_string()), "{}", o.err);
+    assert!(o.err.contains("X9"), "{}", o.err);
+
+    let o = run(&["check", "--json", &dir]);
+    assert_eq!(o.code, 2);
+    assert_eq!(json(&o)["diagnostics"][0]["line"], line);
+}
+
+#[test]
+fn check_tells_what_is_not_supported() {
+    let dir = unsupported("check-unsupported");
+    let o = run(&["check", &dir]);
+    assert_eq!(o.code, 2);
+    assert!(o.err.contains("storeys.2F") && o.err.contains("床がありません"), "{}", o.err);
+    let o = run(&["check", "--json", &dir]);
+    assert_eq!(json(&o)["stops"][0]["item"], "storeys.2F");
+}
+
+#[test]
+fn calc_tells_the_verdict_by_the_exit_code() {
+    let o = run(&["calc", SAMPLE]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    // 必要 17.6×50、存在 91×2.5×3 + 91×(2.5+2.0)(docs/verification.md)
+    let first = o.out.lines().nth(1).unwrap();
+    let cells: Vec<_> = first.split_whitespace().collect();
+    assert_eq!(cells, ["1", "X", "880.0", "1092.0", "1.24", "OK"]);
+
+    let dir = short("calc-short");
+    let o = run(&["calc", &dir]);
+    assert_eq!(o.code, 1, "{}", o.err);
+    assert!(o.out.lines().nth(1).unwrap().ends_with("NG"), "{}", o.out);
+    let o = run(&["calc", "--json", &dir]);
+    assert_eq!((o.code, &json(&o)["wall_quantity"]["ok"]), (1, &false.into()));
+
+    let dir = mistaken("calc-mistaken");
+    let o = run(&["calc", &dir]);
+    assert_eq!((o.code, o.out.as_str()), (2, ""));
+    assert!(o.err.contains("X9"), "{}", o.err);
+    let o = run(&["calc", "--json", &dir]);
+    assert_eq!((o.code, json(&o)["wall_quantity"].is_null()), (2, true));
+}
+
+#[test]
+fn export_writes_files() {
+    let dir = folder("export");
+    for (format, head) in [("pdf", "%PDF-"), ("ifc", "ISO-10303-21;")] {
+        let path = dir.join(format!("見本.{format}"));
+        let o = run(&["export", format, SAMPLE, "-o", path.to_str().unwrap()]);
+        assert_eq!(o.code, 0, "{}", o.err);
+        assert!(o.out.contains("書き出しました"));
+        assert!(std::fs::read(&path).unwrap().starts_with(head.as_bytes()));
+    }
+}
+
+#[test]
+fn export_leaves_no_file_when_the_input_is_wrong() {
+    let dir = mistaken("export-mistaken");
+    for format in ["pdf", "ifc"] {
+        let path = Path::new(&dir).join(format!("out.{format}"));
+        let o = run(&["export", format, &dir, "-o", path.to_str().unwrap()]);
+        assert_eq!(o.code, 2);
+        assert!(o.err.contains("X9"), "{}", o.err);
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn tells_which_path_failed() {
+    let file = format!("{SAMPLE}/project.toml");
+    let o = run(&["check", &file]);
+    assert_eq!(o.code, 2);
+    assert!(o.err.contains("フォルダではありません"), "{}", o.err);
+
+    // 読めないファイル(ここではフォルダ)は、ないファイルとは区別する
+    let dir = folder("unreadable");
+    std::fs::create_dir(dir.join("project.toml")).unwrap();
+    let o = run(&["check", dir.to_str().unwrap()]);
+    assert_eq!(o.code, 2);
+    assert!(o.err.contains("project.toml: "), "{}", o.err);
+
+    let o = run(&["export", "ifc", SAMPLE, "-o", dir.join("ない/out.ifc").to_str().unwrap()]);
+    assert_eq!(o.code, 2);
+    assert!(o.err.contains("out.ifc: "), "{}", o.err);
+}

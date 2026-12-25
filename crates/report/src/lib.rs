@@ -462,9 +462,87 @@ mod tests {
     }
 
     #[test]
+    fn explains_reduced_and_capped_multipliers() {
+        // 1階の階高を 3400 mm にし、W3 と筋かい W9 の区間に、面材とダンパー(架空の例)を重ねる
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        for (from, to) in [
+            ("height = 7.2", "height = 7.8"),
+            ("2FL = { height = 3350 }", "2FL = { height = 3950 }"),
+            ("RFL = { height = 6022 }", "RFL = { height = 6622 }"),
+            ("[wall_specs]\n", "[wall_specs]\nK = { type = \"example-damper\" }\n"),
+            (
+                "[walls]\n",
+                "[walls]\nP1 = { spec = \"A\", from = [\"X1\", \"Y5\"], to = [\"X2\", \"Y5\"], bottom = \"1F土台\", top = \"2F梁\", side = \"-Y\" }\nP2 = { spec = \"K\", from = [\"X1\", \"Y5\"], to = [\"X2\", \"Y5\"], bottom = \"1F土台\", top = \"2F梁\" }\n",
+            ),
+        ] {
+            assert_eq!(t.matches(from).count(), 1, "{from}");
+            *t = t.replace(from, to);
+        }
+        *t += "\n[wall_combinations]\nK1 = { specs = [\"A\", \"A\", \"B\", \"K\"], max = 6 }\n";
+        let s = body(&f);
+        // αh = 3.5×910/3400 = 0.9367…。片側の筋かい 2.0 は 1.873…、たすき掛け 4.0 は 3.747…
+        assert!(s.contains(r#"[1階], [*#"B"*], [#"W9"], [0.936], [1.87],"#), "{s}");
+        assert!(s.contains(r#"[1階], [*#"C"*], [#"W8"], [0.936], [3.74],"#), "{s}");
+        // 和は 2.5 + 2.5 + 1.873… + 3.5 = 10.373…。入力に書いた上限 6 と、その出所を示す
+        let capped = s.lines().find(|l| l.contains("[10.37]")).unwrap();
+        assert!(capped.starts_with(r#"[1階], [#"Y5"], [#"X1〜X2"], "#), "{capped}");
+        assert!(capped.contains("[6.00]") && capped.contains("K1"), "{capped}");
+        let (_, warnings) = typeset::typeset(s).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        // 低減も上限もない見本には、どちらの表も出さない
+        let plain = body(&sample());
+        assert!(!plain.contains("低減後の倍率") && !plain.contains("上限の出所"));
+    }
+
+    #[test]
+    fn says_when_the_walls_are_short() {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t
+            .lines()
+            .filter(|l| !l.starts_with("W1 ") && !l.starts_with("W2 "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let s = body(&f);
+        assert!(s.contains("存在壁量が不足する階・方向があります。"));
+        assert!(!s.contains("各方向とも、存在壁量が必要壁量以上です。"));
+    }
+
+    #[test]
+    fn tells_how_the_weights_are_added() {
+        let mut f = sample();
+        assert!(body(&f).contains("建物の外形から") && !body(&f).contains("長方形と仮定"));
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("aggregation = \"outline\"", "aggregation = \"rectangle\"");
+        assert!(body(&f).contains("長方形と仮定") && !body(&f).contains("建物の外形から"));
+    }
+
+    #[test]
+    fn makes_no_report_outside_the_supported_range() {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.lines().filter(|l| !l.starts_with("F2 = ")).collect::<Vec<_>>().join("\n");
+        let Err(Error::Input(message)) = pdf(&f) else { panic!("2階の床がない建物") };
+        assert!(message[0].starts_with("project.toml storeys.2F: "), "{message:?}");
+    }
+
+    #[test]
     fn refuses_wrong_input() {
         let mut f = sample();
         f.clear();
-        assert!(matches!(pdf(&f), Err(Error::Input(_))));
+        let e = pdf(&f).unwrap_err();
+        assert!(matches!(e, Error::Input(_)));
+        assert!(e.to_string().contains("project.toml"), "{e}");
+    }
+
+    #[test]
+    fn tells_a_typesetting_failure_from_wrong_input() {
+        // ファイルは読ませない
+        for source in ["#read(\"/etc/passwd\")", "#include \"other.typ\"", "#nothing"] {
+            let e = typeset::typeset(source.into()).unwrap_err();
+            assert!(matches!(e, Error::Typeset(_)), "{source}");
+            assert!(e.to_string().contains("プログラムの不具合"), "{e}");
+        }
     }
 }

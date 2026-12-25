@@ -1,4 +1,5 @@
 // 画面を web/dist に作る。--serve を付けると手元で開ける。
+// 環境変数 COVERAGE があれば、カバレッジを元のソースに結び付けるソースマップも作る。
 import { context } from 'esbuild';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
@@ -19,7 +20,7 @@ const ctx = await context({
   format: 'esm',
   target: 'es2022',
   outdir: out,
-  sourcemap: serve,
+  sourcemap: serve || !!process.env.COVERAGE,
 });
 await ctx.rebuild();
 if (serve) {

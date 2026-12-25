@@ -26,3 +26,37 @@ pub fn ifc(files_json: &str, unix_seconds: f64) -> Result<String, String> {
     bd_api::ifc(&files(files_json)?, now)
         .map_err(|e| serde_json::to_string(&e).unwrap_or_else(|e| e.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = include_str!("../../../examples/sample-2x2/project.toml");
+
+    fn input(text: &str) -> String {
+        serde_json::json!({ "project.toml": text }).to_string()
+    }
+
+    fn json(s: &str) -> serde_json::Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn passes_values_as_json() {
+        let a = json(&analyze(&input(SAMPLE)).unwrap());
+        assert_eq!(a["wall_quantity"]["ok"], true);
+        let edited = set_value(SAMPLE, r#"["members", "C9", "size"]"#, "[105, 105]").unwrap();
+        assert!(edited.contains(r#"to = ["X1", "Y3", "2F梁"], size = [105, 105] }"#));
+        assert!(ifc(&input(SAMPLE), 0.0).unwrap().starts_with("ISO-10303-21;"));
+    }
+
+    #[test]
+    fn failures_come_back_as_errors() {
+        // 入力の誤りは、結果の中で知らせる
+        assert!(json(&analyze(&input("format = 1")).unwrap())["wall_quantity"].is_null());
+        assert!(analyze("[").is_err() && ifc("[", 0.0).is_err());
+        assert!(set_value(SAMPLE, "[", "1").is_err());
+        assert!(set_value(SAMPLE, r#"["members", "ない"]"#, "1").is_err());
+        assert!(ifc(&input("format = 1"), 0.0).is_err());
+    }
+}

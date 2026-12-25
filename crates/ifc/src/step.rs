@@ -88,6 +88,7 @@ mod tests {
         assert_eq!(real(-1e-12), "0.0");
         assert_eq!(real(0.1), "0.1");
         assert_eq!(text("it's"), "'it''s'");
+        assert_eq!(text(r"a\b"), r"'a\\b'");
         assert_eq!(text("柱:C1"), "'\\X2\\67F1\\X0\\:C1'");
         assert_eq!(text("通り芯"), "'\\X2\\901A308A82AF\\X0\\'");
         assert_eq!(text("𠮷野"), "'\\X4\\00020BB7\\X0\\\\X2\\91CE\\X0\\'");
