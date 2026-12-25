@@ -162,13 +162,13 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         g.finish();
         Some(Grid { x: x?, y: y? })
     });
-    let levels = root.table("levels").and_then(|l| read_levels(&l));
     let floors = root.table("floors").map(|f| {
         let read = [f.table("1"), f.table("2")];
         f.finish();
         read
     });
     let roof = root.table("roof");
+    let levels = read_levels(floors.as_ref(), roof.as_ref());
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
     let report = match root.optional_table("report") {
@@ -192,8 +192,8 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     });
     let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, seismic) = project?;
     let levels = levels?;
-    if height.0 * 1000.0 < levels.eaves.0 {
-        root.error("height", "建築物の高さが軒高(levels.eaves)より低くなっています");
+    if height.0 * 1000.0 < levels.roof_beam_top.0 {
+        root.error("height", "建築物の高さが、小屋の横架材の天端(roof.beam_top_level)より低くなっています");
     }
 
     let b = Building {
@@ -260,17 +260,27 @@ fn read_loads(l: &Table) -> Option<Loads> {
     })
 }
 
-fn read_levels(l: &Table) -> Option<Levels> {
-    let v = |k: &str| l.number(k, 0.0..=16_000.0).map(Mm);
-    let (floor_1, floor_2, eaves) = (v("floor_1"), v("floor_2"), v("eaves"));
-    let beam_top_drop = l.number("beam_top_drop", 0.0..=300.0).map(Mm);
-    l.finish();
-    let levels =
-        Levels { floor_1: floor_1?, floor_2: floor_2?, eaves: eaves?, beam_top_drop: beam_top_drop? };
-    for (storey, key) in [(0, "floor_2"), (1, "eaves")] {
+/// 高さは、床のものを各階の表、小屋のものを `[roof]` から集める
+fn read_levels(floors: Option<&[Option<Table>; 2]>, roof: Option<&Table>) -> Option<Levels> {
+    const LEVEL: RangeInclusive<f64> = 0.0..=16_000.0;
+    let floor = |t: Option<&Table>| {
+        let t = t?;
+        let (level, drop) = (t.number("floor_level", LEVEL), t.number("beam_top_drop", 0.0..=300.0));
+        Some((Mm(level?), Mm(drop?)))
+    };
+    let [f1, f2] = floors.map_or([None, None], |f| [f[0].as_ref(), f[1].as_ref()]);
+    let (first, second) = (floor(f1), floor(f2));
+    let roof_beam_top = roof.and_then(|t| t.number("beam_top_level", LEVEL)).map(Mm);
+    let ((level_1, drop_1), (level_2, drop_2)) = (first?, second?);
+    let levels = Levels {
+        floors: [level_1, level_2],
+        beam_top_drops: [drop_1, drop_2],
+        roof_beam_top: roof_beam_top?,
+    };
+    for (storey, above, key) in [(0, f2, "floor_level"), (1, roof, "beam_top_level")] {
         let h = levels.storey_height(storey).0;
-        if !(2_000.0..=6_000.0).contains(&h) {
-            l.error(key, format!("{}階の階高が {h} mm になります(2000〜6000 mm)", storey + 1));
+        if let Some(t) = above.filter(|_| !(2_000.0..=6_000.0).contains(&h)) {
+            t.error(key, format!("{}階の階高が {h} mm になります(2000〜6000 mm)", storey + 1));
         }
     }
     Some(levels)

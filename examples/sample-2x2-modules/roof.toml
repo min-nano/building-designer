@@ -1,3 +1,5 @@
+beam_top_level = 6022      # 設計GLから小屋の横架材(軒桁、小屋梁)の天端までの高さ mm
+
 # 小屋の横架材
 [beams]
 R1 = { kind = "軒桁", from = "X1 Y1", to = "X5 Y1", size = [120, 180] }

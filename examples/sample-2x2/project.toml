@@ -40,13 +40,6 @@ wall_insulation = "standard"     # 同上。付加断熱は additional = { densi
 x = { X1 = 0, X2 = 910, X3 = 1820, X4 = 2730, X5 = 3640 }
 y = { Y1 = 0, Y2 = 910, Y3 = 1820, Y4 = 2730, Y5 = 3640 }
 
-# 設計GLからの高さ mm
-[levels]
-floor_1 = 550
-floor_2 = 3350
-eaves = 6022
-beam_top_drop = 28         # 床の仕上げ面から横架材の天端まで
-
 # 壁の仕様。面材1面、筋かい1組ごとに分け、階の walls で重ねて配置する。A、B、… は図に書く符号
 [wall_specs]
 A = { type = "plywood", mount = "outset", thickness = 9, nail = "N50", spacing = [150, 150] }  # outset は大壁、inset は真壁。間隔は外周、その他
@@ -54,6 +47,8 @@ B = { type = "brace", size = [45, 90] }
 C = { type = "cross-brace", size = [45, 90] }  # たすき掛け
 
 [floors.1]
+floor_level = 550          # 設計GLから床の仕上げ面までの高さ mm
+beam_top_drop = 28         # 床の仕上げ面から横架材(1階は土台)の天端までの下がり mm
 outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
 
 # 見付面積 m²(床から1.35 m以下を除き、上の階を含む)
@@ -91,6 +86,8 @@ D3 = { kind = "土台", from = "X1 Y5", to = "X5 Y5", size = [120, 120] }
 D4 = { kind = "土台", from = "X1 Y1", to = "X1 Y5", size = [120, 120] }
 
 [floors.2]
+floor_level = 3350
+beam_top_drop = 28
 outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
 wind_area = { x = 7.6, y = 7.6 }
 
@@ -119,6 +116,9 @@ G2 = { kind = "胴差", from = "X5 Y1", to = "X5 Y5", size = [120, 180] }
 G3 = { kind = "胴差", from = "X1 Y5", to = "X5 Y5", size = [120, 240] }
 G4 = { kind = "胴差", from = "X1 Y1", to = "X1 Y5", size = [120, 180] }
 G5 = { kind = "床大梁", from = "X3 Y1", to = "X3 Y5", size = [120, 270] }
+
+[roof]
+beam_top_level = 6022      # 設計GLから小屋の横架材(軒桁、小屋梁)の天端までの高さ mm
 
 # 小屋の横架材
 [roof.beams]

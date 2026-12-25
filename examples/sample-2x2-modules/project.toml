@@ -1,6 +1,6 @@
 # 見本。sample-2x2 と同じ建物を、モジュールに分けて書いたもの。
 format = 1
-import = "frame.toml"      # 通り芯と高さ
+import = "frame.toml"      # 通り芯
 id = "sample-2x2"          # IFCの番号の元。物件ごとに変え、途中で変えない
 name = "見本 総2階 2間×2間"
 
