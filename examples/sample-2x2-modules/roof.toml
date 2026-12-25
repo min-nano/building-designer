@@ -1,0 +1,7 @@
+# 小屋の横架材
+[members]
+R1 = { role = "軒桁", from = ["X1", "Y1", "RFL"], to = ["X5", "Y1", "RFL"], alignment = "top", size = [120, 180] }
+R2 = { role = "小屋梁", from = ["X5", "Y1", "RFL"], to = ["X5", "Y5", "RFL"], alignment = "top", size = [120, 180] }
+R3 = { role = "軒桁", from = ["X1", "Y5", "RFL"], to = ["X5", "Y5", "RFL"], alignment = "top", size = [120, 180] }
+R4 = { role = "小屋梁", from = ["X1", "Y1", "RFL"], to = ["X1", "Y5", "RFL"], alignment = "top", size = [120, 180] }
+R5 = { role = "小屋梁", from = ["X3", "Y1", "RFL"], to = ["X3", "Y5", "RFL"], alignment = "top", size = [120, 210] }

@@ -1,0 +1,26 @@
+[floors]
+F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
+
+# 四隅の通し柱は floor-1.toml に書いてある
+[members]
+C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2", "Y1", "RFL"], size = [120, 120] }
+C26 = { role = "柱", from = ["X4", "Y1", "2F梁"], to = ["X4", "Y1", "RFL"], size = [120, 120] }
+C27 = { role = "柱", from = ["X2", "Y5", "2F梁"], to = ["X2", "Y5", "RFL"], size = [120, 120] }
+C28 = { role = "柱", from = ["X4", "Y5", "2F梁"], to = ["X4", "Y5", "RFL"], size = [120, 120] }
+C29 = { role = "柱", from = ["X1", "Y3", "2F梁"], to = ["X1", "Y3", "RFL"], size = [120, 120] }
+C30 = { role = "柱", from = ["X5", "Y2", "2F梁"], to = ["X5", "Y2", "RFL"], size = [120, 120] }
+C31 = { role = "柱", from = ["X5", "Y4", "2F梁"], to = ["X5", "Y4", "RFL"], size = [120, 120] }
+G1 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y1", "2F梁"], alignment = "top", size = [120, 240] }
+G2 = { role = "胴差", from = ["X5", "Y1", "2F梁"], to = ["X5", "Y5", "2F梁"], alignment = "top", size = [120, 180] }
+G3 = { role = "胴差", from = ["X1", "Y5", "2F梁"], to = ["X5", "Y5", "2F梁"], alignment = "top", size = [120, 240] }
+G4 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X1", "Y5", "2F梁"], alignment = "top", size = [120, 180] }
+G5 = { role = "床大梁", from = ["X3", "Y1", "2F梁"], to = ["X3", "Y5", "2F梁"], alignment = "top", size = [120, 270] }
+
+[walls]
+W21 = { spec = "A", from = ["X1", "Y1"], to = ["X2", "Y1"], bottom = "2F梁", top = "RFL", side = "-Y" }
+W22 = { spec = "A", from = ["X4", "Y1"], to = ["X5", "Y1"], bottom = "2F梁", top = "RFL", side = "-Y" }
+W23 = { spec = "A", from = ["X1", "Y5"], to = ["X2", "Y5"], bottom = "2F梁", top = "RFL", side = "+Y" }
+W24 = { spec = "A", from = ["X4", "Y5"], to = ["X5", "Y5"], bottom = "2F梁", top = "RFL", side = "+Y" }
+W25 = { spec = "A", from = ["X1", "Y1"], to = ["X1", "Y3"], bottom = "2F梁", top = "RFL", side = "-X" }
+W27 = { spec = "A", from = ["X5", "Y1"], to = ["X5", "Y2"], bottom = "2F梁", top = "RFL", side = "+X" }
+W28 = { spec = "A", from = ["X5", "Y4"], to = ["X5", "Y5"], bottom = "2F梁", top = "RFL", side = "+X" }

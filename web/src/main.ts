@@ -1,0 +1,314 @@
+import * as engine from './engine';
+import type { Analysis, Bar, Files } from './types';
+import { LAYERS, Viewer } from './viewer';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const ENTRY = 'project.toml';
+// 線材は、入力の role の名前で呼ぶ
+const KIND = { panel: '耐力壁(面材)', brace: '耐力壁(筋かい)', device: '耐力壁(部品)', slab: '床' };
+const DRAFT = 'building-designer/draft';
+const text = $<HTMLTextAreaElement>('text');
+
+/** 要素を作る。文字は必ず文字として入れ、HTML として読ませない。 */
+function el(tag: string, props: Record<string, unknown> = {}, ...children: (Node | string)[]): HTMLElement {
+  const e: HTMLElement = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
+}
+
+let files: Files = {};
+let current = ENTRY;
+let analysis: Analysis;
+let selected: Bar | null = null;
+let undo: { files: Files; at: number }[] = [];
+let viewer: Viewer | null = null;
+
+let toastTimer = 0;
+function toast(message: string, hold = false) {
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  if (!hold) toastTimer = window.setTimeout(() => { $('toast').hidden = true; }, 5000);
+}
+
+/** 入力を差し替えて計算し直す。続けて打った文字は1回分の取り消しにまとめる。 */
+function change(next: Files, typing = false) {
+  const now = Date.now(), last = undo[undo.length - 1];
+  if (!typing || !last || now - last.at > 1200) undo.push({ files, at: now });
+  else last.at = now;
+  if (undo.length > 200) undo.shift();
+  files = next;
+  recalc();
+}
+
+function recalc() {
+  analysis = engine.analyze(files);
+  try { localStorage.setItem(DRAFT, JSON.stringify(files)); } catch { /* 保存できない環境でも使える */ }
+  $<HTMLButtonElement>('undo').disabled = !undo.length;
+  const ok = analysis.building !== null;
+  if (ok) { $('name').textContent = analysis.building!.name; viewer?.show(analysis); }
+  $('stale').hidden = ok;
+  for (const id of ['ifc', 'pdf']) $<HTMLButtonElement>(id).disabled = !analysis.wall_quantity;
+  drawTabs(); drawEditor(); drawProblems(); drawMember(); drawResult();
+}
+
+// ---- 入力 ----
+/** 計算に使うファイルを読み込みの順に並べ、使っていないファイルを後ろに置く */
+const fileNames = () => [...new Set([ENTRY, ...analysis.files, ...Object.keys(files)])];
+
+function drawTabs() {
+  if (!fileNames().includes(current)) current = ENTRY;
+  const bad = new Set([...analysis.diagnostics, ...analysis.stops].map((d) => d.file));
+  $('tabs').replaceChildren(...fileNames().map((name) => {
+    const b = el('button', { textContent: name.replace('.toml', ''), className: bad.has(name) ? 'bad' : analysis.files.includes(name) ? '' : 'unused', onclick: () => openFile(name) });
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', String(name === current));
+    return b;
+  }));
+}
+
+function openFile(name: string) { current = name; drawTabs(); drawEditor(); drawProblems(); text.scrollTop = 0; $('lines').scrollTop = 0; }
+
+function drawEditor() {
+  const body = files[current] ?? '';
+  if (text.value !== body) text.value = body;
+  const bad = new Set(analysis.diagnostics.filter((d) => d.file === current).map((d) => d.line));
+  $('lines').replaceChildren(...body.split('\n').map((_, i) => el(bad.has(i + 1) ? 'b' : 'span', {}, `${i + 1}\n`)));
+  $('lines').scrollTop = text.scrollTop;
+}
+
+/** 指定の行を選んだ状態で開く */
+function goto(file: string, line: number) {
+  setView('input');
+  openFile(file);
+  const rows = (files[file] ?? '').split('\n'), start = rows.slice(0, line - 1).reduce((n, r) => n + r.length + 1, 0);
+  text.focus({ preventScroll: true });
+  text.setSelectionRange(start, start + (rows[line - 1]?.length ?? 0));
+  text.scrollTop = Math.max(0, (line - 6) * parseFloat(getComputedStyle(text).lineHeight));
+}
+
+function drawProblems() {
+  const rows = [
+    ...analysis.diagnostics,
+    ...analysis.stops.map((s) => ({ ...s, message: `${s.item}: ${s.message}` })),
+  ];
+  const nodes: Node[] = rows.length ? [el('ul', {}, ...rows.map((r) =>
+    el('li', {}, el('button', { onclick: () => goto(r.file, r.line) }, el('b', {}, `${r.file} ${r.line}行目`), r.message))))] : [];
+  if (current !== ENTRY && !analysis.files.includes(current)) {
+    const name = current;
+    nodes.unshift(el('p', {}, `このファイルは計算に使っていません。使うには、読み込む表に import = "${name}" と書きます。`,
+      el('button', { onclick: () => { const { [name]: _, ...rest } = files; change(rest); } }, '一覧から外す')));
+  }
+  $('problems').replaceChildren(...nodes);
+}
+
+// ---- 選んだ部材 ----
+function drawMember() {
+  const box = $('member'), s = selected;
+  const bar = s && analysis.bars.find((b) => b.item === s.item);
+  if (!analysis.building) return; // 誤りがある間は直前の表示を残す
+  box.hidden = !bar;
+  if (!bar) { selected = null; return; }
+  const id = bar.id, size = bar.table !== 'walls';
+  const row = bar.table === 'walls' ? analysis.wall_quantity?.walls.flat().find((w) => w.id === id) : undefined;
+  const parts: Node[] = [el('h2', {}, `${bar.kind in KIND ? KIND[bar.kind as keyof typeof KIND] : bar.name} ${id}`)];
+  if (row) {
+    const spec = analysis.wall_quantity?.specs.find((x) => x.symbol === row.symbol)?.spec ?? '';
+    parts.push(el('p', {}, `${spec}(倍率 ${row.multiplier.toFixed(2)}、長さ ${Math.round(row.length_mm)} mm)`));
+  }
+  if (analysis.wall_quantity?.uncounted.includes(id) && bar.table === 'walls') {
+    parts.push(el('p', {}, '階の途中で終わるか階をまたぐので、存在壁量に算入していません'));
+  }
+  if (bar.table === 'walls') {
+    const now = analysis.building.walls.find((x) => x.id === id)?.spec;
+    // 向きの書き方(side、foot)が同じ、同じ種類の仕様だけを選べるようにする
+    const specs = analysis.building.wall_specs;
+    const mine = specs.find((x) => x.id === now);
+    const select = el('select', { id: 'spec' }, ...specs.filter((x) => x.layer === mine?.layer && x.needs_foot === mine.needs_foot).map((x) =>
+      el('option', { value: x.id, selected: x.id === now }, `${x.id} ${x.name}(倍率 ${x.multiplier})`))) as HTMLSelectElement;
+    select.onchange = () => change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'spec'], JSON.stringify(select.value)) });
+    parts.push(el('div', { className: 'size' }, el('label', {}, '仕様', select)));
+  }
+  if (size) {
+    const names = bar.start[0] === bar.end[0] && bar.start[1] === bar.end[1] ? ['X', 'Y'] : ['幅', 'せい'], now = [bar.width, bar.depth];
+    const inputs = names.map((n, i) => el('input', { id: `size${i}`, type: 'number', step: 15, value: String(now[i]), inputMode: 'numeric' }) as HTMLInputElement);
+    const apply = () => {
+      if (inputs.some((i) => !Number.isFinite(i.valueAsNumber))) return;
+      const value = `[${inputs.map((i) => i.valueAsNumber).join(', ')}]`;
+      change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'size'], value) });
+    };
+    for (const i of inputs) i.onchange = apply;
+    parts.push(el('div', { className: 'size' }, ...names.flatMap((n, i) => [el('label', {}, n, inputs[i]!)]), 'mm'));
+  }
+  parts.push(el('button', { onclick: () => goto(bar.file, bar.line) }, '入力の行を開く'));
+  const focused = document.activeElement?.id;
+  box.replaceChildren(...parts);
+  if (focused === 'spec' || focused?.startsWith('size')) document.getElementById(focused)?.focus();
+}
+
+// ---- 重さの集計の仕方 ----
+function loadAggregation(): HTMLElement {
+  const now = analysis.building!.loads.aggregation, place = analysis.aggregation_place!;
+  const options: [string, string][] = [['outline', '建物の外形から'], ['rectangle', '長方形と仮定(表計算ツールと同じ)']];
+  const select = el('select', { id: 'aggregation' }, ...options.map(([value, name]) => el('option', { value, selected: value === now }, name))) as HTMLSelectElement;
+  select.onchange = () => {
+    change({ ...files, [place.file]: engine.setValue(files[place.file]!, place.path, JSON.stringify(select.value)) });
+    document.getElementById('aggregation')?.focus();
+  };
+  return el('div', { className: 'size' }, el('label', {}, '重さの集計', select));
+}
+
+// ---- 計算書の用紙と縮尺 ----
+const PAPERS = ['A4', 'A4横', 'A3', 'A3横'];
+const SCALES = [30, 50, 100, 150, 200];
+
+function reportSetup(): HTMLElement {
+  const { paper, scale } = analysis.building!.report, place = analysis.report_place;
+  const now = { paper, scale: scale ? `1/${scale}` : 'auto' };
+  const pick = (key: 'paper' | 'scale', label: string, options: [string, string][]) => {
+    const select = el('select', { id: key }, ...options.map(([value, name]) => el('option', { value, selected: value === now[key] }, name))) as HTMLSelectElement;
+    select.onchange = () => {
+      const value = JSON.stringify(select.value);
+      if (place) {
+        change({ ...files, [place.file]: engine.setValue(files[place.file]!, [...place.path, key], value) });
+      } else {
+        const next = { ...now, [key]: select.value }, body = files[ENTRY]!;
+        change({ ...files, [ENTRY]: `${body}${body.endsWith('\n') ? '' : '\n'}\n# 計算書の用紙と、図の縮尺\n[report]\npaper = "${next.paper}"\nscale = "${next.scale}"\n` });
+      }
+      document.getElementById(key)?.focus();
+    };
+    return el('label', {}, label, select);
+  };
+  const scales = [...new Set([...SCALES, ...(scale ? [scale] : [])])].sort((a, b) => a - b);
+  return el('div', { className: 'size' },
+    pick('paper', '計算書の用紙', PAPERS.map((p) => [p, p])),
+    pick('scale', '図の縮尺', [['auto', '自動'], ...scales.map((n): [string, string] => [`1/${n}`, `1/${n}`])]));
+}
+
+// ---- 結果 ----
+const up = (v: number) => (Math.ceil(v * 10 - 1e-6) / 10).toFixed(1);
+const down = (v: number) => (Math.floor(v * 10 + 1e-6) / 10).toFixed(1);
+
+function drawResult() {
+  const w = analysis.wall_quantity, box = $('result');
+  if (!w) {
+    box.replaceChildren(el('h2', { className: 'ng' }, '計算していません'),
+      el('p', {}, analysis.diagnostics.length ? '入力の誤りを直すと計算します。' : 'この版の対応範囲を外れています。理由は入力欄の下にあります。'));
+    return;
+  }
+  const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.id));
+  const table = (head: string[], rows: (string | Node)[][]) => el('div', { className: 'scroll' }, el('table', {},
+    el('thead', {}, el('tr', {}, ...head.map((h) => el('th', {}, h)))),
+    el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => (c instanceof HTMLTableCellElement ? c : el('td', {}, c))))))));
+  const ng = w.judgements.filter((j) => !j.ok);
+  const nodes: Node[] = [
+    el('h2', { className: w.ok ? 'ok' : 'ng' }, w.ok ? '壁量は足りています' : `壁量が足りません(${ng.map((j) => `${j.storey}階${j.direction.toUpperCase()}方向`).join('、')})`),
+    el('p', {}, '確かめたのは壁量だけです。壁の配置や柱、接合部、基礎は計算していません。'),
+    loadAggregation(),
+    reportSetup(),
+    table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
+      `${j.storey}階 ${j.direction.toUpperCase()}`, up(j.required), down(j.existing), j.sufficiency_text,
+      el('span', { className: j.ok ? 'ok' : 'ng' }, j.ok ? 'OK' : 'NG')])),
+    el('h3', {}, '必要壁量の計算過程'),
+    ...w.steps.map((s) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
+      el('summary', {}, s.title, el('b', {}, s.result)),
+      el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
+      el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`))),
+    el('h3', {}, '存在壁量'),
+    table(['符号', '仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier.toFixed(2)])), el('br'),
+    ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
+      r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
+      down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),
+    el('h3', {}, '前提と、確かめていないこと'),
+    el('ul', {}, ...w.assumptions.map((a) => el('li', {}, a))),
+  ];
+  box.replaceChildren(...nodes);
+}
+
+// ---- 書き出し ----
+declare global {
+  interface Window {
+    /** 画面を載せる側(デスクトップアプリなど)が保存の方法を持つときに入れる */
+    hostSave?: (name: string, data: Blob) => Promise<void>;
+  }
+}
+
+async function save(data: BlobPart, type: string, extension: string) {
+  const name = `${(analysis.building?.name ?? 'building').replace(/[\\/:*?"<>|\s]+/g, '_')}.${extension}`;
+  const blob = new Blob([data], { type });
+  if (window.hostSave) {
+    await window.hostSave(name, blob);
+  } else {
+    const url = URL.createObjectURL(blob);
+    el('a', { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+  toast(`${name} を書き出しました`);
+}
+
+$('ifc').onclick = async () => {
+  try { await save(engine.ifc(files), 'application/x-step', 'ifc'); } catch (e) { toast(`IFCを書き出せませんでした: ${e}`); }
+};
+$('pdf').onclick = async () => {
+  const b = $<HTMLButtonElement>('pdf');
+  b.disabled = true;
+  toast('計算書を作っています。初回はフォントを読むため時間がかかります', true);
+  try { await save(await engine.pdf(files), 'application/pdf', 'pdf'); } catch (e) { toast(`計算書を作れませんでした: ${(e as Error).message}`); }
+  b.disabled = !analysis.wall_quantity;
+};
+
+// ---- 全体 ----
+function setView(v: string) {
+  document.body.dataset.view = v;
+  for (const b of $('views').children as HTMLCollectionOf<HTMLElement>) b.setAttribute('aria-pressed', String(b.dataset.to === v));
+}
+$('views').onclick = (e) => { const to = (e.target as HTMLElement).dataset.to; if (to) setView(to); };
+$('angles').onclick = (e) => { const a = (e.target as HTMLElement).dataset.angle; if (a) viewer?.view(a as 'all'); };
+text.oninput = () => change({ ...files, [current]: text.value }, true);
+text.onscroll = () => { $('lines').scrollTop = text.scrollTop; };
+$('undo').onclick = () => { const u = undo.pop(); if (u) { files = u.files; recalc(); } };
+$('open').onclick = () => $('files').click();
+$<HTMLInputElement>('files').onchange = async (e) => {
+  const input = e.target as HTMLInputElement, list = [...(input.files ?? [])];
+  const next = Object.fromEntries(await Promise.all(list.map(async (f) => [f.name, await f.text()] as const)));
+  input.value = '';
+  // project.toml を含まないときは、今の物件に加えるモジュールとして扱う
+  if (!list.length) return;
+  change(ENTRY in next ? next : { ...files, ...next });
+  openFile(ENTRY in next ? ENTRY : list[0]!.name);
+};
+
+function layers() {
+  $('layers').replaceChildren(...LAYERS.map((l, i) => {
+    const swatch = el('i');
+    swatch.style.background = l.color;
+    const b = el('button', { onclick: () => {
+      const on = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', String(on));
+      viewer?.toggle(i, on);
+    } }, swatch, l.name);
+    b.setAttribute('aria-pressed', 'true');
+    return b;
+  }));
+}
+
+function draft(): Files | null {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(DRAFT) ?? 'null');
+    return v && typeof v === 'object' && Object.values(v).every((t) => typeof t === 'string') ? (v as Files) : null;
+  } catch { return null; }
+}
+
+async function start() {
+  const [sample] = await Promise.all([fetch('sample.json').then((r) => r.json() as Promise<Files>), engine.load()]);
+  files = draft() ?? sample;
+  try {
+    viewer = new Viewer($<HTMLCanvasElement>('canvas'), $('labels'));
+    viewer.onSelect = (bar) => { selected = bar; drawMember(); };
+    layers();
+  } catch (e) { toast((e as Error).message, true); }
+  setView('model');
+  recalc();
+  Object.assign(window, { app: { viewer, analysis: () => analysis, files: () => files } });
+}
+start().catch((e) => toast(`起動できませんでした: ${e}`, true));

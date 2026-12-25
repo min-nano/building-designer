@@ -1,0 +1,21 @@
+[package]
+name = "bd-wasm-report"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "ブラウザ用の計算書PDF"
+
+# wasm-bindgen が作るコードは unsafe を含むため、workspace の禁止を使わない
+[lints.clippy]
+all = "warn"
+
+[dependencies]
+bd-report.workspace = true
+bd-model.workspace = true
+serde_json.workspace = true
+wasm-bindgen.workspace = true
+
+[lib]
+crate-type = ["cdylib"]

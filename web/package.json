@@ -1,0 +1,16 @@
+{
+  "name": "building-designer-web",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "wasm": "sh build-wasm.sh",
+    "check": "tsc --noEmit",
+    "build": "tsc --noEmit && node build.mjs",
+    "start": "node build.mjs --serve"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0"
+  }
+}

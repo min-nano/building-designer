@@ -1,0 +1,242 @@
+//! 部材の下端と上端。階の途中で終わる部材と、階をまたぐ部材を確かめる。
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+use bd_api::{Analysis, Files, Timestamp, analyze, ifc};
+use common::{edited, sample};
+
+/// 横架材の天端(設計GLから)
+const TOPS: [f64; 3] = [522.0, 3322.0, 6022.0];
+
+/// 見本の1階のファイルの表に、部材を書き足す
+fn with(columns: &str, walls: &str) -> Files {
+    let mut f = sample();
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t
+        .replace("[members]\n", &format!("[members]\n{columns}\n"))
+        .replace("[walls]\n", &format!("[walls]\n{walls}\n"));
+    f
+}
+
+/// 材軸の下と上の高さ
+fn heights(a: &Analysis, item: &str) -> [f64; 2] {
+    let b = a.bars.iter().find(|b| b.item == item).unwrap_or_else(|| panic!("{item} {:?}", a.diagnostics));
+    [b.start[2], b.end[2]]
+}
+
+fn messages(f: &Files) -> Vec<String> {
+    analyze(f).diagnostics.iter().map(|d| d.message.clone()).collect()
+}
+
+#[test]
+fn a_column_ends_where_it_is_written() {
+    let columns = r#"P1 = { role = "柱", from = ["X2", "Y3", "1F土台"], to = ["X2", "Y3", "RFL"], size = [120, 120] }
+P2 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], size = [120, 120] }
+P3 = { role = "柱", from = { at = ["X4", "Y3", "2F梁"], offset = [0, 0, -300] }, to = { at = ["X4", "Y3", "RFL"], offset = [0, 0, -450] }, size = [120, 120] }"#;
+    let a = analyze(&with(columns, ""));
+    // P1 の上には横架材がない。P2 は床大梁 G5(せい 270)の下で止まる
+    assert_eq!(heights(&a, "members.P1"), [TOPS[0], TOPS[2]]);
+    assert_eq!(heights(&a, "members.P2"), [TOPS[0], TOPS[1] - 270.0]);
+    assert_eq!(heights(&a, "members.P3"), [TOPS[1] - 300.0, TOPS[2] - 450.0]);
+    let text = ifc(&with(columns, ""), Timestamp { unix_seconds: 0 }).unwrap();
+    assert!(text.contains("'EndStorey',$,IFCLABEL('RFL')") && text.contains("'EndStorey',$,IFCLABEL('2FL')"));
+}
+
+#[test]
+fn a_beam_can_be_lowered() {
+    let g5 = r#"from = ["X3", "Y1", "2F梁"], to = ["X3", "Y5", "2F梁"]"#;
+    let f = edited("floor-2.toml", g5, &format!("{g5}, offset = [0, 0, -300]"));
+    let a = analyze(&f);
+    assert_eq!(heights(&a, "members.G5"), [TOPS[1] - 300.0 - 135.0; 2]);
+}
+
+/// Y3 通りの、1階から小屋までの通し柱2本
+const TALL: &str = r#"P1 = { role = "柱", from = ["X2", "Y3", "1F土台"], to = ["X2", "Y3", "RFL"], size = [120, 120] }
+P2 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "RFL"], size = [120, 120] }"#;
+
+#[test]
+fn only_walls_of_one_storey_are_counted() {
+    let before = analyze(&sample()).wall_quantity.unwrap();
+    assert!(before.uncounted.is_empty());
+    let wall = |id: &str, bottom: &str, top: &str| {
+        format!(
+            "{id} = {{ spec = \"A\", from = [\"X2\", \"Y3\"], to = [\"X3\", \"Y3\"], bottom = {bottom}, top = {top}, side = \"+Y\" }}\n"
+        )
+    };
+    // 腰壁、垂れ壁、階をまたぐ壁。どれも算入せず、id を知らせる
+    for (bottom, top, z) in [
+        (r#""1F土台""#, r#"{ level = "1F土台", offset = 900 }"#, [TOPS[0], TOPS[0] + 900.0]),
+        (r#"{ level = "2F梁", offset = -600 }"#, r#""2F梁""#, [TOPS[1] - 600.0, TOPS[1]]),
+        (r#""1F土台""#, r#""RFL""#, [TOPS[0], TOPS[2]]),
+        (
+            r#"{ level = "1F土台", offset = 1400 }"#,
+            r#"{ level = "2F梁", offset = 1400 }"#,
+            [TOPS[0] + 1400.0, TOPS[1] + 1400.0],
+        ),
+    ] {
+        let f = with(TALL, &wall("Q1", bottom, top));
+        let a = analyze(&f);
+        let w = a.wall_quantity.as_ref().unwrap();
+        assert_eq!(w.uncounted, ["Q1"], "{bottom} {top}");
+        assert!(w.assumptions[0].contains("壁 Q1 は"));
+        for (b, w) in before.judgements.iter().zip(&w.judgements) {
+            assert_eq!(b.existing.0, w.existing.0);
+        }
+        let panel = a.bars.iter().find(|b| b.item == "walls.Q1").unwrap();
+        let (middle, half) = (panel.start[2], panel.depth / 2.0);
+        assert!((middle - half - z[0]).abs() < 1e-9 && (middle + half - z[1]).abs() < 1e-9);
+        assert!(ifc(&f, Timestamp { unix_seconds: 0 }).is_ok());
+    }
+    // ほかのレベルからのずれで書いても、階の高さにそろえば算入する
+    let a = analyze(&with(
+        TALL,
+        &wall("Q1", r#"{ level = "2F梁", offset = -2800 }"#, r#"{ level = "1F土台", offset = 2800 }"#),
+    ));
+    let w = a.wall_quantity.unwrap();
+    assert!(w.uncounted.is_empty());
+    assert_eq!(w.judgements[0].existing.0, before.judgements[0].existing.0 + 91.0 * 2.5);
+    // 上下に並べた壁は、同じ面でも重なりにならない
+    let stacked = wall("Q1", r#""1F土台""#, r#"{ level = "1F土台", offset = 900 }"#)
+        + &wall("Q2", r#"{ level = "1F土台", offset = 900 }"#, r#""2F梁""#);
+    assert!(messages(&with(TALL, &stacked)).is_empty());
+    let stacked = wall("Q1", r#""1F土台""#, r#"{ level = "1F土台", offset = 900 }"#)
+        + &wall("Q2", r#"{ level = "1F土台", offset = 800 }"#, r#""2F梁""#);
+    assert!(messages(&with(TALL, &stacked))[0].contains("Q1 と同じ面で重なって"));
+}
+
+#[test]
+fn a_wall_needs_columns_over_its_height() {
+    let wall = r#"Q1 = { spec = "A", from = ["X2", "Y3"], to = ["X3", "Y3"], bottom = "1F土台", top = "RFL", side = "+Y" }"#;
+    // 上下に継いだ柱でもよい
+    let joined = TALL.replace(
+        r#"P2 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "RFL"]"#,
+        r#"P3 = { role = "柱", from = ["X3", "Y3", "2F梁"], to = ["X3", "Y3", "RFL"], size = [120, 120] }
+P2 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"]"#,
+    );
+    assert!(messages(&with(&joined, wall)).is_empty());
+    let gap = joined.replace(
+        r#"P3 = { role = "柱", from = ["X3", "Y3", "2F梁"]"#,
+        r#"P3 = { role = "柱", from = { at = ["X3", "Y3", "2F梁"], offset = [0, 0, 300] }"#,
+    );
+    let short = TALL.replace(
+        r#"role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "RFL"]"#,
+        r#"role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"]"#,
+    );
+    for columns in [gap, short] {
+        let m = messages(&with(&columns, wall));
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!(m[0].contains("to の位置の柱が、壁の下端から上端まで続いていません"), "{m:?}");
+    }
+}
+
+/// 3階建てでは、通し柱が何階までかを区別できる。壁量計算は対応していないと知らせる
+#[test]
+fn three_storeys_are_read_but_not_calculated() {
+    let mut f = sample();
+    let p = f.get_mut("project.toml").unwrap();
+    *p = p.replace("height = 7.2 ", "height = 10.2 ");
+    let r = f.get_mut("frame.toml").unwrap();
+    *r = r
+        .replace("[storeys]\n", "\"3F梁\" = { height = 6022 }\n[storeys]\n")
+        .replace("RFL = { height = 6022 }", "RFL = { height = 8800 }")
+        .replace(r#"top = "RFL""#, r#"top = "3F梁""#)
+        + r#"3F = { floor_level = "3F梁", bottom = "3F梁", top = "RFL", wind_area = { x = 1, y = 1 } }"#;
+    for name in ["floor-1.toml", "floor-2.toml", "roof.toml"] {
+        let t = f.get_mut(name).unwrap();
+        *t = t.replace("\"RFL\"", "\"3F梁\"");
+    }
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t.replace(
+        r#"C2 = { role = "柱", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y1", "3F梁"]"#,
+        r#"C2 = { role = "柱", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y1", "RFL"]"#,
+    );
+    let a = analyze(&f);
+    assert_eq!(heights(&a, "members.C1")[1], 6022.0 - 180.0);
+    assert_eq!(heights(&a, "members.C2")[1], 8800.0);
+    assert!(a.wall_quantity.is_none());
+    assert!(a.stops[0].message.contains("3階建て"), "{:?}", a.stops);
+}
+
+/// 見本の1階のファイルに書き足した線材の、軸の両端
+fn axis(a: &Analysis, id: &str) -> [[f64; 3]; 2] {
+    let b = a.bars.iter().find(|b| b.id == id).unwrap_or_else(|| panic!("{:?}", a.diagnostics));
+    [b.start, b.end]
+}
+
+#[test]
+fn an_inclined_member_keeps_its_line() {
+    // X に 1820、Z に 2800 上がる部材を、中心と上面で押さえる
+    let line = r#"from = ["X3", "Y3", "1F土台"], to = ["X5", "Y3", "2F梁"], size = [90, 120]"#;
+    let members = format!(
+        "S1 = {{ role = \"斜材\", alignment = \"center\", {line} }}\nS2 = {{ role = \"小屋梁\", alignment = \"top\", {} }}",
+        line.replace("Y3", "Y4")
+    );
+    let a = analyze(&with(&members, ""));
+    assert_eq!(axis(&a, "S1"), [[1820.0, 1820.0, TOPS[0]], [3640.0, 1820.0, TOPS[1]]]);
+    // 上面から、材軸に直交して 60 mm 下がった所が中心
+    let length = 1820f64.hypot(2800.0);
+    let down = [2800.0 / length * 60.0, 0.0, -1820.0 / length * 60.0];
+    for (got, z, x) in [(axis(&a, "S2")[0], TOPS[0], 1820.0), (axis(&a, "S2")[1], TOPS[1], 3640.0)] {
+        for (got, line, d) in [(got[0], x, down[0]), (got[1], 2730.0, down[1]), (got[2], z, down[2])] {
+            assert!((got - line - d).abs() < 1e-9);
+        }
+    }
+    // 上から書いても、低い方の端から同じ形になる
+    let turned = r#"S1 = { role = "斜材", alignment = "center", from = ["X5", "Y3", "2F梁"], to = ["X3", "Y3", "1F土台"], size = [90, 120] }"#;
+    assert_eq!(axis(&analyze(&with(turned, "")), "S1"), axis(&a, "S1"));
+}
+
+/// 同じ形でも、柱とみなすかどうかは role で決まる
+#[test]
+fn the_role_decides_what_counts_as_a_column() {
+    let post = "C5 = { role = \"柱\"";
+    let m = messages(&edited("floor-1.toml", post, "C5 = { role = \"斜材\""));
+    assert!(m.iter().any(|m| m.contains("walls.W1: to の位置に柱がありません")), "{m:?}");
+
+    let member = |role: &str| {
+        with(
+            &format!(
+                "S1 = {{ role = \"{role}\", from = [\"X3\", \"Y3\", \"1F土台\"], to = [\"X4\", \"Y3\", \"2F梁\"], alignment = \"center\", size = [120, 120] }}"
+            ),
+            "",
+        )
+    };
+    let before = analyze(&sample()).wall_quantity.unwrap();
+    for (role, class, note) in [
+        ("柱", "IFCCOLUMN", "傾いた柱 S1 は"),
+        ("斜材", "IFCMEMBER", "斜材 S1 は"),
+        ("床小梁", "IFCBEAM", ""),
+    ] {
+        let f = member(role);
+        let w = analyze(&f).wall_quantity.unwrap();
+        // 役割を変えても、壁量の値は変わらない
+        assert_eq!(w.judgements[0].existing.0, before.judgements[0].existing.0);
+        let notes = w.assumptions.iter().filter(|a| a.contains("S1")).count();
+        assert_eq!(notes, usize::from(!note.is_empty()));
+        assert!(w.assumptions.iter().any(|a| a.starts_with(note)), "{role}");
+        let count = |f: &Files| {
+            let text = ifc(f, Timestamp { unix_seconds: 0 }).unwrap();
+            text.matches(&format!("={class}(")).count()
+        };
+        assert_eq!(count(&f), count(&sample()) + 1, "{role}");
+    }
+}
+
+#[test]
+fn an_inclined_column_is_drawn_at_its_lowest_point_of_the_storey() {
+    // 1階から小屋まで X に 1820 傾く柱。幅は傾く向きに直交する
+    let f = with(
+        r#"S1 = { role = "柱", from = ["X2", "Y3", "1F土台"], to = ["X4", "Y3", "RFL"], alignment = "center", size = [90, 120] }"#,
+        "",
+    );
+    let b = analyze(&f).building.unwrap();
+    let on = |storey| {
+        let mut found = b.columns_on_plan(storey).filter(|(at, _)| at.y.0 == 1820.0 && at.x.0 > 0.0);
+        let (at, size) = found.next().unwrap();
+        (at.x.0, size.map(|s| s.0))
+    };
+    assert_eq!(on(0), (910.0, [120.0, 90.0]));
+    let (x, _) = on(1);
+    assert!((x - (910.0 + 1820.0 * 2800.0 / 5500.0)).abs() < 1e-9);
+}

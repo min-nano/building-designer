@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/min-nano/building-designer"
+publish = false
+
+[workspace.dependencies]
+bd-model = { path = "crates/model" }
+bd-walls = { path = "crates/walls" }
+bd-wood = { path = "crates/wood" }
+bd-ifc = { path = "crates/ifc" }
+bd-report = { path = "crates/report" }
+bd-api = { path = "crates/api" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml_edit = "0.25"
+sha2 = "0.10"
+uuid = { version = "1", default-features = false, features = ["v5"] }
+wasm-bindgen = "=0.2.130"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+
+# ブラウザに送る計算部は小さくする。組版部は速さを優先する
+[profile.release.package.bd-wasm]
+opt-level = "s"

@@ -1,0 +1,16 @@
+[package]
+name = "bd-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "建物データの型、TOMLの読み取りと検査、形状"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+sha2.workspace = true
+toml_edit.workspace = true

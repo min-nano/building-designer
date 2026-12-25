@@ -1,0 +1,415 @@
+//! 建物データの型と、TOML からの読み取り・検査。
+//!
+//! 入力は `project.toml` から始まり、どの表も `import` で別のファイルに分けられる([`load`])。
+//! 「ファイル名 → 本文」の組で受け取る。ファイルを読む処理はここに置かない
+//! (ブラウザでも同じ処理を使うため)。
+
+mod diag;
+mod doc;
+pub mod edit;
+mod geometry;
+mod line;
+mod parse;
+mod position;
+pub mod report;
+pub mod seismic;
+pub mod shape;
+mod source;
+mod storey;
+pub mod units;
+pub mod wall;
+
+pub use diag::Diagnostic;
+pub use doc::{ENTRY, load, used_files};
+pub use geometry::{Point, Region, area, on_segment};
+pub use line::LineWidth;
+pub use parse::parse;
+pub use source::{LATER_AMENDMENT, Source};
+
+use serde::ser::SerializeStruct;
+use serde::{Serialize, Serializer};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use units::{Meter, Mm, SquareMeter};
+use wall::WallElement;
+
+/// 長さの一致とみなす許容差 mm
+pub const EPS_MM: f64 = 0.01;
+
+/// この版が読める入力形式
+pub const FORMAT: i64 = 1;
+
+/// 物件1件の入力ファイル(ファイル名 → 本文)
+pub type Files = BTreeMap<String, String>;
+
+/// 項目が書かれた場所
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Place {
+    pub file: String,
+    /// 1 から数えた行番号
+    pub line: usize,
+    /// ファイルの中での場所(例 `["members", "C1"]`)
+    pub path: Vec<String>,
+}
+
+/// 計算に使う入力ファイル全体の SHA-256。計算書に印字し、どの入力の結果かを後から確かめられるようにする。
+pub fn input_hash(files: &Files) -> String {
+    let mut h = Sha256::new();
+    for name in used_files(files) {
+        if let Some(text) = files.get(&name) {
+            h.update((name.len() as u64).to_le_bytes());
+            h.update(&name);
+            h.update((text.len() as u64).to_le_bytes());
+            h.update(text);
+        }
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Building {
+    /// IFC の番号(GUID)の元になる。物件ごとに変え、途中で変えない。
+    pub id: String,
+    pub name: String,
+    /// 標準せん断力係数 Co
+    pub standard_shear_coefficient: f64,
+    /// 見付面積に乗じる値 cm/m²
+    pub wind_wall_quantity_per_area: f64,
+    /// 建築物の高さ
+    pub height: Meter,
+    pub loads: seismic::Loads,
+    pub grid_x: Vec<GridLine>,
+    pub grid_y: Vec<GridLine>,
+    /// 名前の付いた高さ。書かれた順
+    pub levels: Vec<Level>,
+    /// 階。1階から
+    pub storeys: Vec<Storey>,
+    pub floors: Vec<Floor>,
+    /// 壁の仕様。書かれた順
+    pub wall_specs: Vec<WallSpec>,
+    pub wall_combinations: Vec<WallCombination>,
+    /// 柱、斜材、横架材。書かれた順
+    pub members: Vec<Member>,
+    pub walls: Vec<Wall>,
+    /// 計算書の用紙と縮尺
+    pub report: report::ReportSetup,
+    /// 項目の場所(例 "members.C1")→ 書かれたファイルと行
+    #[serde(skip)]
+    pub places: BTreeMap<String, Place>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GridLine {
+    pub label: String,
+    pub position: Mm,
+}
+
+/// 名前の付いた高さ。階とは別に、いくつでも決められる
+#[derive(Debug, Clone, Serialize)]
+pub struct Level {
+    /// 例 "1FL"、"2F梁"
+    pub name: String,
+    /// 設計GLからの高さ
+    pub z: Mm,
+    /// 属する階の番号。いちばん上の階より上は、階の数([`Building::storey_levels`] の番号)
+    pub storey: usize,
+}
+
+/// 階。2つのレベルの間。レベルは [`Building::levels`] の番号で表す
+#[derive(Debug, Clone, Serialize)]
+pub struct Storey {
+    /// 例 "1F"
+    pub name: String,
+    /// 床の基準の高さ。IFC の階の高さになる
+    pub floor_level: usize,
+    /// 床の横架材の天端
+    pub bottom: usize,
+    /// 天井(上の階の床か小屋)の横架材の天端
+    pub top: usize,
+    pub wind_area: WindArea,
+}
+
+/// 床1枚
+#[derive(Debug, Clone, Serialize)]
+pub struct Floor {
+    pub id: String,
+    /// 下にある横架材の天端
+    pub height: Height,
+    /// 床の外形(閉じる点は書かない)
+    pub outline: Vec<Point>,
+}
+
+impl Floor {
+    pub fn region(&self) -> Region<'_> {
+        Region::from_iter([self.outline.as_slice()])
+    }
+}
+
+/// 部材の端の高さ
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Height {
+    /// 基準にしたレベルの、[`Building::levels`] の中での番号
+    pub level: usize,
+    /// 設計GLからの高さ。基準からのずれを足した値
+    pub z: Mm,
+}
+
+impl Height {
+    pub fn same(self, z: Mm) -> bool {
+        (self.z.0 - z.0).abs() < EPS_MM
+    }
+}
+
+/// 上下の範囲が、端で触れるだけでなく重なっているか
+fn overlaps(a: [Mm; 2], b: [Mm; 2]) -> bool {
+    a[1].0.min(b[1].0) - a[0].0.max(b[0].0) > EPS_MM
+}
+
+/// 見付面積。この階の床から 1.35 m 以下の部分を除き、上の階を含む。
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct WindArea {
+    /// X方向の壁で受ける風に対するもの
+    pub x: SquareMeter,
+    /// Y方向の壁で受ける風に対するもの
+    pub y: SquareMeter,
+}
+
+/// 線材。柱、斜材、横架材を同じ形で表し、位置と断面のほかの扱いは役割([`MemberRole`])で決める
+#[derive(Debug, Clone, Serialize)]
+pub struct Member {
+    pub id: String,
+    pub role: MemberRole,
+    pub from: End,
+    pub to: End,
+    /// from と to を結ぶ線が断面のどこを通るか。鉛直な部材では、いつも断面の中心
+    pub alignment: Alignment,
+    /// 鉛直な部材は X方向とY方向の寸法、ほかは水平な幅と、それに直交するせい
+    pub size: [Mm; 2],
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct End {
+    pub at: Point,
+    pub height: Height,
+}
+
+/// 線材の役割。仕様規定で柱とみなすかどうかなど、形からは決められない設計者の判断を表す
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberRole {
+    Column,
+    /// 柱にも横架材にも数えない斜めの部材
+    Diagonal,
+    /// 横架材。種類の名前を持つ
+    Beam(&'static str),
+}
+
+impl MemberRole {
+    pub const ALL: [Self; 9] = [
+        Self::Column,
+        Self::Diagonal,
+        Self::Beam("土台"),
+        Self::Beam("大引"),
+        Self::Beam("胴差"),
+        Self::Beam("床大梁"),
+        Self::Beam("床小梁"),
+        Self::Beam("軒桁"),
+        Self::Beam("小屋梁"),
+    ];
+    /// 入力に書く名前
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Column => "柱",
+            Self::Diagonal => "斜材",
+            Self::Beam(name) => name,
+        }
+    }
+}
+
+impl Serialize for MemberRole {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.label())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Alignment {
+    Center,
+    /// 上面の幅の中央(水平な部材では天端)
+    Top,
+}
+
+impl Member {
+    pub fn is_vertical(&self) -> bool {
+        self.from.at.same(self.to.at)
+    }
+    pub fn is_horizontal(&self) -> bool {
+        self.from.height.same(self.to.height.z)
+    }
+    /// 低い方の端と高い方の端。水平なら from、to の順
+    pub fn low_high(&self) -> [End; 2] {
+        let turned = self.to.height.z.0 < self.from.height.z.0 - EPS_MM;
+        if turned { [self.to, self.from] } else { [self.from, self.to] }
+    }
+    /// 両端の高さ。低い順
+    pub fn range(&self) -> [Mm; 2] {
+        self.low_high().map(|e| e.height.z)
+    }
+    /// 高さ `z` での位置。端より外なら端の位置
+    fn at_height(&self, z: Mm) -> Point {
+        let [low, high] = self.low_high();
+        let rise = high.height.z.0 - low.height.z.0;
+        let t = if rise < EPS_MM { 0.0 } else { ((z.0 - low.height.z.0) / rise).clamp(0.0, 1.0) };
+        let between = |a: Mm, b: Mm| a.0 + (b.0 - a.0) * t;
+        Point::new(between(low.at.x, high.at.x), between(low.at.y, high.at.y))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    X,
+    Y,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BraceFoot {
+    From,
+    To,
+}
+
+/// 入力に書いた壁の仕様1つ。面材1面、筋かい1組ごとに作り、同じ場所に重ねて配置する
+#[derive(Debug, Clone)]
+pub struct WallSpec {
+    /// 図に書く符号を兼ねる
+    pub id: String,
+    /// 種類([`wall::WallType`])の名前
+    pub kind: &'static str,
+    pub element: Arc<dyn WallElement>,
+}
+
+impl Serialize for WallSpec {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut out = s.serialize_struct("WallSpec", 6)?;
+        out.serialize_field("id", &self.id)?;
+        out.serialize_field("type", self.kind)?;
+        out.serialize_field("name", &self.element.name())?;
+        out.serialize_field("multiplier", &self.element.multiplier())?;
+        out.serialize_field("layer", &self.element.layer())?;
+        out.serialize_field("needs_foot", &self.element.needs_foot())?;
+        out.end()
+    }
+}
+
+/// 告示の併用の決まりによらない仕様を含む、重ねてよい組み合わせ
+#[derive(Debug, Clone, Serialize)]
+pub struct WallCombination {
+    pub id: String,
+    /// 重ねる要素。それぞれ、並べた仕様のうちのどれか1つ
+    pub specs: Vec<Vec<String>>,
+    /// 倍率の和の上限
+    pub max: f64,
+}
+
+/// 面材を張る側。壁に直交する軸の向き
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Plus,
+    Minus,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Wall {
+    pub id: String,
+    /// [`WallSpec`] の id
+    pub spec: String,
+    pub from: Point,
+    pub to: Point,
+    pub bottom: Height,
+    pub top: Height,
+    pub direction: Direction,
+    /// 面材を張る側。面材でなければ None
+    pub side: Option<Side>,
+    /// 下端のある側。向きのない要素なら None
+    pub foot: Option<BraceFoot>,
+}
+
+impl Wall {
+    pub fn length(&self) -> Mm {
+        Mm((self.to.x.0 - self.from.x.0).hypot(self.to.y.0 - self.from.y.0))
+    }
+    /// 壁に沿う向きの両端の位置(小さい順)と、直交する向きの位置
+    pub fn span(&self) -> ([f64; 2], f64) {
+        let (a, b, line) = match self.direction {
+            Direction::X => (self.from.x.0, self.to.x.0, self.from.y.0),
+            Direction::Y => (self.from.y.0, self.to.y.0, self.from.x.0),
+        };
+        ([a.min(b), a.max(b)], line)
+    }
+}
+
+impl Building {
+    /// 項目が書かれた場所。分からなければ `project.toml` の先頭
+    pub fn place(&self, item: &str) -> Place {
+        let unknown = || Place { file: ENTRY.into(), line: 1, path: Vec::new() };
+        self.places.get(item).cloned().unwrap_or_else(unknown)
+    }
+    pub fn wall_spec(&self, id: &str) -> Option<&WallSpec> {
+        self.wall_specs.iter().find(|s| s.id == id)
+    }
+    /// 階の床と天井の、横架材の天端の高さ。0 = 1階
+    pub fn storey_range(&self, storey: usize) -> [Mm; 2] {
+        let s = &self.storeys[storey];
+        [self.levels[s.bottom].z, self.levels[s.top].z]
+    }
+    /// 階ごとの床の基準のレベル。最後に、いちばん上の階の上端が付く
+    pub fn storey_levels(&self) -> Vec<&Level> {
+        let floors = self.storeys.iter().map(|s| s.floor_level);
+        floors.chain(self.storeys.last().map(|s| s.top)).map(|i| &self.levels[i]).collect()
+    }
+    /// 高さの基準にしたレベルが属する階([`Building::storey_levels`] の番号)
+    pub fn storey_of(&self, height: Height) -> usize {
+        self.levels[height.level].storey
+    }
+    /// 横架材の天端どうしの垂直距離
+    pub fn storey_height(&self, storey: usize) -> Mm {
+        let [bottom, top] = self.storey_range(storey);
+        top - bottom
+    }
+    /// 階の床の高さ(横架材の天端)にそろう床
+    pub fn storey_floors(&self, storey: usize) -> impl Iterator<Item = &Floor> {
+        let [z, _] = self.storey_range(storey);
+        self.floors.iter().filter(move |f| f.height.same(z))
+    }
+    /// 階の床を合わせた範囲
+    pub fn storey_region(&self, storey: usize) -> Region<'_> {
+        self.storey_floors(storey).map(|f| f.outline.as_slice()).collect()
+    }
+    /// 上下の範囲の中に少しでもある、鉛直な柱。耐力壁の端や途中の柱になれるもの
+    pub fn columns_between(&self, range: [Mm; 2]) -> impl Iterator<Item = &Member> {
+        self.members
+            .iter()
+            .filter(move |m| m.role == MemberRole::Column && m.is_vertical() && overlaps(m.range(), range))
+    }
+    /// 平面図に描く柱の位置と、X方向とY方向の寸法。傾いた柱は、その階でいちばん低い所で表す
+    pub fn columns_on_plan(&self, storey: usize) -> impl Iterator<Item = (Point, [Mm; 2])> {
+        let range = self.storey_range(storey);
+        let columns =
+            self.members.iter().filter(move |m| m.role == MemberRole::Column && overlaps(m.range(), range));
+        columns.map(move |m| {
+            let (a, b) = (m.from.at, m.to.at);
+            // 傾いた柱の幅は、傾く向きに直交する
+            let turned = (b.x.0 - a.x.0).abs() > (b.y.0 - a.y.0).abs();
+            let [width, depth] = m.size;
+            (m.at_height(range[0]), if turned { [depth, width] } else { [width, depth] })
+        })
+    }
+    /// 上下端が、その階の床と天井の横架材の天端にそろう壁。1つの階の耐力壁として数えられるもの
+    pub fn storey_walls(&self, storey: usize) -> impl Iterator<Item = &Wall> {
+        let [bottom, top] = self.storey_range(storey);
+        self.walls.iter().filter(move |w| w.bottom.same(bottom) && w.top.same(top))
+    }
+}

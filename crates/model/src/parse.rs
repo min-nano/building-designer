@@ -1,0 +1,523 @@
+//! TOML の読み取りと検査。
+//!
+//! 誤りは最初の1件で止めず、読めるところまで読んですべて返す。知らないキーは誤りにする
+//! (書き間違いを黙って既定値で計算しないため)。既定値は置かない。
+
+use crate::doc::{Docs, Table};
+use crate::geometry::{edges, on_segment};
+use crate::position::Frame;
+use crate::units::{Meter, Mm};
+use crate::wall::{Layer, SpecInput, WallType};
+use crate::*;
+use std::ops::RangeInclusive;
+use toml_edit::{Item, Value};
+
+/// 部材の場所(例 "members.C1")と、書かれたファイル・行
+pub(crate) type Places = BTreeMap<String, Place>;
+
+impl<'a> Table<'a> {
+    pub fn number(&self, key: &str, range: RangeInclusive<f64>) -> Option<f64> {
+        let v = number(self.required(key)?.as_value());
+        self.check_number(key, v, &range)
+    }
+
+    pub fn check_number(&self, key: &str, v: Option<f64>, range: &RangeInclusive<f64>) -> Option<f64> {
+        match v {
+            Some(v) if range.contains(&v) => Some(v),
+            Some(v) => {
+                self.error(key, format!("{v} は範囲外です({}〜{})", range.start(), range.end()));
+                None
+            }
+            None => {
+                self.error(key, "数値で書いてください");
+                None
+            }
+        }
+    }
+
+    /// 寸法 [a, b]
+    pub fn size(&self, key: &str, range: RangeInclusive<f64>) -> Option<[Mm; 2]> {
+        let array = self.required(key)?.as_array();
+        let Some(array) = array.filter(|a| a.len() == 2) else {
+            self.error(key, "[120, 120] のように2つの数値で書いてください");
+            return None;
+        };
+        let a = self.check_number(key, number(array.get(0)), &range);
+        let b = self.check_number(key, number(array.get(1)), &range);
+        Some([Mm(a?), Mm(b?)])
+    }
+
+    pub fn string(&self, key: &str) -> Option<&'a str> {
+        let item = self.required(key)?;
+        self.to_string(key, item)
+    }
+
+    pub fn optional_string(&self, key: &str) -> Option<&'a str> {
+        let item = self.optional(key)?;
+        self.to_string(key, item)
+    }
+
+    fn to_string(&self, key: &str, item: &'a Item) -> Option<&'a str> {
+        let s = item.as_str().filter(|s| !s.trim().is_empty());
+        if s.is_none() {
+            self.error(key, "空でない文字列で書いてください");
+        }
+        s
+    }
+
+    /// この表に並ぶ「ID = { … }」を1件ずつ読む
+    pub fn rows<T>(
+        &self,
+        places: &mut Places,
+        mut read: impl FnMut(&str, &Table<'a>) -> Option<T>,
+    ) -> Vec<T> {
+        let mut out = Vec::new();
+        for id in self.keys() {
+            if let Some(row) = self.optional_table(id) {
+                out.extend(read(id, &row));
+                row.finish();
+                places.insert(row.path.clone(), row.place());
+            }
+        }
+        out
+    }
+}
+
+pub(crate) fn number(v: Option<&Value>) -> Option<f64> {
+    let v = v?;
+    v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).filter(|v| v.is_finite())
+}
+
+/// 入力を読み、誤りがなければ建物データを返す。
+pub fn parse(files: &Files, types: &[WallType]) -> Result<Building, Vec<Diagnostic>> {
+    let docs = Docs::read(files);
+    let building = read_all(&docs, types);
+    let errors = docs.into_errors();
+    match building {
+        Some(b) if errors.is_empty() => Ok(b),
+        _ => Err(errors),
+    }
+}
+
+fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
+    let root = docs.root()?;
+    let project = read_project(&root);
+    let [grid, levels, storeys] = ["grid", "levels", "storeys"].map(|key| root.table(key));
+    let tables = ["floors", "members", "walls"].map(|key| root.optional_table(key));
+    let specs = root.table("wall_specs");
+    let combinations = root.optional_table("wall_combinations");
+    let report = match root.optional_table("report") {
+        Some(t) => report::ReportSetup::read(&t),
+        None => Some(report::ReportSetup::default()),
+    };
+    root.finish();
+
+    let mut places = Places::new();
+    // 読み込めないファイルがあれば、レベルの名前の間違いは言えない
+    let frame = Frame::read(grid, levels, root.is_broken(), &mut places);
+    let storeys = storeys.and_then(|t| storey::read(&t, &frame, &mut places));
+    let specs = specs.map_or_else(Specs::missing, |t| Specs::read(&t, types, &mut places));
+    let wall_combinations =
+        combinations.map_or_else(Vec::new, |t| t.rows(&mut places, |id, c| read_combination(id, c, &specs)));
+    let [floors, members, walls] = tables;
+    let floors = floors.map_or_else(Vec::new, |t| t.rows(&mut places, |id, f| read_floor(id, f, &frame)));
+    let members = members.map_or_else(Vec::new, |t| t.rows(&mut places, |id, m| read_member(id, m, &frame)));
+    let walls =
+        walls.map_or_else(Vec::new, |t| t.rows(&mut places, |id, w| read_wall(id, w, &frame, &specs)));
+    let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, loads) = project?;
+    let storeys = storeys?;
+    let (grid_x, grid_y, levels) = frame.finish(&storeys)?;
+    let top = &levels[storeys.last()?.top];
+    if height.0 * 1000.0 < top.z.0 {
+        root.error(
+            "height",
+            format!("建築物の高さが、いちばん上の階の上端 {} より低くなっています", top.name),
+        );
+    }
+
+    let b = Building {
+        id,
+        name,
+        standard_shear_coefficient,
+        wind_wall_quantity_per_area,
+        height,
+        loads,
+        levels,
+        storeys,
+        grid_x,
+        grid_y,
+        wall_specs: specs.list.into_iter().filter_map(|(_, s)| s).collect(),
+        wall_combinations,
+        floors,
+        members,
+        walls,
+        report: report?,
+        places,
+    };
+    check_floors(&b, docs);
+    check_members(&b, docs);
+    // 柱の書き間違い1件が、壁の誤りとして何件も出るのを防ぐ
+    if !docs.has_errors() {
+        check_walls(&b, docs);
+    }
+    Some(b)
+}
+
+type Project = (String, String, f64, f64, Meter, seismic::Loads);
+
+fn read_project(t: &Table) -> Option<Project> {
+    if let Some(item) = t.required("format") {
+        match item.as_integer() {
+            Some(FORMAT) => {}
+            _ => t.error("format", format!("この版が読める形式は {FORMAT} です")),
+        }
+    }
+    let id = t.string("id").map(str::to_string);
+    let name = t.string("name").map(str::to_string);
+    let co = t.number("standard_shear_coefficient", 0.2..=0.3);
+    let wind = t.number("wind_wall_quantity_per_area", 50.0..=75.0);
+    let height = t.number("height", 1.0..=16.0).map(Meter);
+    let loads = t.table("loads").and_then(|l| seismic::Loads::read(&l));
+    Some((id?, name?, co?, wind?, height?, loads?))
+}
+
+fn read_floor(id: &str, f: &Table, frame: &Frame) -> Option<Floor> {
+    let shift = f.shift("offset");
+    let (height, outline) = (
+        f.level("level", frame).and_then(|level| Some(Height { level, z: frame.z(level)? })),
+        read_outline(f, frame),
+    );
+    let (shift, height, outline) = (shift?, height?, outline?);
+    let outline = outline.into_iter().map(|p| shift.point(p)).collect();
+    Some(Floor { id: id.to_string(), height: shift.height(height), outline })
+}
+
+fn read_outline(t: &Table, frame: &Frame) -> Option<Vec<Point>> {
+    let points = t.points("outline", frame)?;
+    let n = points.len();
+    let parallel =
+        |(a, b): (Point, Point)| ((a.x.0 - b.x.0).abs() < EPS_MM) != ((a.y.0 - b.y.0).abs() < EPS_MM);
+    if n < 4 || !edges(&points).all(parallel) {
+        t.error("outline", "角は4つ以上、辺はX方向かY方向に平行にしてください(斜めの辺には対応していません)");
+        return None;
+    }
+    // 隣り合わない辺が触れていたら、外形が交差しているか、同じ所を2回通っている
+    let e: Vec<_> = edges(&points).collect();
+    let crossing = (0..n).any(|i| {
+        (i + 1..n).any(|j| {
+            let next_to = j == i + 1 || (i == 0 && j == n - 1);
+            if next_to { backtracks(e[i], e[j], i == 0 && j == n - 1 && n > 2) } else { touch(e[i], e[j]) }
+        })
+    });
+    if crossing {
+        t.error("outline", "外形の辺が交差しているか、重なっています");
+        return None;
+    }
+    Some(points)
+}
+
+type Edge = (Point, Point);
+
+/// 軸に平行な線分どうしが触れるか
+fn touch(a: Edge, b: Edge) -> bool {
+    let range = |p: f64, q: f64| (p.min(q) - EPS_MM, p.max(q) + EPS_MM);
+    let overlap = |a: (f64, f64), b: (f64, f64)| a.0 <= b.1 && b.0 <= a.1;
+    overlap(range(a.0.x.0, a.1.x.0), range(b.0.x.0, b.1.x.0))
+        && overlap(range(a.0.y.0, a.1.y.0), range(b.0.y.0, b.1.y.0))
+}
+
+/// 隣り合う辺が折り返して重なっているか
+fn backtracks(a: Edge, b: Edge, wraps: bool) -> bool {
+    let (first, second) = if wraps { (b, a) } else { (a, b) };
+    on_segment(second.1, first.0, first.1) || on_segment(first.0, second.0, second.1)
+}
+
+/// 仕様の id の長さの上限(半角で数えた文字数)。図の壁のそばに書ける長さ
+const MAX_SPEC_ID: usize = 4;
+
+/// 壁の仕様の表。誤りのある仕様は None にして、使った壁の側で重ねて知らせない
+struct Specs {
+    list: Vec<(String, Option<WallSpec>)>,
+    /// 読めなかった部分があり、ない id を誤りと言えない
+    incomplete: bool,
+}
+
+impl Specs {
+    fn missing() -> Self {
+        Self { list: Vec::new(), incomplete: true }
+    }
+
+    fn read(t: &Table, types: &[WallType], places: &mut Places) -> Self {
+        let list = t.rows(places, |id, s| Some((id.to_string(), read_spec(id, s, types))));
+        Self { list, incomplete: t.is_broken() }
+    }
+
+    fn get(&self, id: &str) -> Option<&Option<WallSpec>> {
+        self.list.iter().find(|(k, _)| k == id).map(|(_, s)| s)
+    }
+}
+
+fn read_spec(id: &str, t: &Table, types: &[WallType]) -> Option<WallSpec> {
+    let width: usize = id.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+    if !(1..=MAX_SPEC_ID).contains(&width) || id.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        t.error_here(format!("id は図に書く符号です。空白のない、半角{MAX_SPEC_ID}文字までで書いてください"));
+    }
+    let key = t.string("type");
+    let Some(kind) = types.iter().find(|k| Some(k.key) == key) else {
+        if key.is_some() {
+            let known: Vec<_> = types.iter().map(|k| k.key).collect();
+            t.error("type", format!("{} のどれかで書いてください", known.join("、")));
+        }
+        t.ignore_rest();
+        return None;
+    };
+    Some(WallSpec { id: id.to_string(), kind: kind.key, element: (kind.read)(&SpecInput(t))? })
+}
+
+pub(crate) fn read_one_spec(types: &[WallType], line: &str) -> Result<WallSpec, Vec<Diagnostic>> {
+    let files = Files::from([(ENTRY.to_string(), line.to_string())]);
+    let docs = Docs::read(&files);
+    let list = docs.root().map(|t| Specs::read(&t, types, &mut Places::new()).list);
+    let errors = docs.into_errors();
+    match list.into_iter().flatten().find_map(|(_, s)| s) {
+        Some(spec) if errors.is_empty() => Ok(spec),
+        _ => Err(errors),
+    }
+}
+
+fn read_combination(id: &str, t: &Table, specs: &Specs) -> Option<WallCombination> {
+    let max = t.number("max", 0.1..=7.0);
+    let item = t.required("specs")?;
+    let slot = |v: &Value| match v.as_array() {
+        Some(a) => a.iter().map(|v| v.as_str().map(str::to_string)).collect::<Option<Vec<_>>>(),
+        None => v.as_str().map(|s| vec![s.to_string()]),
+    };
+    let slots: Option<Vec<Vec<String>>> = item.as_array().and_then(|a| a.iter().map(slot).collect());
+    let Some(slots) = slots.filter(|s| s.len() >= 2 && s.iter().all(|c| !c.is_empty())) else {
+        t.error(
+            "specs",
+            "[\"K\", \"A\"] か [\"K\", [\"A\", \"D\"]] のように、重ねる仕様を2つ以上並べてください",
+        );
+        return None;
+    };
+    let mut special = false;
+    for id in slots.iter().flatten() {
+        match specs.get(id) {
+            Some(spec) => special |= spec.as_ref().is_none_or(|s| !s.element.combines_by_notification()),
+            None => {
+                if !specs.incomplete {
+                    t.error("specs", format!("仕様 \"{id}\" が wall_specs にありません"));
+                }
+                return None;
+            }
+        }
+    }
+    if !special {
+        t.error("specs", "告示の面材と筋かいだけの組み合わせは告示で決まっているので、書く必要はありません");
+        return None;
+    }
+    Some(WallCombination { id: id.to_string(), specs: slots, max: max? })
+}
+
+fn read_member(id: &str, m: &Table, frame: &Frame) -> Option<Member> {
+    let role = m.string("role").and_then(|name| {
+        let role = MemberRole::ALL.into_iter().find(|r| r.label() == name);
+        if role.is_none() {
+            let known = MemberRole::ALL.map(MemberRole::label).join("、");
+            m.error("role", format!("{known} のどれかで書いてください"));
+        }
+        role
+    });
+    let shift = m.shift("offset");
+    let (from, to) = (m.end("from", frame), m.end("to", frame));
+    let size = m.size("size", 15.0..=1_000.0);
+    let alignment = m.optional_string("alignment");
+    let (shift, from, to) = (shift?, from?, to?);
+    let [from, to] = [from, to].map(|e| End { at: shift.point(e.at), height: shift.height(e.height) });
+    let (vertical, horizontal) = (from.at.same(to.at), from.height.same(to.height.z));
+    if vertical && horizontal {
+        m.error("to", "from と同じ位置です");
+        return None;
+    }
+    if role == Some(MemberRole::Column) && horizontal {
+        m.error("to", "柱が水平になっています");
+        return None;
+    }
+    let alignment = match alignment {
+        None if vertical => Alignment::Center,
+        _ if vertical => {
+            if m.has("alignment") {
+                m.error("alignment", "鉛直な部材の線は断面の中心を通るので、alignment は書きません");
+            }
+            return None;
+        }
+        Some("top") => Alignment::Top,
+        Some("center") => Alignment::Center,
+        _ => {
+            m.error(
+                "alignment",
+                "from と to を結ぶ線の通る所を \"top\"(上面)か \"center\"(断面の中心)で書いてください",
+            );
+            return None;
+        }
+    };
+    Some(Member { id: id.to_string(), role: role?, from, to, alignment, size: size? })
+}
+
+fn read_wall(id: &str, w: &Table, frame: &Frame, specs: &Specs) -> Option<Wall> {
+    let shift = w.shift("offset");
+    let (bottom, top) = (w.height("bottom", frame), w.height("top", frame));
+    let (from, to) = (w.point("from", frame), w.point("to", frame));
+    let spec = w.string("spec").and_then(|id| match specs.get(id) {
+        Some(spec) => spec.as_ref(),
+        None => {
+            if !specs.incomplete {
+                w.error("spec", format!("仕様 \"{id}\" が wall_specs にありません"));
+            }
+            None
+        }
+    });
+    let (side, foot) = (w.optional_string("side"), w.optional_string("foot"));
+    let vertical = bottom.zip(top).filter(|(bottom, top)| {
+        let above = top.z.0 - bottom.z.0 > 1.0;
+        if !above {
+            w.error("top", "上端は下端(bottom)より高くしてください");
+        }
+        above
+    });
+    let (shift, from, to) = (shift?, shift?.point(from?), shift?.point(to?));
+    let (dx, dy) = ((to.x.0 - from.x.0).abs(), (to.y.0 - from.y.0).abs());
+    let direction = match (dx < EPS_MM, dy < EPS_MM) {
+        (false, true) => Direction::X,
+        (true, false) => Direction::Y,
+        (true, true) => {
+            w.error("to", "from と同じ位置です");
+            return None;
+        }
+        _ => {
+            w.error("to", "斜めの耐力壁には対応していません");
+            return None;
+        }
+    };
+    let spec = spec?;
+    let side = if spec.element.layer() == Layer::Face {
+        let axis = if direction == Direction::X { "Y" } else { "X" };
+        match side.and_then(|s| s.strip_suffix(axis)) {
+            Some("+") => Some(Side::Plus),
+            Some("-") => Some(Side::Minus),
+            _ => {
+                w.error("side", format!("面材を張る側を \"+{axis}\" か \"-{axis}\" で書いてください"));
+                return None;
+            }
+        }
+    } else {
+        if w.has("side") {
+            w.error("side", format!("仕様 {} は面材ではないので、side は書きません", spec.id));
+        }
+        None
+    };
+    let foot = if spec.element.needs_foot() {
+        match foot {
+            Some("from") => Some(BraceFoot::From),
+            Some("to") => Some(BraceFoot::To),
+            _ => {
+                w.error("foot", "筋かいの下端がある側を \"from\" か \"to\" で書いてください");
+                return None;
+            }
+        }
+    } else {
+        if w.has("foot") {
+            w.error("foot", format!("仕様 {} には向きがないので、foot は書きません", spec.id));
+        }
+        None
+    };
+    let (bottom, top) = vertical.map(|(bottom, top)| (shift.height(bottom), shift.height(top)))?;
+    Some(Wall { id: id.to_string(), spec: spec.id.clone(), from, to, bottom, top, direction, side, foot })
+}
+
+fn error_on(b: &Building, docs: &Docs, item: String, message: String) {
+    let at = b.place(&item);
+    docs.error(&at.file, at.line, format!("{item}: {message}"));
+}
+
+/// 耐力壁の両端に柱があること、重なりがないことを確かめる。
+fn check_walls(b: &Building, docs: &Docs) {
+    let layer = |w: &Wall| b.wall_spec(&w.spec).map(|s| s.element.layer());
+    for (i, w) in b.walls.iter().enumerate() {
+        let error = |m: String| error_on(b, docs, format!("walls.{}", w.id), m);
+        let range = [w.bottom.z, w.top.z];
+        for (key, p) in [("from", w.from), ("to", w.to)] {
+            if !b.columns_between(range).any(|c| c.from.at.same(p)) {
+                error(format!("{key} の位置に柱がありません"));
+            } else if !covered(b, p, range) {
+                error(format!("{key} の位置の柱が、壁の下端から上端まで続いていません"));
+            }
+        }
+        let between = b
+            .columns_between(range)
+            .any(|c| on_segment(c.from.at, w.from, w.to) && !c.from.at.same(w.from) && !c.from.at.same(w.to));
+        if layer(w) == Some(Layer::Brace) && between {
+            error("途中に柱があります。筋かいは柱と柱の間ごとに分けて書いてください".into());
+        }
+        for other in b.walls[..i].iter().filter(|o| overlap(w, o)) {
+            if w.side.is_some() && w.side == other.side {
+                error(format!("{} と同じ面で重なっています", other.id));
+            } else if layer(w) == Some(Layer::Brace) && layer(other) == Some(Layer::Brace) {
+                error(format!(
+                    "筋かいが {} と重なっています。たすき掛けは、向きごとに分けず、たすき掛けの仕様1つで書いてください",
+                    other.id
+                ));
+            } else if w.side.is_none() && w.spec == other.spec {
+                error(format!("{} と同じ仕様が重なっています", other.id));
+            }
+        }
+    }
+}
+
+/// その位置の柱が、継ぎ足したものも含めて、上下の範囲を切れ目なく占めるか
+fn covered(b: &Building, p: Point, [bottom, top]: [Mm; 2]) -> bool {
+    let mut columns: Vec<[Mm; 2]> =
+        b.columns_between([bottom, top]).filter(|c| c.from.at.same(p)).map(Member::range).collect();
+    columns.sort_by(|a, b| a[0].0.total_cmp(&b[0].0));
+    let reach =
+        columns.iter().fold(bottom.0, |z, [low, high]| if low.0 < z + EPS_MM { high.0.max(z) } else { z });
+    reach > top.0 - EPS_MM
+}
+
+/// 同じ線の上で、長さも高さも、端が触れるだけでなく重なっているか
+fn overlap(a: &Wall, b: &Wall) -> bool {
+    let (([a0, a1], line), ([b0, b1], other)) = (a.span(), b.span());
+    a.direction == b.direction
+        && (line - other).abs() < EPS_MM
+        && a1.min(b1) - a0.max(b0) > EPS_MM
+        && overlaps([a.bottom.z, a.top.z], [b.bottom.z, b.top.z])
+}
+
+fn check_floors(b: &Building, docs: &Docs) {
+    for (i, f) in b.floors.iter().enumerate() {
+        let over = |o: &&Floor| o.height.same(f.height.z) && o.region().overlaps(&f.region());
+        if let Some(o) = b.floors[..i].iter().find(over) {
+            error_on(b, docs, format!("floors.{}", f.id), format!("{} と同じ高さで重なっています", o.id));
+        }
+    }
+}
+
+fn check_members(b: &Building, docs: &Docs) {
+    for (i, m) in b.members.iter().enumerate() {
+        let same = |o: &&Member| {
+            let ends = |a: End, b: End| a.at.same(b.at) && a.height.same(b.height.z);
+            let ([a, b], [c, d]) = ([o.from, o.to], [m.from, m.to]);
+            let stacked =
+                o.is_vertical() && m.is_vertical() && a.at.same(c.at) && overlaps(o.range(), m.range());
+            stacked || (ends(a, c) && ends(b, d)) || (ends(a, d) && ends(b, c))
+        };
+        if let Some(o) = b.members[..i].iter().find(same) {
+            error_on(
+                b,
+                docs,
+                format!("members.{}", m.id),
+                format!("{} と同じ位置で、高さも重なっています", o.id),
+            );
+        }
+    }
+}

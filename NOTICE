@@ -1,0 +1,11 @@
+みんなの建築設計 (building-designer)
+https://github.com/min-nano/building-designer
+Copyright 2026 IKEDA Hiroki
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE),
+except for the files listed below.
+
+- assets/fonts/NotoSansJP-VariableFont_wght.ttf
+  Copyright 2014-2021 Adobe, with Reserved Font Name "Source"
+  SIL Open Font License 1.1 (see assets/fonts/OFL.txt)
+  These fonts are also embedded in the built programs and in the PDFs they write.

@@ -1,0 +1,470 @@
+//! 計算書PDF。計算過程([`bd_wood::Step`])をそのまま組版する。ここでは計算しない。
+
+mod labels;
+mod plan;
+mod typeset;
+
+pub use typeset::Error;
+
+use bd_model::seismic::{Aggregation, Loads};
+use bd_model::wall::Reduction;
+use bd_model::{Building, Direction, LineWidth, input_hash};
+use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
+use std::fmt::Write;
+use typeset::text;
+
+/// 計算書に載せる、入力と計算以外の情報
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Meta<'a> {
+    pub input_hash: &'a str,
+}
+
+/// 入力ファイルから計算書を作る。
+pub fn pdf(files: &bd_model::Files) -> Result<Vec<u8>, Error> {
+    let b = bd_model::parse(files, bd_walls::TYPES)
+        .map_err(|e| Error::Input(e.iter().map(ToString::to_string).collect()))?;
+    let w = bd_wood::wall_quantity(&b).map_err(|s| {
+        Error::Input(s.iter().map(|s| format!("{} {}: {}", s.file, s.item, s.message)).collect())
+    })?;
+    let scale = plan::scale(&b, &w).map_err(|message| {
+        let place =
+            b.report.place.as_ref().map_or_else(String::new, |p| format!("{} {}行目 ", p.file, p.line));
+        Error::Input(vec![format!("{place}[report]: {message}")])
+    })?;
+    let hash = input_hash(files);
+    typeset::pdf(source(&b, &w, scale, Meta { input_hash: &hash }), &b.name)
+}
+
+fn direction(d: Direction) -> &'static str {
+    match d {
+        Direction::X => "X",
+        Direction::Y => "Y",
+    }
+}
+
+fn verdict(ok: bool) -> &'static str {
+    if ok { "OK" } else { "#text(fill: ng)[*NG*]" }
+}
+
+/// Typst の本文を作る。入力から来た文字は必ず [`text`] を通す。
+pub(crate) fn source(b: &Building, w: &WallQuantity, scale: u32, meta: Meta) -> String {
+    let mut s = String::new();
+    // String への書き込みは失敗しない
+    let _ = write_source(&mut s, b, w, scale, meta);
+    s
+}
+
+fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta: Meta) -> std::fmt::Result {
+    let version = env!("CARGO_PKG_VERSION");
+    let short = meta.input_hash.get(..16).unwrap_or(meta.input_hash);
+    let (paper, flipped) = (b.report.paper.kind, b.report.paper.landscape);
+    let [side, top, bottom] = plan::MARGIN;
+    let rule = LineWidth::ExtraFine.mm();
+    let [normal, strong] = typeset::WEIGHTS;
+    let delta = strong - normal;
+    writeln!(
+        s,
+        r##"#let ng = rgb("#b3261e")
+#let sub = rgb("#555555")
+#set document(title: {title}, date: none)
+#set page(paper: "{paper}", flipped: {flipped}, margin: (x: {side}mm, top: {top}mm, bottom: {bottom}mm),
+  header: text(size: 7.5pt, fill: sub)[#{name} #h(1fr) みんなの建築設計 {version}],
+  footer: context text(size: 7.5pt, fill: sub)[入力 {short} #h(1fr) #counter(page).display("1 / 1", both: true)])
+#set text(font: "Noto Sans JP", weight: {normal}, size: 9pt, lang: "ja", cjk-latin-spacing: none)
+#set par(leading: 0.7em, justify: false)
+#set table(stroke: {rule}mm + rgb("#999999"), inset: (x: 5pt, y: 4pt))
+#show table.cell.where(y: 0): set text(weight: {strong})
+#set strong(delta: {delta})
+#set heading(numbering: "1.")
+#show heading: set text(weight: {strong})
+#show heading.where(level: 1): set text(size: 12pt)
+#show heading.where(level: 1): set block(above: 1.6em, below: 0.8em)
+#show heading.where(level: 2): set text(size: 10pt)
+#show heading.where(level: 2): set block(above: 1.4em, below: 0.8em)
+#text(size: 18pt, weight: {strong})[壁量計算書]
+#v(2mm)
+#text(size: 11pt)[#{name}]
+"##,
+        title = text(&format!("壁量計算書 {}", b.name)),
+        name = text(&b.name),
+    )?;
+
+    writeln!(s, "= 判定\n")?;
+    let head = if w.ok {
+        "各階・各方向とも、存在壁量が必要壁量以上です。"
+    } else {
+        "存在壁量が不足する階・方向があります。"
+    };
+    writeln!(
+        s,
+        "{head}この計算書が確かめたのは壁量だけです。 \\\n壁量充足率 = 存在壁量 ÷ 必要壁量で、1.00 以上を OK とします。\n"
+    )?;
+    writeln!(
+        s,
+        "#table(columns: (auto, auto, 1fr, 1fr, 1fr, 1fr, auto, auto), align: (x, y) => if x < 2 or x > 6 {{ center }} else {{ right }},"
+    )?;
+    writeln!(
+        s,
+        "table.header([階], [方向], [地震力 \\[cm\\]], [風圧力 \\[cm\\]], [必要壁量 \\[cm\\]], [存在壁量 \\[cm\\]], [壁量充足率], [判定]),"
+    )?;
+    for j in &w.judgements {
+        judgement(s, j)?;
+    }
+    writeln!(s, ")\n")?;
+
+    writeln!(s, "= 建物の概要と入力値\n")?;
+    let h = |i| b.storey_height(i).0;
+    let mut rows: Vec<(&str, String)> = vec![
+        ("構造・階数", "木造軸組構法 2階建て".into()),
+        ("建築物の高さ h", format!("{} [m]", b.height.0)),
+        ("階高(横架材の天端の間)", format!("1階 {} [mm]、2階 {} [mm]", h(0), h(1))),
+        ("標準せん断力係数 Co", b.standard_shear_coefficient.to_string()),
+        ("見付面積に乗じる値", format!("{} [cm/m²]", b.wind_wall_quantity_per_area)),
+    ];
+    rows.extend(load_rows(&b.loads));
+    writeln!(s, "#columns(2, gutter: 6mm)[")?;
+    for (i, half) in rows.chunks(rows.len().div_ceil(2)).enumerate() {
+        if i > 0 {
+            writeln!(s, "#colbreak()")?;
+        }
+        writeln!(s, "#table(columns: (1fr, auto), align: (left, right), [項目], [値],")?;
+        for (k, v) in half {
+            writeln!(s, "[#{}], [#{}],", text(k), text(v))?;
+        }
+        writeln!(s, ")")?;
+    }
+    writeln!(
+        s,
+        "]\n重さは、かっこの中の面積 1 m² あたりの入力値です。内壁は階高 2.8 m のときの値で、階高に比例させます。\n"
+    )?;
+
+    writeln!(s, "= 前提と、この版で確かめていないこと\n")?;
+    for a in &w.assumptions {
+        writeln!(s, "- #{}", text(a))?;
+    }
+    for (note, _) in unverified(w.steps.iter().map(|x| (x.source, ""))) {
+        writeln!(s, "- #{}", text(&format!("必要壁量の根拠の告示は、{note}です。")))?;
+    }
+
+    writeln!(s, "\n= 必要壁量\n")?;
+    for x in &w.steps {
+        step(s, x)?;
+    }
+
+    writeln!(s, "#pagebreak(weak: true)\n= 存在壁量\n")?;
+    writeln!(
+        s,
+        "壁量 = 倍率 × 壁の長さ。X方向の壁は Y通りごとに図の右へ、Y方向の壁は X通りごとに図の上へ集計します。\
+         赤い形が耐力壁、対角線入りの四角が柱、薄い茶色が床で、寸法の単位は [mm]、文字は下の表の符号です。A+B のように並ぶ所は、要素が重なっていて、倍率を足します。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
+    )?;
+    specs(s, b, w, scale)?;
+    for i in [0, 1] {
+        writeln!(
+            s,
+            "#block(breakable: false)[*{}階* #h(2mm) S=1/{scale}({}) #v(1mm) #{}]\n",
+            i + 1,
+            b.report.paper.name,
+            plan::plan(b, w, i, scale)
+        )?;
+    }
+    corrections(s, w)?;
+    writeln!(s, "= 作成に使ったプログラムと入力\n")?;
+    writeln!(s, "- みんなの建築設計 {version}(行列計算は使っていません)")?;
+    writeln!(s, "- 入力ファイルの SHA-256: #{}", text(&spaced(meta.input_hash)))
+}
+
+/// 重さと、その集計の条件
+fn load_rows(l: &Loads) -> Vec<(&'static str, String)> {
+    let aggregation = match l.aggregation {
+        Aggregation::Outline => "建物の外形から",
+        Aggregation::Rectangle => "長方形と仮定",
+    };
+    let weights = [
+        ("屋根 G1(屋根面)", l.roof),
+        ("太陽光発電設備等 D2(屋根面)", l.solar),
+        ("天井断熱材 D1(床面積)", l.ceiling_insulation),
+        ("外壁 G2(壁面)", l.outer_wall),
+        ("外壁断熱材 D3(壁面)", l.wall_insulation),
+        ("窓 D4(開口面)", l.window),
+        ("内壁 G3(床面積)", l.inner_wall),
+        ("床 G4(床面積)", l.floor),
+        ("積載(地震用) P1(床面積)", l.live),
+    ];
+    let mut rows = vec![
+        ("重さの集計", aggregation.to_string()),
+        ("屋根面の面積の比", l.roof_area_ratio.to_string()),
+        ("開口の比", l.opening_ratio.to_string()),
+    ];
+    rows.extend(weights.map(|(name, v)| (name, format!("{} [kN/m²]", v.0))));
+    rows
+}
+
+/// 長い番号を折り返せるように区切る
+fn spaced(hash: &str) -> String {
+    hash.as_bytes().chunks(16).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join(" ")
+}
+
+fn judgement(s: &mut String, j: &Judgement) -> std::fmt::Result {
+    let up = |v: f64| bd_wood::ceil_text(v, 1);
+    writeln!(
+        s,
+        "[{}階], [{}], [{}], [{}], [{}], [{}], [{}], [{}],",
+        j.storey,
+        direction(j.direction),
+        up(j.seismic.0),
+        up(j.wind.0),
+        up(j.required.0),
+        floor_text(j.existing.0, 1),
+        j.sufficiency_text,
+        verdict(j.ok)
+    )
+}
+
+fn step(s: &mut String, x: &Step) -> std::fmt::Result {
+    writeln!(
+        s,
+        "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}] \\\n#text(fill: sub)[#{}] \\\n#{} \\\n*#{}*]\n",
+        text(&x.title),
+        text(x.source.title),
+        text(&x.formula),
+        text(&format!("= {}", x.substitution)),
+        text(&format!("= {}", x.result))
+    )
+}
+
+fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt::Result {
+    writeln!(
+        s,
+        "#table(columns: (auto, auto, 1.15fr, auto, 1fr), align: (center + horizon, center + horizon, left + horizon, right + horizon, left + horizon),"
+    )?;
+    writeln!(s, "table.header([符号], [凡例], [仕様], [倍率], [根拠]),")?;
+    // 行の高さをそろえるため、どの凡例にも一番高い形と同じ高さを取る。仕様が折り返す行だけは高くなる
+    let samples =
+        w.specs.iter().map(|x| b.wall_spec(&x.symbol).map(|s| plan::symbol_sample(&*s.element, scale)));
+    let samples: Vec<(String, f64)> = samples.map(Option::unwrap_or_default).collect();
+    let tallest = samples.iter().map(|x| x.1).fold(0.0, f64::max);
+    for (x, (shape, _)) in w.specs.iter().zip(samples) {
+        let shape = format!("box(height: {tallest:.3}mm, align(horizon, {shape}))");
+        let multiplier = floor_text(x.multiplier, 2);
+        writeln!(
+            s,
+            "[#{}], [#{shape}], [#{}], [{multiplier}], [#{}],",
+            text(&x.symbol),
+            text(&x.spec),
+            text(x.source.title)
+        )?;
+    }
+    writeln!(s, ")\n")?;
+    let mut notes = vec![format!("壁量の求め方: {}", bd_wood::EXISTING.title)];
+    if w.sources.contains(&bd_wood::COMBINATION) {
+        notes.push(format!("重ねたときの倍率: {}", bd_wood::COMBINATION.title));
+    }
+    let used = w.specs.iter().map(|x| (x.source, x.symbol.as_str()));
+    notes.extend(
+        unverified(used).into_iter().map(|(note, symbols)| format!("{}: {note}", symbols.join("、"))),
+    );
+    writeln!(s, "#text(size: 7.5pt)[")?;
+    for x in notes {
+        writeln!(s, "- #{}", text(&x))?;
+    }
+    writeln!(s, "]\n")
+}
+
+/// 根拠の確かめられていない点。同じ点は1つにまとめ、当てはまるものの名前を添える
+fn unverified<'a>(
+    used: impl Iterator<Item = (bd_model::Source, &'a str)>,
+) -> Vec<(&'static str, Vec<&'a str>)> {
+    let mut out: Vec<(&'static str, Vec<&'a str>)> = Vec::new();
+    for (source, name) in used.filter(|(x, _)| !x.unverified.is_empty()) {
+        match out.iter_mut().find(|(note, _)| *note == source.unverified) {
+            Some((_, names)) => names.push(name),
+            None => out.push((source.unverified, vec![name])),
+        }
+    }
+    out
+}
+
+/// 図の倍率が、仕様の倍率の和と違う所の説明
+fn corrections(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
+    // 配置による低減。理由ごとに表を分け、同じ階・仕様・値の壁をまとめる
+    let mut reduced: Vec<(usize, &WallRow, &Reduction, Vec<&str>)> = Vec::new();
+    for (storey, row) in w.walls.iter().enumerate().flat_map(|(i, rows)| rows.iter().map(move |r| (i, r))) {
+        let Some(reduction) = &row.reduction else { continue };
+        let same = |(i, r, x, _): &&mut (usize, &WallRow, &Reduction, Vec<&str>)| {
+            *i == storey && r.symbol == row.symbol && *x == reduction
+        };
+        match reduced.iter_mut().find(same) {
+            Some((.., ids)) => ids.push(&row.id),
+            None => reduced.push((storey, row, reduction, vec![&row.id])),
+        }
+    }
+    let mut reasons: Vec<&Reduction> = Vec::new();
+    for (_, _, r, _) in &reduced {
+        if !reasons.iter().any(|x| x.reason == r.reason) {
+            reasons.push(r);
+        }
+    }
+    for x in reasons {
+        writeln!(s, "#{}\n", text(&format!("{}({})", x.reason, x.source.title)))?;
+        writeln!(
+            s,
+            "#table(columns: (auto, auto, 1fr, auto, auto), align: (center, center, left, right, right),"
+        )?;
+        writeln!(s, "table.header([階], [符号], [壁], [#{}], [低減後の倍率]),", text(x.symbol))?;
+        for (storey, row, r, ids) in reduced.iter().filter(|(_, _, r, _)| r.reason == x.reason) {
+            writeln!(
+                s,
+                "[{}階], [*#{}*], [#{}], [{}], [{}],",
+                storey + 1,
+                text(&row.symbol),
+                text(&ids.join("、")),
+                floor_text(r.factor, 3),
+                floor_text(row.multiplier, 2)
+            )?;
+        }
+        writeln!(s, ")\n")?;
+    }
+    let capped = |s: &&Segment| s.sum - s.multiplier > 1e-9;
+    if w.segments.iter().flatten().any(|s| capped(&s)) {
+        writeln!(s, "次の区間では、重なった倍率の和が上限を超えるため、上限の値を使います。\n")?;
+        writeln!(
+            s,
+            "#table(columns: (auto, auto, 1fr, 1fr, auto, auto, 1.6fr), align: (center, center, left, left, right, right, left),"
+        )?;
+        writeln!(s, "table.header([階], [通り], [区間], [符号], [倍率の和], [上限], [上限の出所]),")?;
+        for (storey, segments) in w.segments.iter().enumerate() {
+            for x in segments.iter().filter(capped) {
+                writeln!(
+                    s,
+                    "[{}階], [#{}], [#{}], [#{}], [{}], [{}], [#{}],",
+                    storey + 1,
+                    text(&x.line),
+                    text(&x.ends.join("〜")),
+                    text(&x.symbols.join("+")),
+                    floor_text(x.sum, 2),
+                    floor_text(x.multiplier, 2),
+                    text(x.combination.as_deref().unwrap_or(bd_wood::COMBINATION.title))
+                )?;
+            }
+        }
+        writeln!(s, ")\n")?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bd_model::Files;
+
+    fn sample() -> Files {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sample-2x2");
+        bd_model::load(|n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap()
+    }
+
+    fn body(files: &Files) -> String {
+        let b = bd_model::parse(files, bd_walls::TYPES).unwrap();
+        let w = bd_wood::wall_quantity(&b).unwrap();
+        source(&b, &w, plan::scale(&b, &w).unwrap(), Meta { input_hash: "0123456789abcdef0123" })
+    }
+
+    #[test]
+    fn typesets_without_warnings() {
+        let (doc, warnings) = typeset::typeset(body(&sample())).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!((2..=8).contains(&doc.pages().len()));
+    }
+
+    #[test]
+    fn crowded_lines_fit_on_the_page() {
+        // 近い位置に壁の列が何本もあり、行をずらして並べる建物
+        let crowded = |count: usize| {
+            let mut f = sample();
+            let t = f.get_mut("project.toml").unwrap();
+            let (mut columns, mut walls) = (String::new(), String::new());
+            for i in 0..count {
+                let x = 200 + i * 130;
+                for (n, y) in [(0, "Y2"), (1, "Y3")] {
+                    columns += &format!(
+                        "P{i}_{n} = {{ role = \"柱\", from = [\"X1\", \"{y}\", \"1F土台\"], to = [\"X1\", \"{y}\", \"2F梁\"], offset = [{x}, 0, 0], size = [105, 105] }}\n"
+                    );
+                }
+                walls += &format!(
+                    "P{i} = {{ spec = \"C\", from = [\"X1\", \"Y2\"], to = [\"X1\", \"Y3\"], bottom = \"1F土台\", top = \"2F梁\", offset = [{x}, 0, 0] }}\n"
+                );
+            }
+            *t = t
+                .replace("[members]\n", &format!("[members]\n{columns}"))
+                .replace("[walls]\n", &format!("[walls]\n{walls}"));
+            f
+        };
+        let f = crowded(23);
+        let (_, warnings) = typeset::typeset(body(&f)).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
+        let w = bd_wood::wall_quantity(&b).unwrap();
+        assert_eq!(w.lines[0].iter().filter(|l| l.direction == Direction::Y).count(), 25);
+        // 紙に収まらない分は、縮尺を変えずに集計表と文字を縮める
+        let scale = plan::scale(&b, &w).unwrap();
+        assert_eq!(scale, 50);
+        assert!(!plan::plan(&b, &w, 0, scale).starts_with("scale(100.0000%"));
+        assert!(plan::plan(&b, &w, 1, scale).starts_with("scale(100.0000%"));
+        // 文字を下限より小さくはせず、用紙を選び直してもらう
+        let Err(Error::Input(message)) = pdf(&crowded(24)) else { panic!("収まらない集計表") };
+        assert!(message[0].contains("6 ポイント"), "{message:?}");
+        let mut wide = crowded(24);
+        let t = wide.get_mut("project.toml").unwrap();
+        *t = t.replace("paper = \"A4\"", "paper = \"A4横\"");
+        assert!(pdf(&wide).is_ok());
+    }
+
+    #[test]
+    fn paper_and_scale_can_be_chosen() {
+        let with = |paper: &str, scale: &str| {
+            let mut f = sample();
+            let t = f.get_mut("project.toml").unwrap();
+            *t = t.replace("paper = \"A4\"", &format!("paper = \"{paper}\""));
+            *t = t.replace("scale = \"auto\"", &format!("scale = \"{scale}\""));
+            f
+        };
+        // 用紙 mm、選んだ縮尺、図に書く縮尺
+        for (paper, size, chosen, scale) in [
+            ("A4", [210.0, 297.0], "auto", 50),
+            ("A4横", [297.0, 210.0], "auto", 50),
+            ("A3", [297.0, 420.0], "auto", 20),
+            ("A3横", [420.0, 297.0], "1/100", 100),
+            ("A4", [210.0, 297.0], "1/200", 200),
+        ] {
+            let source = body(&with(paper, chosen));
+            assert!(source.contains(&format!("S=1/{scale}({paper})")), "{paper} {chosen}");
+            let (doc, warnings) = typeset::typeset(source).unwrap();
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let page = doc.pages()[0].frame.size();
+            assert!((page.x.to_mm() - size[0]).abs() < 0.01 && (page.y.to_mm() - size[1]).abs() < 0.01);
+        }
+        let Err(Error::Input(message)) = pdf(&with("A4", "1/20")) else { panic!("収まらない縮尺") };
+        assert!(message[0].contains("1/20") && message[0].contains("1/50"), "{message:?}");
+    }
+
+    #[test]
+    fn same_input_gives_the_same_pdf() {
+        let a = pdf(&sample()).unwrap();
+        assert!(a.starts_with(b"%PDF-"));
+        assert!(a == pdf(&sample()).unwrap());
+    }
+
+    #[test]
+    fn names_are_never_read_as_commands() {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("見本 総2階 2間×2間", r##"#panic() ] *$ \\ \" #read(\"/etc/passwd\") <a> @b"##);
+        assert!(typeset::typeset(body(&f)).is_ok());
+    }
+
+    #[test]
+    fn refuses_wrong_input() {
+        let mut f = sample();
+        f.clear();
+        assert!(matches!(pdf(&f), Err(Error::Input(_))));
+    }
+}
