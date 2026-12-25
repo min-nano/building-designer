@@ -236,7 +236,7 @@ pub fn write(b: &Building, now: Timestamp) -> String {
         types: BTreeMap::new(),
         contained: Default::default(),
         storey_placement: Vec::new(),
-        storey_z: [b.levels.floors[0].0, b.levels.floors[1].0, b.levels.roof_beam_top.0],
+        storey_z: b.levels.references.map(|r| r.0),
     };
     let x = [1.0, 0.0, 0.0];
     let world = w.axis([0.0; 3], Z, x);

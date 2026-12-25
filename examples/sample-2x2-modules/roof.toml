@@ -1,4 +1,5 @@
-beam_top_level = 6022      # 設計GLから小屋の横架材(軒桁、小屋梁)の天端までの高さ mm
+reference_level = 6022     # ここでは小屋の横架材(軒桁、小屋梁)の天端
+beam_top_offset = 0
 
 # 小屋の横架材
 [beams]

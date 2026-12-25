@@ -230,12 +230,15 @@ fn the_type_decides_the_multiplier() {
     }
 }
 
-/// 2階だけ、床の仕上げ面から横架材までの下がりを変える。横架材の天端は 522、3310、6022 mm
+/// 梁天端の高さを、2階と屋根で変える。横架材の天端は 522、3310、6052 mm
 #[test]
 fn beam_tops_can_differ_by_floor() {
-    let a = analyze(&edited("floor-2.toml", "beam_top_drop = 28", "beam_top_drop = 40"));
+    let mut f = edited("floor-2.toml", "beam_top_offset = -28", "beam_top_offset = -40");
+    let t = f.get_mut("roof.toml").unwrap();
+    *t = t.replace("beam_top_offset = 0", "beam_top_offset = 30");
+    let a = analyze(&f);
     let b = a.building.unwrap();
-    assert_eq!([0, 1].map(|i| b.levels.storey_height(i).0), [2788.0, 2712.0]);
+    assert_eq!([0, 1].map(|i| b.levels.storey_height(i).0), [2788.0, 2742.0]);
     let bottom = |item: &str| a.bars.iter().find(|b| b.item == item).unwrap().start[2];
     assert_eq!((bottom("floors.1.columns.C5"), bottom("floors.2.columns.C5")), (522.0, 3310.0));
 }
@@ -245,9 +248,10 @@ fn tall_storey_reduces_braces_only() {
     // 1階の階高 3400 mm、柱間 910 mm → αh = 3.5×910/3400
     let alpha = 3.5 * 910.0 / 3400.0;
     let mut f = partition(DAMPER, DAMPER_WALL);
-    for (name, from, to) in
-        [("floor-2.toml", "floor_level = 3350", "floor_level = 3950"), ("roof.toml", "= 6022", "= 6622")]
-    {
+    for (name, from, to) in [
+        ("floor-2.toml", "reference_level = 3350", "reference_level = 3950"),
+        ("roof.toml", "= 6022", "= 6622"),
+    ] {
         let t = f.get_mut(name).unwrap();
         *t = t.replace(from, to);
     }

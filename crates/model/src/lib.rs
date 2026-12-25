@@ -134,21 +134,16 @@ pub struct GridLine {
 /// 設計GLからの高さ
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Levels {
-    /// 1階、2階の床の仕上げ面
-    pub floors: [Mm; 2],
-    /// 1階、2階の、床の仕上げ面から横架材の天端までの下がり
-    pub beam_top_drops: [Mm; 2],
-    /// 小屋の横架材の天端
-    pub roof_beam_top: Mm,
+    /// 1階、2階、屋根の基準高さ
+    pub references: [Mm; 3],
+    /// 1階、2階、屋根の、基準高さから横架材の天端までの高さ。下がっていれば負
+    pub beam_top_offsets: [Mm; 3],
 }
 
 impl Levels {
     /// 横架材の天端の高さ。0 = 土台、1 = 2階の床梁、2 = 小屋梁
     pub fn beam_top(&self, level: usize) -> Mm {
-        match level {
-            0 | 1 => self.floors[level] - self.beam_top_drops[level],
-            _ => self.roof_beam_top,
-        }
+        self.references[level] + self.beam_top_offsets[level]
     }
     /// 横架材の天端どうしの垂直距離。0 = 1階、1 = 2階
     pub fn storey_height(&self, storey: usize) -> Mm {

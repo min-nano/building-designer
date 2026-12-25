@@ -1,5 +1,5 @@
-floor_level = 3350
-beam_top_drop = 28
+reference_level = 3350
+beam_top_offset = -28
 outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
 wind_area = { x = 7.6, y = 7.6 }
 
