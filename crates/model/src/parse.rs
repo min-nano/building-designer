@@ -190,7 +190,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         t.finish();
         beams
     });
-    let (id, name, co, wind_factor, height, loads) = project?;
+    let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, loads) = project?;
     let levels = levels?;
     if height.0 * 1000.0 < levels.eaves.0 {
         root.error("height", "建築物の高さが軒高(levels.eaves)より低くなっています");
@@ -199,8 +199,8 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let b = Building {
         id,
         name,
-        co,
-        wind_factor,
+        standard_shear_coefficient,
+        wind_wall_quantity_per_area,
         height,
         loads,
         levels,
@@ -232,8 +232,8 @@ fn read_project(t: &Table) -> Option<Project> {
     }
     let id = t.string("id").map(str::to_string);
     let name = t.string("name").map(str::to_string);
-    let co = t.number("co", 0.2..=0.3);
-    let wind = t.number("wind_factor", 50.0..=75.0);
+    let co = t.number("standard_shear_coefficient", 0.2..=0.3);
+    let wind = t.number("wind_wall_quantity_per_area", 50.0..=75.0);
     let height = t.number("height", 1.0..=16.0).map(Meter);
     let loads = t.table("loads").and_then(|l| {
         let v = |k: &str| l.number(k, 0.0..=20.0).map(KnPerM2);

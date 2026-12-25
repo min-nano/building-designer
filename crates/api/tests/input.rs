@@ -22,8 +22,8 @@ fn one(files: &bd_api::Files, file: &str, line_has: &str, message_has: &str) {
 fn points_at_the_wrong_line() {
     for (file, from, to, message) in [
         ("project.toml", "roof = 0.95", "rooof = 0.95", ""),
-        ("project.toml", "co = 0.2 ", "co = 2.0 ", "範囲外"),
-        ("project.toml", "co = 0.2 ", "co = nan ", "数値"),
+        ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = 2.0 ", "範囲外"),
+        ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = nan ", "数値"),
         ("project.toml", "height = 7.2", "height = 5.0", "軒高"),
         ("project.toml", "format = 1", "format = 2", "形式"),
         ("project.toml", r#"paper = "A4""#, r#"paper = "B5""#, "A4横、A3"),
@@ -170,7 +170,8 @@ fn wall_without_a_column() {
 
 #[test]
 fn reports_every_mistake_at_once() {
-    let mut f = edited("project.toml", "co = 0.2 ", "co = \"a\" ");
+    let mut f =
+        edited("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = \"a\" ");
     let t = f.get_mut("floor-2.toml").unwrap();
     *t = t.replace("X4 Y1", "X4Y1");
     f.remove("roof.toml");

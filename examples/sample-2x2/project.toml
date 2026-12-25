@@ -3,8 +3,8 @@ format = 1
 id = "sample-2x2"          # IFCの番号の元。物件ごとに変え、途中で変えない
 name = "見本 総2階 2間×2間"
 
-co = 0.2                   # 標準せん断力係数。指定された軟弱地盤の区域では 0.3
-wind_factor = 50           # 見付面積に乗じる値 cm/m²。強風の指定区域では規則の値
+standard_shear_coefficient = 0.2   # 標準せん断力係数 Co。指定された軟弱地盤の区域では 0.3
+wind_wall_quantity_per_area = 50   # 見付面積に乗じる値 cm/m²。強風の指定区域では規則の値
 height = 7.2               # 建築物の高さ m
 
 # 計算書の用紙と、図の縮尺

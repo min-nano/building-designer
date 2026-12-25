@@ -75,9 +75,9 @@ pub struct Building {
     pub id: String,
     pub name: String,
     /// 標準せん断力係数 Co
-    pub co: f64,
+    pub standard_shear_coefficient: f64,
     /// 見付面積に乗じる値 cm/m²
-    pub wind_factor: f64,
+    pub wind_wall_quantity_per_area: f64,
     /// 建築物の高さ
     pub height: Meter,
     pub loads: Loads,

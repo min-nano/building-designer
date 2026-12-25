@@ -257,12 +257,12 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
                 Direction::X => ("X", area.x),
                 Direction::Y => ("Y", area.y),
             };
-            let wind = WallCm(area.0 * b.wind_factor);
+            let wind = WallCm(area.0 * b.wind_wall_quantity_per_area);
             steps.push(step(
                 format!("wind-{}{}", storey + 1, name.to_lowercase()),
                 format!("{}階{name}方向 風圧力に対する必要壁量", storey + 1),
                 "見付面積 × 見付面積に乗じる値",
-                format!("{} [m²] × {} [cm/m²]", area.0, b.wind_factor),
+                format!("{} [m²] × {} [cm/m²]", area.0, b.wind_wall_quantity_per_area),
                 wind.0,
                 format!("{} [cm]", ceil_text(wind.0, 1)),
                 WIND,
@@ -544,12 +544,12 @@ fn seismic(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
             ceil_text(ai, 3),
             AI,
         ));
-        let lw = ai * b.co * w.0 / (KN_PER_WALL_CM * af[i].0);
+        let lw = ai * b.standard_shear_coefficient * w.0 / (KN_PER_WALL_CM * af[i].0);
         steps.push(step(
             format!("lw-{n}"),
             format!("{n}階の床面積あたりの必要壁量 Lw{n}"),
             "Lw = Ai·Co·Σwi/(0.0196·Afi)",
-            format!("{ai:.4}×{}×{:.3}/(0.0196×{:.3})", b.co, w.0, af[i].0),
+            format!("{ai:.4}×{}×{:.3}/(0.0196×{:.3})", b.standard_shear_coefficient, w.0, af[i].0),
             lw,
             format!("{} [cm/m²]", ceil_text(lw, 2)),
             LW,
@@ -598,10 +598,10 @@ fn assumptions(b: &Building, specs: &[&WallSpec], segments: &[Vec<Segment>; 2]) 
     ]
     .map(String::from)
     .into();
-    if b.co < 0.3 {
+    if b.standard_shear_coefficient < 0.3 {
         v.push(format!(
             "標準せん断力係数は {} です。特定行政庁が指定する軟弱地盤の区域では 0.3 が必要です。",
-            b.co
+            b.standard_shear_coefficient
         ));
     }
     let as_is: Vec<&str> =
