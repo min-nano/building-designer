@@ -4,15 +4,20 @@ beam_top_offset = -28
 outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
 wind_area = { x = 7.6, y = 7.6 }
 
-# 四隅は floor-1.toml に書いた通し柱
-[columns]
-C25 = { at = "X2 Y1", bottom = "2F", top = "RF", size = [120, 120] }
-C26 = { at = "X4 Y1", bottom = "2F", top = "RF", size = [120, 120] }
-C27 = { at = "X2 Y5", bottom = "2F", top = "RF", size = [120, 120] }
-C28 = { at = "X4 Y5", bottom = "2F", top = "RF", size = [120, 120] }
-C29 = { at = "X1 Y3", bottom = "2F", top = "RF", size = [120, 120] }
-C30 = { at = "X5 Y2", bottom = "2F", top = "RF", size = [120, 120] }
-C31 = { at = "X5 Y4", bottom = "2F", top = "RF", size = [120, 120] }
+# 四隅の通し柱は floor-1.toml に書いてある
+[members]
+C25 = { role = "柱", from = "X2 Y1 2F", to = "X2 Y1 RF", size = [120, 120] }
+C26 = { role = "柱", from = "X4 Y1 2F", to = "X4 Y1 RF", size = [120, 120] }
+C27 = { role = "柱", from = "X2 Y5 2F", to = "X2 Y5 RF", size = [120, 120] }
+C28 = { role = "柱", from = "X4 Y5 2F", to = "X4 Y5 RF", size = [120, 120] }
+C29 = { role = "柱", from = "X1 Y3 2F", to = "X1 Y3 RF", size = [120, 120] }
+C30 = { role = "柱", from = "X5 Y2 2F", to = "X5 Y2 RF", size = [120, 120] }
+C31 = { role = "柱", from = "X5 Y4 2F", to = "X5 Y4 RF", size = [120, 120] }
+G1 = { role = "胴差", from = "X1 Y1 2F", to = "X5 Y1 2F", alignment = "top", size = [120, 240] }
+G2 = { role = "胴差", from = "X5 Y1 2F", to = "X5 Y5 2F", alignment = "top", size = [120, 180] }
+G3 = { role = "胴差", from = "X1 Y5 2F", to = "X5 Y5 2F", alignment = "top", size = [120, 240] }
+G4 = { role = "胴差", from = "X1 Y1 2F", to = "X1 Y5 2F", alignment = "top", size = [120, 180] }
+G5 = { role = "床大梁", from = "X3 Y1 2F", to = "X3 Y5 2F", alignment = "top", size = [120, 270] }
 
 [walls]
 W21 = { spec = "A", from = "X1 Y1", to = "X2 Y1", bottom = "2F", top = "RF", side = "-Y" }
@@ -22,10 +27,3 @@ W24 = { spec = "A", from = "X4 Y5", to = "X5 Y5", bottom = "2F", top = "RF", sid
 W25 = { spec = "A", from = "X1 Y1", to = "X1 Y3", bottom = "2F", top = "RF", side = "-X" }
 W27 = { spec = "A", from = "X5 Y1", to = "X5 Y2", bottom = "2F", top = "RF", side = "+X" }
 W28 = { spec = "A", from = "X5 Y4", to = "X5 Y5", bottom = "2F", top = "RF", side = "+X" }
-
-[beams]
-G1 = { kind = "胴差", from = "X1 Y1", to = "X5 Y1", top = "2F", size = [120, 240] }
-G2 = { kind = "胴差", from = "X5 Y1", to = "X5 Y5", top = "2F", size = [120, 180] }
-G3 = { kind = "胴差", from = "X1 Y5", to = "X5 Y5", top = "2F", size = [120, 240] }
-G4 = { kind = "胴差", from = "X1 Y1", to = "X1 Y5", top = "2F", size = [120, 180] }
-G5 = { kind = "床大梁", from = "X3 Y1", to = "X3 Y5", top = "2F", size = [120, 270] }

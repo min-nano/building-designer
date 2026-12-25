@@ -33,15 +33,30 @@ fn points_at_the_wrong_line() {
         ("floor-2.toml", "reference_level = 3350", "reference_level = 1350", "1F の階高"),
         ("floor-2.toml", "beam_top_offset = -28", "", "levels.2F.beam_top_offset がありません"),
         ("frame.toml", "X5 = 3640", "X5 = 3640, X6 = 3000", "小さい順"),
-        ("floor-1.toml", r#"C9 = { at = "X1 Y3""#, r#"C9 = { at = "X9 Y3""#, "X9"),
-        ("floor-1.toml", r#"C9 = { at = "X1 Y3""#, r#"C9 = { at = "X1+abc Y3""#, "ずれ"),
         (
             "floor-1.toml",
-            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F", size"#,
-            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F", sise = 1, size"#,
+            r#"C9 = { role = "柱", from = "X1 Y3 1F""#,
+            r#"C9 = { role = "柱", from = "X9 Y3 1F""#,
+            "X9",
+        ),
+        (
+            "floor-1.toml",
+            r#"C9 = { role = "柱", from = "X1 Y3 1F""#,
+            r#"C9 = { role = "柱", from = "X1+abc Y3 1F""#,
+            "ずれ",
+        ),
+        (
+            "floor-1.toml",
+            r#"C9 = { role = "柱", from = "X1 Y3 1F", to = "X1 Y3 2F", size"#,
+            r#"C9 = { role = "柱", from = "X1 Y3 1F", to = "X1 Y3 2F", sise = 1, size"#,
             "知らない項目",
         ),
-        ("floor-1.toml", r#"C11 = { at = "X5 Y4""#, r#"C11 = { at = "X5 Y1""#, "同じ位置"),
+        (
+            "floor-1.toml",
+            r#"C11 = { role = "柱", from = "X5 Y4 1F", to = "X5 Y4 2F""#,
+            r#"C11 = { role = "柱", from = "X5 Y1 1F", to = "X5 Y1 2F""#,
+            "同じ位置",
+        ),
         (
             "floor-1.toml",
             r#"W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2""#,
@@ -59,39 +74,65 @@ fn points_at_the_wrong_line() {
         ),
         (
             "floor-1.toml",
-            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F""#,
-            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "3F""#,
+            r#"C9 = { role = "柱", from = "X1 Y3 1F", to = "X1 Y3 2F""#,
+            r#"C9 = { role = "柱", from = "X1 Y3 1F", to = "X1 Y3 3F""#,
             "1F、2F、RF のどれか",
         ),
         (
             "floor-1.toml",
-            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F""#,
-            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F+x""#,
+            r#"C9 = { role = "柱", from = "X1 Y3 1F", to = "X1 Y3 2F""#,
+            r#"C9 = { role = "柱", from = "X1 Y3 1F", to = "X1 Y3 2F+x""#,
             "ずれ",
         ),
         (
             "floor-1.toml",
-            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F""#,
-            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "1F""#,
-            "下端(bottom)より高く",
+            r#"C9 = { role = "柱", from = "X1 Y3 1F", to = "X1 Y3 2F""#,
+            r#"C9 = { role = "柱", from = "X1 Y3 1F", to = "X1 Y3 1F""#,
+            "from と同じ位置",
         ),
         (
             "floor-1.toml",
-            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F""#,
-            r#"C9 = { at = "X1 Y3", top = "2F""#,
-            "bottom がありません",
+            r#"C9 = { role = "柱", from = "X1 Y3 1F", to = "X1 Y3 2F""#,
+            r#"C9 = { role = "柱", to = "X1 Y3 2F""#,
+            "from がありません",
         ),
         // 階をまたぐ柱と、上の階の柱の高さが重なる
         (
             "floor-2.toml",
-            r#"C29 = { at = "X1 Y3", bottom = "2F""#,
-            r#"C29 = { at = "X1 Y3", bottom = "2F-300""#,
+            r#"C29 = { role = "柱", from = "X1 Y3 2F""#,
+            r#"C29 = { role = "柱", from = "X1 Y3 2F-300""#,
             "C9 と同じ位置で、高さも",
         ),
         ("floor-2.toml", r#"wind_area = { x = 7.6, y = 7.6 }"#, "", "wind_area がありません"),
         ("roof.toml", "beam_top_offset = 0", "outline = []\nbeam_top_offset = 0", "小屋の横架材を指す"),
-        ("roof.toml", r#"R1 = { kind = "軒桁""#, r#"R1 = { kind = "けた""#, "どれか"),
-        ("roof.toml", "[beams]", "[beams", "TOML"),
+        ("roof.toml", r#"R1 = { role = "軒桁""#, r#"R1 = { role = "けた""#, "どれか"),
+        (
+            "roof.toml",
+            r#"R1 = { role = "軒桁", from = "X1 Y1 RF""#,
+            r#"R1 = { role = "軒桁", from = "X1 Y1""#,
+            "X通り、Y通り、高さ",
+        ),
+        ("roof.toml", r#"to = "X3 Y5 RF", alignment = "top""#, r#"to = "X3 Y5 RF""#, "\"center\""),
+        (
+            "roof.toml",
+            r#"to = "X3 Y5 RF", alignment = "top""#,
+            r#"to = "X3 Y5 RF", alignment = "bottom""#,
+            "\"center\"",
+        ),
+        ("roof.toml", r#"R4 = { role = "小屋梁""#, r#"R4 = { role = "柱""#, "柱が水平"),
+        (
+            "roof.toml",
+            r#"R5 = { role = "小屋梁", from = "X3 Y1 RF", to = "X3 Y5 RF""#,
+            r#"R5 = { role = "小屋梁", from = "X5 Y1 RF", to = "X5 Y5 RF""#,
+            "R2 と同じ位置",
+        ),
+        (
+            "floor-2.toml",
+            r#"to = "X1 Y3 RF""#,
+            r#"to = "X1 Y3 RF", alignment = "top""#,
+            "alignment は書きません",
+        ),
+        ("roof.toml", "[members]", "[beams", "TOML"),
     ] {
         let f = edited(file, from, to);
         if message.is_empty() {
@@ -218,7 +259,7 @@ fn wrong_wall_combinations() {
 fn wall_without_a_column() {
     let f = edited(
         "floor-1.toml",
-        "C5 = { at = \"X2 Y1\", bottom = \"1F\", top = \"2F\", size = [120, 120] }\n",
+        "C5 = { role = \"柱\", from = \"X2 Y1 1F\", to = \"X2 Y1 2F\", size = [120, 120] }\n",
         "",
     );
     one(&f, "floor-1.toml", "W1 =", "柱がありません");

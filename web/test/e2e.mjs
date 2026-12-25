@@ -60,12 +60,12 @@ try {
   await settle(page);
   const at = await page.evaluate(() => window.app.viewer.locate(window.app.analysis().bars.find((b) => b.id === 'R5')));
   await page.mouse.click(canvas.x + at[0], canvas.y + at[1]);
-  assert.match(await page.textContent('#member h2'), /横架材 R5/);
+  assert.match(await page.textContent('#member h2'), /小屋梁 R5/);
   await page.fill('#size1', '240');
   await page.press('#size1', 'Tab');
   const roof = await page.evaluate(() => window.app.files()['project.toml']);
   assert.match(roof, /R5 = .*size = \[120, 240\]/);
-  assert.match(roof, /# 横架材。top は天端/);
+  assert.match(roof, /# 小屋の横架材/);
   await shot(page, 'selected');
   await page.click('#undo');
   assert.match(await page.evaluate(() => window.app.files()['project.toml']), /R5 = .*size = \[120, 210\]/);
@@ -80,6 +80,18 @@ try {
   assert.match(await page.evaluate(() => window.app.files()['project.toml']), /W1 = \{ spec = "D", from = "X1 Y1", to = "X2 Y1", bottom = "1F", top = "2F", side = "-Y" \}/);
   assert.match(await page.textContent('#result table'), /1201\.2/); // 1092 + 91×(3.7−2.5)
   await shot(page, 'wall');
+  await page.fill('#text', start);
+
+  // 斜めの部材は、同じ形でも role で呼び名が変わる
+  for (const role of ['柱', '斜材']) {
+    await page.fill('#text', start.replace('[members]\n', `[members]\nS1 = { role = "${role}", from = "X2 Y3 1F", to = "X3 Y3 2F", alignment = "center", size = [120, 120] }\n`));
+    await page.evaluate(() => window.app.viewer.onSelect(window.app.analysis().bars.find((b) => b.item === 'members.S1')));
+    assert.equal(await page.textContent('#member h2'), `${role} S1`);
+    assert.match(await page.textContent('#member .size'), /幅.*せい/);
+  }
+  await page.click('button[data-angle=front]');
+  await settle(page);
+  await shot(page, 'inclined');
   await page.fill('#text', start);
 
   // 階の途中で終わる壁は、存在壁量に算入していないことを部材の欄にも書く

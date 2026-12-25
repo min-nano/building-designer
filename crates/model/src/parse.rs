@@ -11,7 +11,7 @@ use crate::*;
 use std::ops::RangeInclusive;
 use toml_edit::{Item, Value};
 
-/// 部材の場所(例 "columns.C1")と、書かれたファイル・行
+/// 部材の場所(例 "members.C1")と、書かれたファイル・行
 type Places = BTreeMap<String, Place>;
 
 impl<'a> Table<'a> {
@@ -164,6 +164,22 @@ impl Table<'_> {
         Some((bottom, top))
     }
 
+    /// 線材の端。"X1 Y1 2F-300" のように、平面の位置と高さを続けて書く
+    fn end(&self, key: &str, grid: &Grid, heights: &Heights) -> Option<End> {
+        let text = self.string(key)?;
+        let parts: Vec<&str> = text.split_whitespace().collect();
+        let [x, y, z] = parts[..] else {
+            self.error(
+                key,
+                format!("位置 \"{text}\" は \"X1 Y1 2F\" のように、X通り、Y通り、高さを空白で区切って書いてください"),
+            );
+            return None;
+        };
+        let at = grid.point(&format!("{x} {y}")).map_err(|m| self.error(key, m)).ok();
+        let height = heights.find(z).map_err(|m| self.error(key, m)).ok().flatten();
+        Some(End { at: at?, height: height? })
+    }
+
     fn point(&self, key: &str, grid: &Grid) -> Option<Point> {
         let text = self.string(key)?;
         grid.point(text).map_err(|m| self.error(key, m)).ok()
@@ -195,7 +211,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let level_tables = levels.as_ref().map_or_else(Vec::new, |t| read_level_tables(t, incomplete));
     let heights =
         Heights { list: level_tables.iter().map(|l| (l.name.clone(), l.beam_top())).collect(), incomplete };
-    let members = ["columns", "walls", "beams"].map(|key| root.optional_table(key));
+    let tables = ["members", "walls"].map(|key| root.optional_table(key));
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
     let report = match root.optional_table("report") {
@@ -220,13 +236,11 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     // 途中で止めず、すべての階の誤りを知らせる
     let read_levels: Vec<Option<Level>> = level_tables.into_iter().enumerate().map(read).collect();
     places.extend(levels.as_ref().map(|t| ("levels".to_string(), t.place())));
-    let [columns, walls, beams] = members;
-    let columns =
-        columns.map_or_else(Vec::new, |t| t.rows(&mut places, |id, c| read_column(id, c, &grid, &heights)));
+    let [members, walls] = tables;
+    let members =
+        members.map_or_else(Vec::new, |t| t.rows(&mut places, |id, m| read_member(id, m, &grid, &heights)));
     let walls = walls
         .map_or_else(Vec::new, |t| t.rows(&mut places, |id, w| read_wall(id, w, &grid, &heights, &specs)));
-    let beams =
-        beams.map_or_else(Vec::new, |t| t.rows(&mut places, |id, g| read_beam(id, g, &grid, &heights)));
     let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, loads) = project?;
     let levels = read_levels.into_iter().collect::<Option<Vec<Level>>>()?;
     let top = levels.last().filter(|_| levels.len() >= 2)?;
@@ -252,13 +266,12 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         grid_y: grid.y,
         wall_specs: specs.list.into_iter().filter_map(|(_, s)| s).collect(),
         wall_combinations,
-        columns,
+        members,
         walls,
-        beams,
         report: report?,
         places,
     };
-    check_columns(&b, docs);
+    check_members(&b, docs);
     // 柱の書き間違い1件が、壁の誤りとして何件も出るのを防ぐ
     if !docs.has_errors() {
         check_walls(&b, docs);
@@ -524,10 +537,47 @@ fn read_combination(id: &str, t: &Table, specs: &Specs) -> Option<WallCombinatio
     Some(WallCombination { id: id.to_string(), specs: slots, max: max? })
 }
 
-fn read_column(id: &str, c: &Table, grid: &Grid, heights: &Heights) -> Option<Column> {
-    let (at, vertical, size) = (c.point("at", grid), c.vertical(heights), c.size("size", 60.0..=600.0));
-    let (bottom, top) = vertical?;
-    Some(Column { id: id.to_string(), at: at?, bottom, top, size: size? })
+fn read_member(id: &str, m: &Table, grid: &Grid, heights: &Heights) -> Option<Member> {
+    let role = m.string("role").and_then(|name| {
+        let role = MemberRole::ALL.into_iter().find(|r| r.label() == name);
+        if role.is_none() {
+            let known = MemberRole::ALL.map(MemberRole::label).join("、");
+            m.error("role", format!("{known} のどれかで書いてください"));
+        }
+        role
+    });
+    let (from, to) = (m.end("from", grid, heights), m.end("to", grid, heights));
+    let size = m.size("size", 15.0..=1_000.0);
+    let alignment = m.optional_string("alignment");
+    let (from, to) = (from?, to?);
+    let (vertical, horizontal) = (from.at.same(to.at), from.height.same(to.height.z));
+    if vertical && horizontal {
+        m.error("to", "from と同じ位置です");
+        return None;
+    }
+    if role == Some(MemberRole::Column) && horizontal {
+        m.error("to", "柱が水平になっています");
+        return None;
+    }
+    let alignment = match alignment {
+        None if vertical => Alignment::Center,
+        _ if vertical => {
+            if m.has("alignment") {
+                m.error("alignment", "鉛直な部材の線は断面の中心を通るので、alignment は書きません");
+            }
+            return None;
+        }
+        Some("top") => Alignment::Top,
+        Some("center") => Alignment::Center,
+        _ => {
+            m.error(
+                "alignment",
+                "from と to を結ぶ線の通る所を \"top\"(上面)か \"center\"(断面の中心)で書いてください",
+            );
+            return None;
+        }
+    };
+    Some(Member { id: id.to_string(), role: role?, from, to, alignment, size: size? })
 }
 
 fn read_wall(id: &str, w: &Table, grid: &Grid, heights: &Heights, specs: &Specs) -> Option<Wall> {
@@ -593,21 +643,6 @@ fn read_wall(id: &str, w: &Table, grid: &Grid, heights: &Heights, specs: &Specs)
     Some(Wall { id: id.to_string(), spec: spec.id.clone(), from, to, bottom, top, direction, side, foot })
 }
 
-fn read_beam(id: &str, b: &Table, grid: &Grid, heights: &Heights) -> Option<Beam> {
-    let kind = b.string("kind");
-    if kind.is_some_and(|k| !BEAM_KINDS.contains(&k)) {
-        b.error("kind", format!("{} のどれかで書いてください", BEAM_KINDS.join("、")));
-    }
-    let (from, to) = (b.point("from", grid), b.point("to", grid));
-    let (top, size) = (b.height("top", heights), b.size("size", 45.0..=1_000.0));
-    let (from, to) = (from?, to?);
-    if from.same(to) {
-        b.error("to", "from と同じ位置です");
-        return None;
-    }
-    Some(Beam { id: id.to_string(), kind: kind?.to_string(), from, to, top: top?, size: size? })
-}
-
 fn error_on(b: &Building, docs: &Docs, item: String, message: String) {
     let at = b.place(&item);
     docs.error(&at.file, at.line, format!("{item}: {message}"));
@@ -620,7 +655,7 @@ fn check_walls(b: &Building, docs: &Docs) {
         let error = |m: String| error_on(b, docs, format!("walls.{}", w.id), m);
         let range = [w.bottom.z, w.top.z];
         for (key, p) in [("from", w.from), ("to", w.to)] {
-            if !b.columns_between(range).any(|c| c.at.same(p)) {
+            if !b.columns_between(range).any(|c| c.from.at.same(p)) {
                 error(format!("{key} の位置に柱がありません"));
             } else if !covered(b, p, range) {
                 error(format!("{key} の位置の柱が、壁の下端から上端まで続いていません"));
@@ -628,7 +663,7 @@ fn check_walls(b: &Building, docs: &Docs) {
         }
         let between = b
             .columns_between(range)
-            .any(|c| on_segment(c.at, w.from, w.to) && !c.at.same(w.from) && !c.at.same(w.to));
+            .any(|c| on_segment(c.from.at, w.from, w.to) && !c.from.at.same(w.from) && !c.from.at.same(w.to));
         if layer(w) == Some(Layer::Brace) && between {
             error("途中に柱があります。筋かいは柱と柱の間ごとに分けて書いてください".into());
         }
@@ -649,10 +684,11 @@ fn check_walls(b: &Building, docs: &Docs) {
 
 /// その位置の柱が、継ぎ足したものも含めて、上下の範囲を切れ目なく占めるか
 fn covered(b: &Building, p: Point, [bottom, top]: [Mm; 2]) -> bool {
-    let mut columns: Vec<&Column> = b.columns_between([bottom, top]).filter(|c| c.at.same(p)).collect();
-    columns.sort_by(|a, b| a.bottom.z.0.total_cmp(&b.bottom.z.0));
+    let mut columns: Vec<[Mm; 2]> =
+        b.columns_between([bottom, top]).filter(|c| c.from.at.same(p)).map(Member::range).collect();
+    columns.sort_by(|a, b| a[0].0.total_cmp(&b[0].0));
     let reach =
-        columns.iter().fold(bottom.0, |z, c| if c.bottom.z.0 < z + EPS_MM { c.top.z.0.max(z) } else { z });
+        columns.iter().fold(bottom.0, |z, [low, high]| if low.0 < z + EPS_MM { high.0.max(z) } else { z });
     reach > top.0 - EPS_MM
 }
 
@@ -665,14 +701,20 @@ fn overlap(a: &Wall, b: &Wall) -> bool {
         && overlaps([a.bottom.z, a.top.z], [b.bottom.z, b.top.z])
 }
 
-fn check_columns(b: &Building, docs: &Docs) {
-    for (i, c) in b.columns.iter().enumerate() {
-        let same = |o: &&Column| o.at.same(c.at) && overlaps([o.bottom.z, o.top.z], [c.bottom.z, c.top.z]);
-        if let Some(o) = b.columns[..i].iter().find(same) {
+fn check_members(b: &Building, docs: &Docs) {
+    for (i, m) in b.members.iter().enumerate() {
+        let same = |o: &&Member| {
+            let ends = |a: End, b: End| a.at.same(b.at) && a.height.same(b.height.z);
+            let ([a, b], [c, d]) = ([o.from, o.to], [m.from, m.to]);
+            let stacked =
+                o.is_vertical() && m.is_vertical() && a.at.same(c.at) && overlaps(o.range(), m.range());
+            stacked || (ends(a, c) && ends(b, d)) || (ends(a, d) && ends(b, c))
+        };
+        if let Some(o) = b.members[..i].iter().find(same) {
             error_on(
                 b,
                 docs,
-                format!("columns.{}", c.id),
+                format!("members.{}", m.id),
                 format!("{} と同じ位置で、高さも重なっています", o.id),
             );
         }

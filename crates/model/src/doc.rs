@@ -177,7 +177,7 @@ impl Part<'_> {
 pub(crate) struct Table<'a> {
     docs: &'a Docs<'a>,
     parts: Vec<Part<'a>>,
-    /// 読み込みを開いたあとの場所(例 "columns.C1")
+    /// 読み込みを開いたあとの場所(例 "members.C1")
     pub path: String,
     seen: RefCell<BTreeSet<String>>,
     /// 読み込めなかった部分がある。足りない項目を重ねて知らせない。

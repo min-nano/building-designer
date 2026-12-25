@@ -74,8 +74,8 @@ fn one_module_can_be_used_twice_and_added_to() {
 fn a_member_knows_where_it_is_written() {
     let f = sample();
     let a = analyze(&f);
-    let bar = a.bars.iter().find(|b| b.item == "beams.R5").unwrap();
-    assert_eq!((bar.place.file.as_str(), bar.place.path.join(".")), ("roof.toml", "beams.R5".into()));
+    let bar = a.bars.iter().find(|b| b.item == "members.R5").unwrap();
+    assert_eq!((bar.place.file.as_str(), bar.place.path.join(".")), ("roof.toml", "members.R5".into()));
     assert!(f["roof.toml"].lines().nth(bar.place.line - 1).unwrap().starts_with("R5"));
     assert_eq!(a.files, ["project.toml", "frame.toml", "floor-1.toml", "floor-2.toml", "roof.toml"]);
 }
@@ -112,13 +112,13 @@ fn finds_loops_and_duplicates() {
     assert!(m[0].starts_with("more.toml:1: import: ") && m[0].contains("自分自身"));
 
     // 見出しの表どうしは合わせ、同じ部材や値が2つあれば誤りにする
-    let extra = "[beams]\nR5 = { kind = \"小屋梁\", from = \"X2 Y1\", to = \"X2 Y5\", top = \"RF\", size = [120, 210] }\n";
+    let extra = "[members]\nR5 = { role = \"小屋梁\", from = \"X2 Y1 RF\", to = \"X2 Y5 RF\", alignment = \"top\", size = [120, 210] }\n";
     f.insert("more.toml".into(), extra.into());
     let m = messages(&f);
     assert_eq!(m.len(), 1, "{m:?}");
-    assert!(m[0].starts_with("more.toml:2: beams.R5: roof.toml の"), "{m:?}");
+    assert!(m[0].starts_with("more.toml:2: members.R5: roof.toml の"), "{m:?}");
     f.insert("more.toml".into(), extra.replace("R5", "R6"));
-    assert_eq!(analyze(&f).building.unwrap().beams.len(), 15);
+    assert_eq!(analyze(&f).building.unwrap().members.len(), 33);
 }
 
 #[test]

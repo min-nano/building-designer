@@ -168,7 +168,7 @@ fn bend(ends: impl Iterator<Item = (f64, f64)>) -> f64 {
 
 /// 寸法を押さえる位置。その階の柱と壁の端を、小さい順に並べる
 fn held(b: &Building, storey: usize, of: fn(&Point) -> f64) -> Vec<f64> {
-    let columns = b.columns_between(b.storey_range(storey)).map(|c| of(&c.at));
+    let columns = b.columns_on_plan(storey).map(|(at, _)| of(&at));
     let ends = b.storey_walls(storey).flat_map(|w| [of(&w.from), of(&w.to)]);
     let mut all: Vec<f64> = columns.chain(ends).collect();
     all.sort_by(f64::total_cmp);
@@ -732,8 +732,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         if low == edge { -1.0 } else { 1.0 }
     };
     let mut fixed: Vec<Rect> = Vec::new();
-    for column in b.columns_between(b.storey_range(storey)) {
-        fixed.push(Rect::around(at(column.at), column.size.map(|v| paper.column(v.0))));
+    for (position, size) in b.columns_on_plan(storey) {
+        fixed.push(Rect::around(at(position), size.map(|v| paper.column(v.0))));
     }
     for wall in &walls {
         let ends = [at(wall.from), at(wall.to)];
@@ -777,8 +777,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
     }
     // 下から順に、床、柱、基準線と寸法線、壁、文字を重ねる。基準線は柱に隠れず、壁は基準線に隠れない
     c.fill(&b.outline(storey).iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
-    for column in b.columns_between(b.storey_range(storey)) {
-        c.column(at(column.at), column.size.map(|v| paper.column(v.0)))?;
+    for (position, size) in b.columns_on_plan(storey) {
+        c.column(at(position), size.map(|v| paper.column(v.0)))?;
     }
     // 線をすべて引いてから丸を描き、外側の段へ向かう線が内側の丸を横切らないようにする
     let mut bubbles = Vec::new();

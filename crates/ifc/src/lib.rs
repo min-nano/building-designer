@@ -410,25 +410,24 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
         properties: Vec::new(),
     };
     match bar.kind {
-        Kind::Column => {
-            let end = b.columns.iter().find(|c| c.id == *id).map(|c| storey_name(&b.levels[c.top.level]));
-            let profile = w.rectangle(bar.width, bar.depth);
-            e.shape = w.solid(profile, 0.0, len);
-            e.placement = w.in_storey(bar.level, bar.start, Z, [1.0, 0.0, 0.0]);
-            e.class = "IFCCOLUMN";
-            e.predefined = "COLUMN";
-            e.name = format!("柱:{no}");
-            e.type_name = format!("木柱:{section}");
-            e.properties = dimension(end.as_deref());
-        }
-        Kind::Beam => {
-            let kind = b.beams.iter().find(|g| g.id == *id).map_or("", |g| &g.kind);
+        Kind::Column | Kind::Beam | Kind::Diagonal => {
             let profile = w.rectangle(bar.width, bar.depth);
             e.shape = w.solid(profile, 0.0, len);
             e.placement = w.in_storey(bar.level, bar.start, axis, cross(bar.up, axis));
-            e.name = format!("木梁:{kind}:{no}");
-            e.type_name = format!("木梁:{kind}:{section}");
-            e.properties = dimension(None);
+            let role = bar.name;
+            if bar.kind == Kind::Beam {
+                e.name = format!("木梁:{role}:{no}");
+                e.type_name = format!("木梁:{role}:{section}");
+                e.properties = dimension(None);
+            } else {
+                let column = bar.kind == Kind::Column;
+                (e.class, e.predefined) =
+                    if column { ("IFCCOLUMN", "COLUMN") } else { ("IFCMEMBER", "BRACE") };
+                e.name = format!("{role}:{no}");
+                e.type_name = format!("木{role}:{section}");
+                let top = b.members.iter().find(|m| m.id == *id).map(|m| m.low_high()[1].height.level);
+                e.properties = dimension(top.map(|l| storey_name(&b.levels[l])).as_deref());
+            }
         }
         Kind::Panel => {
             let Some(wall) = wall() else { return };
@@ -498,8 +497,8 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
             e.key = format!("{}/part-{}", e.key, bar.part);
             e.class = "IFCMEMBER";
             e.predefined = "NOTDEFINED";
-            e.name = format!("{}:{no}", bar.part_name);
-            e.type_name = format!("{}({section})", bar.part_name);
+            e.name = format!("{}:{no}", bar.name);
+            e.type_name = format!("{}({section})", bar.name);
             e.properties = dimension(None);
         }
         Kind::Slab => return,
@@ -523,11 +522,11 @@ mod tests {
     #[test]
     fn guid_is_stable_and_well_formed() {
         let ns = Uuid::new_v5(&NAMESPACE, b"a");
-        let g = guid(ns, "1FL/columns/C1");
-        assert_eq!(g, guid(ns, "1FL/columns/C1"));
+        let g = guid(ns, "members/C1");
+        assert_eq!(g, guid(ns, "members/C1"));
         assert_eq!(g.len(), 22);
         assert!(g.as_bytes()[0] < b'4');
-        assert_ne!(g, guid(ns, "2FL/columns/C1"));
+        assert_ne!(g, guid(ns, "members/C2"));
     }
 
     #[test]

@@ -10,8 +10,8 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Building, Direction, EPS_MM, GridLine, LATER_AMENDMENT, Source, Wall, WallCombination, WallSpec,
-    contains_region,
+    Building, Direction, EPS_MM, GridLine, LATER_AMENDMENT, MemberRole, Source, Wall, WallCombination,
+    WallSpec, contains_region,
 };
 use serde::Serialize;
 
@@ -518,6 +518,17 @@ fn assumptions(
                 uncounted.join("、")
             ),
         );
+    }
+    let ids = |role, inclined: bool| {
+        let of = b.members.iter().filter(|m| m.role == role && (!inclined || !m.is_vertical()));
+        of.map(|m| m.id.as_str()).collect::<Vec<_>>().join("、")
+    };
+    let (columns, diagonals) = (ids(MemberRole::Column, true), ids(MemberRole::Diagonal, false));
+    if !columns.is_empty() {
+        v.push(format!("傾いた柱 {columns} は、耐力壁の端の柱として扱っていません。図では、その階でいちばん低い所の位置に描いています。"));
+    }
+    if !diagonals.is_empty() {
+        v.push(format!("斜材 {diagonals} は、存在壁量に算入せず、図にも描いていません。"));
     }
     v.extend(seismic::assumptions(b));
     if !contains_region(b.outline(0), b.outline(1)) {

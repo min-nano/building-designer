@@ -143,10 +143,10 @@ fn smaller_second_floor() {
 fn partition(specs: &str, walls: &str) -> bd_api::Files {
     let mut f = edited("project.toml", "C = {", &format!("{specs}\nC = {{"));
     let t = f.get_mut("floor-1.toml").unwrap();
-    let columns = r#"[columns]
-C12 = { at = "X2 Y3", bottom = "1F", top = "2F", size = [120, 120] }
-C13 = { at = "X3 Y3", bottom = "1F", top = "2F", size = [120, 120] }"#;
-    *t = t.replace("[columns]", columns).replace("[walls]", &format!("[walls]\n{walls}"));
+    let columns = r#"[members]
+C12 = { role = "柱", from = "X2 Y3 1F", to = "X2 Y3 2F", size = [120, 120] }
+C13 = { role = "柱", from = "X3 Y3 1F", to = "X3 Y3 2F", size = [120, 120] }"#;
+    *t = t.replace("[members]", columns).replace("[walls]", &format!("[walls]\n{walls}"));
     f
 }
 
@@ -248,7 +248,7 @@ fn beam_tops_can_differ_by_floor() {
     let b = a.building.unwrap();
     assert_eq!([0, 1].map(|i| b.storey_height(i).0), [2788.0, 2742.0]);
     let bottom = |item: &str| a.bars.iter().find(|b| b.item == item).unwrap().start[2];
-    assert_eq!((bottom("columns.C5"), bottom("columns.C25")), (522.0, 3310.0));
+    assert_eq!((bottom("members.C5"), bottom("members.C25")), (522.0, 3310.0));
 }
 
 #[test]

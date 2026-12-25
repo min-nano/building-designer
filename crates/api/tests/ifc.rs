@@ -50,8 +50,8 @@ fn members_keep_their_number_after_an_edit() {
     let before = elements(&ifc(&sample(), T).unwrap());
     let f = edited(
         "floor-2.toml",
-        r#"to = "X5 Y1", top = "2F", size = [120, 240]"#,
-        r#"to = "X5 Y1", top = "2F", size = [120, 300]"#,
+        r#"to = "X5 Y1 2F", alignment = "top", size = [120, 240]"#,
+        r#"to = "X5 Y1 2F", alignment = "top", size = [120, 300]"#,
     );
     assert_eq!(before, elements(&ifc(&f, T).unwrap()));
     // 別の物件では番号が変わる
@@ -65,7 +65,7 @@ fn an_inset_panel_is_split_by_the_columns() {
     let mut f = edited("project.toml", "C = {", spec);
     let t = f.get_mut("floor-1.toml").unwrap();
     *t = t
-        .replace("[columns]", "[columns]\nC12 = { at = \"X3 Y3\", bottom = \"1F\", top = \"2F\", size = [120, 120] }\nC13 = { at = \"X2 Y3\", bottom = \"1F\", top = \"2F\", size = [120, 120] }")
+        .replace("[members]", "[members]\nC12 = { role = \"柱\", from = \"X3 Y3 1F\", to = \"X3 Y3 2F\", size = [120, 120] }\nC13 = { role = \"柱\", from = \"X2 Y3 1F\", to = \"X2 Y3 2F\", size = [120, 120] }")
         .replace("[walls]", "[walls]\nP1 = { spec = \"N\", from = \"X1 Y3\", to = \"X3 Y3\", bottom = \"1F\", top = \"2F\", side = \"+Y\" }");
     let bars = bd_api::analyze(&f).bars;
     let panels: Vec<_> = bars.iter().filter(|b| b.id == "P1").collect();
@@ -91,8 +91,8 @@ fn a_partition_has_a_panel_on_the_chosen_side() {
         );
         *t = t
             .replace(
-                "[columns]",
-                "[columns]\nC12 = { at = \"X3 Y3\", bottom = \"1F\", top = \"2F\", size = [120, 120] }",
+                "[members]",
+                "[members]\nC12 = { role = \"柱\", from = \"X3 Y3 1F\", to = \"X3 Y3 2F\", size = [120, 120] }",
             )
             .replace("[walls]", &format!("[walls]\n{wall}"));
         let bars = bd_api::analyze(&f).bars;
@@ -109,8 +109,8 @@ fn a_product_type_is_written_with_its_own_parts() {
     let t = f.get_mut("floor-1.toml").unwrap();
     *t = t
         .replace(
-            "[columns]",
-            "[columns]\nC12 = { at = \"X2 Y3\", bottom = \"1F\", top = \"2F\", size = [120, 120] }",
+            "[members]",
+            "[members]\nC12 = { role = \"柱\", from = \"X2 Y3 1F\", to = \"X2 Y3 2F\", size = [120, 120] }",
         )
         .replace(
             "[walls]",

@@ -3,9 +3,9 @@ reference_level = 6022     # ここでは小屋の横架材(軒桁、小屋梁)�
 beam_top_offset = 0
 
 # 小屋の横架材
-[beams]
-R1 = { kind = "軒桁", from = "X1 Y1", to = "X5 Y1", top = "RF", size = [120, 180] }
-R2 = { kind = "小屋梁", from = "X5 Y1", to = "X5 Y5", top = "RF", size = [120, 180] }
-R3 = { kind = "軒桁", from = "X1 Y5", to = "X5 Y5", top = "RF", size = [120, 180] }
-R4 = { kind = "小屋梁", from = "X1 Y1", to = "X1 Y5", top = "RF", size = [120, 180] }
-R5 = { kind = "小屋梁", from = "X3 Y1", to = "X3 Y5", top = "RF", size = [120, 210] }
+[members]
+R1 = { role = "軒桁", from = "X1 Y1 RF", to = "X5 Y1 RF", alignment = "top", size = [120, 180] }
+R2 = { role = "小屋梁", from = "X5 Y1 RF", to = "X5 Y5 RF", alignment = "top", size = [120, 180] }
+R3 = { role = "軒桁", from = "X1 Y5 RF", to = "X5 Y5 RF", alignment = "top", size = [120, 180] }
+R4 = { role = "小屋梁", from = "X1 Y1 RF", to = "X1 Y5 RF", alignment = "top", size = [120, 180] }
+R5 = { role = "小屋梁", from = "X3 Y1 RF", to = "X3 Y5 RF", alignment = "top", size = [120, 210] }
