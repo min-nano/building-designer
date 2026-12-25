@@ -461,24 +461,24 @@ fn extent(shapes: &[Shape]) -> [f64; 2] {
     all.fold([0.0, 0.0], |a, b| [a[0].min(b[0]), a[1].max(b[1])])
 }
 
-/// 仕様の表に載せる形の見本と、その高さ mm
-pub fn symbol_sample(element: &dyn WallElement) -> (String, f64) {
-    const LENGTH: f64 = 12.0;
+/// 仕様の表に載せる形の見本と、その高さ mm。図と同じ縮尺 1/`scale` で、1モジュールの壁を描く
+pub fn symbol_sample(element: &dyn WallElement, scale: u32) -> (String, f64) {
     let at = Placement::sample();
-    let paper = Paper::new(LENGTH / at.length, 1.0);
+    let paper = Paper::new(1.0 / f64::from(scale), 1.0);
+    let length = paper.length(at.length);
     let shapes = element.symbol(&at, &paper);
     let half = paper.column(at.column_width) / 2.0;
     let [low, high] = extent(&shapes);
     let (low, high) = (low.min(-half), high.max(half));
     let mut s = String::new();
     let mut c = Canvas { s: &mut s, fit: 1.0 };
-    let (from, to) = ((half, high + 0.4), (half + LENGTH, high + 0.4));
+    let (from, to) = ((half, high + 0.4), (half + length, high + 0.4));
     // String への書き込みは失敗しない。両端の柱を添えて、大壁と真壁を見分けられるようにする
     let _ = draw_shapes(&mut c, &shapes, from, to, (0.0, -1.0));
     for center in [from, to] {
         let _ = c.column(center, [half * 2.0; 2]);
     }
-    let (width, height) = (LENGTH + half * 2.0, high - low + 0.8);
+    let (width, height) = (length + half * 2.0, high - low + 0.8);
     (format!("box(width: {width:.3}mm, height: {height:.3}mm, {{\n{s}}})"), height)
 }
 

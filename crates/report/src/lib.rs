@@ -162,7 +162,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         "壁量 = 倍率 × 壁の長さ。X方向の壁は Y通りごとに図の右へ、Y方向の壁は X通りごとに図の上へ集計します。\
          赤い形が耐力壁、対角線入りの四角が柱、薄い茶色が床で、寸法の単位は [mm]、文字は下の表の符号です。A+B のように並ぶ所は、要素が重なっていて、倍率を足します。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
     )?;
-    specs(s, b, w)?;
+    specs(s, b, w, scale)?;
     for i in [0, 1] {
         writeln!(
             s,
@@ -211,14 +211,15 @@ fn step(s: &mut String, x: &Step) -> std::fmt::Result {
     )
 }
 
-fn specs(s: &mut String, b: &Building, w: &WallQuantity) -> std::fmt::Result {
+fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt::Result {
     writeln!(
         s,
-        "#table(columns: (auto, auto, 1.2fr, auto, 1fr), align: (center + horizon, center + horizon, left + horizon, right + horizon, left + horizon),"
+        "#table(columns: (auto, auto, 1.15fr, auto, 1fr), align: (center + horizon, center + horizon, left + horizon, right + horizon, left + horizon),"
     )?;
     writeln!(s, "table.header([符号], [凡例], [仕様], [倍率], [根拠]),")?;
     // 行の高さをそろえるため、どの凡例にも一番高い形と同じ高さを取る。仕様が折り返す行だけは高くなる
-    let samples = w.specs.iter().map(|x| b.wall_spec(&x.symbol).map(|s| plan::symbol_sample(&*s.element)));
+    let samples =
+        w.specs.iter().map(|x| b.wall_spec(&x.symbol).map(|s| plan::symbol_sample(&*s.element, scale)));
     let samples: Vec<(String, f64)> = samples.map(Option::unwrap_or_default).collect();
     let tallest = samples.iter().map(|x| x.1).fold(0.0, f64::max);
     for (x, (shape, _)) in w.specs.iter().zip(samples) {
