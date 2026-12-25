@@ -11,6 +11,7 @@ mod geometry;
 mod line;
 mod parse;
 pub mod report;
+pub mod seismic;
 pub mod shape;
 mod source;
 pub mod units;
@@ -75,12 +76,16 @@ pub struct Building {
     pub id: String,
     pub name: String,
     /// 標準せん断力係数 Co
-    pub co: f64,
+    pub standard_shear_coefficient: f64,
     /// 見付面積に乗じる値 cm/m²
-    pub wind_factor: f64,
+    pub wind_wall_quantity_per_area: f64,
     /// 建築物の高さ
     pub height: Meter,
-    pub loads: Loads,
+    /// 地震力に対する必要壁量の求め方と、そのための重さ
+    pub seismic: seismic::SeismicMethod,
+    /// 求め方を選ぶ項目が書かれた場所
+    #[serde(skip)]
+    pub seismic_place: Place,
     pub grid_x: Vec<GridLine>,
     pub grid_y: Vec<GridLine>,
     pub levels: Levels,

@@ -1,13 +1,17 @@
 //! 木造の仕様規定の計算。この版は2階建ての壁量計算だけを行う。
 //!
 //! 計算の各段は [`Step`] に式・代入・結果・根拠として残し、計算書と画面の両方が同じ記録を使う。
-//! 途中の値は丸めない。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
+//! 途中の値は丸めない(表計算ツールと同じ計算を選んだときの必要壁量を除く)。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
 
+mod loads;
+mod spreadsheet;
+
+use bd_model::seismic::SeismicMethod;
 use bd_model::shape::placement;
-use bd_model::units::{KiloNewton, Mm, SquareMeter, WallCm};
+use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Building, Direction, EPS_MM, GridLine, LATER_AMENDMENT, Source, Wall, WallCombination, WallSpec, area,
+    Building, Direction, EPS_MM, GridLine, LATER_AMENDMENT, Source, Wall, WallCombination, WallSpec,
     contains_region, floor_item,
 };
 use serde::Serialize;
@@ -211,7 +215,9 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         let at = b.place(&item);
         Stop { file: at.file, line: at.line, item, message }
     };
-    if !contains_region(&b.floors[0].outline, &b.floors[1].outline) {
+    // 表計算ツールは、2階が1階より大きい場合の重さの式も持つ
+    let overhang = !contains_region(&b.floors[0].outline, &b.floors[1].outline);
+    if overhang && matches!(b.seismic, SeismicMethod::Loads(_)) {
         stops.push(stop(
             "floors.2.outline".into(),
             "2階が1階の外側に張り出しています。重さの式が張り出しを想定していないため計算しません".into(),
@@ -247,8 +253,10 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         used.push(COMBINATION);
     }
 
-    let (steps, seismic) = seismic(b);
-    let mut steps = steps;
+    let (mut steps, seismic) = match &b.seismic {
+        SeismicMethod::Loads(l) => loads::required(b, l),
+        SeismicMethod::Spreadsheet(input) => spreadsheet::required(b, input),
+    };
     let mut judgements = Vec::new();
     for storey in [0, 1] {
         for direction in [Direction::X, Direction::Y] {
@@ -257,12 +265,12 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
                 Direction::X => ("X", area.x),
                 Direction::Y => ("Y", area.y),
             };
-            let wind = WallCm(area.0 * b.wind_factor);
+            let wind = WallCm(area.0 * b.wind_wall_quantity_per_area);
             steps.push(step(
                 format!("wind-{}{}", storey + 1, name.to_lowercase()),
                 format!("{}階{name}方向 風圧力に対する必要壁量", storey + 1),
                 "見付面積 × 見付面積に乗じる値",
-                format!("{} [m²] × {} [cm/m²]", area.0, b.wind_factor),
+                format!("{} [m²] × {} [cm/m²]", area.0, b.wind_wall_quantity_per_area),
                 wind.0,
                 format!("{} [cm]", ceil_text(wind.0, 1)),
                 WIND,
@@ -467,107 +475,22 @@ fn judge(storey: usize, direction: Direction, seismic: WallCm, wind: WallCm, exi
     }
 }
 
-/// 地震力に対する必要壁量。結果は1階、2階の順。
-fn seismic(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
-    let l = &b.loads;
-    let af: [SquareMeter; 2] = [area(&b.floors[0].outline), area(&b.floors[1].outline)];
-    let roof = l.roof + l.ceiling_insulation + l.solar;
-    let wall = l.outer_wall + l.inner_wall + l.wall_insulation + l.window;
-    let floor = l.floor + l.live;
-    let mut steps = Vec::new();
-
-    for (i, a) in af.iter().enumerate() {
-        steps.push(step(
+/// 各階の床面積を求める段
+fn area_steps(af: [SquareMeter; 2]) -> [Step; 2] {
+    [0, 1].map(|i| {
+        step(
             format!("area-{}", i + 1),
             format!("{}階の床面積 Af{}", i + 1, i + 1),
             "床の外形で囲む面積",
             format!("floors.{}.outline による", i + 1),
-            a.0,
-            format!("{:.2} [m²]", a.0),
+            af[i].0,
+            format!("{:.2} [m²]", af[i].0),
             LW,
-        ));
-    }
-    let w2: KiloNewton = roof * af[1] + wall * af[1] * 0.5;
-    steps.push(step(
-        "weight-2",
-        "2階が地震時に負担する重さ Σw2",
-        "(G1+D1+D2)·Af2 + 0.5·(G2+G3+D3+D4)·Af2",
-        format!("{:.3}×{:.3} + 0.5×{:.3}×{:.3}", roof.0, af[1].0, wall.0, af[1].0),
-        w2.0,
-        format!("{} [kN]", ceil_text(w2.0, 2)),
-        WEIGHT,
-    ));
-    let w1: KiloNewton =
-        roof * (af[0] - af[1]) + wall * af[1] * 0.5 + wall * af[0] * 0.5 + floor * af[1] + w2;
-    steps.push(step(
-        "weight-1",
-        "1階が地震時に負担する重さ Σw1",
-        "(Af1−Af2)·(G1+D1+D2) + 0.5·(G2+G3+D3+D4)·Af2 + 0.5·(G2+G3+D3+D4)·Af1 + (G4+P1)·Af2 + Σw2",
-        format!(
-            "{:.3}×{:.3} + 0.5×{:.3}×{:.3} + 0.5×{:.3}×{:.3} + {:.3}×{:.3} + {:.3}",
-            af[0].0 - af[1].0,
-            roof.0,
-            wall.0,
-            af[1].0,
-            wall.0,
-            af[0].0,
-            floor.0,
-            af[1].0,
-            w2.0
-        ),
-        w1.0,
-        format!("{} [kN]", ceil_text(w1.0, 2)),
-        WEIGHT,
-    ));
-
-    let t = 0.03 * b.height.0;
-    steps.push(step(
-        "period",
-        "固有周期 T",
-        "h·(0.02+0.01α) = 0.03·h",
-        format!("0.03×{}", b.height.0),
-        t,
-        format!("{t:.3} [秒]"),
-        PERIOD,
-    ));
-    let mut lw_af = [WallCm(0.0); 2];
-    for (i, w) in [w1, w2].into_iter().enumerate() {
-        let n = i + 1;
-        let alpha = if w1.0 > 0.0 { w.0 / w1.0 } else { 1.0 };
-        let ai = ai(alpha, t);
-        steps.push(step(
-            format!("ai-{n}"),
-            format!("{n}階の層せん断力分布係数 A{n}"),
-            "Ai = 1 + (1/√αi − αi)·2T/(1+3T)、αi = Σwi/Σw1",
-            format!("1 + (1/√{alpha:.4} − {alpha:.4})×2×{t:.3}/(1+3×{t:.3})"),
-            ai,
-            ceil_text(ai, 3),
-            AI,
-        ));
-        let lw = ai * b.co * w.0 / (KN_PER_WALL_CM * af[i].0);
-        steps.push(step(
-            format!("lw-{n}"),
-            format!("{n}階の床面積あたりの必要壁量 Lw{n}"),
-            "Lw = Ai·Co·Σwi/(0.0196·Afi)",
-            format!("{ai:.4}×{}×{:.3}/(0.0196×{:.3})", b.co, w.0, af[i].0),
-            lw,
-            format!("{} [cm/m²]", ceil_text(lw, 2)),
-            LW,
-        ));
-        lw_af[i] = WallCm(lw * af[i].0);
-        steps.push(step(
-            format!("seismic-{n}"),
-            format!("{n}階 地震力に対する必要壁量"),
-            "Lw·Afi",
-            format!("{lw:.3}×{:.3}", af[i].0),
-            lw_af[i].0,
-            format!("{} [cm]", ceil_text(lw_af[i].0, 1)),
-            LW,
-        ));
-    }
-    (steps, lw_af)
+        )
+    })
 }
 
+/// 層せん断力分布係数 Ai
 fn ai(alpha: f64, t: f64) -> f64 {
     1.0 + (1.0 / alpha.sqrt() - alpha) * 2.0 * t / (1.0 + 3.0 * t)
 }
@@ -590,7 +513,6 @@ fn assumptions(b: &Building, specs: &[&WallSpec], segments: &[Vec<Segment>; 2]) 
         "確かめたのは壁量だけです。壁の配置(四分割法)、柱の小径、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。",
         "床面積は outline で囲む面積です。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "見付面積は入力値です。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。",
-        "荷重は床面積あたりに直した入力値です。仕様に合う値かどうかは設計者が確かめてください。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",
         "積雪荷重は、地震時の重さに含めていません。",
@@ -598,10 +520,14 @@ fn assumptions(b: &Building, specs: &[&WallSpec], segments: &[Vec<Segment>; 2]) 
     ]
     .map(String::from)
     .into();
-    if b.co < 0.3 {
+    v.extend(match b.seismic {
+        SeismicMethod::Loads(_) => loads::ASSUMPTIONS.map(String::from).to_vec(),
+        SeismicMethod::Spreadsheet(_) => spreadsheet::assumptions(b),
+    });
+    if b.standard_shear_coefficient < 0.3 {
         v.push(format!(
             "標準せん断力係数は {} です。特定行政庁が指定する軟弱地盤の区域では 0.3 が必要です。",
-            b.co
+            b.standard_shear_coefficient
         ));
     }
     let as_is: Vec<&str> =

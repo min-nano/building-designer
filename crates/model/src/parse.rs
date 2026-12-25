@@ -190,7 +190,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         t.finish();
         beams
     });
-    let (id, name, co, wind_factor, height, loads) = project?;
+    let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, seismic) = project?;
     let levels = levels?;
     if height.0 * 1000.0 < levels.eaves.0 {
         root.error("height", "建築物の高さが軒高(levels.eaves)より低くなっています");
@@ -199,10 +199,11 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let b = Building {
         id,
         name,
-        co,
-        wind_factor,
+        standard_shear_coefficient,
+        wind_wall_quantity_per_area,
         height,
-        loads,
+        seismic,
+        seismic_place: root.place_of("seismic_wall_quantity_method"),
         levels,
         grid_x: grid.x,
         grid_y: grid.y,
@@ -221,7 +222,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     Some(b)
 }
 
-type Project = (String, String, f64, f64, Meter, Loads);
+type Project = (String, String, f64, f64, Meter, seismic::SeismicMethod);
 
 fn read_project(t: &Table) -> Option<Project> {
     if let Some(item) = t.required("format") {
@@ -232,29 +233,31 @@ fn read_project(t: &Table) -> Option<Project> {
     }
     let id = t.string("id").map(str::to_string);
     let name = t.string("name").map(str::to_string);
-    let co = t.number("co", 0.2..=0.3);
-    let wind = t.number("wind_factor", 50.0..=75.0);
+    let co = t.number("standard_shear_coefficient", 0.2..=0.3);
+    let wind = t.number("wind_wall_quantity_per_area", 50.0..=75.0);
     let height = t.number("height", 1.0..=16.0).map(Meter);
-    let loads = t.table("loads").and_then(|l| {
-        let v = |k: &str| l.number(k, 0.0..=20.0).map(KnPerM2);
-        let (roof, ceiling_insulation, solar) = (v("roof"), v("ceiling_insulation"), v("solar"));
-        let (outer_wall, inner_wall) = (v("outer_wall"), v("inner_wall"));
-        let (wall_insulation, window) = (v("wall_insulation"), v("window"));
-        let (floor, live) = (v("floor"), v("live"));
-        l.finish();
-        Some(Loads {
-            roof: roof?,
-            ceiling_insulation: ceiling_insulation?,
-            solar: solar?,
-            outer_wall: outer_wall?,
-            inner_wall: inner_wall?,
-            wall_insulation: wall_insulation?,
-            window: window?,
-            floor: floor?,
-            live: live?,
-        })
-    });
-    Some((id?, name?, co?, wind?, height?, loads?))
+    let seismic = seismic::SeismicMethod::read(t, read_loads);
+    Some((id?, name?, co?, wind?, height?, seismic?))
+}
+
+fn read_loads(l: &Table) -> Option<Loads> {
+    let v = |k: &str| l.number(k, 0.0..=20.0).map(KnPerM2);
+    let (roof, ceiling_insulation, solar) = (v("roof"), v("ceiling_insulation"), v("solar"));
+    let (outer_wall, inner_wall) = (v("outer_wall"), v("inner_wall"));
+    let (wall_insulation, window) = (v("wall_insulation"), v("window"));
+    let (floor, live) = (v("floor"), v("live"));
+    l.finish();
+    Some(Loads {
+        roof: roof?,
+        ceiling_insulation: ceiling_insulation?,
+        solar: solar?,
+        outer_wall: outer_wall?,
+        inner_wall: inner_wall?,
+        wall_insulation: wall_insulation?,
+        window: window?,
+        floor: floor?,
+        live: live?,
+    })
 }
 
 fn read_levels(l: &Table) -> Option<Levels> {
