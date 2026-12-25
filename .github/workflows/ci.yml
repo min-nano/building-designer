@@ -61,10 +61,15 @@ jobs:
         with:
           tool: cargo-llvm-cov@0.9.4
       - name: テストカバレッジを測る
+        shell: bash # パイプの途中の失敗も拾う
         run: |
           rustup component add llvm-tools-preview
           cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
-          cargo llvm-cov report
+          {
+            echo '```'
+            cargo llvm-cov report --color never
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Codecov へ送る
         uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:

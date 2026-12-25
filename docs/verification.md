@@ -25,7 +25,9 @@
 
 ## テストカバレッジ
 
-CI が Rust のテスト(`cargo test` と同じ範囲)のカバレッジを測り、[Codecov](https://codecov.io/gh/min-nano/building-designer) へ送ります。数値は参考で、下がっても PR は止めません。画面のコード(TypeScript)と、ブラウザで動かしたときの wasm は測っていません。
+CI が Rust のテスト(`cargo test` と同じ範囲)のカバレッジを測り、[Codecov](https://codecov.io/gh/min-nano/building-designer) へ送ります。結果の表は、CI の実行結果のページにも出します。数値は参考で、下がっても PR は止めません。画面のコード(TypeScript)と、ブラウザで動かしたときの wasm は測っていません。
+
+Codecov は送信を受け付けますが、2026年12月25日の時点では集計が終わらず、数値が表示されません。このリポジトリのコミット番号が SHA-256 形式であるためと推測しています([同じ症状の報告](https://github.com/codecov/feedback/issues/1004))。
 
 手元では、[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) を入れて次で測れます。
 
