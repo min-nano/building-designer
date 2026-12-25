@@ -21,18 +21,22 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 // 日本語のファイル名を受け取るには UTF-8 の環境が要る
 const browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' }, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 
-async function open(options) {
+async function open(options, before) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('favicon')) errors.push(m.text()); });
+  if (before) await page.addInitScript(before);
   await page.goto(url);
   await page.waitForFunction(() => window.app?.analysis().wall_quantity);
   return { page, errors };
 }
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 const settle = (page) => page.waitForTimeout(500);
+/** 視点: y と p は向き、d は遠さ、t は見ている点 */
+const camera = (page) => page.evaluate(() => structuredClone(window.app.viewer.cam));
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} と ${b}`);
 
 try {
   const { page, errors } = await open({ viewport: { width: 1280, height: 800 } });
@@ -121,6 +125,110 @@ try {
   await page.selectOption('#aggregation', 'outline');
   assert.equal(await page.inputValue('#text'), start);
 
+  // 図の縮尺が用紙に収まらないと、計算書を作れない理由を示し、ほかの操作は続けられる
+  await page.fill('#text', start.replace('scale = "auto"', 'scale = "1/20"'));
+  assert.equal(await page.inputValue('#scale'), '1/20');
+  await page.click('#pdf');
+  await page.waitForFunction(() => /計算書を作れませんでした.*1\/20/.test(document.getElementById('toast').textContent));
+  assert.ok(await page.isEnabled('#pdf'));
+
+  // 重なった倍率の和が上限を超える区間には、そのことを添える
+  await page.fill('#text', start.replace('[walls]\n', ['+Y', '-Y'].reduce((t, side, i) => `${t}Z${i} = { spec = "A", from = ["X1", "Y3"], to = ["X3", "Y3"], bottom = "1F土台", top = "2F梁", side = "${side}" }\n`, '[walls]\nZ2 = { spec = "C", from = ["X1", "Y3"], to = ["X3", "Y3"], bottom = "1F土台", top = "2F梁" }\n'))
+    .replace('[members]\n', '[members]\nZ3 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], size = [120, 120] }\n'));
+  assert.match(await page.textContent('#result'), /7\.00\(上限\)/);
+
+  // 対応範囲の外では、入力の誤りとは別の案内を出す
+  await page.fill('#text', start.replace(/^F2 = .*\n/m, ''));
+  assert.match(await page.textContent('#result'), /対応範囲を外れています/);
+  assert.match(await page.textContent('#problems'), /storeys\.2F/);
+  await page.fill('#text', start);
+
+  // ドラッグで回し、Shift を押すと動かす
+  const middle = [canvas.x + canvas.width / 2, canvas.y + canvas.height / 2];
+  const drag = async (dx, dy) => {
+    await page.mouse.move(...middle);
+    await page.mouse.down();
+    await page.mouse.move(middle[0] + dx, middle[1] + dy, { steps: 4 });
+    await page.mouse.up();
+  };
+  await page.click('button[data-angle=all]');
+  await settle(page);
+  const home = await camera(page);
+  await drag(100, 40);
+  const turned = await camera(page);
+  near(turned.y, home.y - 0.6);
+  near(turned.p, home.p + 0.24);
+  near(turned.d, home.d);
+  await page.keyboard.down('Shift');
+  await drag(100, 0);
+  await page.keyboard.up('Shift');
+  const panned = await camera(page);
+  assert.deepEqual([panned.y, panned.p, panned.d], [turned.y, turned.p, turned.d]);
+  assert.ok(Math.hypot(...panned.t.map((v, i) => v - turned.t[i])) > 0.1);
+
+  // ホイールは拡大、トラックパッドの2本指は移動、ピンチは拡大。Safari のピンチと回転は gesture で届く
+  const wheel = (init) => page.evaluate((e) => {
+    const c = document.getElementById('canvas'), b = c.getBoundingClientRect();
+    c.dispatchEvent(new WheelEvent('wheel', { cancelable: true, clientX: b.x + b.width / 2, clientY: b.y + b.height / 2, ...e }));
+    return structuredClone(window.app.viewer.cam);
+  }, init);
+  const zoomed = await wheel({ deltaY: -3, deltaMode: 1 });
+  assert.ok(zoomed.d < panned.d);
+  await page.waitForTimeout(300); // 続けて回したとはみなされないように待つ
+  const slid = await wheel({ deltaX: 30, deltaY: 12 });
+  assert.ok(slid.d === zoomed.d && Math.hypot(...slid.t.map((v, i) => v - zoomed.t[i])) > 0.01);
+  const pinched = await wheel({ deltaY: 10, ctrlKey: true });
+  near(pinched.d, slid.d * Math.exp(0.12));
+  const gestured = await page.evaluate(() => {
+    const c = document.getElementById('canvas'), b = c.getBoundingClientRect();
+    const send = (type, scale, rotation) => c.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { scale, rotation, clientX: b.x + b.width / 2, clientY: b.y + b.height / 2 }));
+    send('gesturestart', 1, 0); send('gesturechange', 2, 90); send('gestureend', 2, 90);
+    send('gesturechange', 4, 0); // 終わったあとは動かさない
+    return structuredClone(window.app.viewer.cam);
+  });
+  near(gestured.d, pinched.d / 2);
+  near(gestured.y, pinched.y - Math.PI / 2);
+
+  // キーで回す・拡大する・選択を外す
+  await page.focus('#canvas');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('+');
+  const keyed = await camera(page);
+  near(keyed.y, gestured.y - 13 * 0.006);
+  near(keyed.d, gestured.d * 0.88);
+
+  // 部材のダブルクリックで近づき、何もない所のダブルクリックで全体に戻る。Esc で選択を外す
+  await page.click('button[data-angle=top]');
+  await settle(page);
+  const beam = () => page.evaluate(() => window.app.viewer.locate(window.app.analysis().bars.find((b) => b.id === 'R5')));
+  const [bx, by] = await beam();
+  await page.mouse.dblclick(canvas.x + bx, canvas.y + by);
+  await settle(page);
+  assert.match(await page.textContent('#member h2'), /R5/);
+  near((await camera(page)).d, 3.64 * 1.8);
+  await page.keyboard.press('Escape');
+  assert.ok(await page.isHidden('#member'));
+  await page.click('button[data-angle=all]');
+  await settle(page);
+  await page.mouse.dblclick(canvas.x + canvas.width - 5, canvas.y + canvas.height / 2);
+  await settle(page);
+  near((await camera(page)).d, home.d);
+
+  // 隠した種類の部材は選べず、通り芯を隠すと名前も消える
+  const layer = (name) => page.click(`#layers button:has-text("${name}")`);
+  await page.click('button[data-angle=top]');
+  await settle(page);
+  await layer('横架材');
+  const hiddenAt = await beam();
+  await page.mouse.click(canvas.x + hiddenAt[0], canvas.y + hiddenAt[1]);
+  assert.ok(!/R5/.test(await page.textContent('#member')) || await page.isHidden('#member'));
+  await layer('横架材');
+  assert.ok(await page.isVisible('#labels span >> nth=0'));
+  await layer('通り芯');
+  await settle(page);
+  assert.ok(await page.isHidden('#labels span >> nth=0'));
+  await layer('通り芯');
+
   // 誤りを書くと行を示し、計算と書き出しを止める。直すと戻る
   const good = await page.inputValue('#text');
   await page.fill('#text', good.replace('W2 = { spec = "A", from = ["X4", "Y1"]', 'W2 = { spec = "A", from = ["X9", "Y1"]'));
@@ -171,11 +279,36 @@ try {
     assert.ok(pdf.name.endsWith('.pdf') && pdf.data.subarray(0, 5).toString() === '%PDF-' && pdf.data.length > 50_000);
     console.log(`計算書PDF ${n}回目 ${Date.now() - t} ms、${pdf.data.length} バイト`);
   }
+  // 載せる側が保存の方法を持つときは、それに渡す
+  await page.evaluate(() => { window.hostSave = async (name, data) => { window.saved = [name, data.size]; }; });
+  await page.click('#ifc');
+  await page.waitForFunction(() => window.saved);
+  const saved = await page.evaluate(() => window.saved);
+  assert.ok(saved[0] === ifc.name && saved[1] > 10_000, String(saved));
   assert.deepEqual(errors, []);
 
   const phone = await open({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true, colorScheme: 'dark' });
   await settle(phone.page);
   await shot(phone.page, 'phone-model');
+  // 指1本で回すと離したあとも滑り、2本で広げると近づく。時刻を添えて、実行機の速さに左右されないようにする
+  const cdp = await phone.page.context().newCDPSession(phone.page);
+  const area = await phone.page.locator('#canvas').boundingBox();
+  const [cx, cy] = [area.x + area.width / 2, area.y + area.height / 2];
+  let clock = Date.now() / 1000;
+  const touch = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, timestamp: (clock += 0.016), touchPoints: points.map(([x, y], id) => ({ x: cx + x, y: cy + y, id })) });
+  const rest = await camera(phone.page);
+  await touch('touchStart', [-40, 0]);
+  for (const x of [-20, 0, 20, 40]) await touch('touchMove', [x, 0]);
+  await touch('touchEnd');
+  await phone.page.waitForFunction(() => !window.app.viewer.running);
+  const flicked = await camera(phone.page);
+  assert.ok(rest.y - flicked.y > 80 * 0.006 + 0.05, `${rest.y} から ${flicked.y}`);
+  await touch('touchStart', [-40, 0], [40, 0]);
+  await touch('touchMove', [-60, 0], [60, 0]);
+  await touch('touchMove', [-80, 0], [80, 0]);
+  await touch('touchEnd');
+  await phone.page.waitForFunction(() => !window.app.viewer.running);
+  near((await camera(phone.page)).d, flicked.d / 2);
   for (const v of ['input', 'result']) {
     await phone.page.click(`#views button[data-to=${v}]`);
     assert.ok(await phone.page.isVisible(`#${v}`) && !(await phone.page.isVisible('#model')));
@@ -183,6 +316,20 @@ try {
     await shot(phone.page, `phone-${v}`);
   }
   assert.deepEqual(phone.errors, []);
+
+  // 保存した書きかけが壊れていれば、見本で始める
+  const broken = await open({}, () => localStorage.setItem('building-designer/draft', '{'));
+  assert.match(await broken.page.textContent('#result h2'), /足りています/);
+  assert.deepEqual(broken.errors, []);
+
+  // 3Dを使えない環境でも、理由を示して計算は続ける
+  const flat = await open({}, () => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return type === 'webgl2' ? null : get.call(this, type, ...rest); };
+  });
+  assert.match(await flat.page.textContent('#toast'), /3D表示\(WebGL2\)を使えません/);
+  assert.match(await flat.page.textContent('#result h2'), /足りています/);
+  assert.deepEqual(flat.errors, []);
   console.log('画面の確認はすべて通りました');
 } finally {
   await browser.close();

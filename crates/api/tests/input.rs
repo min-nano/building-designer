@@ -280,6 +280,50 @@ fn wrong_wall_placements() {
     assert!(a.wall_quantity.is_some());
 }
 
+/// 形の違う値、長さや高さのない壁
+#[test]
+fn wrong_shapes_of_values() {
+    let c9 = r#"C9 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], size = "#;
+    let w1 = r#"W1 = { spec = "A", from = ["X1", "Y1"], to = ["X2", "Y1"], bottom = "1F土台", top = "2F梁""#;
+    let (c9_long, c9_text) = (format!("{c9}[120, 120, 120]"), format!("{c9}\"120\""));
+    let c9 = format!("{c9}[120, 120]");
+    let f1 = r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#;
+    for (file, from, to, line, message) in [
+        ("floor-1.toml", c9.as_str(), c9_long.as_str(), "C9 =", "2つの数値"),
+        ("floor-1.toml", &c9, &c9_text, "C9 =", "2つの数値"),
+        ("floor-1.toml", w1, &w1.replace("\"A\"", "\" \""), "W1 =", "空でない文字列"),
+        ("floor-1.toml", w1, &w1.replace("2F梁", "1F土台"), "W1 =", "上端は下端"),
+        ("floor-1.toml", w1, &w1.replace("X2", "X1"), "W1 =", "from と同じ位置"),
+        ("floor-1.toml", f1, "\"X1\"", "F1 =", "位置を並べて"),
+    ] {
+        one(&edited(file, from, to), file, line, message);
+    }
+    // 筋かいでも面材でもない部品は、同じ仕様を同じ場所に重ねられない
+    let mut f = edited("project.toml", "[wall_specs]\n", "[wall_specs]\nK = { type = \"example-damper\" }\n");
+    let t = f.get_mut("floor-1.toml").unwrap();
+    for id in ["K1", "K2"] {
+        *t = t.replace("[walls]\n", &format!("[walls]\n{id} = {{ spec = \"K\", from = [\"X1\", \"Y1\"], to = [\"X2\", \"Y1\"], bottom = \"1F土台\", top = \"2F梁\" }}\n"));
+    }
+    one(&f, "floor-1.toml", "K1 =", "K2 と同じ仕様が重なって");
+}
+
+/// 通り芯の誤りは、それを使う部材の誤りとは別に必ず知らせる
+#[test]
+fn wrong_grids() {
+    let x = "x = { X1 = 0, X2 = 910, X3 = 1820, X4 = 2730, X5 = 3640 }";
+    for (to, message) in [
+        ("x = { X1 = 0 }", "2本以上"),
+        ("x = 0", "表("),
+        (r#"x = { X1 = 0, X2 = 910, X3 = 1820, X4 = 2730, X5 = 3640, " " = 4550 }"#, "空の名前"),
+    ] {
+        let a = analyze(&edited("frame.toml", x, to));
+        let found = a.diagnostics.iter().find(|d| d.message.contains(message));
+        let found = found.unwrap_or_else(|| panic!("{to} {:?}", a.diagnostics));
+        assert_eq!((found.file.as_str(), found.line), ("frame.toml", 3));
+        assert!(a.building.is_none());
+    }
+}
+
 #[test]
 fn wrong_wall_combinations() {
     for (to, message) in [
