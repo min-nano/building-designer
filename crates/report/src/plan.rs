@@ -105,7 +105,7 @@ pub fn plan(b: &Building, w: &WallQuantity, storey: usize, scale: u32) -> String
 
 /// 図の縮尺の分母。どの階も同じにする。入力で選んだ縮尺が用紙に収まらなければ、理由を返す
 pub fn scale(b: &Building, w: &WallQuantity) -> std::result::Result<u32, String> {
-    let smallest = |scale: u32| (0..b.floors.len()).map(|i| fit(b, w, i, scale)).fold(1.0, f64::min);
+    let smallest = |scale: u32| (0..b.storeys()).map(|i| fit(b, w, i, scale)).fold(1.0, f64::min);
     let find = |least: f64| SCALES.into_iter().find(|n| smallest(*n) >= least);
     // 文字を縮めずに収まる縮尺を先に探す
     let auto = find(1.0).or_else(|| find(LEAST_FIT));
@@ -168,8 +168,8 @@ fn bend(ends: impl Iterator<Item = (f64, f64)>) -> f64 {
 
 /// 寸法を押さえる位置。その階の柱と壁の端を、小さい順に並べる
 fn held(b: &Building, storey: usize, of: fn(&Point) -> f64) -> Vec<f64> {
-    let columns = b.columns_on(storey).map(|c| of(&c.at));
-    let ends = b.floors[storey].walls.iter().flat_map(|w| [of(&w.from), of(&w.to)]);
+    let columns = b.columns_between(b.storey_range(storey)).map(|c| of(&c.at));
+    let ends = b.storey_walls(storey).flat_map(|w| [of(&w.from), of(&w.to)]);
     let mut all: Vec<f64> = columns.chain(ends).collect();
     all.sort_by(f64::total_cmp);
     all.dedup_by(|a, b| (*a - *b).abs() < EPS_MM);
@@ -506,10 +506,10 @@ fn symbol_offset(reach: f64) -> f64 {
 /// 区間の形が、軸の正の側(`toward` が true)か負の側に出る大きさ mm。
 /// 面材でない要素は、文字をいつも置く側(`usual`)の反対に描くので、いつもの側には負の距離の形だけが出る
 fn reach(b: &Building, paper: &Paper, storey: usize, segment: &Segment, toward: bool, usual: bool) -> f64 {
-    let walls = b.floors[storey].walls.iter().filter(|w| segment.walls.contains(&w.id));
+    let walls = b.storey_walls(storey).filter(|w| segment.walls.contains(&w.id));
     walls
         .filter_map(|w| {
-            let [low, high] = extent(&b.wall_spec(&w.spec)?.element.symbol(&placement(b, storey, w), paper));
+            let [low, high] = extent(&b.wall_spec(&w.spec)?.element.symbol(&placement(b, w), paper));
             let positive = w.side.map_or(!usual, |s| (s == Side::Plus) == toward);
             Some(if positive { high } else { -low })
         })
@@ -611,10 +611,10 @@ struct Layout<'w> {
 
 impl<'w> Layout<'w> {
     fn new(b: &Building, w: &'w WallQuantity, storey: usize, scale: u32, fit: f64) -> Self {
-        let floor = &b.floors[storey];
+        let outline = b.outline(storey);
         // 通り芯と床がすべて入る範囲
         let range = |grid: &[bd_model::GridLine], of: fn(&Point) -> f64| {
-            let all = grid.iter().map(|g| g.position.0).chain(floor.outline.iter().map(of));
+            let all = grid.iter().map(|g| g.position.0).chain(outline.iter().map(of));
             all.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)))
         };
         let ((x0, x1), (y0, y1)) = (range(&b.grid_x, |p| p.x.0), range(&b.grid_y, |p| p.y.0));
@@ -705,7 +705,7 @@ impl<'w> Layout<'w> {
 }
 
 fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &Layout) -> Result {
-    let floor = &b.floors[storey];
+    let walls: Vec<&Wall> = b.storey_walls(storey).collect();
     let Layout { fit, k, origin: (x0, y1), corner: (left, top), plan: [width, height], .. } = *layout;
     let Layout { paper, columns: (columns, xs), rows: (rows, ys), above, beside, dims_x, dims_y, .. } =
         layout;
@@ -732,12 +732,12 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         if low == edge { -1.0 } else { 1.0 }
     };
     let mut fixed: Vec<Rect> = Vec::new();
-    for column in b.columns_on(storey) {
+    for column in b.columns_between(b.storey_range(storey)) {
         fixed.push(Rect::around(at(column.at), column.size.map(|v| paper.column(v.0))));
     }
-    for wall in &floor.walls {
+    for wall in &walls {
         let ends = [at(wall.from), at(wall.to)];
-        fixed.extend(wall_rects(b, paper, storey, wall, ends, label_side(wall.direction, ends[0])));
+        fixed.extend(wall_rects(b, paper, wall, ends, label_side(wall.direction, ends[0])));
     }
     let mut texts = Vec::new();
     let mut requests = Vec::new();
@@ -776,8 +776,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         labels.push((center, size, t));
     }
     // 下から順に、床、柱、基準線と寸法線、壁、文字を重ねる。基準線は柱に隠れず、壁は基準線に隠れない
-    c.fill(&floor.outline.iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
-    for column in b.columns_on(storey) {
+    c.fill(&b.outline(storey).iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
+    for column in b.columns_between(b.storey_range(storey)) {
         c.column(at(column.at), column.size.map(|v| paper.column(v.0)))?;
     }
     // 線をすべて引いてから丸を描き、外側の段へ向かう線が内側の丸を横切らないようにする
@@ -806,13 +806,12 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
     dims_x.draw(&mut c, |x, away| (left + (x - x0) * k, top + height + away))?;
     dims_y.draw(&mut c, |y, away| (left - away, top + (y1 - y) * k))?;
     // 筋かいなどは、面材の上に重ねる
-    let (faces, inner): (Vec<&Wall>, Vec<&Wall>) = floor.walls.iter().partition(|w| w.side.is_some());
+    let (faces, inner): (Vec<&Wall>, Vec<&Wall>) = walls.into_iter().partition(|w| w.side.is_some());
     for wall in faces.into_iter().chain(inner) {
         wall_shape(
             &mut c,
             b,
             paper,
-            storey,
             wall,
             [at(wall.from), at(wall.to)],
             label_side(wall.direction, at(wall.from)),
@@ -832,13 +831,12 @@ fn wall_shape(
     c: &mut Canvas,
     b: &Building,
     paper: &Paper,
-    storey: usize,
     wall: &Wall,
     [from, to]: [At; 2],
     label: f64,
 ) -> Result {
     let Some(spec) = b.wall_spec(&wall.spec) else { return Ok(()) };
-    draw_shapes(c, &spec.element.symbol(&placement(b, storey, wall), paper), from, to, across(wall, label))
+    draw_shapes(c, &spec.element.symbol(&placement(b, wall), paper), from, to, across(wall, label))
 }
 
 /// 壁の形の正の側の向き(紙の上)
@@ -854,20 +852,13 @@ fn across(wall: &Wall, label: f64) -> At {
 }
 
 /// 壁の形が占める四角。形ごとに1つ
-fn wall_rects(
-    b: &Building,
-    paper: &Paper,
-    storey: usize,
-    wall: &Wall,
-    [from, to]: [At; 2],
-    label: f64,
-) -> Vec<Rect> {
+fn wall_rects(b: &Building, paper: &Paper, wall: &Wall, [from, to]: [At; 2], label: f64) -> Vec<Rect> {
     let Some(spec) = b.wall_spec(&wall.spec) else { return Vec::new() };
     let (dx, dy) = across(wall, label);
     let at = |along: f64, away: f64| {
         (from.0 + (to.0 - from.0) * along + dx * away, from.1 + (to.1 - from.1) * along + dy * away)
     };
-    let shapes = spec.element.symbol(&placement(b, storey, wall), paper);
+    let shapes = spec.element.symbol(&placement(b, wall), paper);
     shapes
         .iter()
         .map(|shape| {

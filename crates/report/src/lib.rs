@@ -113,7 +113,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     writeln!(s, ")\n")?;
 
     writeln!(s, "= 建物の概要と入力値\n")?;
-    let h = |i| b.levels.storey_height(i).0;
+    let h = |i| b.storey_height(i).0;
     let mut rows: Vec<(&str, String)> = vec![
         ("構造・階数", "木造軸組構法 2階建て".into()),
         ("建築物の高さ h", format!("{} [m]", b.height.0)),
@@ -385,13 +385,17 @@ mod tests {
             for i in 0..count {
                 let x = 200 + i * 130;
                 for (n, y) in [(0, "Y2"), (1, "Y3")] {
-                    columns += &format!("P{i}_{n} = {{ at = \"X1+{x} {y}\", size = [105, 105] }}\n");
+                    columns += &format!(
+                        "P{i}_{n} = {{ at = \"X1+{x} {y}\", bottom = \"1F\", top = \"2F\", size = [105, 105] }}\n"
+                    );
                 }
-                walls += &format!("P{i} = {{ spec = \"C\", from = \"X1+{x} Y2\", to = \"X1+{x} Y3\" }}\n");
+                walls += &format!(
+                    "P{i} = {{ spec = \"C\", from = \"X1+{x} Y2\", to = \"X1+{x} Y3\", bottom = \"1F\", top = \"2F\" }}\n"
+                );
             }
             *t = t
-                .replace("[floors.1.columns]\n", &format!("[floors.1.columns]\n{columns}"))
-                .replace("[floors.1.walls]\n", &format!("[floors.1.walls]\n{walls}"));
+                .replace("[columns]\n", &format!("[columns]\n{columns}"))
+                .replace("[walls]\n", &format!("[walls]\n{walls}"));
             f
         };
         let f = crowded(23);

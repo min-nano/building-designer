@@ -32,13 +32,15 @@ live = 0.60                # P1 積載(地震用)。床面積あたり
 x = { X1 = 0, X2 = 910, X3 = 1820, X4 = 2730, X5 = 3640 }
 y = { Y1 = 0, Y2 = 910, Y3 = 1820, Y4 = 2730, Y5 = 3640 }
 
-# 壁の仕様。面材1面、筋かい1組ごとに分け、階の walls で重ねて配置する。A、B、… は図に書く符号
+# 壁の仕様。面材1面、筋かい1組ごとに分け、walls で重ねて配置する。A、B、… は図に書く符号
 [wall_specs]
 A = { type = "plywood", mount = "outset", thickness = 9, nail = "N50", spacing = [150, 150] }  # outset は大壁、inset は真壁。間隔は外周、その他
-B = { type = "brace", size = [45, 90] }
-C = { type = "cross-brace", size = [45, 90] }  # たすき掛け
+B = { type = "timber-brace", arrangement = "single", size = [45, 90] }
+C = { type = "timber-brace", arrangement = "crossed", size = [45, 90] }  # 木材の筋かい。single は片側、crossed はたすき掛け
 
-[floors.1]
+# 階と小屋の高さ。低い順に書き、最後は小屋。部材の下端と上端(bottom、top)は、この名前で指す。
+# "2F" は 2F の梁天端、"2F-300" はそこから 300 mm 下
+[levels.1F]
 reference_level = 550      # 基準高さ mm(設計GLから。ここでは床の仕上げ面)
 beam_top_offset = -28      # 基準高さからの梁天端高さ mm(1階は土台。下がりは負)
 outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
@@ -46,77 +48,68 @@ outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
 # 見付面積 m²(床から1.35 m以下を除き、上の階を含む)
 wind_area = { x = 17.6, y = 17.6 }
 
-[floors.1.columns]
-C1 = { at = "X1 Y1", size = [120, 120], through = true }
-C2 = { at = "X5 Y1", size = [120, 120], through = true }
-C3 = { at = "X5 Y5", size = [120, 120], through = true }
-C4 = { at = "X1 Y5", size = [120, 120], through = true }
-C5 = { at = "X2 Y1", size = [120, 120] }
-C6 = { at = "X4 Y1", size = [120, 120] }
-C7 = { at = "X2 Y5", size = [120, 120] }
-C8 = { at = "X4 Y5", size = [120, 120] }
-C9 = { at = "X1 Y3", size = [120, 120] }
-C10 = { at = "X5 Y2", size = [120, 120] }
-C11 = { at = "X5 Y4", size = [120, 120] }
-
-[floors.1.walls]
-W1 = { spec = "A", from = "X1 Y1", to = "X2 Y1", side = "-Y" }
-W2 = { spec = "A", from = "X4 Y1", to = "X5 Y1", side = "-Y" }
-W3 = { spec = "A", from = "X1 Y5", to = "X2 Y5", side = "+Y" }
-W9 = { spec = "B", from = "X1 Y5", to = "X2 Y5", foot = "to" }
-W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", side = "+Y" }
-W5 = { spec = "A", from = "X1 Y1", to = "X1 Y3", side = "-X" }
-W6 = { spec = "A", from = "X1 Y3", to = "X1 Y5", side = "-X" }
-W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2", side = "+X" }
-W8 = { spec = "C", from = "X5 Y4", to = "X5 Y5" }
-
-# 土台
-[floors.1.beams]
-D1 = { kind = "土台", from = "X1 Y1", to = "X5 Y1", size = [120, 120] }
-D2 = { kind = "土台", from = "X5 Y1", to = "X5 Y5", size = [120, 120] }
-D3 = { kind = "土台", from = "X1 Y5", to = "X5 Y5", size = [120, 120] }
-D4 = { kind = "土台", from = "X1 Y1", to = "X1 Y5", size = [120, 120] }
-
-[floors.2]
+[levels.2F]
 reference_level = 3350
 beam_top_offset = -28
 outline = ["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]
 wind_area = { x = 7.6, y = 7.6 }
 
-# 四隅は1階に書いた通し柱
-[floors.2.columns]
-C5 = { at = "X2 Y1", size = [120, 120] }
-C6 = { at = "X4 Y1", size = [120, 120] }
-C7 = { at = "X2 Y5", size = [120, 120] }
-C8 = { at = "X4 Y5", size = [120, 120] }
-C9 = { at = "X1 Y3", size = [120, 120] }
-C10 = { at = "X5 Y2", size = [120, 120] }
-C11 = { at = "X5 Y4", size = [120, 120] }
-
-[floors.2.walls]
-W1 = { spec = "A", from = "X1 Y1", to = "X2 Y1", side = "-Y" }
-W2 = { spec = "A", from = "X4 Y1", to = "X5 Y1", side = "-Y" }
-W3 = { spec = "A", from = "X1 Y5", to = "X2 Y5", side = "+Y" }
-W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", side = "+Y" }
-W5 = { spec = "A", from = "X1 Y1", to = "X1 Y3", side = "-X" }
-W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2", side = "+X" }
-W8 = { spec = "A", from = "X5 Y4", to = "X5 Y5", side = "+X" }
-
-[floors.2.beams]
-G1 = { kind = "胴差", from = "X1 Y1", to = "X5 Y1", size = [120, 240] }
-G2 = { kind = "胴差", from = "X5 Y1", to = "X5 Y5", size = [120, 180] }
-G3 = { kind = "胴差", from = "X1 Y5", to = "X5 Y5", size = [120, 240] }
-G4 = { kind = "胴差", from = "X1 Y1", to = "X1 Y5", size = [120, 180] }
-G5 = { kind = "床大梁", from = "X3 Y1", to = "X3 Y5", size = [120, 270] }
-
-[roof]
+[levels.RF]
 reference_level = 6022     # ここでは小屋の横架材(軒桁、小屋梁)の天端
 beam_top_offset = 0
 
-# 小屋の横架材
-[roof.beams]
-R1 = { kind = "軒桁", from = "X1 Y1", to = "X5 Y1", size = [120, 180] }
-R2 = { kind = "小屋梁", from = "X5 Y1", to = "X5 Y5", size = [120, 180] }
-R3 = { kind = "軒桁", from = "X1 Y5", to = "X5 Y5", size = [120, 180] }
-R4 = { kind = "小屋梁", from = "X1 Y1", to = "X1 Y5", size = [120, 180] }
-R5 = { kind = "小屋梁", from = "X3 Y1", to = "X3 Y5", size = [120, 210] }
+# 柱。C1〜C4 は小屋まで届く通し柱
+[columns]
+C1 = { at = "X1 Y1", bottom = "1F", top = "RF", size = [120, 120] }
+C2 = { at = "X5 Y1", bottom = "1F", top = "RF", size = [120, 120] }
+C3 = { at = "X5 Y5", bottom = "1F", top = "RF", size = [120, 120] }
+C4 = { at = "X1 Y5", bottom = "1F", top = "RF", size = [120, 120] }
+C5 = { at = "X2 Y1", bottom = "1F", top = "2F", size = [120, 120] }
+C6 = { at = "X4 Y1", bottom = "1F", top = "2F", size = [120, 120] }
+C7 = { at = "X2 Y5", bottom = "1F", top = "2F", size = [120, 120] }
+C8 = { at = "X4 Y5", bottom = "1F", top = "2F", size = [120, 120] }
+C9 = { at = "X1 Y3", bottom = "1F", top = "2F", size = [120, 120] }
+C10 = { at = "X5 Y2", bottom = "1F", top = "2F", size = [120, 120] }
+C11 = { at = "X5 Y4", bottom = "1F", top = "2F", size = [120, 120] }
+C25 = { at = "X2 Y1", bottom = "2F", top = "RF", size = [120, 120] }
+C26 = { at = "X4 Y1", bottom = "2F", top = "RF", size = [120, 120] }
+C27 = { at = "X2 Y5", bottom = "2F", top = "RF", size = [120, 120] }
+C28 = { at = "X4 Y5", bottom = "2F", top = "RF", size = [120, 120] }
+C29 = { at = "X1 Y3", bottom = "2F", top = "RF", size = [120, 120] }
+C30 = { at = "X5 Y2", bottom = "2F", top = "RF", size = [120, 120] }
+C31 = { at = "X5 Y4", bottom = "2F", top = "RF", size = [120, 120] }
+
+[walls]
+W1 = { spec = "A", from = "X1 Y1", to = "X2 Y1", bottom = "1F", top = "2F", side = "-Y" }
+W2 = { spec = "A", from = "X4 Y1", to = "X5 Y1", bottom = "1F", top = "2F", side = "-Y" }
+W3 = { spec = "A", from = "X1 Y5", to = "X2 Y5", bottom = "1F", top = "2F", side = "+Y" }
+W9 = { spec = "B", from = "X1 Y5", to = "X2 Y5", bottom = "1F", top = "2F", foot = "to" }
+W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", bottom = "1F", top = "2F", side = "+Y" }
+W5 = { spec = "A", from = "X1 Y1", to = "X1 Y3", bottom = "1F", top = "2F", side = "-X" }
+W6 = { spec = "A", from = "X1 Y3", to = "X1 Y5", bottom = "1F", top = "2F", side = "-X" }
+W7 = { spec = "A", from = "X5 Y1", to = "X5 Y2", bottom = "1F", top = "2F", side = "+X" }
+W8 = { spec = "C", from = "X5 Y4", to = "X5 Y5", bottom = "1F", top = "2F" }
+W21 = { spec = "A", from = "X1 Y1", to = "X2 Y1", bottom = "2F", top = "RF", side = "-Y" }
+W22 = { spec = "A", from = "X4 Y1", to = "X5 Y1", bottom = "2F", top = "RF", side = "-Y" }
+W23 = { spec = "A", from = "X1 Y5", to = "X2 Y5", bottom = "2F", top = "RF", side = "+Y" }
+W24 = { spec = "A", from = "X4 Y5", to = "X5 Y5", bottom = "2F", top = "RF", side = "+Y" }
+W25 = { spec = "A", from = "X1 Y1", to = "X1 Y3", bottom = "2F", top = "RF", side = "-X" }
+W27 = { spec = "A", from = "X5 Y1", to = "X5 Y2", bottom = "2F", top = "RF", side = "+X" }
+W28 = { spec = "A", from = "X5 Y4", to = "X5 Y5", bottom = "2F", top = "RF", side = "+X" }
+
+# 横架材。top は天端。土台、2階の床梁、小屋の横架材
+[beams]
+D1 = { kind = "土台", from = "X1 Y1", to = "X5 Y1", top = "1F", size = [120, 120] }
+D2 = { kind = "土台", from = "X5 Y1", to = "X5 Y5", top = "1F", size = [120, 120] }
+D3 = { kind = "土台", from = "X1 Y5", to = "X5 Y5", top = "1F", size = [120, 120] }
+D4 = { kind = "土台", from = "X1 Y1", to = "X1 Y5", top = "1F", size = [120, 120] }
+G1 = { kind = "胴差", from = "X1 Y1", to = "X5 Y1", top = "2F", size = [120, 240] }
+G2 = { kind = "胴差", from = "X5 Y1", to = "X5 Y5", top = "2F", size = [120, 180] }
+G3 = { kind = "胴差", from = "X1 Y5", to = "X5 Y5", top = "2F", size = [120, 240] }
+G4 = { kind = "胴差", from = "X1 Y1", to = "X1 Y5", top = "2F", size = [120, 180] }
+G5 = { kind = "床大梁", from = "X3 Y1", to = "X3 Y5", top = "2F", size = [120, 270] }
+R1 = { kind = "軒桁", from = "X1 Y1", to = "X5 Y1", top = "RF", size = [120, 180] }
+R2 = { kind = "小屋梁", from = "X5 Y1", to = "X5 Y5", top = "RF", size = [120, 180] }
+R3 = { kind = "軒桁", from = "X1 Y5", to = "X5 Y5", top = "RF", size = [120, 180] }
+R4 = { kind = "小屋梁", from = "X1 Y1", to = "X1 Y5", top = "RF", size = [120, 180] }
+R5 = { kind = "小屋梁", from = "X3 Y1", to = "X3 Y5", top = "RF", size = [120, 210] }

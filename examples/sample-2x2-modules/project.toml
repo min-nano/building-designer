@@ -1,6 +1,6 @@
 # 見本。sample-2x2 と同じ建物を、モジュールに分けて書いたもの。
 format = 1
-import = "frame.toml"      # 通り芯
+import = ["frame.toml", "floor-1.toml", "floor-2.toml", "roof.toml"]  # 通り芯、1階、2階、小屋
 id = "sample-2x2"          # IFCの番号の元。物件ごとに変え、途中で変えない
 name = "見本 総2階 2間×2間"
 
@@ -28,17 +28,8 @@ inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m の�
 floor = 0.61               # G4 床。床面積あたり
 live = 0.60                # P1 積載(地震用)。床面積あたり
 
-# 壁の仕様。面材1面、筋かい1組ごとに分け、階の walls で重ねて配置する。A、B、… は図に書く符号
+# 壁の仕様。面材1面、筋かい1組ごとに分け、walls で重ねて配置する。A、B、… は図に書く符号
 [wall_specs]
 A = { type = "plywood", mount = "outset", thickness = 9, nail = "N50", spacing = [150, 150] }  # outset は大壁、inset は真壁。間隔は外周、その他
-B = { type = "brace", size = [45, 90] }
-C = { type = "cross-brace", size = [45, 90] }  # たすき掛け
-
-[floors.1]
-import = "floor-1.toml"
-
-[floors.2]
-import = "floor-2.toml"
-
-[roof]
-import = "roof.toml"
+B = { type = "timber-brace", arrangement = "single", size = [45, 90] }
+C = { type = "timber-brace", arrangement = "crossed", size = [45, 90] }  # 木材の筋かい。single は片側、crossed はたすき掛け

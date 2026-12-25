@@ -6,7 +6,7 @@ export type Kind = 'column' | 'beam' | 'panel' | 'brace' | 'device' | 'slab';
 export interface Diagnostic { file: string; line: number; message: string }
 export interface Stop { file: string; line: number; item: string; message: string }
 export interface Bar {
-  /** 入力での場所(例 "floors.1.columns.C1") */
+  /** 入力での場所(例 "columns.C1") */
   item: string;
   /** 書かれたファイルと行、その中での場所 */
   file: string; line: number; path: string[];
@@ -37,14 +37,14 @@ export interface Judgement {
 }
 export interface WallQuantity {
   steps: Step[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
-  sources: Source[]; assumptions: string[]; ok: boolean;
+  sources: Source[]; uncounted: string[]; assumptions: string[]; ok: boolean;
 }
 export interface GridLine { label: string; position: number }
 export interface Building {
   name: string; grid_x: GridLine[]; grid_y: GridLine[];
   /** 入力した壁の仕様。壁の spec はこの id を指す */
   wall_specs: { id: string; multiplier: number; name: string; type: string; layer: 'face' | 'brace' | 'frame'; needs_foot: boolean }[];
-  floors: { walls: { id: string; spec: string }[] }[];
+  walls: { id: string; spec: string }[];
   /** 計算書の用紙と縮尺の分母(null は自動) */
   report: { paper: string; scale: number | null };
   /** 重さの集計の仕方 */

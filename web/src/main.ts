@@ -109,14 +109,17 @@ function drawMember() {
   box.hidden = !bar;
   if (!bar) { selected = null; return; }
   const id = bar.id, size = bar.table !== 'walls';
-  const row = bar.table === 'walls' ? analysis.wall_quantity?.walls[bar.level]?.find((w) => w.id === id) : undefined;
+  const row = bar.table === 'walls' ? analysis.wall_quantity?.walls.flat().find((w) => w.id === id) : undefined;
   const parts: Node[] = [el('h2', {}, `${KIND[bar.kind]} ${id}`)];
   if (row) {
     const spec = analysis.wall_quantity?.specs.find((x) => x.symbol === row.symbol)?.spec ?? '';
     parts.push(el('p', {}, `${spec}(倍率 ${row.multiplier.toFixed(2)}、長さ ${Math.round(row.length_mm)} mm)`));
   }
+  if (analysis.wall_quantity?.uncounted.includes(id) && bar.table === 'walls') {
+    parts.push(el('p', {}, '階の途中で終わるか階をまたぐので、存在壁量に算入していません'));
+  }
   if (bar.table === 'walls') {
-    const now = analysis.building.floors[bar.level]?.walls.find((x) => x.id === id)?.spec;
+    const now = analysis.building.walls.find((x) => x.id === id)?.spec;
     // 向きの書き方(side、foot)が同じ、同じ種類の仕様だけを選べるようにする
     const specs = analysis.building.wall_specs;
     const mine = specs.find((x) => x.id === now);

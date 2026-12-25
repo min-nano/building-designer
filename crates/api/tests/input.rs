@@ -24,21 +24,21 @@ fn points_at_the_wrong_line() {
         ("project.toml", "\nroof = 0.74", "\nrooof = 0.74", ""),
         ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = 2.0 ", "範囲外"),
         ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = nan ", "数値"),
-        ("project.toml", "height = 7.2", "height = 5.0", "小屋の横架材の天端"),
+        ("project.toml", "height = 7.2", "height = 5.0", "levels.RF の横架材の天端"),
         ("project.toml", "format = 1", "format = 2", "形式"),
         ("project.toml", r#"paper = "A4""#, r#"paper = "B5""#, "A4横、A3"),
         ("project.toml", r#"scale = "auto""#, r#"scale = "100""#, "1/100"),
         ("project.toml", r#"scale = "auto""#, "", "scale がありません"),
-        ("roof.toml", "reference_level = 6022", "reference_level = 4000", "2階の階高"),
-        ("floor-2.toml", "reference_level = 3350", "reference_level = 1350", "1階の階高"),
-        ("floor-2.toml", "beam_top_offset = -28", "", "floors.2.beam_top_offset がありません"),
+        ("roof.toml", "reference_level = 6022", "reference_level = 4000", "2F の階高"),
+        ("floor-2.toml", "reference_level = 3350", "reference_level = 1350", "1F の階高"),
+        ("floor-2.toml", "beam_top_offset = -28", "", "levels.2F.beam_top_offset がありません"),
         ("frame.toml", "X5 = 3640", "X5 = 3640, X6 = 3000", "小さい順"),
         ("floor-1.toml", r#"C9 = { at = "X1 Y3""#, r#"C9 = { at = "X9 Y3""#, "X9"),
         ("floor-1.toml", r#"C9 = { at = "X1 Y3""#, r#"C9 = { at = "X1+abc Y3""#, "ずれ"),
         (
             "floor-1.toml",
-            r#"C9 = { at = "X1 Y3", size"#,
-            r#"C9 = { at = "X1 Y3", sise = 1, size"#,
+            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F", size"#,
+            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F", sise = 1, size"#,
             "知らない項目",
         ),
         ("floor-1.toml", r#"C11 = { at = "X5 Y4""#, r#"C11 = { at = "X5 Y1""#, "同じ位置"),
@@ -53,16 +53,43 @@ fn points_at_the_wrong_line() {
         ("floor-1.toml", r#"from = "X5 Y4", to = "X5 Y5""#, r#"from = "X5 Y2", to = "X5 Y5""#, "途中に柱"),
         (
             "floor-2.toml",
-            r#"W2 = { spec = "A", from = "X4 Y1""#,
-            r#"W2 = { spec = "A", from = "X1 Y1""#,
+            r#"W22 = { spec = "A", from = "X4 Y1""#,
+            r#"W22 = { spec = "A", from = "X1 Y1""#,
             "重なって",
         ),
         (
-            "floor-2.toml",
-            r#"C5 = { at = "X2 Y1", size = [120, 120] }"#,
-            r#"C5 = { at = "X2 Y1", size = [120, 120], through = true }"#,
-            "通し柱は1階",
+            "floor-1.toml",
+            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F""#,
+            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "3F""#,
+            "1F、2F、RF のどれか",
         ),
+        (
+            "floor-1.toml",
+            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F""#,
+            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F+x""#,
+            "ずれ",
+        ),
+        (
+            "floor-1.toml",
+            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F""#,
+            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "1F""#,
+            "下端(bottom)より高く",
+        ),
+        (
+            "floor-1.toml",
+            r#"C9 = { at = "X1 Y3", bottom = "1F", top = "2F""#,
+            r#"C9 = { at = "X1 Y3", top = "2F""#,
+            "bottom がありません",
+        ),
+        // 階をまたぐ柱と、上の階の柱の高さが重なる
+        (
+            "floor-2.toml",
+            r#"C29 = { at = "X1 Y3", bottom = "2F""#,
+            r#"C29 = { at = "X1 Y3", bottom = "2F-300""#,
+            "C9 と同じ位置で、高さも",
+        ),
+        ("floor-2.toml", r#"wind_area = { x = 7.6, y = 7.6 }"#, "", "wind_area がありません"),
+        ("roof.toml", "beam_top_offset = 0", "outline = []\nbeam_top_offset = 0", "小屋の横架材を指す"),
         ("roof.toml", r#"R1 = { kind = "軒桁""#, r#"R1 = { kind = "けた""#, "どれか"),
         ("roof.toml", "[beams]", "[beams", "TOML"),
     ] {
@@ -87,28 +114,30 @@ fn points_at_the_wrong_line() {
 
 #[test]
 fn wrong_wall_specs() {
-    let b = r#"B = { type = "brace", size = [45, 90] }"#;
+    let b = r#"B = { type = "timber-brace", arrangement = "single", size = [45, 90] }"#;
     for (from, to, message) in [
         // 使っている壁の側では重ねて知らせない
-        (r#"type = "brace", "#, "", "type がありません"),
-        (r#""brace""#, r#""braces""#, "plywood、brace、cross-brace"),
+        (r#"type = "timber-brace", "#, "", "type がありません"),
+        (r#""timber-brace""#, r#""brace""#, "plywood、timber-brace"),
         (", size = [45, 90]", "", "size がありません"),
+        ("arrangement = \"single\", ", "", "arrangement がありません"),
+        ("\"single\"", "\"double\"", "crossed"),
         ("[45, 90]", "[90, 45]", "[厚さ, 幅] の順"),
         // 倍率と名前は種類が決めるので、入力には書けない
         ("size", "multiplier = 2.0, size", "知らない項目"),
         ("size", "name = \"N\", size", "知らない項目"),
         (
-            r#""brace", size = [45, 90]"#,
+            r#""timber-brace", arrangement = "single", size = [45, 90]"#,
             r#""plywood", mount = "outset", nail = "N50", spacing = [150, 150]"#,
             "thickness がありません",
         ),
         (
-            r#""brace", size = [45, 90]"#,
+            r#""timber-brace", arrangement = "single", size = [45, 90]"#,
             r#""plywood", mount = "outset", thickness = 9, nail = "CN50", spacing = [150, 150]"#,
             "告示の表に",
         ),
         (
-            r#""brace", size = [45, 90]"#,
+            r#""timber-brace", arrangement = "single", size = [45, 90]"#,
             r#""plywood", mount = "真壁", thickness = 9, nail = "N50", spacing = [150, 150]"#,
             "inset",
         ),
@@ -137,7 +166,7 @@ fn wrong_loads() {
 
 #[test]
 fn wrong_wall_placements() {
-    let w4 = r#"W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", side = "+Y" }"#;
+    let w4 = r#"W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", bottom = "1F", top = "2F", side = "+Y" }"#;
     let edit = |from: &str, to: &str| edited("floor-1.toml", w4, &w4.replace(from, to));
     for (from, to, message) in [
         (r#""A""#, r#""Z""#, "wall_specs にありません"),
@@ -150,13 +179,20 @@ fn wrong_wall_placements() {
         one(&edit(from, to), "floor-1.toml", "W4", message);
     }
     for (extra, message) in [
-        (r#"W10 = { spec = "A", from = "X5 Y5", to = "X4 Y5", side = "+Y" }"#, "W4 と同じ面で重なって"),
-        (r#"W10 = { spec = "C", from = "X1 Y5", to = "X2 Y5" }"#, "筋かいが W9 と重なって"),
+        (
+            r#"W10 = { spec = "A", from = "X5 Y5", to = "X4 Y5", bottom = "1F", top = "2F", side = "+Y" }"#,
+            "W4 と同じ面で重なって",
+        ),
+        (
+            r#"W10 = { spec = "C", from = "X1 Y5", to = "X2 Y5", bottom = "1F", top = "2F" }"#,
+            "筋かいが W9 と重なって",
+        ),
     ] {
         one(&edited("floor-1.toml", w4, &format!("{w4}\n{extra}")), "floor-1.toml", "W10", message);
     }
     // 同じ場所でも、反対の面なら重ねられる
-    let other = r#"W10 = { spec = "A", from = "X5 Y5", to = "X4 Y5", side = "-Y" }"#;
+    let other =
+        r#"W10 = { spec = "A", from = "X5 Y5", to = "X4 Y5", bottom = "1F", top = "2F", side = "-Y" }"#;
     let a = analyze(&edited("floor-1.toml", w4, &format!("{w4}\n{other}")));
     assert!(a.wall_quantity.is_some());
 }
@@ -171,15 +207,20 @@ fn wrong_wall_combinations() {
         (r#"K1 = { specs = ["K", "Z"], max = 7 }"#, "\"Z\" が wall_specs にありません"),
         (r#"K1 = { specs = ["A", "B"], max = 7 }"#, "告示で決まっている"),
     ] {
-        let list = format!("K = {{ type = \"example-damper\" }}\n[wall_combinations]\n{to}\n\n[floors.1]");
-        let f = edited("project.toml", "[floors.1]", &list);
+        let list = format!("K = {{ type = \"example-damper\" }}\n[wall_combinations]\n{to}");
+        let mut f = sample();
+        f.get_mut("project.toml").unwrap().push_str(&list);
         one(&f, "project.toml", "K1", message);
     }
 }
 
 #[test]
 fn wall_without_a_column() {
-    let f = edited("floor-1.toml", "C5 = { at = \"X2 Y1\", size = [120, 120] }\n", "");
+    let f = edited(
+        "floor-1.toml",
+        "C5 = { at = \"X2 Y1\", bottom = \"1F\", top = \"2F\", size = [120, 120] }\n",
+        "",
+    );
     one(&f, "floor-1.toml", "W1 =", "柱がありません");
 }
 
@@ -207,7 +248,7 @@ fn rejects_crossing_outline() {
         let f = edited("floor-2.toml", r#"["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]"#, outline);
         let a = analyze(&f);
         assert!(
-            a.diagnostics.iter().any(|d| d.message.starts_with("floors.2.outline")),
+            a.diagnostics.iter().any(|d| d.message.starts_with("levels.2F.outline")),
             "{outline} {:?}",
             a.diagnostics
         );

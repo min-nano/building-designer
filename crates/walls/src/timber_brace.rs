@@ -1,4 +1,4 @@
-//! 筋かい1組。片側(`brace`)とたすき掛け(`cross-brace`)
+//! 木材の筋かい1組。片側か、たすき掛け。鉄筋の筋かいは寸法も倍率も違うので、別の種類にする
 
 use bd_model::wall::{
     Layer, Paper, Placement, Reduction, Role, Shape, Solid, SpecInput, WallElement, WallType,
@@ -6,8 +6,7 @@ use bd_model::wall::{
 use bd_model::{BraceFoot, EPS_MM, LATER_AMENDMENT, LineWidth, Source};
 use std::sync::Arc;
 
-pub const SINGLE: WallType = WallType { key: "brace", read: |t| read(t, false) };
-pub const CROSS: WallType = WallType { key: "cross-brace", read: |t| read(t, true) };
+pub const TYPE: WallType = WallType { key: "timber-brace", read };
 
 /// 倍率を低減する階高 mm
 const REDUCTION_HEIGHT: f64 = 3_200.0;
@@ -32,44 +31,66 @@ const TRIANGLE: f64 = 910.0 * 0.26;
 /// 図の三角形の高さの、柱の幅に対する割合。真壁の面材を両面に張っても間に入る値
 const HEIGHT: f64 = 0.6;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Arrangement {
+    Single,
+    Crossed,
+}
+
 #[derive(Debug)]
-struct Brace {
+struct TimberBrace {
     multiplier: f64,
     /// 厚さ、幅 mm
     size: [f64; 2],
-    cross: bool,
+    arrangement: Arrangement,
 }
 
-fn read(t: &SpecInput, cross: bool) -> Option<Arc<dyn WallElement>> {
-    let size = t.size("size", 5.0..=300.0)?;
-    let Some(multiplier) = multiplier(size, cross) else {
+fn read(t: &SpecInput) -> Option<Arc<dyn WallElement>> {
+    let arrangement = t.string("arrangement").and_then(|a| match a.as_str() {
+        "single" => Some(Arrangement::Single),
+        "crossed" => Some(Arrangement::Crossed),
+        _ => {
+            t.error("arrangement", "\"single\"(片側)か \"crossed\"(たすき掛け)で書いてください");
+            None
+        }
+    });
+    let size = t.size("size", 5.0..=300.0);
+    let (arrangement, size) = (arrangement?, size?);
+    let Some(multiplier) = multiplier(size, arrangement) else {
         t.error(
             "size",
             "告示の筋かいは、厚さ 15 mm 以上、幅 90 mm 以上です。[厚さ, 幅] の順に書いてください",
         );
         return None;
     };
-    Some(Arc::new(Brace { multiplier, size, cross }))
+    Some(Arc::new(TimberBrace { multiplier, size, arrangement }))
 }
 
-fn multiplier([thickness, width]: [f64; 2], cross: bool) -> Option<f64> {
+fn multiplier([thickness, width]: [f64; 2], arrangement: Arrangement) -> Option<f64> {
     let row = ROWS.iter().find(|(least, ..)| width >= WIDTH && thickness >= *least)?;
-    Some(if cross { row.2 } else { row.1 })
+    Some(match arrangement {
+        Arrangement::Single => row.1,
+        Arrangement::Crossed => row.2,
+    })
 }
 
-impl Brace {
+impl TimberBrace {
+    fn crossed(&self) -> bool {
+        self.arrangement == Arrangement::Crossed
+    }
+
     /// 下端のある側ごとに形を作る。たすき掛けは両方
     fn each<T>(&self, at: &Placement, make: impl Fn(bool) -> T) -> Vec<T> {
         let from = at.foot == Some(BraceFoot::From);
-        let feet = [true, false].into_iter().filter(|f| self.cross || *f == from);
+        let feet = [true, false].into_iter().filter(|f| self.crossed() || *f == from);
         feet.map(make).collect()
     }
 }
 
-impl WallElement for Brace {
+impl WallElement for TimberBrace {
     fn name(&self) -> String {
         let [thickness, width] = self.size;
-        format!("筋かい {thickness}×{width}{}", if self.cross { " たすき掛け" } else { "" })
+        format!("筋かい {thickness}×{width}{}", if self.crossed() { " たすき掛け" } else { "" })
     }
     fn multiplier(&self) -> f64 {
         self.multiplier
@@ -90,7 +111,7 @@ impl WallElement for Brace {
         Layer::Brace
     }
     fn needs_foot(&self) -> bool {
-        !self.cross
+        !self.crossed()
     }
     fn combines_by_notification(&self) -> bool {
         true
@@ -103,7 +124,7 @@ impl WallElement for Brace {
         let pen = if thin { LineWidth::ExtraFine } else { LineWidth::Fine };
         let half = (height - paper.line(pen)) / 2.0;
         let length = TRIANGLE / at.length;
-        let shift = if self.cross { 0.0 } else { length / 2.0 };
+        let shift = if self.crossed() { 0.0 } else { length / 2.0 };
         let edge = paper.column(at.column_width) / 2.0;
         let shapes = self.each(at, |foot_at_from| {
             let toward = if foot_at_from { 1.0 } else { -1.0 };
@@ -139,11 +160,12 @@ fn alpha_h(span: f64, height: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use super::Arrangement::{Crossed, Single};
     use super::*;
 
     #[test]
     fn reduction_starts_above_3200() {
-        let b = Brace { multiplier: 2.0, size: [45.0, 90.0], cross: false };
+        let b = TimberBrace { multiplier: 2.0, size: [45.0, 90.0], arrangement: Single };
         let at = |length, storey_height| Placement { length, storey_height, ..Placement::sample() };
         assert!(b.reduction(&at(910.0, 3200.0)).is_none());
         assert!((b.reduction(&at(910.0, 3500.0)).unwrap().factor - 0.91).abs() < 1e-12);
@@ -152,12 +174,12 @@ mod tests {
 
     #[test]
     fn the_triangle_stays_inside_the_columns() {
-        let brace = |cross| Brace { multiplier: 2.0, size: [45.0, 90.0], cross };
+        let brace = |arrangement| TimberBrace { multiplier: 2.0, size: [45.0, 90.0], arrangement };
         for (scale, pen) in
             [(50.0, LineWidth::Fine), (100.0, LineWidth::ExtraFine), (200.0, LineWidth::ExtraFine)]
         {
             let (at, paper) = (Placement::sample(), Paper::new(1.0 / scale, 1.0));
-            let shapes = brace(false).symbol(&at, &paper);
+            let shapes = brace(Single).symbol(&at, &paper);
             let [low, high] = shapes[0].extent();
             // 線の太さを含めて、柱の幅の6割
             assert!(
@@ -176,8 +198,8 @@ mod tests {
 
     #[test]
     fn the_tip_points_to_the_foot() {
-        let tips = |cross, foot| {
-            let b = Brace { multiplier: 2.0, size: [45.0, 90.0], cross };
+        let tips = |arrangement, foot| {
+            let b = TimberBrace { multiplier: 2.0, size: [45.0, 90.0], arrangement };
             let shapes = b.symbol(&Placement { foot, ..Placement::sample() }, &Paper::new(0.02, 1.0));
             let of = |s: &Shape| match s {
                 // 先が左右どちらを向くかと、先の位置
@@ -186,11 +208,11 @@ mod tests {
             };
             shapes.iter().map(of).collect::<Vec<_>>()
         };
-        let single = tips(false, Some(BraceFoot::From));
+        let single = tips(Single, Some(BraceFoot::From));
         assert!(single.len() == 1 && single[0].0 && (single[0].1 - 0.37).abs() < 1e-9);
-        assert!(!tips(false, Some(BraceFoot::To))[0].0);
+        assert!(!tips(Single, Some(BraceFoot::To))[0].0);
         // たすき掛けは、中央で先を合わせる
-        assert_eq!(tips(true, None), [(true, 0.5), (false, 0.5)]);
+        assert_eq!(tips(Crossed, None), [(true, 0.5), (false, 0.5)]);
     }
 
     #[test]
@@ -203,10 +225,10 @@ mod tests {
             // 9 cm 角のたすき掛けは2倍ではなく 5
             ([90.0, 90.0], 3.0, 5.0),
         ] {
-            assert_eq!((multiplier(size, false), multiplier(size, true)), (Some(single), Some(cross)));
+            assert_eq!((multiplier(size, Single), multiplier(size, Crossed)), (Some(single), Some(cross)));
         }
-        assert_eq!(multiplier([45.0, 89.0], false), None);
-        assert_eq!(multiplier([90.0, 45.0], false), None);
-        assert_eq!(multiplier([14.0, 90.0], false), None);
+        assert_eq!(multiplier([45.0, 89.0], Single), None);
+        assert_eq!(multiplier([90.0, 45.0], Single), None);
+        assert_eq!(multiplier([14.0, 90.0], Single), None);
     }
 }

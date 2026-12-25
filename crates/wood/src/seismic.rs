@@ -52,7 +52,7 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
             format!("area-{n}"),
             format!("{n}階の床面積 Af{n}"),
             "床の外形で囲む面積",
-            format!("floors.{n}.outline による"),
+            format!("{n}階の outline による"),
             s.area,
             format!("{:.2} [m²]", s.area),
             LW,
@@ -79,7 +79,7 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
         let formula = if rectangle {
             format!("外周の長さ·階高/床面積、平面を {x} m × {y} m の長方形と仮定")
         } else {
-            format!("外周の長さ·階高/床面積、外周は floors.{n}.outline による")
+            format!("外周の長さ·階高/床面積、外周は {n}階の outline による")
         };
         steps.push(step(
             format!("wall-area-{n}"),
@@ -211,9 +211,9 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
 /// 地震力に対する必要壁量。結果は1階、2階の順。
 pub(crate) fn required(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
     let storeys = [0, 1].map(|i| {
-        let outline = &b.floors[i].outline;
+        let outline = b.outline(i);
         let SquareMeter(area) = area(outline);
-        let height = b.levels.storey_height(i).0 / 1000.0;
+        let height = b.storey_height(i).0 / 1000.0;
         Storey { area, perimeter: perimeter(outline).0 / 1000.0, height }
     });
     let (steps, required) = calculate(&b.loads, b.standard_shear_coefficient, storeys, b.height.0);
