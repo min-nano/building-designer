@@ -39,6 +39,41 @@ fn sample_matches_hand_calculation() {
     near(w.judgements[0].required.0, 880.0);
 }
 
+const METHOD: &str = "seismic_wall_quantity_method = \"loads\"";
+
+/// 期待値は、実物の表計算ツールに見本の値を入れた結果(1階 40、2階 22)と床面積の積
+#[test]
+fn sample_matches_the_spreadsheet() {
+    let f = edited("project.toml", METHOD, &METHOD.replace("loads", "spreadsheet"));
+    let w = ok(&f);
+    near(value(&w, "sheet-weight-1"), 3.832857142857143);
+    near(value(&w, "seismic-1"), 40.0 * 13.2496);
+    near(value(&w, "seismic-2"), 22.0 * 13.2496);
+    // 風圧力に対する必要壁量と存在壁量は、求め方によらない
+    let loads = ok(&sample());
+    for (a, b) in w.judgements.iter().zip(&loads.judgements) {
+        assert_eq!((a.wind.0, a.existing.0), (b.wind.0, b.existing.0));
+    }
+    assert!(w.assumptions.iter().any(|a| a.contains("6 m × 16.5 m")));
+    assert!(!loads.assumptions.iter().any(|a| a.contains("16.5")));
+}
+
+#[test]
+fn only_the_spreadsheet_accepts_an_overhang() {
+    let mut f = sample();
+    let t = f.get_mut("frame.toml").unwrap();
+    *t = t.replace("X5 = 3640", "X5 = 3640, X6 = 4550");
+    let t = f.get_mut("floor-2.toml").unwrap();
+    *t = t.replace(r#"["X1 Y1", "X5 Y1", "X5 Y5", "X1 Y5"]"#, r#"["X1 Y1", "X6 Y1", "X6 Y5", "X1 Y5"]"#);
+    let a = analyze(&f);
+    assert!(a.wall_quantity.is_none() && a.stops[0].message.contains("張り出して"));
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace(METHOD, &METHOD.replace("loads", "spreadsheet"));
+    let w = ok(&f);
+    near(value(&w, "sheet-area-ratio"), 1.25);
+    assert!(w.assumptions.iter().any(|a| a.contains("張り出して")));
+}
+
 #[test]
 fn sums_walls_on_each_grid_line() {
     use bd_api::Direction::{X, Y};

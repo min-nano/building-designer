@@ -40,6 +40,7 @@ C1 = { at = "X1 Y1", size = [120, 120] }
 | `standard_shear_coefficient` | 標準せん断力係数 Co(0.2〜0.3)。層ごとの地震層せん断力係数 Ci とは別の値 |
 | `wind_wall_quantity_per_area` | 見付面積に乗じる値 cm/m²(50〜75)。見付面積 1 m² あたりの必要壁量で、風圧係数や風力係数ではない |
 | `height` | 建築物の高さ m |
+| `seismic_wall_quantity_method` | 地震力に対する必要壁量の求め方。`"loads"` は `[loads]` に書いた重さで計算する。`"spreadsheet"` は `[spreadsheet]` に書いた仕様で、表計算ツールと同じ計算をする |
 
 ## [report]
 
@@ -57,7 +58,7 @@ C1 = { at = "X1 Y1", size = [120, 120] }
 
 ## [loads]
 
-床面積あたりに直した重さです。
+床面積あたりに直した重さ kN/m² です。求め方が `"loads"` のときに使います。固有周期の計算には `height` を使い、途中の値は丸めません。
 
 | 項目 | 記号 | 内容 |
 |---|---|---|
@@ -70,6 +71,25 @@ C1 = { at = "X1 Y1", size = [120, 120] }
 | `solar` | D2 | 太陽光発電設備等 |
 | `wall_insulation` | D3 | 外壁断熱材 |
 | `window` | D4 | 高断熱窓 |
+
+## [spreadsheet]
+
+[日本住宅・木材技術センターの表計算ツール](https://www.howtec.or.jp/publics/index/441/)(在来軸組工法用 ver1.2、2階建て)で選ぶ仕様です。求め方が `"spreadsheet"` のときに使い、床面積と階高は建物の入力から決めます。
+
+| 項目 | 内容 |
+|---|---|
+| `roof` | 屋根。`"tile"` 瓦屋根(ふき土無)、`"slate"` スレート屋根、`"metal"` 金属板ぶき |
+| `outer_wall` | 外壁。`"mud"` 土塗り壁等、`"mortar"` モルタル等、`"siding"` サイディング、`"metal"` 金属板張、`"clapboard"` 下見板張 |
+| `solar` | 太陽光発電設備等。`"none"` なし、`"standard"` あり(ツールの値)、`{ mass = 500 }` 設備の全質量 kg |
+| `ceiling_insulation` | 天井断熱材。`"standard"` ツールの初期値、`{ density = 24, thickness = 400 }` 密度 kg/m³ と厚さ mm |
+| `wall_insulation` | 外壁断熱材。天井断熱材と同じ書き方。2種類を重ねるときは `{ density = 24, thickness = 100, additional = { density = 35, thickness = 50 } }` |
+
+- このツールは、平面を 6 m × 16.5 m の長方形、開口の割合を 9% と仮定して、外壁などの重さを床面積あたりに直します。**実際の外壁の長さ、窓の面積、`height` は使いません**。
+- 床面積に乗ずる値は、ツールと同じく整数に切り上げます。
+- 軒の出 600 mm 以下、屋根の勾配 5寸 以下を想定したツールです。超える場合の調整には対応していません。
+- 2階が1階の外側に張り出す建物は、この求め方でだけ計算します。`[loads]` の重さの式は張り出しを想定していません。
+
+`[loads]` と `[spreadsheet]` は両方書いておけます。使うのは選んだ方だけですが、書き間違いは両方とも調べます。
 
 ## [grid]、[levels]
 

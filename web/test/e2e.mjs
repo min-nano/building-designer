@@ -93,6 +93,15 @@ try {
   await shot(page, 'report-setup');
   await page.fill('#text', start);
 
+  // 地震力に対する必要壁量の求め方を選ぶと、入力の1項目だけが変わり、計算し直す
+  assert.equal(await page.inputValue('#seismic-method'), 'loads');
+  await page.selectOption('#seismic-method', 'spreadsheet');
+  assert.equal(await page.inputValue('#text'), start.replace('seismic_wall_quantity_method = "loads"', 'seismic_wall_quantity_method = "spreadsheet"'));
+  assert.match(await page.textContent('#step-lw-1 summary'), /床面積に乗ずる値 Lw1\d+ \[cm\/m²\]/);
+  await shot(page, 'spreadsheet');
+  await page.selectOption('#seismic-method', 'loads');
+  assert.equal(await page.inputValue('#text'), start);
+
   // 誤りを書くと行を示し、計算と書き出しを止める。直すと戻る
   const good = await page.inputValue('#text');
   await page.fill('#text', good.replace('W2 = { spec = "A", from = "X4 Y1"', 'W2 = { spec = "A", from = "X9 Y1"'));

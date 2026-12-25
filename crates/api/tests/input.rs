@@ -121,6 +121,42 @@ fn wrong_wall_specs() {
 }
 
 #[test]
+fn wrong_seismic_methods() {
+    let method = "seismic_wall_quantity_method = \"loads\"";
+    for (from, to, line, message) in [
+        (method, "seismic_wall_quantity_method = \"table\"", "table", "spreadsheet"),
+        // 選んでいない方の表も調べる
+        (r#"roof = "slate""#, r#"roof = "straw""#, "straw", "瓦屋根"),
+        (r#"solar = "none""#, "solar = 500", "solar", "mass"),
+        (r#"solar = "none""#, "solar = { kg = 500, mass = 500 }", "solar", "知らない項目"),
+        (r#"ceiling_insulation = "standard""#, "ceiling_insulation = 24", "ceiling", "density"),
+        (
+            r#"ceiling_insulation = "standard""#,
+            "ceiling_insulation = { density = 24, thickness = 400, additional = { density = 24, thickness = 50 } }",
+            "ceiling",
+            "知らない項目",
+        ),
+        (
+            r#"wall_insulation = "standard""#,
+            "wall_insulation = { density = 24, thickness = 100, additional = { density = 35 } }",
+            "wall_insulation",
+            "thickness がありません",
+        ),
+    ] {
+        one(&edited("project.toml", from, to), "project.toml", line, message);
+    }
+    // 選んだ方の表がなければ計算しない。選んでいない方は省ける
+    let text = sample()["project.toml"].clone();
+    let table = &text[text.find("[spreadsheet]").unwrap()..text.find("# 壁の仕様").unwrap()];
+    let mut f = edited("project.toml", table, "");
+    assert!(analyze(&f).wall_quantity.is_some());
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace(method, "seismic_wall_quantity_method = \"spreadsheet\"");
+    let a = analyze(&f);
+    assert!(a.diagnostics.len() == 1 && a.diagnostics[0].message.contains("spreadsheet がありません"));
+}
+
+#[test]
 fn wrong_wall_placements() {
     let w4 = r#"W4 = { spec = "A", from = "X4 Y5", to = "X5 Y5", side = "+Y" }"#;
     let edit = |from: &str, to: &str| edited("floor-1.toml", w4, &w4.replace(from, to));

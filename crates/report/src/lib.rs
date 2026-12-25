@@ -6,6 +6,8 @@ mod typeset;
 
 pub use typeset::Error;
 
+use bd_model::seismic::{Insulation, SeismicMethod, Solar};
+use bd_model::units::KnPerM2;
 use bd_model::wall::Reduction;
 use bd_model::{Building, Direction, LineWidth, input_hash};
 use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
@@ -112,24 +114,15 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     writeln!(s, ")\n")?;
 
     writeln!(s, "= 建物の概要と入力値\n")?;
-    let l = &b.loads;
     let h = |i| b.levels.storey_height(i).0;
-    let rows: Vec<(&str, String)> = vec![
+    let mut rows: Vec<(&str, String)> = vec![
         ("構造・階数", "木造軸組構法 2階建て".into()),
         ("建築物の高さ h", format!("{} [m]", b.height.0)),
         ("階高(横架材の天端の間)", format!("1階 {} [mm]、2階 {} [mm]", h(0), h(1))),
         ("標準せん断力係数 Co", b.standard_shear_coefficient.to_string()),
         ("見付面積に乗じる値", format!("{} [cm/m²]", b.wind_wall_quantity_per_area)),
-        ("屋根 G1", format!("{} [kN/m²]", l.roof.0)),
-        ("外壁 G2", format!("{} [kN/m²]", l.outer_wall.0)),
-        ("内壁 G3", format!("{} [kN/m²]", l.inner_wall.0)),
-        ("床 G4", format!("{} [kN/m²]", l.floor.0)),
-        ("積載(地震用) P1", format!("{} [kN/m²]", l.live.0)),
-        ("天井(屋根)断熱材 D1", format!("{} [kN/m²]", l.ceiling_insulation.0)),
-        ("太陽光発電設備等 D2", format!("{} [kN/m²]", l.solar.0)),
-        ("外壁断熱材 D3", format!("{} [kN/m²]", l.wall_insulation.0)),
-        ("高断熱窓 D4", format!("{} [kN/m²]", l.window.0)),
     ];
+    rows.extend(seismic_rows(&b.seismic));
     writeln!(s, "#columns(2, gutter: 6mm)[")?;
     for (i, half) in rows.chunks(rows.len().div_ceil(2)).enumerate() {
         if i > 0 {
@@ -141,7 +134,13 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         }
         writeln!(s, ")")?;
     }
-    writeln!(s, "]\n重さは、床面積あたりに直した入力値です。\n")?;
+    let note = match b.seismic {
+        SeismicMethod::Loads(_) => "重さは、床面積あたりに直した入力値です。",
+        SeismicMethod::Spreadsheet(_) => {
+            "屋根から下は、表計算ツールで選ぶ仕様です。重さは「必要壁量」の章に示します。建築物の高さ h は入力値で、表計算ツールの計算には使いません。"
+        }
+    };
+    writeln!(s, "]\n{note}\n")?;
 
     writeln!(s, "= 前提と、この版で確かめていないこと\n")?;
     for a in &w.assumptions {
@@ -176,6 +175,49 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     writeln!(s, "= 作成に使ったプログラムと入力\n")?;
     writeln!(s, "- みんなの建築設計 {version}(行列計算は使っていません)")?;
     writeln!(s, "- 入力ファイルの SHA-256: #{}", text(&spaced(meta.input_hash)))
+}
+
+/// 地震力に対する必要壁量の求め方と、そのための入力値
+fn seismic_rows(method: &SeismicMethod) -> Vec<(&'static str, String)> {
+    const METHOD: &str = "地震力の必要壁量";
+    let layer = |l: &Insulation| format!("{} [kg/m³] {} [mm]", l.density, l.thickness);
+    match method {
+        SeismicMethod::Loads(l) => {
+            let row = |name, v: KnPerM2| (name, format!("{} [kN/m²]", v.0));
+            vec![
+                (METHOD, "入力した重さで計算".into()),
+                row("屋根 G1", l.roof),
+                row("外壁 G2", l.outer_wall),
+                row("内壁 G3", l.inner_wall),
+                row("床 G4", l.floor),
+                row("積載(地震用) P1", l.live),
+                row("天井(屋根)断熱材 D1", l.ceiling_insulation),
+                row("太陽光発電設備等 D2", l.solar),
+                row("外壁断熱材 D3", l.wall_insulation),
+                row("高断熱窓 D4", l.window),
+            ]
+        }
+        SeismicMethod::Spreadsheet(x) => vec![
+            (METHOD, "表計算ツールと同じ計算".into()),
+            ("屋根", x.roof.name.into()),
+            ("外壁", x.outer_wall.name.into()),
+            (
+                "太陽光発電設備等",
+                match x.solar {
+                    Solar::None => "なし".into(),
+                    Solar::Standard => "あり(初期値)".into(),
+                    Solar::Mass(kg) => format!("全質量 {kg} [kg]"),
+                },
+            ),
+            ("天井断熱材", x.ceiling_insulation.as_ref().map_or("初期値".into(), layer)),
+            (
+                "外壁断熱材",
+                x.wall_insulation
+                    .as_ref()
+                    .map_or("初期値".into(), |l| l.iter().map(layer).collect::<Vec<_>>().join(" + ")),
+            ),
+        ],
+    }
 }
 
 /// 長い番号を折り返せるように区切る
