@@ -102,7 +102,7 @@ pub fn parse(files: &Files, types: &[WallType]) -> Result<Building, Vec<Diagnost
 fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let root = docs.root()?;
     let project = read_project(&root);
-    let [grid, levels, storeys] = ["grid", "levels", "storeys"].map(|key| root.table(key));
+    let [grid, levels, layers, storeys] = ["grid", "levels", "layers", "storeys"].map(|key| root.table(key));
     let tables = ["floors", "members", "walls"].map(|key| root.optional_table(key));
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
@@ -115,7 +115,8 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let mut places = Places::new();
     // 読み込めないファイルがあれば、レベルの名前の間違いは言えない
     let frame = Frame::read(grid, levels, root.is_broken(), &mut places);
-    let storeys = storeys.and_then(|t| storey::read(&t, &frame, &mut places));
+    let layers = layers.and_then(|t| storey::read_layers(&t, &frame, &mut places));
+    let storeys = storeys.and_then(|t| storey::read(&t, layers.as_deref(), &frame, &mut places));
     let specs = specs.map_or_else(Specs::missing, |t| Specs::read(&t, types, &mut places));
     let wall_combinations =
         combinations.map_or_else(Vec::new, |t| t.rows(&mut places, |id, c| read_combination(id, c, &specs)));
@@ -125,14 +126,12 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let walls =
         walls.map_or_else(Vec::new, |t| t.rows(&mut places, |id, w| read_wall(id, w, &frame, &specs)));
     let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, loads) = project?;
-    let storeys = storeys?;
-    let (grid_x, grid_y, levels) = frame.finish(&storeys)?;
-    let top = &levels[storeys.last()?.top];
+    let (layers, storeys) = (layers?, storeys?);
+    let (grid_x, grid_y, levels) = frame.finish(&layers, &storeys)?;
+    let highest = |a: &Level, b: &Level| a.z.0.total_cmp(&b.z.0);
+    let top = layers.last()?.levels.iter().map(|&i| &levels[i]).max_by(|a, b| highest(a, b))?;
     if height.0 * 1000.0 < top.z.0 {
-        root.error(
-            "height",
-            format!("建築物の高さが、いちばん上の階の上端 {} より低くなっています", top.name),
-        );
+        root.error("height", format!("建築物の高さが、いちばん上の層の {} より低くなっています", top.name));
     }
 
     let b = Building {
@@ -143,6 +142,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         height,
         loads,
         levels,
+        layers,
         storeys,
         grid_x,
         grid_y,
@@ -496,8 +496,15 @@ fn overlap(a: &Wall, b: &Wall) -> bool {
 fn check_floors(b: &Building, docs: &Docs) {
     for (i, f) in b.floors.iter().enumerate() {
         let over = |o: &&Floor| o.height.same(f.height.z) && o.region().overlaps(&f.region());
+        let layer = b.layer_of(f.height);
+        let stacked =
+            |o: &&Floor| layer.is_some() && b.layer_of(o.height) == layer && o.region().overlaps(&f.region());
+        let error = |m: String| error_on(b, docs, format!("floors.{}", f.id), m);
         if let Some(o) = b.floors[..i].iter().find(over) {
-            error_on(b, docs, format!("floors.{}", f.id), format!("{} と同じ高さで重なっています", o.id));
+            error(format!("{} と同じ高さで重なっています", o.id));
+        } else if let Some(o) = b.floors[..i].iter().find(stacked) {
+            let layer = layer.map_or("", |i| b.layers[i].name.as_str());
+            error(format!("同じ層 {layer} の {} と、平面で重なっています", o.id));
         }
     }
 }

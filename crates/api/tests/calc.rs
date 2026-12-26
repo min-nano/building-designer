@@ -250,7 +250,7 @@ fn beam_tops_can_differ_by_floor() {
     *t = t.replace("height = 6022", "height = 6052");
     let a = analyze(&f);
     let b = a.building.unwrap();
-    assert_eq!([0, 1].map(|i| b.storey_height(i).0), [2788.0, 2742.0]);
+    assert_eq!([0, 1].map(|i| b.storey_heights(i).unwrap().map(|h| h.0)), [[2788.0; 2], [2742.0; 2]]);
     let bottom = |item: &str| a.bars.iter().find(|b| b.item == item).unwrap().start[2];
     assert_eq!((bottom("members.C5"), bottom("members.C25")), (522.0, 3310.0));
 }
@@ -339,7 +339,7 @@ F3 = { level = "2F梁", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X
 #[test]
 fn stops_where_a_floor_cannot_be_counted() {
     for (parts, item, message) in [
-        ("", "storeys.2F", "2F の bottom の高さに床がありません"),
+        ("", "storeys.2F", "2F の床がありません。層 2F床 のレベルで"),
         // まわりだけに床がある
         (
             r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y2"], ["X1", "Y2"]] }
@@ -353,7 +353,7 @@ F5 = { level = "2F梁", outline = [["X4", "Y2"], ["X5", "Y2"], ["X5", "Y4"], ["X
             r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
 F3 = { level = "2F梁", offset = [0, 0, 1200], outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y3"], ["X1", "Y3"]] }"#,
             "floors.F3",
-            "小屋裏、屋上、段差",
+            "段差のある床なら",
         ),
         (
             r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }

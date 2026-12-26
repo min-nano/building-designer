@@ -6,7 +6,7 @@
 use crate::doc::Table;
 use crate::parse::{Places, number};
 use crate::units::Mm;
-use crate::{End, GridLine, Height, Level, Point, Storey};
+use crate::{End, FloorLayer, GridLine, Height, Level, Point, Storey};
 use toml_edit::Value;
 
 /// ずれの絶対値の上限 mm
@@ -70,28 +70,37 @@ impl Frame {
         self.levels[level].z
     }
 
+    pub fn level_name(&self, level: usize) -> &str {
+        &self.levels[level].name
+    }
+
     /// 通り芯とレベルを、建物データの形にして渡す
-    pub fn finish(self, storeys: &[Storey]) -> Option<(Vec<GridLine>, Vec<GridLine>, Vec<Level>)> {
-        let owners: Vec<usize> = (0..self.levels.len()).map(|i| self.owner(i, storeys)).collect();
+    pub fn finish(
+        self,
+        layers: &[FloorLayer],
+        storeys: &[Storey],
+    ) -> Option<(Vec<GridLine>, Vec<GridLine>, Vec<Level>)> {
+        let owners: Vec<usize> = (0..self.levels.len()).map(|i| self.owner(i, layers, storeys)).collect();
         let levels = self.levels.into_iter().zip(owners);
         let levels = levels.map(|(l, storey)| Some(Level { name: l.name, z: l.z?, storey }));
         Some((self.x?, self.y?, levels.collect::<Option<_>>()?))
     }
 
-    /// レベルが属する階。階の床に使うレベルか、それを基準にしたものはその階、ほかは高さで決める
-    fn owner(&self, level: usize, storeys: &[Storey]) -> usize {
+    /// レベルが属する階。層に入れたレベルと階の床の基準、それを基準にしたものはその階、ほかは高さで決める。
+    /// いちばん上の層は、階の数の番号になる
+    fn owner(&self, level: usize, layers: &[FloorLayer], storeys: &[Storey]) -> usize {
         let direct = |l: usize| {
-            let floor = storeys.iter().position(|s| s.floor_level == l || s.bottom == l);
-            floor.or_else(|| storeys.last().filter(|s| s.top == l).map(|_| storeys.len()))
+            let layer = layers.iter().position(|layer| layer.levels.contains(&l));
+            layer.or_else(|| storeys.iter().position(|s| s.floor_level == l))
         };
         std::iter::successors(Some(level), |&l| self.levels[l].base).find_map(direct).unwrap_or_else(|| {
             let z = |l: usize| self.z(l).map_or(0.0, |z| z.0);
-            let edges = storeys.iter().map(|s| s.bottom).chain(storeys.last().map(|s| s.top));
-            edges.filter(|&e| z(e) <= z(level)).count().saturating_sub(1)
+            let below = |layer: &&FloorLayer| layer.levels.iter().any(|&l| z(l) <= z(level));
+            layers.iter().filter(below).count().saturating_sub(1)
         })
     }
 
-    fn level(&self, name: &str) -> Result<Option<usize>, String> {
+    pub fn level(&self, name: &str) -> Result<Option<usize>, String> {
         let found = self.levels.iter().position(|l| l.name == name);
         if found.is_none() && !self.incomplete {
             let known: Vec<&str> = self.levels.iter().map(|l| l.name.as_str()).collect();
@@ -282,7 +291,7 @@ impl<'a> Table<'a> {
     }
 
     /// 誤りがあれば知らせて None にする
-    fn found<T>(&self, key: &str, result: Result<Option<T>, String>) -> Option<T> {
+    pub fn found<T>(&self, key: &str, result: Result<Option<T>, String>) -> Option<T> {
         result.unwrap_or_else(|m| {
             self.error(key, m);
             None

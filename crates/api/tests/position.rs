@@ -26,7 +26,7 @@ fn stepped(level: &str, g5: &str) -> Files {
         &format!("{g5}, alignment"),
     );
     let t = f.get_mut("frame.toml").unwrap();
-    *t = t.replace("[storeys]\n", &format!("{level}\n[storeys]\n"));
+    *t = t.replace("[layers]\n", &format!("{level}\n[layers]\n"));
     f
 }
 
@@ -116,7 +116,7 @@ fn levels_follow_their_base() {
     for item in ["members.G1", "members.G5"] {
         assert_eq!(bar(&after, item)[0][2] - bar(&before, item)[0][2], 100.0);
     }
-    assert_eq!(after.building.unwrap().storey_height(0).0, 2900.0);
+    assert_eq!(after.building.unwrap().storey_heights(0).unwrap().map(|h| h.0), [2900.0; 2]);
 }
 
 #[test]
@@ -144,8 +144,8 @@ fn storeys_are_written_from_the_bottom() {
     let line = t.lines().find(|l| l.starts_with("1F = ")).unwrap().to_string();
     *t = t.replace(&format!("{line}\n"), "") + &line;
     let a = analyze(&f);
-    assert_eq!(a.diagnostics.len(), 1, "{:?}", a.diagnostics);
-    assert!(a.diagnostics[0].message.contains("低い順"));
+    assert_eq!(a.diagnostics.len(), 2, "{:?}", a.diagnostics);
+    assert!(a.diagnostics.iter().all(|d| d.message.contains("低い順")));
 }
 
 #[test]

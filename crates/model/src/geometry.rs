@@ -123,6 +123,21 @@ impl Region<'_> {
         let around = cells.all().filter(|c| filled(*c)).flat_map(|c| cells.neighbours(c));
         around.filter(|(next, _)| !next.is_some_and(&filled)).map(|(_, length)| Mm(length)).sum()
     }
+    /// 範囲を、自身と `other` の辺で区切った升目に分ける。中心、面積、範囲の外に面する辺の長さ
+    pub fn pieces(&self, other: &Region) -> Vec<([f64; 2], SquareMeter, Mm)> {
+        let cells = Cells::new(self.0.iter().chain(&other.0).copied());
+        let filled = |c: [usize; 2]| {
+            let [x, y] = cells.center(c);
+            self.contains_point(x, y)
+        };
+        let piece = |c: [usize; 2]| {
+            let outer = cells.neighbours(c).into_iter().filter(|(next, _)| !next.is_some_and(filled));
+            let [i, j] = c;
+            let area = (cells.xs[i + 1] - cells.xs[i]) * (cells.ys[j + 1] - cells.ys[j]) / 1e6;
+            (cells.center(c), SquareMeter(area), outer.map(|(_, length)| Mm(length)).sum())
+        };
+        cells.all().filter(|c| filled(*c)).map(piece).collect()
+    }
     /// まわりを囲まれた、範囲の外の部分があるか
     pub fn has_hole(&self) -> bool {
         let (cells, filled) = self.cells();

@@ -155,7 +155,7 @@ pub struct Judgement {
 pub struct WallQuantity {
     /// 荷重から必要壁量までの計算過程
     pub steps: Vec<Step>,
-    /// 1階、2階に配置した要素。上下端がその階の横架材の天端にそろうもの
+    /// 1階、2階に配置した要素。上下端がその階の上下の層にあるもの
     pub walls: [Vec<WallRow>; 2],
     /// 階の途中で終わるか階をまたぐので、存在壁量に算入していない壁の id
     pub uncounted: Vec<String>,
@@ -227,7 +227,10 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         if region.is_empty() {
             stops.push(stop(
                 format!("storeys.{name}"),
-                format!("{name} の bottom の高さに床がありません。floors に書いてください"),
+                format!(
+                    "{name} の床がありません。層 {} のレベルで floors に書いてください",
+                    b.layers[i].name
+                ),
             ));
         } else if region.has_hole() {
             let item = b.storey_floors(i).next().map_or(String::new(), |f| format!("floors.{}", f.id));
@@ -237,11 +240,11 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             ));
         }
     }
-    let on_storey = |f: &Floor| (0..2).any(|i| f.height.same(b.storey_range(i)[0]));
+    let on_storey = |f: &Floor| b.layer_of(f.height).is_some_and(|layer| layer < 2);
     for f in b.floors.iter().filter(|f| !on_storey(f)) {
         stops.push(stop(
             format!("floors.{}", f.id),
-            "階の横架材の天端にそろっていない床(小屋裏、屋上、段差のある床など)の面積と重さは、まだ計算できません".into(),
+            "1階と2階の床の層にない床(小屋裏、屋上など)の面積と重さは、まだ計算できません。段差のある床なら、その高さに名前を付けて layers に入れてください".into(),
         ));
     }
     let overhang = !first.contains(&second);
@@ -256,6 +259,10 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     if !stops.is_empty() {
         return Err(stops);
     }
+    let sizes = match seismic::sizes(b) {
+        Ok(v) => v,
+        Err(e) => return Err(e.into_iter().map(|(item, m)| stop(item, m)).collect()),
+    };
     let mut used = Vec::new();
     let walls = [0, 1].map(|storey| {
         let row = |w: &Wall| {
@@ -283,7 +290,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         used.push(COMBINATION);
     }
 
-    let (mut steps, seismic) = seismic::required(b);
+    let (mut steps, seismic) = seismic::required(b, sizes);
     let mut judgements = Vec::new();
     for (storey, area) in b.storeys.iter().map(|s| s.wind_area).enumerate() {
         for direction in [Direction::X, Direction::Y] {
@@ -375,6 +382,17 @@ fn find_segments(
                 })
                 .collect();
             let Some((first, _)) = here.first() else { continue };
+            let apart = |w: &Wall| !w.bottom.same(first.bottom.z) || !w.top.same(first.top.z);
+            if let Some((other, _)) = here.iter().find(|(w, _)| apart(w)) {
+                errors.push((
+                    other.id.clone(),
+                    format!(
+                        "同じ階の壁 {} と、上下端の高さが違うまま重なっています。段差の境界の壁を、どちらの高さの壁として数えるか決められません",
+                        first.id
+                    ),
+                ));
+                continue;
+            }
             let symbols: Vec<String> = here.iter().map(|(w, _)| w.spec.clone()).collect();
             let ends = [*start, *end].map(|v| line_label(along, Mm(v)));
             let (combination, max) = match limit(b, &symbols) {
@@ -538,7 +556,7 @@ fn assumptions(
         v.insert(
             0,
             format!(
-                "壁 {} は、上端か下端が階の横架材の天端にそろっていない(階の途中にあるか、階をまたぐ)ため、存在壁量に算入せず、図にも描いていません。",
+                "壁 {} は、上下端が隣り合う層にない(階の途中で終わるか、階をまたぐ)ため、存在壁量に算入せず、図にも描いていません。",
                 uncounted.join("、")
             ),
         );

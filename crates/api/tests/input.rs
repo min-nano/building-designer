@@ -24,7 +24,7 @@ fn points_at_the_wrong_line() {
         ("project.toml", "\nroof = 0.74", "\nrooof = 0.74", ""),
         ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = 2.0 ", "範囲外"),
         ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = nan ", "数値"),
-        ("project.toml", "height = 7.2", "height = 5.0", "いちばん上の階の上端 RFL"),
+        ("project.toml", "height = 7.2", "height = 5.0", "いちばん上の層の RFL"),
         ("project.toml", "format = 1", "format = 2", "形式"),
         ("project.toml", r#"paper = "A4""#, r#"paper = "B5""#, "A4横、A3"),
         ("project.toml", r#"scale = "auto""#, r#"scale = "100""#, "1/100"),
@@ -184,8 +184,16 @@ fn wrong_levels_and_storeys() {
         ),
         (r#"2FL = "#, "2FL = { height = 3350 }", "2FL = { }", "どちらかで"),
         (r#"2FL = "#, "2FL = { height = 3350 }", r#"2FL = { height = 3350, base = "1FL" }"#, "どちらかで"),
-        (r#"2F = "#, r#"top = "RFL""#, r#"top = "3FL""#, "levels に \"3FL\" がありません(1FL、1F土台"),
-        (r#"2F = "#, r#"floor_level = "2FL""#, r#"floor_level = "1FL""#, "bottom との差が 600 mm"),
+        (r#""小屋" = "#, r#"["RFL"]"#, r#"["3FL"]"#, "levels に \"3FL\" がありません(1FL、1F土台"),
+        (r#""小屋" = "#, r#"["RFL"]"#, r#""RFL""#, "レベルの名前を1つ以上並べて"),
+        (r#""小屋" = "#, r#"["RFL"]"#, "[]", "レベルの名前を1つ以上並べて"),
+        (r#""小屋" = "#, r#"["RFL"]"#, r#"["RFL", "RFL"]"#, "\"RFL\" が2回書かれています"),
+        (r#""小屋" = "#, r#"["RFL"]"#, r#"["RFL", "2F梁"]"#, "\"2F梁\" は層 2F床 にも入っています"),
+        (r#"[storeys]"#, "\"小屋\" = [\"RFL\"]\n", "", "階が2つ、層が2つあります"),
+        // どの相手とも階高にならないレベルを、名前で示す
+        (r#"2F = "#, r#"["RFL"]"#, r#"["RFL", "2FL"]"#, "レベル \"2FL\" にはありません"),
+        (r#"2F = "#, r#"floor_level = "2FL""#, r#"floor_level = "1FL""#, "差が 600 mm"),
+        (r#"2F = "#, r#"floor_level = "2FL""#, r#"floor_level = "2FL", top = "RFL""#, "知らない項目"),
         (r#"2F = "#, ", wind_area = { x = 7.6, y = 7.6 }", "", "storeys.2F.wind_area がありません"),
     ] {
         one(&edited("frame.toml", from, to), "frame.toml", line, message);
