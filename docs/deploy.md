@@ -42,10 +42,8 @@ gcloud iam workload-identity-pools providers create-oidc building-designer \
 SA="github-deploy-hosting@$PROJECT.iam.gserviceaccount.com"
 gcloud iam service-accounts create github-deploy-hosting --project="$PROJECT"
 sleep 10 # 作ったアカウントが使えるようになるまで待つ
-for role in roles/firebasehosting.admin roles/serviceusage.serviceUsageConsumer; do
-  gcloud projects add-iam-policy-binding "$PROJECT" \
-    --member="serviceAccount:$SA" --role="$role" --condition=None --format=none
-done
+gcloud projects add-iam-policy-binding "$PROJECT" \
+  --member="serviceAccount:$SA" --role=roles/firebasehosting.admin --condition=None --format=none
 gcloud iam service-accounts add-iam-policy-binding "$SA" --project="$PROJECT" \
   --role=roles/iam.workloadIdentityUser --format=none \
   --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github/attribute.repository_id/1506652014"
@@ -67,7 +65,7 @@ echo "FIREBASE_SERVICE_ACCOUNT = $SA"
 
 プール、プロバイダ、サービスアカウントは、上の手順と違う名前にしても構いません。
 
-次の CI から載ります。すぐに載せるときは、`main` の CI を Actions から再実行します。権限が行き渡るまで5分ほどかかることがあります。配信をやめるときは、`FIREBASE_PROJECT_ID` を消します。
+次の CI から載ります。すぐに載せるときは、`main` の CI を Actions から再実行します。権限が行き渡るまで5分ほどかかることがあります。配信のログに `serviceusage.serviceUsageConsumer` がないという警告が出ますが、事前の確認を飛ばすだけで、配信には要りません。配信をやめるときは、`FIREBASE_PROJECT_ID` を消します。
 
 ## 安全性
 
