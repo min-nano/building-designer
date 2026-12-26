@@ -155,7 +155,15 @@ fn slabs_are_written_only_for_floors() {
     let guid = |l: &String| l.split('\'').nth(1).unwrap().to_string();
     let whole = slabs(&sample());
     assert_eq!(whole.len(), 2);
-    let lean_to = faces(&[WHOLE], &[WHOLE], &[WEST]);
+    let mut lean_to = faces(&[WHOLE], &[WHOLE], &[WEST]);
+    // 下屋の上に2階の壁が残っていれば、数えずに止める
+    let outdoor = ["walls.W22", "walls.W24", "walls.W27", "walls.W28"];
+    let s = stops(&lean_to);
+    assert_eq!(s.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), outdoor);
+    assert!(s[0].1.starts_with("2階の屋内の範囲"), "{}", s[0].1);
+    let t = lean_to.get_mut("floor-2.toml").unwrap();
+    let keep = |l: &&str| !outdoor.iter().any(|w| l.starts_with(&format!("{} =", &w[6..])));
+    *t = t.lines().filter(keep).collect::<Vec<_>>().join("\n");
     let cut = slabs(&lean_to);
     // 床の番号は、切り取っても変わらない
     assert_eq!(cut.iter().map(guid).collect::<Vec<_>>(), whole.iter().map(guid).collect::<Vec<_>>());
@@ -172,6 +180,11 @@ fn slabs_are_written_only_for_floors() {
     let apart = slabs(&faces(&[WHOLE], &[WHOLE], &ends));
     assert_eq!(apart.len(), 3);
     assert_eq!(guid(&apart[1]), guid(&whole[1]));
+    // 分けた床の番号は、似た名前の床があっても重ならない
+    let mut f = faces(&[WHOLE], &[WHOLE], &ends);
+    *f.get_mut("floor-2.toml").unwrap() = f["floor-2.toml"].replace("F2 = {", "\"F2/2\" = {");
+    let named = slabs(&f);
+    assert!(apart[1..].iter().all(|a| named[1..].iter().all(|b| guid(a) != guid(b))));
     assert_ne!(guid(&apart[1]), guid(&apart[2]));
 }
 

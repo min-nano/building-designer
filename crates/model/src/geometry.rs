@@ -117,6 +117,23 @@ impl Region<'_> {
             .map(|c| cells.center(c))
             .all(|[x, y]| !inner.contains_point(x, y) || self.contains_point(x, y))
     }
+    /// 軸に平行な線分のどこでも、両側のどちらかが範囲に入るか
+    pub fn is_beside(&self, a: Point, b: Point) -> bool {
+        let along_x = (a.y.0 - b.y.0).abs() < EPS_MM;
+        let (along, across): (fn(&Point) -> f64, _) =
+            if along_x { (|p| p.x.0, a.y.0) } else { (|p| p.y.0, a.x.0) };
+        let (start, end) = (along(&a).min(along(&b)), along(&a).max(along(&b)));
+        let corners = self.0.iter().copied().flatten().map(along);
+        let mut cuts: Vec<f64> = corners.filter(|v| start < *v && *v < end).collect();
+        cuts.extend([start, end]);
+        cuts.sort_by(f64::total_cmp);
+        let parts = cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > EPS_MM);
+        parts.map(|(a, b)| (a + b) / 2.0).all(|middle| {
+            [-2.0, 2.0].map(|v| across + v * EPS_MM).iter().any(|&side| {
+                if along_x { self.contains_point(middle, side) } else { self.contains_point(side, middle) }
+            })
+        })
+    }
     pub fn overlaps(&self, other: &Region) -> bool {
         !Area::of([self, other], |[a, b]| a && b).is_empty()
     }

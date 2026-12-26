@@ -245,6 +245,20 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             ));
         }
     }
+    // 屋外の壁を数えると、床面積と重さから除いた所の壁で、必要壁量を満たすことになる
+    if stops.is_empty() {
+        for (i, name) in ["1階", "2階"].iter().enumerate() {
+            let indoor = b.indoor(i);
+            for w in b.storey_walls(i).filter(|w| !indoor.is_beside(w.from, w.to)) {
+                stops.push(stop(
+                    format!("walls.{}", w.id),
+                    format!(
+                        "{name}の屋内の範囲(真上に床か小屋梁面のある所)に接していない部分があるので、耐力壁として数えられるか決められません。小屋梁面の書き忘れでないか確かめてください"
+                    ),
+                ));
+            }
+        }
+    }
     // 半階ずれた段差の境界では、1階の壁と2階の壁が、同じ線の上で高さも重なりうる
     for upper in b.storey_walls(1) {
         if let Some(lower) = b.storey_walls(0).find(|w| w.overlaps(upper)) {

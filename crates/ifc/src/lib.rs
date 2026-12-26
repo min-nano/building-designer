@@ -354,11 +354,11 @@ fn slabs(w: &mut Writer, b: &Building) {
         let shape = w.solid(profile, 0.0, SLAB_THICKNESS);
         let placement = w.in_storey(storey, [0.0, 0.0, floor.height.z.0], Z, [1.0, 0.0, 0.0]);
         w.element(Element {
-            // 1枚の面の床がいくつかに分かれたら、2つめから番号を付ける
+            // 1枚の面の床がいくつかに分かれたら、2つめから番号を付ける。id には / も使えるので、ほかの床と同じにならないように別の頭にする
             key: if part == 0 {
                 format!("floors/{}", floor.id)
             } else {
-                format!("floors/{}/{}", floor.id, part + 1)
+                format!("floor-parts/{}/{}", part + 1, floor.id)
             },
             class: "IFCSLAB",
             name: format!("床版:{}_{}", w.storeys[storey].0, floor.id),
