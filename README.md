@@ -42,6 +42,7 @@ cd web && npm install && npm run wasm && npm start
 - [検証の方法と結果](docs/verification.md)
 - [コードの構成](docs/architecture.md)
 - [PR の自動レビュー](docs/review.md)
+- [ブラウザ版の配信](docs/deploy.md)
 - [開発の決まり](AGENTS.md)
 
 ## ライセンス
