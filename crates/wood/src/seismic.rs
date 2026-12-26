@@ -29,6 +29,10 @@ const VOID: &str = "吹抜けのある階の重さの集計は、この資料に
 /// 長方形と仮定するとき。屋根と外壁の重さに、吹抜けの分は入らない
 const VOID_BY_FLOOR: &str = "吹抜けのある階に床面積だけを使ってよいかは、この資料に記載が見つからない";
 
+/// 床の仕様や積載が2種類以上あるとき。資料の式は1種類の (G4+P1)·Af2
+const MIXED: &str =
+    "仕様と積載の違う床の重さを、面積を掛けて合計することは、この資料に記載が見つからず、独自の解釈";
+
 /// 1つの階の寸法。m と m²
 #[derive(Debug, Clone, Copy)]
 struct Storey {
@@ -219,7 +223,7 @@ fn calculate(
         parts.collect::<Vec<_>>().join(" + "),
         floor,
         format!("{} [kN]", ceil_text(floor, 2)),
-        source,
+        if floors.len() > 1 { Source { unverified: MIXED, ..source } } else { source },
     ));
     let w2 = if void { roof * upper + 0.5 * walls[1] * a2 } else { (roof + 0.5 * walls[1]) * a2 };
     steps.push(step(

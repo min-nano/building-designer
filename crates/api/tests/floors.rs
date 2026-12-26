@@ -38,9 +38,15 @@ fn value(w: &WallQuantity, id: &str) -> f64 {
     w.steps.iter().find(|s| s.id == id).unwrap().value
 }
 
+/// 重さの違う床を合計したことを、独自の解釈として根拠に書いているか
+fn mixed(w: &WallQuantity) -> bool {
+    w.steps.iter().any(|s| s.id == "floor-2" && s.source.unverified.contains("独自の解釈"))
+}
+
 #[test]
 fn each_floor_has_its_own_weight() {
     let w = ok(&halves(LOADS, r#"spec = "モルタル", live_load = "書庫", "#));
+    assert!(mixed(&w));
     for (id, expected) in [
         ("weight-1", 85.7123904),
         ("weight-2", 28.0405944),
@@ -57,6 +63,7 @@ fn each_floor_has_its_own_weight() {
 #[test]
 fn floors_with_the_same_choice_are_put_together() {
     let (one, two) = (ok(&sample()), ok(&halves(LOADS, LOADS)));
+    assert!(!mixed(&one) && !mixed(&two));
     assert_eq!(two.floor_loads.len(), 1);
     assert_eq!(two.floor_loads[0].floors.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["F2", "F3"]);
     for id in ["floor-2", "seismic-1", "seismic-2"] {

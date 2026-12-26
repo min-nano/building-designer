@@ -188,6 +188,7 @@ try {
   assert.equal(await page.inputValue('#text'), stock.replace('spec = "合板24", live_load = "居室"', 'spec = "モルタル", live_load = "書庫"'));
   assert.match(await page.textContent('#step-floor-2 summary'), /42\.40 \[kN\]/); // (1.10+2.10)×13.2496
   assert.equal(await page.evaluate(() => document.activeElement.id), 'live_load-F2');
+  assert.equal(await page.locator('.shared').count(), 0);
   await shot(page, 'floor-loads');
   await page.fill('#text', start);
 
@@ -392,6 +393,16 @@ try {
   await page.waitForFunction(() => window.saved);
   const saved = await page.evaluate(() => window.saved);
   assert.ok(saved[0] === ifc.name && saved[1] > 10_000, String(saved));
+
+  // 仕様と積載を同じファイルから取り込む床があれば、一緒に変わることを示す
+  const whole = '[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]', row = stock.match(/^F2 = .*$/m)[0];
+  const half = (id, a, b) => row.replace('F2 =', `${id} =`).replace('spec = "合板24", live_load = "居室"', 'import = "loads.toml"').replace(whole, whole.replaceAll('X1', a).replaceAll('X5', b));
+  const shared = { 'project.toml': stock.replace(row, `${half('F2', 'X1', 'X3')}\n${half('F3', 'X3', 'X5')}`), 'loads.toml': 'spec = "合板24"\nlive_load = "居室"\n' };
+  await page.setInputFiles('#files', Object.entries(shared).map(([name, text]) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) })));
+  await page.waitForSelector('.shared');
+  assert.match((await page.locator('.shared').allTextContents()).join(), /F2、F3 の仕様.*F2、F3 の積載/);
+  await page.selectOption('#live_load-F2', '書庫');
+  assert.equal(await page.inputValue('#live_load-F3'), '書庫');
   assert.deepEqual(errors, []);
   await collectCoverage(page);
 

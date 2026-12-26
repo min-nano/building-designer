@@ -179,6 +179,20 @@ function floorRows(): (string | Node)[][] {
   ]));
 }
 
+/** import で同じ行を使う床。1つを選び直すとほかも変わるので、名前を示す */
+function sharedChoices(): HTMLElement[] {
+  return ([['spec', '仕様'], ['live_load', '積載']] as const).flatMap(([key, label]) => {
+    const users = new Map<string, string[]>();
+    for (const [floor, places] of Object.entries(analysis.floor_places)) {
+      if (!places[key]) continue;
+      const line = JSON.stringify(places[key]);
+      users.set(line, [...(users.get(line) ?? []), floor]);
+    }
+    return [...users.values()].filter((floors) => floors.length > 1).map((floors) =>
+      el('p', { className: 'shared' }, `${floors.join('、')} の${label}は入力の同じ行で決めているので、1つを選び直すと一緒に変わります。`));
+  });
+}
+
 // ---- 計算書の用紙と縮尺 ----
 const PAPERS = ['A4', 'A4横', 'A3', 'A3横'];
 const SCALES = [30, 50, 100, 150, 200];
@@ -232,6 +246,7 @@ function drawResult() {
       el('span', { className: j.ok ? 'ok' : 'ng' }, j.ok ? 'OK' : 'NG')])),
     el('h3', {}, '2階の床の重さ'),
     table(['床', '仕様(自重)', '積載(地震用)', '面積 [m²]'], floorRows()),
+    ...sharedChoices(),
     el('h3', {}, '必要壁量の計算過程'),
     ...w.steps.map((s) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
       el('summary', {}, s.title, el('b', {}, s.result)),
