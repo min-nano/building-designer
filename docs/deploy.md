@@ -36,10 +36,8 @@ gcloud services enable iam.googleapis.com iamcredentials.googleapis.com sts.goog
   cloudresourcemanager.googleapis.com firebasehosting.googleapis.com --project="$PROJECT"
 gcloud iam service-accounts create github-deploy --project="$PROJECT"
 sleep 10 # 作ったアカウントが使えるようになるまで待つ
-for role in roles/firebasehosting.admin roles/serviceusage.apiKeysViewer; do
-  gcloud projects add-iam-policy-binding "$PROJECT" \
-    --member="serviceAccount:$SA" --role="$role" --condition=None --format=none
-done
+gcloud projects add-iam-policy-binding "$PROJECT" \
+  --member="serviceAccount:$SA" --role=roles/firebasehosting.admin --condition=None --format=none
 gcloud iam workload-identity-pools create github --location=global --project="$PROJECT"
 gcloud iam workload-identity-pools providers create-oidc building-designer \
   --workload-identity-pool=github --location=global --project="$PROJECT" \
