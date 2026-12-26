@@ -171,6 +171,8 @@ jobs:
         with:
           project_id: ${{ vars.FIREBASE_PROJECT_ID }}
           workload_identity_provider: projects/${{ vars.FIREBASE_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github/providers/building-designer
+          # Firebase の管理 API は、WIF のトークンを直接には受け付けない(401)ので、サービスアカウントを通す
+          service_account: github-deploy@${{ vars.FIREBASE_PROJECT_ID }}.iam.gserviceaccount.com
       - name: Firebase Hosting に載せる
         id: deploy
         env:

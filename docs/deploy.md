@@ -15,7 +15,7 @@ CI の `web` ジョブがテストしたソースから作った画面を、`dep
 
 ## 初回の設定
 
-鍵は作りません。GitHub の OIDC トークンを、短い時間だけ使える Google Cloud のトークンに交換します(Workload Identity Federation)。Hosting の権限はこのリポジトリの Actions に直接付け、サービスアカウントも作りません。
+鍵は作りません。GitHub の OIDC トークンを、短い時間だけ使える Google Cloud のトークンに交換します(Workload Identity Federation)。Firebase の管理 API は、このトークンを直接には受け付けないので、配信専用のサービスアカウントを通します。
 
 ### 1. Firebase のプロジェクトを用意する
 
@@ -31,7 +31,7 @@ PROJECT=プロジェクトID
 (
 set -eu
 NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
-gcloud services enable iam.googleapis.com sts.googleapis.com \
+gcloud services enable iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com \
   cloudresourcemanager.googleapis.com firebasehosting.googleapis.com --project="$PROJECT"
 gcloud iam workload-identity-pools create github --location=global --project="$PROJECT"
 gcloud iam workload-identity-pools providers create-oidc building-designer \
@@ -39,7 +39,15 @@ gcloud iam workload-identity-pools providers create-oidc building-designer \
   --issuer-uri=https://token.actions.githubusercontent.com \
   --attribute-mapping='google.subject=assertion.sub,attribute.repository_id=assertion.repository_id' \
   --attribute-condition="assertion.repository_id == '1506652014'"
-gcloud projects add-iam-policy-binding "$PROJECT" --role=roles/firebasehosting.admin --condition=None --format=none \
+SA="github-deploy@$PROJECT.iam.gserviceaccount.com"
+gcloud iam service-accounts create github-deploy --project="$PROJECT"
+sleep 10 # 作ったアカウントが使えるようになるまで待つ
+for role in roles/firebasehosting.admin roles/serviceusage.serviceUsageConsumer; do
+  gcloud projects add-iam-policy-binding "$PROJECT" \
+    --member="serviceAccount:$SA" --role="$role" --condition=None --format=none
+done
+gcloud iam service-accounts add-iam-policy-binding "$SA" --project="$PROJECT" \
+  --role=roles/iam.workloadIdentityUser --format=none \
   --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github/attribute.repository_id/1506652014"
 echo "FIREBASE_PROJECT_ID     = $PROJECT"
 echo "FIREBASE_PROJECT_NUMBER = $NUMBER"

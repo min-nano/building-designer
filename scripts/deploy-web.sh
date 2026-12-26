@@ -15,7 +15,7 @@ log=$(mktemp)
 if ! NO_COLOR=1 firebase "${args[@]}" --project "$PROJECT" --non-interactive 2>&1 | tee "$log"; then
   # 公開のログなので、詳しい記録は、応答の番号と誤りの行だけを出す
   if [ -f firebase-debug.log ]; then
-    grep -E '\[status\]|Error|^ +at ' firebase-debug.log | grep -vi 'token' | tail -40 || true
+    grep -E '\[status\]|Error|^ +at ' firebase-debug.log | grep -viE 'token|\[body\]' | tail -40 || true
   fi
   exit 1
 fi
