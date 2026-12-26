@@ -191,7 +191,8 @@ export class Viewer {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
     this.panel = { program: second, array, buffer: points, V: gl.getUniformLocation(second, 'V'), C: gl.getUniformLocation(second, 'C') };
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    // 画面の不透明度は 1 のままにして、背景のページが透けないようにする
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.boxes = gl.createVertexArray();
     gl.bindVertexArray(this.boxes);
     const program = this.program = link(VERTEX, FRAGMENT);
@@ -319,7 +320,7 @@ export class Viewer {
     gl.depthMask(false);
     for (const p of this.parts.filter((p) => !this.hidden.has(p.layer))) {
       const [r, g, b] = hex(LAYERS[p.layer]!.color) as Vec3;
-      gl.uniform4f(C, r, g, b, 0.28);
+      gl.uniform4f(C, r, g, b, 0.4);
       gl.drawArrays(gl.TRIANGLES, ...p.fill);
       gl.uniform4f(C, r * 0.6, g * 0.6, b * 0.6, 1);
       gl.drawArrays(gl.LINES, ...p.line);
