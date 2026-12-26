@@ -46,7 +46,7 @@
 
 ## テストカバレッジ
 
-CI が Rust のテスト(`cargo test` と同じ範囲)と、画面(TypeScript)のブラウザのテストのカバレッジを測り、1つにまとめて [Coveralls](https://coveralls.io/github/min-nano/building-designer) へ送ります。数値は参考で、下がっても PR は止めません。表は、CI の実行結果でも見られます(Rust は実行結果のページ、画面は `web` の記録)。
+CI が Rust のテスト(`cargo test` と同じ範囲)と、画面(TypeScript)のブラウザのテストのカバレッジを測り、1つにまとめて [Coveralls](https://coveralls.io/github/min-nano/building-designer) へ送ります。main へのマージには、Rust と画面それぞれの Coveralls の判定が必要です。main よりカバレッジが下がると失敗になることがあるので、そのときはテストを足します。表は、CI の実行結果でも見られます(Rust は実行結果のページ、画面は `web` の記録)。
 
 次のものは測っていません。
 
