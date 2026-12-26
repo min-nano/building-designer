@@ -19,9 +19,9 @@ export interface Step {
 }
 /** 使った壁の仕様 */
 export interface WallSpec { symbol: string; spec: string; multiplier: number; source: Source }
-/** 層と、仕様と積載の組が同じ面 */
+/** 仕様と積載の組が同じ、2階の床 */
 export interface FloorLoad {
-  layer: string; is_roof: boolean; spec: string; live_load: string; weight: number; seismic: number; floors: { id: string; area: number }[];
+  spec: string; live_load: string; weight: number; seismic: number; floors: { id: string; area: number }[];
 }
 export interface WallRow {
   id: string; symbol: string; direction: 'x' | 'y'; length_mm: number; multiplier: number; reduction: { symbol: string; factor: number; reason: string } | null;

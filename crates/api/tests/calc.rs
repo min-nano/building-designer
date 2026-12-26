@@ -148,13 +148,10 @@ fn smaller_second_floor() {
         // 下屋とみなした面と面積を書く
         assert!(w.assumptions.iter().any(|a| a.contains("真上に小屋梁面のない 32.00 m² は、下屋")));
     };
-    // 2階の床と1枚で書くと、選んだ床と積載の重さが下屋の部分にもかかる
+    // 下屋の小屋梁面は、2階の床と1枚で書いても、分けて書いても同じ
     let mut one = f.clone();
     set(&mut one, "floor-2.toml", r#"[["X1", "Y1"], ["X7", "Y1"], ["X7", "Y6"], ["X1", "Y6"]]"#);
-    let w = ok(&one);
-    near(value(&w, "weight-1"), 241.6553428571429 + 1.21 * 32.0);
-    near(value(&w, "weight-2"), 80.01203142857143);
-    assert!(w.assumptions.iter().any(|a| a.contains("32.00 m² は、屋上かバルコニーとみなして")));
+    expect(&one);
     let floor = r#"[["X1", "Y1"], ["X6", "Y1"], ["X6", "Y6"], ["X1", "Y6"]] }
 F3 = { level = "2F梁", outline = [["X6", "Y1"], ["X7", "Y1"], ["X7", "Y6"], ["X6", "Y6"]]"#;
     set(&mut f, "floor-2.toml", floor);

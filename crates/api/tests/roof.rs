@@ -116,7 +116,7 @@ fn a_building_without_a_void_has_no_extra_step() {
     let w = ok(&sample());
     assert!(!w.steps.iter().any(|s| s.id == "indoor-2") && interpreted(&w).is_empty());
     assert!(!w.assumptions.iter().any(|a| a.contains("吹抜け)が") || a.contains("下屋")));
-    assert!(w.assumptions.iter().any(|a| a.contains("層 小屋 の面 RF には、仕様と積載が選ばれていない")));
+    assert!(w.assumptions.iter().any(|a| a.contains("層 小屋 の面は小屋梁面")));
 }
 
 /// 1階から空まで抜ける中庭。中庭に面する外壁の重さも入る
