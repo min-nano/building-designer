@@ -505,4 +505,13 @@ impl Building {
         let [bottom, top] = self.storeys[storey].layers().map(|i| self.layers[i].beam_level.z);
         top - bottom
     }
+
+    /// いちばん低い階の下の層から、いちばん高い階の上の層までの、代表の高さの間の距離。
+    /// 階が重なったり棟に分かれたりしていなければ、階高の合計
+    pub fn stack_height(&self) -> Mm {
+        let of = |layer: usize| self.layers[layer].beam_level.z.0;
+        let bottom = self.storeys.iter().map(|s| of(s.lower_layer)).fold(f64::INFINITY, f64::min);
+        let top = self.storeys.iter().map(|s| of(s.upper_layer)).fold(f64::NEG_INFINITY, f64::max);
+        Mm(top - bottom)
+    }
 }

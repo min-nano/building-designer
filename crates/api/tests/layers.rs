@@ -148,11 +148,21 @@ fn the_representative_levels_set_the_storey_height() {
             let w = ok(&rectangle(f));
             near(&w, "wall-area-1", 45.0 * first / 99.0);
             near(&w, "wall-area-2", 45.0 * second / 99.0);
-            // 固有周期は、集計の仕方によらず、建築物の高さから求める
-            near(&w, "period", 0.03 * 7.2);
+            // 固有周期は、代表の高さで測った全体の高さによる。途中の層の高さによらない
+            near(&w, "period", 0.03 * (0.5 + 5.5 + 0.9));
         }
     }
     assert!(!ok(&sample()).assumptions.iter().any(|a| a.contains("層の代表の高さ")));
+    // 小屋の代表の高さを下げれば、固有周期に使う高さも下がる。外形から求めるときは、建築物の高さだけによる
+    let mut f = sample();
+    replace(
+        &mut f,
+        "frame.toml",
+        r#"beam_level = "RFL""#,
+        r#"beam_level = { level = "RFL", offset = -200 }"#,
+    );
+    near(&ok(&f), "period", 0.03 * 7.2);
+    near(&ok(&rectangle(f)), "period", 0.03 * (0.5 + 5.3 + 0.9));
 }
 
 /// 桁の低い下屋などの、真上に床がなく上端の低い壁も、層に入れたレベルの間なら数える
