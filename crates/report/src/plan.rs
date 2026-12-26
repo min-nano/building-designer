@@ -776,8 +776,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         labels.push((center, size, t));
     }
     // 下から順に、床、柱、基準線と寸法線、壁、文字を重ねる。基準線は柱に隠れず、壁は基準線に隠れない
-    for floor in b.storey_floors(storey) {
-        c.fill(&floor.outline.iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
+    for outline in b.storey_floors(storey).flat_map(|f| b.floor_parts(f)) {
+        c.fill(&outline.iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
     }
     for (position, size) in b.columns_on_plan(storey) {
         c.column(at(position), size.map(|v| paper.column(v.0)))?;

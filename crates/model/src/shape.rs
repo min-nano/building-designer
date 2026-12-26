@@ -101,8 +101,14 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
     // 壁の中点から法線方向に少し動いた点が床の内側なら、反対側が屋外
     let normal = cross(along, Z);
     let mid = [(w.from.x.0 + w.to.x.0) / 2.0, (w.from.y.0 + w.to.y.0) / 2.0];
-    let region = b.region_at_or_below(w.bottom);
-    let inside = region.contains_point(mid[0] + normal[0], mid[1] + normal[1]);
+    let sides =
+        |r: &Region| [1.0, -1.0].map(|v| r.contains_point(mid[0] + v * normal[0], mid[1] + v * normal[1]));
+    // 階の床に立つ壁は、真上に面がある側を屋内とする。床のない吹抜けも屋内、下屋の上は屋外。
+    // 両側とも同じなら、床の範囲で決める
+    let inside = match b.layer_of(w.bottom).map(|layer| sides(&b.covered(layer))) {
+        Some([inside, other]) if inside != other => inside,
+        _ => sides(&b.region_at_or_below(w.bottom))[0],
+    };
     let outward = if inside { normal.map(|v| -v) } else { normal };
     let over = |p| beam_depth_over(b, w.top.z, p);
     WallFrame {

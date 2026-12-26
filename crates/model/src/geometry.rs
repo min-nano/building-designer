@@ -1,6 +1,7 @@
 use crate::EPS_MM;
 use crate::units::{Mm, SquareMeter};
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Point {
@@ -58,6 +59,7 @@ impl<'a> FromIterator<&'a [Point]> for Region<'a> {
 }
 
 /// 全頂点の座標で平面を区切った升目
+#[derive(Debug, Clone)]
 struct Cells {
     xs: Vec<f64>,
     ys: Vec<f64>,
@@ -107,38 +109,6 @@ impl Region<'_> {
     pub fn area(&self) -> SquareMeter {
         SquareMeter(self.0.iter().map(|p| area(p).0).sum())
     }
-    fn cells(&self) -> (Cells, impl Fn([usize; 2]) -> bool) {
-        let cells = Cells::new(self.0.iter().copied());
-        let filled: Vec<Vec<bool>> = (0..cells.size()[0])
-            .map(|i| {
-                let at = |j| cells.center([i, j]);
-                (0..cells.size()[1]).map(|j| self.contains_point(at(j)[0], at(j)[1])).collect()
-            })
-            .collect();
-        (cells, move |[i, j]: [usize; 2]| filled[i][j])
-    }
-    /// 合わせた範囲の周長。隣り合う多角形の間の辺は数えない
-    pub fn perimeter(&self) -> Mm {
-        let (cells, filled) = self.cells();
-        let around = cells.all().filter(|c| filled(*c)).flat_map(|c| cells.neighbours(c));
-        around.filter(|(next, _)| !next.is_some_and(&filled)).map(|(_, length)| Mm(length)).sum()
-    }
-    /// まわりを囲まれた、範囲の外の部分があるか
-    pub fn has_hole(&self) -> bool {
-        let (cells, filled) = self.cells();
-        let edge = |c: &[usize; 2]| cells.neighbours(*c).iter().any(|(next, _)| next.is_none());
-        let mut open: Vec<[usize; 2]> = cells.all().filter(|c| !filled(*c) && edge(c)).collect();
-        let mut reached = open.clone();
-        while let Some(c) = open.pop() {
-            for next in cells.neighbours(c).into_iter().filter_map(|(next, _)| next) {
-                if !filled(next) && !reached.contains(&next) {
-                    reached.push(next);
-                    open.push(next);
-                }
-            }
-        }
-        cells.all().any(|c| !filled(c) && !reached.contains(&c))
-    }
     /// `inner` がこの範囲からはみ出さないか
     pub fn contains(&self, inner: &Region) -> bool {
         let cells = Cells::new(self.0.iter().chain(&inner.0).copied());
@@ -147,12 +117,134 @@ impl Region<'_> {
             .map(|c| cells.center(c))
             .all(|[x, y]| !inner.contains_point(x, y) || self.contains_point(x, y))
     }
+    /// 軸に平行な線分のどこでも、両側のどちらかが範囲に入るか
+    pub fn is_beside(&self, a: Point, b: Point) -> bool {
+        let along_x = (a.y.0 - b.y.0).abs() < EPS_MM;
+        let (along, across): (fn(&Point) -> f64, _) =
+            if along_x { (|p| p.x.0, a.y.0) } else { (|p| p.y.0, a.x.0) };
+        let (start, end) = (along(&a).min(along(&b)), along(&a).max(along(&b)));
+        let corners = self.0.iter().copied().flatten().map(along);
+        let mut cuts: Vec<f64> = corners.filter(|v| start < *v && *v < end).collect();
+        cuts.extend([start, end]);
+        cuts.sort_by(f64::total_cmp);
+        let parts = cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > EPS_MM);
+        parts.map(|(a, b)| (a + b) / 2.0).all(|middle| {
+            [-2.0, 2.0].map(|v| across + v * EPS_MM).iter().any(|&side| {
+                if along_x { self.contains_point(middle, side) } else { self.contains_point(side, middle) }
+            })
+        })
+    }
     pub fn overlaps(&self, other: &Region) -> bool {
-        let cells = Cells::new(self.0.iter().chain(&other.0).copied());
-        cells
-            .all()
-            .map(|c| cells.center(c))
-            .any(|[x, y]| self.contains_point(x, y) && other.contains_point(x, y))
+        !Area::of([self, other], |[a, b]| a && b).is_empty()
+    }
+}
+
+/// いくつかの範囲を重ねて、条件に合う所だけを取り出した範囲
+#[derive(Debug, Clone)]
+pub struct Area {
+    cells: Cells,
+    filled: BTreeSet<[usize; 2]>,
+}
+
+impl Area {
+    /// `keep` は、それぞれの範囲に入っているかどうかから、取り出す所かを決める
+    pub fn of<const N: usize>(regions: [&Region; N], keep: impl Fn([bool; N]) -> bool) -> Self {
+        let cells = Cells::new(regions.iter().flat_map(|r| &r.0).copied());
+        let kept = |c: &[usize; 2]| {
+            let [x, y] = cells.center(*c);
+            keep(regions.map(|r| r.contains_point(x, y)))
+        };
+        let filled = cells.all().filter(kept).collect();
+        Self { cells, filled }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.filled.is_empty()
+    }
+    pub fn area(&self) -> SquareMeter {
+        let of = |&[i, j]: &[usize; 2]| {
+            (self.cells.xs[i + 1] - self.cells.xs[i]) * (self.cells.ys[j + 1] - self.cells.ys[j])
+        };
+        SquareMeter(self.filled.iter().map(of).sum::<f64>() / 1e6)
+    }
+    /// 周長。囲まれた空きのまわりも数える
+    pub fn perimeter(&self) -> Mm {
+        let around = self.filled.iter().flat_map(|c| self.cells.neighbours(*c));
+        let open = around.filter(|(next, _)| !next.is_some_and(|n| self.filled.contains(&n)));
+        open.map(|(_, length)| Mm(length)).sum()
+    }
+    /// 範囲を覆う多角形。離れた部分ごとに分け、空きを囲む部分は、空きの左の辺を通る線で左右に分ける
+    pub fn outlines(&self) -> Vec<Vec<Point>> {
+        let mut rest = self.filled.clone();
+        let mut out = Vec::new();
+        while let Some(&first) = rest.first() {
+            let part = self.connected(first, |c| rest.contains(&c));
+            rest.retain(|c| !part.contains(c));
+            if let Some(&[cut, _]) = self.enclosed(&part).first() {
+                let (left, right) = part.into_iter().partition(|[i, _]| *i < cut);
+                for filled in [left, right] {
+                    out.extend(Self { cells: self.cells.clone(), filled }.outlines());
+                }
+            } else {
+                out.push(self.trace(&part));
+            }
+        }
+        out
+    }
+    /// 辺でつながる升
+    fn connected(&self, first: [usize; 2], is: impl Fn([usize; 2]) -> bool) -> BTreeSet<[usize; 2]> {
+        let mut reached = BTreeSet::from([first]);
+        let mut open = vec![first];
+        while let Some(c) = open.pop() {
+            for next in self.cells.neighbours(c).into_iter().filter_map(|(next, _)| next) {
+                if is(next) && reached.insert(next) {
+                    open.push(next);
+                }
+            }
+        }
+        reached
+    }
+    /// 範囲に囲まれた空き
+    pub fn holes(&self) -> Self {
+        Self { cells: self.cells.clone(), filled: self.enclosed(&self.filled) }
+    }
+    /// `part` に囲まれた空きの升
+    fn enclosed(&self, part: &BTreeSet<[usize; 2]>) -> BTreeSet<[usize; 2]> {
+        let edge = |c: &[usize; 2]| self.cells.neighbours(*c).iter().any(|(next, _)| next.is_none());
+        let mut empty: BTreeSet<_> = self.cells.all().filter(|c| !part.contains(c)).collect();
+        while let Some(outside) = empty.iter().copied().find(edge) {
+            let reached = self.connected(outside, |c| !part.contains(&c));
+            empty.retain(|c| !reached.contains(c));
+        }
+        empty
+    }
+    /// 空きを囲まない、ひとつながりの部分の外形。左回り
+    fn trace(&self, part: &BTreeSet<[usize; 2]>) -> Vec<Point> {
+        // 升の辺を、部分の内側が左になる向きに並べる。空きを囲まないので、1つの角から出る辺は1本だけ
+        let mut next: BTreeMap<[usize; 2], [usize; 2]> = BTreeMap::new();
+        for &[i, j] in part {
+            let corners = [[i, j + 1], [i, j], [i + 1, j], [i + 1, j + 1]];
+            // neighbours の順(左、右、下、上)に合わせる
+            let sides = [(0, 1), (2, 3), (1, 2), (3, 0)];
+            for ((beside, _), (a, b)) in self.cells.neighbours([i, j]).into_iter().zip(sides) {
+                if !beside.is_some_and(|c| part.contains(&c)) {
+                    next.insert(corners[a], corners[b]);
+                }
+            }
+        }
+        let mut path = Vec::new();
+        let mut at = next.first_key_value().map(|(start, _)| *start);
+        while let Some(corner) = at {
+            path.push(corner);
+            at = next.remove(&corner).filter(|to| next.contains_key(to));
+        }
+        // まっすぐ続く途中の点を除く
+        let turns = |k: &usize| {
+            let n = path.len();
+            let ([a, b], [c, d]) = (path[(k + n - 1) % n], path[(k + 1) % n]);
+            a != c && b != d
+        };
+        let point = |k: usize| Point::new(self.cells.xs[path[k][0]], self.cells.ys[path[k][1]]);
+        (0..path.len()).filter(turns).map(point).collect()
     }
 }
 
@@ -167,11 +259,19 @@ mod tests {
         polygons.iter().copied().collect()
     }
 
+    fn whole(polygons: &[&[Point]]) -> Area {
+        Area::of([&region(polygons)], |[a]| a)
+    }
+
+    fn square(x: f64, y: f64, w: f64, h: f64) -> Vec<Point> {
+        poly(&[(x, y), (x + w, y), (x + w, y + h), (x, y + h)])
+    }
+
     #[test]
     fn area_and_perimeter_of_l_shape() {
         let l = poly(&[(0., 0.), (4000., 0.), (4000., 2000.), (2000., 2000.), (2000., 3000.), (0., 3000.)]);
         assert!((area(&l).0 - 10.0).abs() < 1e-12);
-        assert!((region(&[&l]).perimeter().0 - 14_000.0).abs() < 1e-9);
+        assert!((whole(&[&l]).perimeter().0 - 14_000.0).abs() < 1e-9);
     }
 
     #[test]
@@ -186,39 +286,54 @@ mod tests {
 
     #[test]
     fn adjoining_polygons_make_one_outline() {
-        let square = |x: f64, y: f64, w: f64, h: f64| poly(&[(x, y), (x + w, y), (x + w, y + h), (x, y + h)]);
         // 4 m × 3 m を、角の位置をずらして2つに分ける
         let parts = [square(0., 0., 1500., 3000.), square(1500., 0., 2500., 3000.)];
-        let whole = region(&[&parts[0], &parts[1]]);
-        assert_eq!((whole.area().0, whole.perimeter().0), (12.0, 14_000.0));
-        assert!(whole.contains(&region(&[&square(1000., 0., 1000., 3000.)])));
-        assert!(!whole.has_hole() && !region(&[&parts[0]]).overlaps(&region(&[&parts[1]])));
+        let both = whole(&[&parts[0], &parts[1]]);
+        assert_eq!((both.area().0, both.perimeter().0), (12.0, 14_000.0));
+        assert_eq!(both.outlines(), [square(0., 0., 4000., 3000.)]);
+        assert!(region(&[&parts[0], &parts[1]]).contains(&region(&[&square(1000., 0., 1000., 3000.)])));
+        assert!(!region(&[&parts[0]]).overlaps(&region(&[&parts[1]])));
+        assert!(region(&[&parts[0]]).overlaps(&region(&[&square(500., 500., 3000., 1000.)])));
         // 離れていれば、それぞれの周長を足す
         let apart = [square(0., 0., 1000., 1000.), square(2000., 0., 1000., 1000.)];
-        assert_eq!(region(&[&apart[0], &apart[1]]).perimeter().0, 8_000.0);
-        // 4つで真ん中を囲む
-        let ring = [
-            square(0., 0., 3000., 1000.),
-            square(0., 2000., 3000., 1000.),
-            square(0., 1000., 1000., 1000.),
-            square(2000., 1000., 1000., 1000.),
-        ];
-        assert!(region(&ring.each_ref().map(|p| p.as_slice())).has_hole());
-        assert!(!region(&[&ring[0], &ring[1], &ring[2]]).has_hole());
-        // 外から奥まで続く入り組んだ切り欠きは、囲まれた部分ではない
-        let bent = poly(&[
-            (0., 0.),
-            (4000., 0.),
-            (4000., 1000.),
-            (1000., 1000.),
-            (1000., 2000.),
-            (2000., 2000.),
-            (2000., 3000.),
-            (4000., 3000.),
-            (4000., 4000.),
-            (0., 4000.),
-        ]);
-        assert!(!region(&[&bent]).has_hole());
-        assert!(region(&[&ring[0]]).overlaps(&region(&[&square(500., 500., 3000., 1000.)])));
+        let two = whole(&[&apart[0], &apart[1]]);
+        assert_eq!((two.perimeter().0, two.outlines()), (8_000.0, apart.to_vec()));
+    }
+
+    #[test]
+    fn a_part_of_a_region_is_traced() {
+        // 4 m × 4 m から、右上の 2 m × 2 m を除いた L 形
+        let (all, corner) = (square(0., 0., 4000., 4000.), square(2000., 2000., 3000., 3000.));
+        let l = Area::of([&region(&[&all]), &region(&[&corner])], |[a, b]| a && !b);
+        assert_eq!((l.area().0, l.perimeter().0), (12.0, 16_000.0));
+        let expected = [(0., 0.), (4000., 0.), (4000., 2000.), (2000., 2000.), (2000., 4000.), (0., 4000.)];
+        assert_eq!(l.outlines(), [poly(&expected)]);
+        assert!(Area::of([&region(&[&corner]), &region(&[&all])], |_| false).outlines().is_empty());
+    }
+
+    #[test]
+    fn a_ring_is_cut_into_simple_outlines() {
+        let (all, middle) = (square(0., 0., 3000., 3000.), square(1000., 1000., 1000., 1000.));
+        let ring = Area::of([&region(&[&all]), &region(&[&middle])], |[a, b]| a && !b);
+        // 内側の辺も数える
+        assert_eq!((ring.area().0, ring.perimeter().0), (8.0, 16_000.0));
+        assert_eq!(ring.holes().outlines(), std::slice::from_ref(&middle));
+        let parts = ring.outlines();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0], square(0., 0., 1000., 3000.));
+        assert!((parts.iter().map(|p| area(p).0).sum::<f64>() - 8.0).abs() < 1e-12);
+        // 角だけで接する空きを2つ囲む。どの部分も、角で自分に触れない
+        let diagonal = square(2000., 2000., 1000., 1000.);
+        let all = square(0., 0., 4000., 4000.);
+        let pinched =
+            Area::of([&region(&[&all]), &region(&[&middle, &diagonal])], |[a, b]| a && !b).outlines();
+        assert!((pinched.iter().map(|p| area(p).0).sum::<f64>() - 14.0).abs() < 1e-12);
+        for p in &pinched {
+            assert!(p.iter().enumerate().all(|(i, a)| !p[..i].iter().any(|b| b.same(*a))));
+        }
+        // 外から奥まで続く切り欠きは、囲まれた空きではない
+        let slit = square(1000., 1000., 3000., 1000.);
+        let bent = Area::of([&region(&[&all]), &region(&[&slit])], |[a, b]| a && !b).outlines();
+        assert_eq!((bent.len(), bent[0].len()), (1, 8));
     }
 }

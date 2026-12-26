@@ -344,16 +344,22 @@ fn grid(w: &mut Writer, b: &Building, context: Ref) {
     w.contained[0].push(grid);
 }
 
-/// 床版。下端を横架材の天端に合わせる。
+/// 床版。下端を横架材の天端に合わせる。小屋梁面(下屋を含む)には作らない。
 fn slabs(w: &mut Writer, b: &Building) {
-    for floor in b.floors.iter().filter(|f| area(&f.outline).0 > 0.0) {
+    let parts = b.floors.iter().flat_map(|f| b.floor_parts(f).into_iter().enumerate().map(move |p| (f, p)));
+    for (floor, (part, outline)) in parts.filter(|(_, (_, outline))| area(outline).0 > 0.0) {
         let storey = b.storey_of(floor.height);
-        let points: Vec<[f64; 2]> = floor.outline.iter().map(|p| [p.x.0, p.y.0]).collect();
+        let points: Vec<[f64; 2]> = outline.iter().map(|p| [p.x.0, p.y.0]).collect();
         let profile = w.polygon(&points);
         let shape = w.solid(profile, 0.0, SLAB_THICKNESS);
         let placement = w.in_storey(storey, [0.0, 0.0, floor.height.z.0], Z, [1.0, 0.0, 0.0]);
         w.element(Element {
-            key: format!("floors/{}", floor.id),
+            // 1枚の面の床がいくつかに分かれたら、2つめから番号を付ける。id には / も使えるので、ほかの床と同じにならないように別の頭にする
+            key: if part == 0 {
+                format!("floors/{}", floor.id)
+            } else {
+                format!("floor-parts/{}/{}", part + 1, floor.id)
+            },
             class: "IFCSLAB",
             name: format!("床版:{}_{}", w.storeys[storey].0, floor.id),
             object_type: None,
