@@ -131,6 +131,11 @@ fn walls_around_a_courtyard_are_outer_walls() {
             ("seismic-2", 416.701883196),
         ],
     );
+    // 長方形と仮定する集計は外壁の長さを使わないので、加えていないことを書く
+    let noted = |w: &WallQuantity| w.assumptions.iter().any(|a| a.starts_with("中庭など"));
+    assert!(!noted(&w));
+    assert!(noted(&ok(&rectangle(faces(&RING, &RING, &RING)))));
+    assert!(!noted(&ok(&rectangle(sample()))));
 }
 
 #[test]

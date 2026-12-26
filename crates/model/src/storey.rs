@@ -293,6 +293,7 @@ impl Building {
         cuts.retain(|v| start < *v && *v < end);
         cuts.extend([start, end]);
         cuts.sort_by(f64::total_cmp);
+        let above = self.covered(lower);
         let mut known = true;
         for (a, b) in cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > EPS_MM) {
             let middle = (a + b) / 2.0;
@@ -302,6 +303,10 @@ impl Building {
                 if along_x { [middle, side] } else { [side, middle] }
             });
             let mut bottom = self.ends_at(lower, wall.bottom, sides);
+            // 下屋の小屋梁面は、同じ層にあっても床ではない
+            if self.is_stepped(lower) && !above.is_empty() {
+                bottom = [0, 1].map(|i| bottom[i].filter(|_| above.contains_point(sides[i][0], sides[i][1])));
+            }
             // 壁は床の上に立つので、片側に床があれば、下端はその床にそろえる
             if bottom.iter().any(Option::is_some) {
                 bottom = bottom.map(|side| side.or(Some(false)));

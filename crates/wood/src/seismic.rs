@@ -297,6 +297,10 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
         let SquareMeter(area) = void.area();
         v.push(format!("2階の小屋梁面の下に、2階の床のない所(吹抜け)が {area:.2} m² あります。2階の床面積に入れず、屋根と外壁の重さは加えています。吹抜けのまわりの床が力を伝えられるかと、2階分の高さの柱と壁は確かめていません。"));
     }
+    let courtyard = |i| !Area::of([&b.indoor(i)], |[inside]| inside).holes().is_empty();
+    if b.loads.aggregation == Aggregation::Rectangle && [0, 1].into_iter().any(courtyard) {
+        v.push("中庭など、屋内の範囲に囲まれた屋外があります。長方形と仮定する集計なので、それに面する外壁の重さは、別には加えていません。".into());
+    }
     if b.has_representative_heights() {
         v.push("壁の重さは、場所ごとの横架材の高さでなく、設計者が決めた層の代表の高さ(beam_level)の間を階高として求めています。代表の高さが壁の重さを小さく見積もらないかは、設計者が確かめてください。".into());
     }
