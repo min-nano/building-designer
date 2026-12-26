@@ -252,7 +252,7 @@ fn beam_tops_can_differ_by_floor() {
     *t = t.replace("height = 6022", "height = 6052");
     let a = analyze(&f);
     let b = a.building.unwrap();
-    assert_eq!([0, 1].map(|i| b.storey_heights(i).unwrap().map(|h| h.0)), [[2788.0; 2], [2742.0; 2]]);
+    assert_eq!([0, 1].map(|i| b.storey_height(i).0), [2788.0, 2742.0]);
     let bottom = |item: &str| a.bars.iter().find(|b| b.item == item).unwrap().start[2];
     assert_eq!((bottom("members.C5"), bottom("members.C25")), (522.0, 3310.0));
 }

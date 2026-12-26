@@ -6,7 +6,7 @@
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
 use bd_model::seismic::{Aggregation, INNER_WALL_HEIGHT, Loads};
 use bd_model::units::{SquareMeter, WallCm};
-use bd_model::{Building, EPS_MM, Piece, Source};
+use bd_model::{Building, Source};
 
 const TOOL: Source = Source {
     title: "日本住宅・木材技術センター 表計算ツール(在来軸組工法用)ver1.2",
@@ -24,10 +24,7 @@ const WALL_UNIT: f64 = 0.01;
 struct Storey {
     area: f64,
     perimeter: f64,
-    /// 階高。場所で違えば、外形から求めるときは床面積で重み付けした平均、長方形と仮定するときは最大
     height: f64,
-    /// 外周の壁の面積。階高が1つで、外周の長さ × 階高になるなら None
-    outer_wall: Option<f64>,
 }
 
 /// 位を指定して切り上げる。計算機の丸めで生じた端数では繰り上げない。
@@ -75,23 +72,17 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
     let walls = [0, 1].map(|i| {
         let (n, s) = (i + 1, storeys[i]);
         let (perimeter, area) = if rectangle { (2.0 * (x + y), x * y) } else { (s.perimeter, s.area) };
-        let ratio = s.outer_wall.unwrap_or(perimeter * s.height) / area;
+        let ratio = perimeter * s.height / area;
         let formula = if rectangle {
             format!("外周の長さ·階高/床面積、平面を {x} m × {y} m の長方形と仮定")
-        } else if s.outer_wall.is_some() {
-            format!("外周の長さ·その場所の階高の合計/床面積、外周は {n}階の床の外形による")
         } else {
             format!("外周の長さ·階高/床面積、外周は {n}階の床の外形による")
-        };
-        let substitution = match s.outer_wall {
-            Some(wall) => format!("{wall:.3}/{area:.3}"),
-            None => format!("{perimeter:.3}×{:.3}/{area:.3}", s.height),
         };
         steps.push(step(
             format!("wall-area-{n}"),
             format!("{n}階の床面積あたりの外周の壁の面積 r{n}"),
             &formula,
-            substitution,
+            format!("{perimeter:.3}×{:.3}/{area:.3}", s.height),
             ratio,
             format!("{ratio:.4} [m²/m²]"),
             source,
@@ -102,13 +93,12 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
         let window = up(l.window.0 * ratio * l.opening_ratio);
         let inner = l.inner_wall.0 * s.height / INNER_WALL_HEIGHT;
         let sum = outer + insulation + window + inner;
-        let mean = if s.outer_wall.is_some() { "(床面積で重み付けした平均)" } else { "" };
         let note = if rectangle { "。内壁のほかは、それぞれ 0.01 kN/m² 単位に切り上げ" } else { "" };
         steps.push(step(
             format!("wall-{n}"),
             format!("{n}階の壁の床面積あたりの重さ g{n}"),
             &format!(
-                "外壁 G2·r{n}·(1−w) + 断熱材 D3·r{n}·(1−w) + 窓 D4·r{n}·w + 内壁 G3·階高{mean}/{INNER_WALL_HEIGHT}、w = 開口の比 {}{note}",
+                "外壁 G2·r{n}·(1−w) + 断熱材 D3·r{n}·(1−w) + 窓 D4·r{n}·w + 内壁 G3·階高/{INNER_WALL_HEIGHT}、w = 開口の比 {}{note}",
                 l.opening_ratio
             ),
             format!("{outer:.4} + {insulation:.4} + {window:.4} + {inner:.4}"),
@@ -211,15 +201,7 @@ fn size(b: &Building, storey: usize) -> Storey {
     let region = b.storey_region(storey);
     let SquareMeter(area) = region.area();
     let perimeter = region.perimeter().0 / 1000.0;
-    let pieces = b.storey_pieces(storey);
-    let [low, high] = b.storey_heights(storey).unwrap_or_default().map(|h| h.0 / 1000.0);
-    if b.loads.aggregation == Aggregation::Rectangle || (high - low) * 1000.0 < EPS_MM {
-        // 長方形と仮定する集計は階高を1つしか使わないので、いちばん高い所の値にする
-        return Storey { area, perimeter, height: high, outer_wall: None };
-    }
-    let sum = |of: fn(&Piece) -> f64| pieces.iter().map(of).sum::<f64>();
-    let height = sum(|p| p.area.0 * p.height.0) / area / 1000.0;
-    Storey { area, perimeter, height, outer_wall: Some(sum(|p| p.outer.0 * p.height.0) / 1e6) }
+    Storey { area, perimeter, height: b.storey_height(storey).0 / 1000.0 }
 }
 
 /// 地震力に対する必要壁量。結果は1階、2階の順。
@@ -244,16 +226,8 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
             format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールの方法で重さを集計しています。この建物の外壁の長さは使っていません。固有周期は、ツールが仮定する高さでなく、建築物の高さの入力値から求めているので、ツールの結果と違うことがあります。")
         }
     });
-    let varied = |i: usize| b.storey_heights(i).is_some_and(|[low, high]| high.0 - low.0 > EPS_MM);
-    if b.loads.aggregation == Aggregation::Rectangle && (0..2).any(varied) {
-        v.push("場所によって階高が違うので、地震力に対する必要壁量には、階ごとにいちばん高い所の階高を使っています。".into());
-    }
-    for i in (0..2).filter(|&i| b.storey_pieces(i).iter().any(|p| p.assumed)) {
-        v.push(format!(
-            "{} のうち、真上に床がなく、層 {} のどのレベルまで壁があるか分からない所では、階高の範囲(2000〜6000 mm)でいちばん高いレベルまで壁があるとして重さを求めています。",
-            b.storeys[i].name,
-            b.layers[b.storeys[i].upper_layer].name
-        ));
+    if (0..b.layers.len()).any(|i| b.is_stepped(i)) {
+        v.push("層の中に高さの違う横架材があります。壁の重さは、場所ごとの高さでなく、層の代表の高さ(beam_level)の間を階高として求めています。代表の高さが壁の重さを小さく見積もらないかは、設計者が確かめてください。".into());
     }
     if b.storeys.iter().any(|s| b.is_stepped(s.lower_layer)) {
         v.push("床に段差があります。壁量は建物全体で階ごとに集計しています。段差で分けた部分ごとの壁量、段差の境界での力の伝わり方、境界の柱は確かめていません。".into());
@@ -291,7 +265,7 @@ mod tests {
                 aggregation_place: Default::default(),
             };
             // 周長は使わない。固有周期の高さは、ツールの仮定(土台と基礎 0.5 m、屋根部分の半分 0.9 m)に合わせる
-            let storey = |area, height| Storey { area, perimeter: f64::NAN, height, outer_wall: None };
+            let storey = |area, height| Storey { area, perimeter: f64::NAN, height };
             let (steps, _) =
                 calculate(&loads, c[2], [storey(c[3], c[0]), storey(c[4], c[1])], 0.5 + c[0] + c[1] + 0.9);
             let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;

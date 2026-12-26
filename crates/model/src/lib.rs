@@ -25,7 +25,7 @@ pub use geometry::{Point, Region, area, on_segment};
 pub use line::LineWidth;
 pub use parse::parse;
 pub use source::{LATER_AMENDMENT, Source};
-pub use storey::{Piece, STOREY_HEIGHTS};
+pub use storey::STOREY_HEIGHTS;
 
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
@@ -125,7 +125,7 @@ pub struct Level {
 pub struct FloorLayer {
     /// 例 "2F床"
     pub name: String,
-    /// 横架材の天端のレベル([`Building::levels`] の番号)。書かれた順で、1つ以上ある
+    /// 横架材の天端のレベル([`Building::levels`] の番号)。先頭が代表で、必ずある。続きは、代表からずれた高さ
     pub levels: Vec<usize>,
     /// 床の基準のレベル。IFC の階の高さになる。階の床にならない層(小屋)では、なくてもよい
     pub floor_level: Option<usize>,

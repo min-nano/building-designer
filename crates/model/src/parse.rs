@@ -499,7 +499,7 @@ fn check_floors(b: &Building, docs: &Docs) {
         }
     }
     // レベルどうしの距離が範囲に入る相手があっても、実際に重なる床の間の階高が範囲に入るとは限らない。
-    // 段差のない層どうしの階高は、階の側で確かめてある
+    // 段差のない層どうしは、階の側で確かめてある
     for storey in b.storeys.iter().filter(|s| s.layers().iter().any(|&l| b.is_stepped(l))) {
         for upper in b.layer_floors(storey.upper_layer) {
             let height = |lower: &Floor| upper.height.z.0 - lower.height.z.0;

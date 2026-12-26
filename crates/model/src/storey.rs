@@ -1,4 +1,4 @@
-//! 層と階の読み取りと検査。層は横架材の天端のレベルの集まりで、階は下の層と上の層の組。
+//! 層と階の読み取りと検査。層は代表の横架材の天端と、そこからずれた天端のレベルを持ち、階は下の層と上の層の組。
 //!
 //! 1つの層に高さの違うレベルを入れられるので、段差のある床や、建物の部分で階の範囲が違う場合も、
 //! 床や壁に階を書かずに、使ったレベルから階が決まる。上の階が棟に分かれていれば、層も階も棟ごとに分ける。
@@ -8,7 +8,8 @@ use crate::parse::Places;
 use crate::position::Frame;
 use crate::units::{Mm, SquareMeter};
 use crate::{
-    Building, Direction, EPS_MM, End, Floor, FloorLayer, Height, Member, Point, Storey, Wall, WindArea,
+    Building, Direction, EPS_MM, End, Floor, FloorLayer, Height, Member, Point, Region, Storey, Wall,
+    WindArea,
 };
 
 /// 横架材の天端どうしの距離(階高)として受け付ける範囲 mm
@@ -16,6 +17,8 @@ pub const STOREY_HEIGHTS: std::ops::RangeInclusive<f64> = 2_000.0..=6_000.0;
 
 /// 床の基準の高さと、横架材の天端の差の上限 mm。レベルの指し間違いを見つけるため
 const MAX_FLOOR_DEPTH: f64 = 600.0;
+
+const OFFSETS: &str = "offset_beam_levels";
 
 /// 1つでも読めない層か、読み込めないファイルがあれば None
 pub(crate) fn read_layers(t: &Table, frame: &Frame, places: &mut Places) -> Option<Vec<FloorLayer>> {
@@ -38,25 +41,31 @@ pub(crate) fn read_layers(t: &Table, frame: &Frame, places: &mut Places) -> Opti
 }
 
 fn read_layer(name: &str, t: &Table, before: &[Option<FloorLayer>], frame: &Frame) -> Option<FloorLayer> {
-    let levels = read_beam_levels(t, frame).filter(|levels| {
+    let beam_level = t.level("beam_level", frame);
+    let offsets = if t.has(OFFSETS) { read_offsets(t, frame) } else { Some(Vec::new()) };
+    let levels: Option<Vec<usize>> = beam_level.zip(offsets).map(|(l, o)| [vec![l], o].concat());
+    let levels = levels.filter(|levels| {
+        if levels[1..].contains(&levels[0]) {
+            t.error(OFFSETS, "代表の高さ(beam_level)と同じレベルは書けません");
+            return false;
+        }
+        true
+    });
+    let levels = levels.filter(|levels| {
         let mut used = before.iter().flatten().flat_map(|l| l.levels.iter().map(move |i| (i, l)));
         let Some((&level, other)) = used.find(|(i, _)| levels.contains(i)) else { return true };
         let message = format!("\"{}\" は層 {} にも入っています", frame.level_name(level), other.name);
-        t.error("beam_levels", message);
+        t.error(if level == levels[0] { "beam_level" } else { OFFSETS }, message);
         false
     });
     let floor_level = if t.has("floor_level") { Some(t.level("floor_level", frame)) } else { None };
     let levels = levels?;
-    if let Some(floor) = floor_level.flatten().and_then(|l| frame.z(l)) {
-        // 高さの分からないレベルは、レベルの側で知らせてある
-        let far = |&l: &usize| frame.z(l).is_some_and(|z| (floor.0 - z.0).abs() > MAX_FLOOR_DEPTH);
-        if levels.iter().all(far) {
-            t.error(
-                "floor_level",
-                format!("beam_levels のどれとも、差が {MAX_FLOOR_DEPTH} mm を超えています"),
-            );
-            return None;
-        }
+    // 高さの分からないレベルは、レベルの側で知らせてある
+    if let Some((floor, beam)) = floor_level.flatten().and_then(|l| frame.z(l)).zip(frame.z(levels[0]))
+        && (floor.0 - beam.0).abs() > MAX_FLOOR_DEPTH
+    {
+        t.error("floor_level", format!("beam_level との差が {MAX_FLOOR_DEPTH} mm を超えています"));
+        return None;
     }
     let floor_level = match floor_level {
         Some(level) => Some(level?),
@@ -65,12 +74,13 @@ fn read_layer(name: &str, t: &Table, before: &[Option<FloorLayer>], frame: &Fram
     Some(FloorLayer { name: name.to_string(), levels, floor_level })
 }
 
-fn read_beam_levels(t: &Table, frame: &Frame) -> Option<Vec<usize>> {
-    let key = "beam_levels";
+/// 代表の高さからずれた、横架材の天端のレベル
+fn read_offsets(t: &Table, frame: &Frame) -> Option<Vec<usize>> {
+    let key = OFFSETS;
     let names = t.required(key)?.as_array().filter(|a| !a.is_empty());
     let names: Option<Vec<&str>> = names.and_then(|a| a.iter().map(|v| v.as_str()).collect());
     let Some(names) = names else {
-        t.error(key, "[\"2F梁\", \"2F段差\"] のように、レベルの名前を1つ以上並べてください");
+        t.error(key, "[\"2F段差\"] のように、レベルの名前を1つ以上並べてください");
         return None;
     };
     let mut levels = Vec::new();
@@ -78,6 +88,7 @@ fn read_beam_levels(t: &Table, frame: &Frame) -> Option<Vec<usize>> {
         let level = t.found(key, frame.level(level))?;
         if levels.contains(&level) {
             t.error(key, format!("\"{}\" が2回書かれています", frame.level_name(level)));
+            return None;
         }
         levels.push(level);
     }
@@ -99,7 +110,14 @@ pub(crate) fn read(
             if !check_order(s, storey, &read, layers) {
                 return Some(None);
             }
-            check_floor_level(s, storey, &read, layers, frame);
+            let lower = &layers[storey.lower_layer];
+            if lower.floor_level.is_none() {
+                let message = format!(
+                    "層 {} に floor_level(床の基準のレベル)を書いてください。階の床になる層に要ります",
+                    lower.name
+                );
+                s.error("lower_layer", message);
+            }
             read.push(storey.clone());
         }
         Some(storey)
@@ -162,32 +180,8 @@ fn check_order(t: &Table, s: &Storey, before: &[Storey], layers: &[FloorLayer]) 
     false
 }
 
-/// 床の基準の高さが、1つ下の階の床より高いか
-fn check_floor_level(t: &Table, s: &Storey, before: &[Storey], layers: &[FloorLayer], frame: &Frame) {
-    let lower = &layers[s.lower_layer];
-    if let Some(level) = lower.floor_level {
-        let below = before.iter().filter(|o| o.upper_layer == s.lower_layer).map(|o| &layers[o.lower_layer]);
-        let not_above = |l: &&FloorLayer| {
-            let floors = l.floor_level.and_then(|l| frame.z(l)).zip(frame.z(level));
-            floors.is_some_and(|(below, floor)| floor.0 - below.0 < EPS_MM)
-        };
-        if let Some(below) = below.into_iter().find(not_above) {
-            let message = format!(
-                "層 {} の floor_level が、1つ下の階の床(層 {})より高くありません",
-                lower.name, below.name
-            );
-            t.error("lower_layer", message);
-        }
-    } else {
-        let message = format!(
-            "層 {} に floor_level(床の基準のレベル)を書いてください。階の床になる層に要ります",
-            lower.name
-        );
-        t.error("lower_layer", message);
-    }
-}
-
-/// 階高。下の層か上の層を共有する階があれば、どれかの階で階高になればよい(棟に分かれた階が、段差のある床に載る場合など)
+/// 階高。代表の高さの間の距離のほか、ずれた高さも確かめる。
+/// ずれた高さは、下の層か上の層を共有する階があれば、どれかの階で階高になればよい(棟に分かれた階が、段差のある床に載る場合など)
 fn check_heights(t: &Table, s: &Storey, storeys: &[Storey], layers: &[FloorLayer], frame: &Frame) {
     // 高さの分からないレベルは、レベルの側で知らせてある
     let heights = |layer: usize| layers[layer].levels.iter().map(|&i| Some((i, frame.z(i)?.0))).collect();
@@ -196,28 +190,41 @@ fn check_heights(t: &Table, s: &Storey, storeys: &[Storey], layers: &[FloorLayer
     };
     let uppers = storeys.iter().filter(|o| o.lower_layer == s.lower_layer).map(|o| o.upper_layer);
     let lowers = storeys.iter().filter(|o| o.upper_layer == s.upper_layer).map(|o| o.lower_layer);
-    let (Some(lower), Some(upper)) = (heights(s.lower_layer), heights(s.upper_layer)) else { return };
+    let [low, high] = s.layers().map(|i| frame.z(layers[i].levels[0]));
+    if let Some((low, high)) = low.zip(high)
+        && !STOREY_HEIGHTS.contains(&(high.0 - low.0))
+    {
+        let height = high.0 - low.0;
+        let message =
+            format!("{} の階高(上下の層の beam_level の間)が {height} mm になります(2000〜6000 mm)", s.name);
+        return t.error(&s.name, message);
+    }
+    let (Some(lower), Some(upper)): (Option<Vec<_>>, Option<Vec<_>>) =
+        (heights(s.lower_layer), heights(s.upper_layer))
+    else {
+        return;
+    };
     let (Some(lowers), Some(uppers)) = (all(lowers.collect()), all(uppers.collect())) else { return };
     // どのレベルにも、相手の層に、階高になる距離のレベルが要る
     let fits = |low: f64, high: f64| STOREY_HEIGHTS.contains(&(high - low));
     let odd = (upper.iter().find(|(_, z)| !lowers.iter().any(|(_, low)| fits(*low, *z))))
         .or_else(|| lower.iter().find(|(_, z)| !uppers.iter().any(|(_, high)| fits(*z, *high))));
     let Some(&(level, _)) = odd else { return };
-    let message = match (lower.as_slice(), upper.as_slice()) {
-        ([(_, low)], [(_, high)]) => {
-            format!("{} の階高(下の層から上の層まで)が {} mm になります(2000〜6000 mm)", s.name, high - low)
-        }
-        _ => format!(
-            "{} の階高が 2000〜6000 mm になる相手のレベルが、レベル \"{}\" にはありません。層の分け方を確かめてください",
-            s.name,
-            frame.level_name(level)
-        ),
-    };
+    let message = format!(
+        "{} の階高が 2000〜6000 mm になる相手のレベルが、レベル \"{}\" にはありません。層の分け方を確かめてください",
+        s.name,
+        frame.level_name(level)
+    );
     t.error(&s.name, message);
 }
 
 impl FloorLayer {
-    /// 層を代表するレベル。床の基準のレベルで、なければ(小屋)横架材の最初のレベル
+    /// 横架材の天端か床の高さとして、このレベルを書いているか
+    fn names(&self, level: usize) -> bool {
+        self.levels.contains(&level) || self.floor_level == Some(level)
+    }
+
+    /// 層を代表するレベル。床の基準のレベルで、なければ(小屋)横架材の天端の代表のレベル
     pub(crate) fn reference(&self) -> usize {
         self.floor_level.unwrap_or(self.levels[0])
     }
@@ -242,32 +249,19 @@ impl Storey {
     }
 }
 
-/// 階の床を、上下の高さが変わらない範囲に分けた1つ
-#[derive(Debug, Clone, Copy)]
-pub struct Piece {
-    pub area: SquareMeter,
-    /// 階の床の外周になっている辺の長さ
-    pub outer: Mm,
-    /// 階高
-    pub height: Mm,
-    /// 階高が仮定か。上の層に高さの違うレベルがあり、真上に床がなければ、
-    /// `height` を、階高の範囲([`STOREY_HEIGHTS`])でいちばん高いレベルまでの距離とみなす
-    pub assumed: bool,
-}
-
 impl Building {
-    /// 高さが属する層。レベルの名前で決め、レベルからずれていれば、同じ高さのレベルのある層(基準のレベルの層を先に見る)。
-    /// なければ、階の途中の高さ
+    /// 高さが属する層。基準のレベルを書いた層に、同じ高さの横架材の天端があれば、その層。
+    /// なければ、レベルからずれた高さは、同じ高さの横架材の天端のある層。それもなければ、階の途中の高さ
     pub fn layer_of(&self, height: Height) -> Option<usize> {
-        if height.same(self.levels[height.level].z) {
-            return self.layers.iter().position(|l| l.levels.contains(&height.level));
-        }
+        let all = || 0..self.layers.len();
+        let has = |i: &usize| self.layer_has(*i, height);
         // 棟が違う層に同じ高さのレベルがあっても、基準のレベルの層を選ぶ
-        let own = self.layers.iter().position(|l| l.levels.contains(&height.level));
-        if own.is_some_and(|i| self.layer_has(i, height)) {
+        let own = all().filter(|&i| self.layers[i].names(height.level)).find(has);
+        // 層に書いていないレベルそのものは、高さが同じでも層とみなさない
+        if own.is_some() || height.same(self.levels[height.level].z) {
             return own;
         }
-        let mut found = (0..self.layers.len()).filter(|&i| self.layer_has(i, height));
+        let mut found = all().filter(has);
         // 2つの層に同じ高さのレベルがあれば、どちらとも決めない
         found.next().filter(|_| found.next().is_none())
     }
@@ -345,8 +339,11 @@ impl Building {
         }
         let heights = self.floors_near(layer, end.at);
         let base = end.height.level;
-        if heights.is_empty() && self.layers[layer].levels.contains(&base) {
-            return [self.levels[base].z; 2];
+        let l = &self.layers[layer];
+        if heights.is_empty() && l.names(base) {
+            // 床の高さを基準にしていれば、横架材の天端の代表の高さ
+            let level = if l.levels.contains(&base) { base } else { l.levels[0] };
+            return [self.levels[level].z; 2];
         }
         let low = heights.iter().copied().reduce(f64::min);
         let high = heights.iter().copied().reduce(f64::max);
@@ -367,6 +364,12 @@ impl Building {
         let [low, high] = m.low_high();
         let (bottom, top) = (low.height.z.0, high.height.z.0);
         let layers = self.storeys[storey].layers();
+        // 端が層にあれば、床のない所でも、その層より先の階には入らない
+        if self.layer_of(low.height).is_some_and(|l| !self.leads(l, layers[0]))
+            || self.layer_of(high.height).is_some_and(|l| !self.leads(layers[1], l))
+        {
+            return None;
+        }
         let levels = layers.iter().flat_map(|&l| &self.layers[l].levels).map(|&i| self.levels[i].z.0);
         let corners = layers.iter().flat_map(|&l| self.layer_floors(l)).flat_map(|f| &f.outline);
         let crossings = corners.flat_map(|p| {
@@ -380,12 +383,49 @@ impl Building {
         cuts.sort_by(f64::total_cmp);
         let inside = |z: f64| {
             let at = m.at_height(Mm(z));
-            let [floor, _] = self.layer_near(layers[0], End { at, ..low });
-            let [_, ceiling] = self.layer_near(layers[1], End { at, ..high });
+            // 床のない所では、その層のレベルを基準にした端の高さによる
+            let near = |layer: usize, ends: [End; 2]| {
+                let named = |e: &End| self.layers[layer].names(e.height.level);
+                self.layer_near(layer, End { at, ..ends.into_iter().find(named).unwrap_or(low) })
+            };
+            let [floor, _] = near(layers[0], [low, high]);
+            let [_, ceiling] = near(layers[1], [high, low]);
             floor.0 < z && z < ceiling.0
         };
         let mut parts = cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > EPS_MM);
         parts.find(|(a, b)| inside((*a + *b) / 2.0)).map(|(a, _)| Mm(*a))
+    }
+
+    /// 高さが属する層の床の範囲。床がなければ、つながる下の層の床。別の棟の床は見ない。
+    /// 高さが層になければ、属する階の床の層から探す
+    pub(crate) fn region_at_or_below(&self, height: Height) -> Region<'_> {
+        let levels = reference_levels(&self.layers, &self.storeys);
+        let mut layers = self.layer_of(height).map_or_else(
+            || {
+                let level = levels[self.storey_of(height)];
+                (0..self.layers.len()).filter(|&l| self.layers[l].reference() == level).collect()
+            },
+            |layer| vec![layer],
+        );
+        while !layers.is_empty() {
+            // 層にない高さの床は、基準のレベルを書いた層の床。どの層にも書いていないレベルなら、属する階の床
+            let here = |f: &&Floor| {
+                let level = f.height.level;
+                if let Some(layer) = self.layer_of(f.height) {
+                    return layers.contains(&layer);
+                }
+                let named = self.layers.iter().any(|l| l.names(level));
+                let level = if named { level } else { levels[self.storey_of(f.height)] };
+                layers.iter().any(|&l| self.layers[l].names(level))
+            };
+            let floors = self.floors.iter().filter(here);
+            let region: Region = floors.map(|f| f.outline.as_slice()).collect();
+            if !region.is_empty() {
+                return region;
+            }
+            layers = layers.iter().flat_map(|&l| self.layers_under(l)).collect();
+        }
+        Region::default()
     }
 
     /// その層を上の層とする階の、下の層
@@ -428,39 +468,9 @@ impl Building {
         high.0 - low.0 > EPS_MM
     }
 
-    /// 階の床を、階高の変わらない範囲に分ける
-    pub fn storey_pieces(&self, storey: usize) -> Vec<Piece> {
-        let [lower, upper] = self.storeys[storey].layers();
-        let (here, above) = (self.layer_region(lower), self.layer_region(upper));
-        let height_at = |layer: usize, [x, y]: [f64; 2]| {
-            self.layer_floors(layer).find(|f| f.region().contains_point(x, y)).map(|f| f.height.z)
-        };
-        // 階高の範囲にある、いちばん高いレベル。どのレベルにも範囲に入る相手があることは、入力の検査で確かめてある
-        let highest = |bottom: Mm| {
-            let levels = self.layers[upper].levels.iter().map(|&i| self.levels[i].z);
-            let fits = levels.filter(|z| STOREY_HEIGHTS.contains(&(z.0 - bottom.0))).map(|z| z.0);
-            fits.reduce(f64::max).map_or(self.layer_range(upper)[1], Mm)
-        };
-        let stepped = self.is_stepped(upper);
-        let mut pieces = Vec::new();
-        for (center, area, outer) in here.pieces(&above) {
-            let Some(bottom) = height_at(lower, center) else { continue };
-            let top = height_at(upper, center);
-            pieces.push(Piece {
-                area,
-                outer,
-                height: top.unwrap_or_else(|| highest(bottom)) - bottom,
-                assumed: top.is_none() && stepped,
-            });
-        }
-        pieces
-    }
-
-    /// 階高の最小と最大。床がなければ None
-    pub fn storey_heights(&self, storey: usize) -> Option<[Mm; 2]> {
-        self.storey_pieces(storey).iter().map(|p| p.height.0).fold(None, |range: Option<[Mm; 2]>, h| {
-            let [low, high] = range.unwrap_or([Mm(h); 2]);
-            Some([Mm(low.0.min(h)), Mm(high.0.max(h))])
-        })
+    /// 階高。上下の層の、横架材の天端の代表の高さの間の距離。段差のある所の高さは、設計者が代表の高さの決め方で考える
+    pub fn storey_height(&self, storey: usize) -> Mm {
+        let [bottom, top] = self.storeys[storey].layers().map(|i| self.levels[self.layers[i].levels[0]].z);
+        top - bottom
     }
 }

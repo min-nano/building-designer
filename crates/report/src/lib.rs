@@ -8,7 +8,7 @@ pub use typeset::Error;
 
 use bd_model::seismic::{Aggregation, Loads};
 use bd_model::wall::Reduction;
-use bd_model::{Building, Direction, EPS_MM, LineWidth, input_hash};
+use bd_model::{Building, Direction, LineWidth, input_hash};
 use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
 use std::fmt::Write;
 use typeset::text;
@@ -113,12 +113,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     writeln!(s, ")\n")?;
 
     writeln!(s, "= 建物の概要と入力値\n")?;
-    // 場所で違えば「2500〜2788」のように範囲で書く
-    let h = |i| match b.storey_heights(i) {
-        Some([low, high]) if high.0 - low.0 > EPS_MM => format!("{}〜{}", low.0, high.0),
-        Some([low, _]) => low.0.to_string(),
-        None => "—".into(),
-    };
+    let h = |i| b.storey_height(i).0;
     let mut rows: Vec<(&str, String)> = vec![
         ("構造・階数", "木造軸組構法 2階建て".into()),
         ("建築物の高さ h", format!("{} [m]", b.height.0)),
@@ -449,27 +444,6 @@ mod tests {
         }
         let Err(Error::Input(message)) = pdf(&with("A4", "1/20")) else { panic!("収まらない縮尺") };
         assert!(message[0].contains("1/20") && message[0].contains("1/50"), "{message:?}");
-    }
-
-    /// 2階の床の半分を 300 mm 下げると、階高は場所で変わる
-    #[test]
-    fn storey_heights_are_shown_as_a_range() {
-        let mut f = sample();
-        assert!(body(&f).contains("1階 2800 [mm]、2階 2700 [mm]"));
-        let t = f.get_mut("project.toml").unwrap();
-        for (from, to) in [
-            (
-                r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }"#,
-                r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }
-F3 = { level = "2F段差", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]] }"#,
-            ),
-            ("[layers]\n", "\"2F段差\" = { base = \"2F梁\", offset = -300 }\n[layers]\n"),
-            (r#"["2F梁"]"#, r#"["2F梁", "2F段差"]"#),
-        ] {
-            assert_eq!(t.matches(from).count(), 1, "{from}");
-            *t = t.replace(from, to);
-        }
-        assert!(body(&f).contains("1階 2500〜2800 [mm]、2階 2700〜3000 [mm]"));
     }
 
     #[test]

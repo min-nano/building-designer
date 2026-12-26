@@ -116,7 +116,7 @@ fn levels_follow_their_base() {
     for item in ["members.G1", "members.G5"] {
         assert_eq!(bar(&after, item)[0][2] - bar(&before, item)[0][2], 100.0);
     }
-    assert_eq!(after.building.unwrap().storey_heights(0).unwrap().map(|h| h.0), [2900.0; 2]);
+    assert_eq!(after.building.unwrap().storey_height(0).0, 2900.0);
 }
 
 #[test]

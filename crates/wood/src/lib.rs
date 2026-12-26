@@ -216,6 +216,15 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         let at = b.place(&item);
         Stop { file: at.file, line: at.line, item, message }
     };
+    // 層の名前の書き間違いでもこうなるので、つながらない階を示す
+    let detached = |s: &&bd_model::Storey| !b.storeys.iter().any(|o| o.upper_layer == s.lower_layer);
+    if let Some(s) = b.storeys.iter().skip(1).find(detached) {
+        let message = format!(
+            "{} の下の層 {} を、上の層とする階がありません。下の階とつながらない棟のある建物の壁量計算には、まだ対応していません",
+            s.name, b.layers[s.lower_layer].name
+        );
+        return Err(vec![stop(format!("storeys.{}", s.name), message)]);
+    }
     if !b.is_single_stack() {
         let message = "上の階が棟に分かれた建物の壁量計算には、まだ対応していません(棟ごとの集計が要るため)";
         return Err(vec![stop("storeys".into(), message.into())]);
