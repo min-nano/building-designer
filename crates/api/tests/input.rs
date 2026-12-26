@@ -479,5 +479,5 @@ fn never_panics_on_broken_input() {
 fn hash_changes_with_any_file() {
     let a = bd_api::input_hash(&sample());
     assert_eq!(a.len(), 64);
-    assert_ne!(a, bd_api::input_hash(&edited("roof.toml", "# 小屋", "# 屋根")));
+    assert_ne!(a, bd_api::input_hash(&edited("roof.toml", "# 小屋の", "# 屋根の")));
 }

@@ -60,16 +60,17 @@ fn any_section_can_be_a_module() {
 
 #[test]
 fn one_module_can_be_used_twice_and_added_to() {
-    // 1階と2階で同じ外形を読み込み、それぞれの表に書き足す
-    let one = read("sample-2x2");
-    let text = &one["project.toml"];
+    // 1階、2階、小屋で同じ外形を読み込み、それぞれの表に書き足す
+    let mut one = read("sample-2x2");
+    let text = one.get_mut("project.toml").unwrap();
+    *text = text.replace("  # 小屋梁面\n", "\n");
     let outline = "outline = [[\"X1\", \"Y1\"], [\"X5\", \"Y1\"], [\"X5\", \"Y5\"], [\"X1\", \"Y5\"]]";
     let mut rest = text.replace("[floors]\n", "");
-    for (n, beam) in [(1, "1F土台"), (2, "2F梁")] {
-        let line = format!("F{n} = {{ level = \"{beam}\", {outline} }}\n");
+    for (id, beam) in [("F1", "1F土台"), ("F2", "2F梁"), ("RF", "RFL")] {
+        let line = format!("{id} = {{ level = \"{beam}\", {outline} }}\n");
         assert!(rest.contains(&line));
         rest = rest.replace(&line, "");
-        rest += &format!("\n[floors.F{n}]\nlevel = \"{beam}\"\nimport = \"outline.toml\"\n");
+        rest += &format!("\n[floors.{id}]\nlevel = \"{beam}\"\nimport = \"outline.toml\"\n");
     }
     let f = files(&[("project.toml", &rest), ("outline.toml", outline)]);
     assert_eq!(result(&f), result(&one));

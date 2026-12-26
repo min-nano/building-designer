@@ -6,7 +6,7 @@
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
 use bd_model::seismic::{Aggregation, INNER_WALL_HEIGHT, Loads};
 use bd_model::units::{SquareMeter, WallCm};
-use bd_model::{Building, Source};
+use bd_model::{Area, Building, Floor, Source};
 
 const TOOL: Source = Source {
     title: "日本住宅・木材技術センター 表計算ツール(在来軸組工法用)ver1.2",
@@ -22,10 +22,16 @@ const HALF_ROOF_HEIGHT: f64 = 0.9;
 /// 長方形と仮定するときに、壁の重さを切り上げる単位 kN/m²
 const WALL_UNIT: f64 = 0.01;
 
+/// 吹抜けのある階の重さについて、根拠の資料で確かめられていない点
+const VOID: &str = "吹抜けのある階の重さの集計は、この資料に記載が見つからず、独自の解釈";
+
 /// 1つの階の寸法。m と m²
 #[derive(Debug, Clone, Copy)]
 struct Storey {
+    /// 床面積
     area: f64,
+    /// 床のない所(吹抜け)を含む、屋内の面積
+    indoor: f64,
     perimeter: f64,
     height: f64,
 }
@@ -58,6 +64,22 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
             LW,
         ));
     }
+    // 吹抜けがなければ、2階の屋根が載る面積は2階の床面積なので、分けて書かない
+    let void = (storeys[1].indoor - storeys[1].area).abs() > TOLERANCE * storeys[1].indoor;
+    let upper = storeys[1].indoor;
+    let interpreted = |yes: bool| if yes { Source { unverified: VOID, ..source } } else { source };
+    let (upper_name, upper_label) = if void { ("Ar2", "吹抜けを含む範囲") } else { ("Af2", "床") };
+    if void {
+        steps.push(step(
+            "indoor-2",
+            "2階の屋根が載る面積 Ar2",
+            "2階の床面積 Af2 + 吹抜けの面積",
+            format!("{:.3} + {:.3}", storeys[1].area, upper - storeys[1].area),
+            upper,
+            format!("{upper:.2} [m²]"),
+            interpreted(true),
+        ));
+    }
 
     let roof = (l.roof.0 + l.solar.0) * l.roof_area_ratio + l.ceiling_insulation.0;
     steps.push(step(
@@ -75,11 +97,17 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
     let walls = [0, 1].map(|i| {
         let (n, s) = (i + 1, storeys[i]);
         let (perimeter, area) = if rectangle { (2.0 * (x + y), x * y) } else { (s.perimeter, s.area) };
+        let void = void && i == 1;
+        // 長方形の仮定は屋内の範囲に当てはめ、外壁の重さを、吹抜けを除く床面積あたりに直す
+        let spread = if void && rectangle { s.indoor / s.area } else { 1.0 };
         let ratio = perimeter * s.height / area;
         let formula = if rectangle {
             format!("外周の長さ·階高/床面積、平面を {x} m × {y} m の長方形と仮定")
         } else {
-            format!("外周の長さ·階高/床面積、外周は {n}階の床の外形による")
+            format!(
+                "外周の長さ·階高/床面積、外周は {n}階の{}の外形による",
+                if i == 1 { upper_label } else { "床" }
+            )
         };
         steps.push(step(
             format!("wall-area-{n}"),
@@ -88,15 +116,19 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
             format!("{perimeter:.3}×{:.3}/{area:.3}", s.height),
             ratio,
             format!("{ratio:.4} [m²/m²]"),
-            source,
+            interpreted(void && !rectangle),
         ));
         let solid = 1.0 - l.opening_ratio;
-        let outer = up(l.outer_wall.0 * ratio * solid);
-        let insulation = up(l.wall_insulation.0 * ratio * solid);
-        let window = up(l.window.0 * ratio * l.opening_ratio);
+        let outer = up(l.outer_wall.0 * ratio * solid) * spread;
+        let insulation = up(l.wall_insulation.0 * ratio * solid) * spread;
+        let window = up(l.window.0 * ratio * l.opening_ratio) * spread;
         let inner = l.inner_wall.0 * s.height / INNER_WALL_HEIGHT;
         let sum = outer + insulation + window + inner;
-        let note = if rectangle { "。内壁のほかは、それぞれ 0.01 kN/m² 単位に切り上げ" } else { "" };
+        let note = match (rectangle, void) {
+            (true, true) => "。内壁のほかは、それぞれ 0.01 kN/m² 単位に切り上げてから Ar2/Af2 を掛ける",
+            (true, false) => "。内壁のほかは、それぞれ 0.01 kN/m² 単位に切り上げ",
+            _ => "",
+        };
         steps.push(step(
             format!("wall-{n}"),
             format!("{n}階の壁の床面積あたりの重さ g{n}"),
@@ -107,31 +139,35 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
             format!("{outer:.4} + {insulation:.4} + {window:.4} + {inner:.4}"),
             sum,
             format!("{} [kN/m²]", ceil_text(sum, 3)),
-            source,
+            interpreted(void),
         ));
         sum
     });
 
     let [a1, a2] = storeys.map(|s| s.area);
     let floor = l.floor.0 + l.live.0;
-    let w2 = (roof + 0.5 * walls[1]) * a2;
+    let w2 = if void { roof * upper + 0.5 * walls[1] * a2 } else { (roof + 0.5 * walls[1]) * a2 };
     steps.push(step(
         "weight-2",
         "2階が地震時に負担する重さ Σw2",
-        "(gr + 0.5·g2)·Af2",
-        format!("({roof:.3} + 0.5×{:.3})×{a2:.3}", walls[1]),
+        if void { "gr·Ar2 + 0.5·g2·Af2" } else { "(gr + 0.5·g2)·Af2" },
+        if void {
+            format!("{roof:.3}×{upper:.3} + 0.5×{:.3}×{a2:.3}", walls[1])
+        } else {
+            format!("({roof:.3} + 0.5×{:.3})×{a2:.3}", walls[1])
+        },
         w2,
         format!("{} [kN]", ceil_text(w2, 2)),
-        source,
+        interpreted(void),
     ));
-    let w1 = roof * a1.max(a2) + (walls[1] + floor) * a2 + 0.5 * walls[0] * a1;
+    let w1 = roof * a1.max(upper) + (walls[1] + floor) * a2 + 0.5 * walls[0] * a1;
     steps.push(step(
         "weight-1",
         "1階が地震時に負担する重さ Σw1",
-        "gr·(Af1 と Af2 の大きい方) + (g2 + 床 G4 + 積載 P1)·Af2 + 0.5·g1·Af1",
+        &format!("gr·(Af1 と {upper_name} の大きい方) + (g2 + 床 G4 + 積載 P1)·Af2 + 0.5·g1·Af1"),
         format!(
             "{roof:.3}×{:.3} + ({:.3}+{}+{})×{a2:.3} + 0.5×{:.3}×{a1:.3}",
-            a1.max(a2),
+            a1.max(upper),
             walls[1],
             l.floor.0,
             l.live.0,
@@ -139,7 +175,7 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
         ),
         w1,
         format!("{} [kN]", ceil_text(w1, 2)),
-        source,
+        interpreted(void),
     ));
 
     let (t, formula, substitution) = if rectangle {
@@ -209,10 +245,16 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
 
 /// 重さを集計する階の寸法
 fn size(b: &Building, storey: usize) -> Storey {
-    let region = b.storey_region(storey);
-    let SquareMeter(area) = region.area();
-    let perimeter = region.perimeter().0 / 1000.0;
-    Storey { area, perimeter, height: b.storey_height(storey).0 / 1000.0 }
+    let (faces, indoor) = (b.storey_region(storey), b.indoor(storey));
+    let SquareMeter(area) = Area::of([&faces, &indoor], |[face, above]| face && above).area();
+    // 1階は、床のない所の上に面があれば、2階の張り出しのほかは止めるので、床の範囲がそのまま屋内になる
+    let indoor = Area::of([if storey == 0 { &faces } else { &indoor }], |[inside]| inside);
+    Storey {
+        area,
+        indoor: indoor.area().0,
+        perimeter: indoor.perimeter().0 / 1000.0,
+        height: b.storey_height(storey).0 / 1000.0,
+    }
 }
 
 /// 地震力に対する必要壁量。結果は1階、2階の順。
@@ -234,13 +276,31 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
     ];
     v.push(match b.loads.aggregation {
         Aggregation::Outline => {
-            "外壁の重さは、床の外形の周長と階高から求めた面積によります。妻壁の三角形の部分、バルコニーやパラペットの重さは加えていません。".into()
+            "外壁の重さは、屋内の範囲(吹抜けを含む)の外形の周長と階高から求めた面積によります。妻壁の三角形の部分、バルコニーやパラペットの重さは加えていません。".into()
         }
         Aggregation::Rectangle => {
             let [x, y] = PLAN;
             format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールの方法で重さを集計しています。この建物の外壁の長さと、建築物の高さの入力値は使っていません。固有周期に使う高さは、屋根の勾配によらず、屋根部分の高さの半分を {HALF_ROOF_HEIGHT} m と仮定しています。")
         }
     });
+    let top = &b.layers[b.storeys[1].upper_layer].name;
+    v.push(format!("層 {top} の面は小屋梁面とみなし、屋根と天井断熱材の重さだけを見込んでいます。屋上など、床や積載の重さがかかる使い方なら、必要壁量が小さく出るので使えません。"));
+    let (floors, indoor) = (b.storey_region(1), b.indoor(1));
+    let lean_to = |f: &&Floor| !indoor.contains(&f.region());
+    let ids: Vec<&str> = b.storey_floors(1).filter(lean_to).map(|f| f.id.as_str()).collect();
+    if !ids.is_empty() {
+        let SquareMeter(area) = Area::of([&floors, &indoor], |[face, above]| face && !above).area();
+        v.push(format!("2階の床の層の面 {} のうち、真上に小屋梁面のない {area:.2} m² は、下屋の小屋梁面とみなしています。2階の床面積に入れず、床と積載の重さも加えていません。屋上やバルコニーなら、必要壁量が小さく出るので使えません。", ids.join("、")));
+    }
+    let void = Area::of([&indoor, &floors], |[above, face]| above && !face);
+    if !void.is_empty() {
+        let SquareMeter(area) = void.area();
+        v.push(format!("2階の小屋梁面の下に、2階の床のない所(吹抜け)が {area:.2} m² あります。2階の床面積に入れず、屋根と外壁の重さは加えています。吹抜けのまわりの床が力を伝えられるかと、2階分の高さの柱と壁は確かめていません。"));
+    }
+    let courtyard = |i| !Area::of([&b.indoor(i)], |[inside]| inside).holes().is_empty();
+    if b.loads.aggregation == Aggregation::Rectangle && [0, 1].into_iter().any(courtyard) {
+        v.push("中庭など、屋内の範囲に囲まれた屋外があります。長方形と仮定する集計なので、それに面する外壁の重さは、別には加えていません。".into());
+    }
     if b.has_representative_heights() {
         v.push("壁の重さは、場所ごとの横架材の高さでなく、設計者が決めた層の代表の高さ(beam_level)の間を階高として求めています。代表の高さが壁の重さを小さく見積もらないかは、設計者が確かめてください。".into());
     }
@@ -280,7 +340,7 @@ mod tests {
                 aggregation_place: Default::default(),
             };
             // 周長は使わない
-            let storey = |area, height| Storey { area, perimeter: f64::NAN, height };
+            let storey = |area, height| Storey { area, indoor: area, perimeter: f64::NAN, height };
             let (steps, _) = calculate(&loads, c[2], [storey(c[3], c[0]), storey(c[4], c[1])], c[0] + c[1]);
             let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
             // ツールの重さは1階の床面積あたり

@@ -147,8 +147,8 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     for a in &w.assumptions {
         writeln!(s, "- #{}", text(a))?;
     }
-    for (note, _) in unverified(w.steps.iter().map(|x| (x.source, ""))) {
-        writeln!(s, "- #{}", text(&format!("必要壁量の根拠の告示は、{note}です。")))?;
+    for (note, titles) in unverified(w.steps.iter().map(|x| (x.source, x.source.title))) {
+        writeln!(s, "- #{}", text(&format!("必要壁量の根拠({}): {note}。", titles.join("、"))))?;
     }
 
     writeln!(s, "\n= 必要壁量\n")?;
@@ -282,6 +282,7 @@ fn unverified<'a>(
     let mut out: Vec<(&'static str, Vec<&'a str>)> = Vec::new();
     for (source, name) in used.filter(|(x, _)| !x.unverified.is_empty()) {
         match out.iter_mut().find(|(note, _)| *note == source.unverified) {
+            Some((_, names)) if names.contains(&name) => {}
             Some((_, names)) => names.push(name),
             None => out.push((source.unverified, vec![name])),
         }

@@ -21,7 +21,7 @@ pub mod wall;
 
 pub use diag::Diagnostic;
 pub use doc::{ENTRY, load, used_files};
-pub use geometry::{Point, Region, area, on_segment};
+pub use geometry::{Area, Point, Region, area, on_segment};
 pub use line::LineWidth;
 pub use parse::parse;
 pub use source::{LATER_AMENDMENT, Source};
@@ -431,6 +431,26 @@ impl Building {
     /// 階の床を合わせた範囲
     pub fn storey_region(&self, storey: usize) -> Region<'_> {
         self.storey_floors(storey).map(|f| f.outline.as_slice()).collect()
+    }
+    /// 層の真上に、上の層の面(床か小屋梁面)がある範囲。その層を下の層とする階の屋内で、
+    /// 床があってもなくても(吹抜け)入る
+    pub fn covered(&self, layer: usize) -> Region<'_> {
+        let above = (0..self.layers.len()).filter(|&l| l != layer && self.leads(layer, l));
+        above.flat_map(|l| self.layer_floors(l)).map(|f| f.outline.as_slice()).collect()
+    }
+    /// 階の屋内の範囲。下の層の真上に、上の層の面がある所
+    pub fn indoor(&self, storey: usize) -> Region<'_> {
+        self.covered(self.storeys[storey].lower_layer)
+    }
+    /// 1枚の面のうち、床になる部分。真上に上の層の面がない所は小屋梁面(下屋か小屋)で、床ではない
+    pub fn floor_parts(&self, floor: &Floor) -> Vec<Vec<Point>> {
+        let Some(layer) = self.layer_of(floor.height) else { return Vec::new() };
+        let above = self.covered(layer);
+        // 切り取らない面は、入力の角の順のままにする
+        if above.contains(&floor.region()) {
+            return vec![floor.outline.clone()];
+        }
+        Area::of([&floor.region(), &above], |[here, above]| here && above).outlines()
     }
     /// 上下の範囲の中に少しでもある、鉛直な柱。耐力壁の端や途中の柱になれるもの
     pub fn columns_between(&self, range: [Mm; 2]) -> impl Iterator<Item = &Member> {

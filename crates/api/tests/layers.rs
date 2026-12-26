@@ -369,6 +369,31 @@ fn upper_walls_stand_on_their_floor_beside_a_lean_to() {
     assert!(build("2F梁").contains(&"Z1".to_string()));
 }
 
+/// 下屋の小屋梁面は同じ層にあっても床ではないので、2階の壁の下端をその高さにそろえても数えない
+#[test]
+fn upper_walls_do_not_stand_on_the_roof_beams_of_a_lean_to() {
+    let build = |bottom: &str| {
+        let f3 = r#"F3 = { level = "2F段差", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]] }"#;
+        let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
+        // X4〜X5 を、床より高い桁の下屋にする
+        let lean_to = f3.replace("F3", "F4").replace("2F段差", "2F梁").replace("X3", "X4");
+        replace(&mut f, "floor-2.toml", f3, &format!("{}\n{lean_to}", f3.replace("X5", "X4")));
+        let roof = F2.replace("F2", "RF").replace("2F梁", "RFL");
+        replace(&mut f, "roof.toml", &roof, &roof.replace("X5", "X4"));
+        let outside = ["W22 ", "W24 ", "W27 ", "W28 "];
+        let text = f.get_mut("floor-2.toml").unwrap();
+        *text =
+            text.lines().filter(|l| !outside.iter().any(|w| l.starts_with(w))).collect::<Vec<_>>().join("\n");
+        let wall = format!(
+            "[walls]\nZ1 = {{ spec = \"A\", side = \"+X\", bottom = \"{bottom}\", top = \"RFL\", from = [\"X4\", \"Y1\"], to = [\"X4\", \"Y5\"] }}"
+        );
+        replace(&mut f, "floor-2.toml", "[walls]", &wall);
+        ok(&f).uncounted.contains(&"Z1".to_string())
+    };
+    assert!(!build("2F段差"));
+    assert!(build("2F梁"));
+}
+
 /// 段差のある階の柱は、その位置の床の高さで、どの階の図のどこに描くかを決める
 #[test]
 fn columns_are_drawn_from_the_floor_at_their_place() {

@@ -1,3 +1,7 @@
+# 小屋梁面。外壁の線で囲む。真下が屋内になる
+[floors]
+RF = { level = "RFL", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
+
 # 小屋の横架材
 [members]
 R1 = { role = "軒桁", from = ["X1", "Y1", "RFL"], to = ["X5", "Y1", "RFL"], alignment = "top", size = [120, 180] }

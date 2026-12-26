@@ -4,7 +4,7 @@ Rust の出力は読まない。式は docs/sources.md の資料から直接書�
 重さは床面積あたりに直さず、部位ごとの面積に掛けて合計する。
 """
 
-from math import sqrt
+from math import ceil, sqrt
 
 ROOF, SOLAR, CEILING = 0.74, 0.0, 0.10
 OUTER, INSULATION, WINDOW, INNER = 0.60, 0.07, 0.40, 0.20
@@ -39,7 +39,47 @@ def required(
     }
 
 
+def general(
+    a1: float, a2: float, roof2: float, edge1: float, edge2: float, h1: float = 2.8, h2: float = 2.7, h: float = 7.2
+) -> dict[str, float]:
+    """床面積 a1、a2、2階の屋根が載る面積 roof2、各階の外壁の長さ edge1、edge2 を分けて与える。吹抜けや中庭のある建物"""
+    def shell(edge: float, height: float) -> float:
+        return edge * height * ((1 - OPENING) * (OUTER + INSULATION) + OPENING * WINDOW)
+    wall1 = shell(edge1, h1) + INNER * a1 * h1 / 2.8
+    wall2 = shell(edge2, h2) + INNER * a2 * h2 / 2.8
+    w2 = roof(roof2) + wall2 / 2
+    w1 = roof(a1) + wall2 + a2 * (FLOOR + LIVE) + wall1 / 2
+    return result(w1, w2, 0.03 * h)
+
+
+def result(w1: float, w2: float, t: float) -> dict[str, float]:
+    alpha = w2 / w1
+    ai2 = 1 + (1 / sqrt(alpha) - alpha) * 2 * t / (1 + 3 * t)
+    return {"Σw1 kN": w1, "Σw2 kN": w2, "A2": ai2, "1階 cm": CO * w1 / 0.0196, "2階 cm": ai2 * CO * w2 / 0.0196}
+
+
+def rectangle(a1: float, a2: float, roof2: float, h1: float = 2.8, h2: float = 2.7) -> dict[str, float]:
+    """長方形と仮定する集計。外壁は、屋内の面積(2階は吹抜けを含む roof2)に、床面積あたりの重さを掛ける"""
+    def up(v: float) -> float:
+        return ceil(v * 100 - 1e-9) / 100
+    def shell(height: float) -> float:
+        r = 45 * height / 99
+        return up(OUTER * r * (1 - OPENING)) + up(INSULATION * r * (1 - OPENING)) + up(WINDOW * r * OPENING)
+    wall1 = shell(h1) * a1 + INNER * a1 * h1 / 2.8
+    wall2 = shell(h2) * roof2 + INNER * a2 * h2 / 2.8
+    w2 = roof(roof2) + wall2 / 2
+    w1 = roof(max(a1, roof2)) + wall2 + a2 * (FLOOR + LIVE) + wall1 / 2
+    v = result(w1, w2, 0.03 * (0.5 + h1 + h2 + 0.9))
+    for name, a in [("1階 cm", a1), ("2階 cm", a2)]:
+        v[name] = ceil(v[name] / a) * a
+    return v
+
+
 print("見本 3.64×3.64", required((3.64, 3.64), (3.64, 3.64)))
 print("1階 10×8、2階 6×8", required((10, 8), (6, 8)))
 print("半分を 1400 mm 上げるスキップフロア", required((3.64, 3.64), (3.64, 3.64), 2.8, 4.078, 8.6))
 print("見本の2階の半分を 300 mm 下げ、平均を代表の高さとする", required((3.64, 3.64), (3.64, 3.64), 2.65, 2.85))
+S, V = 3.64**2, 1.82**2
+print("見本の2階に 1.82×1.82 の吹抜け", general(S, S - V, S, 4 * 3.64, 4 * 3.64))
+print("同じ吹抜け、長方形と仮定", rectangle(S, S - V, S))
+print("見本の真ん中に、1階から空まで抜ける 1.82×1.82 の中庭", general(S - V, S - V, S - V, 6 * 3.64, 6 * 3.64))

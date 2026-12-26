@@ -10,8 +10,8 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Building, Direction, EPS_MM, Floor, GridLine, LATER_AMENDMENT, MemberRole, STOREY_HEIGHTS, Source, Wall,
-    WallCombination, WallSpec,
+    Area, Building, Direction, EPS_MM, Floor, GridLine, LATER_AMENDMENT, MemberRole, Region, STOREY_HEIGHTS,
+    Source, Wall, WallCombination, WallSpec,
 };
 use serde::Serialize;
 
@@ -234,41 +234,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         return Err(vec![stop("storeys".into(), message)]);
     }
     // 長方形と仮定する集計は、2階が1階より大きい場合の決まりも持つ
-    let [first, second] = [0, 1].map(|i| b.storey_region(i));
-    for (i, region) in [&first, &second].into_iter().enumerate() {
-        let name = &b.storeys[i].name;
-        if region.is_empty() {
-            stops.push(stop(
-                format!("storeys.{name}"),
-                format!(
-                    "{name} の床がありません。層 {} のレベルで floors に書いてください",
-                    b.layers[b.storeys[i].lower_layer].name
-                ),
-            ));
-        } else if region.has_hole() {
-            let item = b.storey_floors(i).next().map_or(String::new(), |f| format!("floors.{}", f.id));
-            stops.push(stop(
-                item,
-                format!("{name} の床が、床のない部分を囲んでいます。吹抜けか中庭かで外壁の重さが変わるため計算しません"),
-            ));
-        }
-    }
-    let on_storey = |f: &Floor| b.storeys.iter().any(|s| b.layer_of(f.height) == Some(s.lower_layer));
-    for f in b.floors.iter().filter(|f| !on_storey(f)) {
-        stops.push(stop(
-            format!("floors.{}", f.id),
-            "1階と2階の床の層にない床(小屋裏、屋上など)の面積と重さは、まだ計算できません。段差のある床なら、その高さに名前を付けて layers に入れてください".into(),
-        ));
-    }
-    let overhang = !first.contains(&second);
-    if overhang && b.loads.aggregation == Aggregation::Outline {
-        stops.push(stop(
-            b.storey_floors(1)
-                .find(|f| !first.contains(&f.region()))
-                .map_or(String::new(), |f| format!("floors.{}", f.id)),
-            "2階が1階の外側に張り出しています。重さの式が張り出しを想定していないため計算しません".into(),
-        ));
-    }
+    stops.extend(check_floors(b).into_iter().map(|(item, message)| stop(item, message)));
     // 段差の境界では、低い床から高い床までのように、階高と言えない高さの壁も、層と層の間になる
     for w in (0..2).flat_map(|i| b.storey_walls(i)) {
         let height = w.top.z.0 - w.bottom.z.0;
@@ -277,6 +243,20 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
                 format!("walls.{}", w.id),
                 format!("壁の高さが {height} mm で、階高の範囲(2000〜6000 mm)にないので、1つの階の耐力壁として数えられるか決められません"),
             ));
+        }
+    }
+    // 屋外の壁を数えると、床面積と重さから除いた所の壁で、必要壁量を満たすことになる
+    if stops.is_empty() {
+        // 2階の張り出しの下は、真上に床があっても屋外なので、1階は床の範囲で確かめる
+        for (i, name, indoor) in [(0, "1階", b.storey_region(0)), (1, "2階", b.indoor(1))] {
+            for w in b.storey_walls(i).filter(|w| !indoor.is_beside(w.from, w.to)) {
+                stops.push(stop(
+                    format!("walls.{}", w.id),
+                    format!(
+                        "{name}の屋内の範囲に接していない部分があるので、耐力壁として数えられるか決められません。床か小屋梁面の書き忘れでないか確かめてください"
+                    ),
+                ));
+            }
         }
     }
     // 半階ずれた段差の境界では、1階の壁と2階の壁が、同じ線の上で高さも重なりうる
@@ -566,6 +546,76 @@ fn wall_row(b: &Building, w: &Wall) -> Option<WallRow> {
     })
 }
 
+/// 2階建ての面の重なりから、床、小屋梁面、吹抜けを判別できない所と、重さを集計できない所
+fn check_floors(b: &Building) -> Vec<(String, String)> {
+    let mut stops = Vec::new();
+    let on = |f: &Floor| format!("floors.{}", f.id);
+    for f in b.floors.iter().filter(|f| b.layer_of(f.height).is_none()) {
+        let message = "どの層にもない高さの床(小屋裏など)の面積と重さは、まだ計算できません。段差のある床や下屋の小屋梁面なら、その高さに名前を付けて layers に入れてください";
+        stops.push((on(f), message.into()));
+    }
+    let top = b.storeys[1].upper_layer;
+    let layers =
+        [(0, "床", b.storeys[0].lower_layer), (1, "床", b.storeys[1].lower_layer), (1, "小屋梁面", top)];
+    let missing: Vec<_> = layers.iter().filter(|(_, _, layer)| b.layer_region(*layer).is_empty()).collect();
+    for (storey, what, layer) in &missing {
+        let (storey, layer) = (&b.storeys[*storey].name, &b.layers[*layer].name);
+        let message = format!("{storey} の{what}がありません。層 {layer} のレベルで floors に書いてください");
+        stops.push((format!("storeys.{storey}"), message));
+    }
+    if !missing.is_empty() {
+        return stops;
+    }
+    let [first, second] = [0, 1].map(|i| b.storey_region(i));
+    let [indoor1, indoor2] = [0, 1].map(|i| b.indoor(i));
+    if !second.overlaps(&indoor2) {
+        let message = "2階の床の真上に小屋梁面がなく、すべて下屋とみなすので、2階の床がありません";
+        stops.push((format!("storeys.{}", b.storeys[1].name), message.into()));
+        return stops;
+    }
+    let open = Area::of([&first, &indoor1], |[floor, above]| floor && !above);
+    if !open.is_empty() {
+        let item = b.storey_floors(0).find(|f| !indoor1.contains(&f.region())).map_or(String::new(), on);
+        stops.push((
+            item,
+            format!(
+                "1階の床の真上に、2階の床も小屋梁面もない所が {} m² あります。屋内なら、その上の小屋梁面(下屋は2階の床の層、2階の屋根の下は小屋の層のレベル)を floors に書いてください。屋外なら、1階の床から除いてください",
+                ceil_text(open.area().0, 2)
+            ),
+        ));
+    }
+    let holes = Area::of([&first], |[floor]| floor).holes().outlines();
+    let holes: Region = holes.iter().map(Vec::as_slice).collect();
+    if holes.overlaps(&indoor1) {
+        // 張り出しではないので、集計の仕方によらず止める
+        let message = "1階の床が、上に2階の床か小屋梁面のある所を囲んでいて、そこに1階の床がありません。土間なども屋内なら、1階の床として floors に書いてください";
+        stops.push((b.storey_floors(0).next().map_or(String::new(), on), message.into()));
+        return stops;
+    }
+    let overhang = |f: &Floor| {
+        !Area::of([&f.region(), &indoor2, &first], |[f, above, below]| f && above && !below).is_empty()
+    };
+    if b.loads.aggregation == Aggregation::Outline
+        && let Some(f) = b.storey_floors(1).find(|f| overhang(f))
+    {
+        let message = "2階が1階の外側に張り出しています。重さの式が張り出しを想定していないため計算しません";
+        stops.push((on(f), message.into()));
+    }
+    // 2階の床の上の小屋梁面は、上の張り出しで確かめた
+    let porch = |f: &Floor| {
+        let beyond = |[f, floor, above, below]: [bool; 4]| f && !(floor && above) && !below;
+        !Area::of([&f.region(), &second, &indoor2, &first], beyond).is_empty()
+    };
+    let above = b.storey_floors(1).chain(b.layer_floors(top));
+    for f in above.filter(|f| porch(f)) {
+        stops.push((
+            on(f),
+            "真下に1階の床のない所に出ています。軒の出やポーチの屋根なら、1階の床の範囲までにしてください。1階の床をその下まで書けば、屋内として床面積と重さに入れます".into(),
+        ));
+    }
+    stops
+}
+
 fn assumptions(
     b: &Building,
     specs: &[&WallSpec],
@@ -574,7 +624,7 @@ fn assumptions(
 ) -> Vec<String> {
     let mut v: Vec<String> = [
         "確かめたのは壁量だけです。壁の配置(四分割法)、柱の小径、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。",
-        "床面積は、floors に書いた床の外形で囲む面積の合計です。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
+        "床面積は、floors に書いた床の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "見付面積は入力値です。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",
@@ -614,7 +664,7 @@ fn assumptions(
         v.push(format!("斜材 {diagonals} は、存在壁量に算入せず、図にも描いていません。"));
     }
     v.extend(seismic::assumptions(b));
-    if !b.storey_region(0).contains(&b.storey_region(1)) {
+    if !b.storey_region(0).contains(&b.indoor(1)) {
         v.push("2階が1階の外側に張り出しています。張り出しを支える部材は確かめていません。".into());
     }
     if b.standard_shear_coefficient < 0.3 {
