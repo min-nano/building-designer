@@ -66,12 +66,15 @@ fn only_the_rectangle_accepts_an_overhang() {
     let mut f = sample();
     let t = f.get_mut("frame.toml").unwrap();
     *t = t.replace("X5 = 3640", "X5 = 3640, X6 = 4550");
-    let t = f.get_mut("floor-2.toml").unwrap();
-    *t = t.replace(
-        r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#,
-        r#"[["X1", "Y1"], ["X6", "Y1"], ["X6", "Y5"], ["X1", "Y5"]]"#,
-    );
+    for file in ["floor-2.toml", "roof.toml"] {
+        let t = f.get_mut(file).unwrap();
+        *t = t.replace(
+            r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#,
+            r#"[["X1", "Y1"], ["X6", "Y1"], ["X6", "Y5"], ["X1", "Y5"]]"#,
+        );
+    }
     let a = analyze(&f);
+    assert_eq!((a.stops.len(), a.stops[0].item.as_str()), (1, "floors.F2"), "{:?}", a.stops);
     assert!(a.wall_quantity.is_none() && a.stops[0].message.contains("張り出して"));
     let t = f.get_mut("project.toml").unwrap();
     *t = t.replace(OUTLINE, RECTANGLE);
@@ -133,13 +136,26 @@ fn smaller_second_floor() {
         *t = t.replace(r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#, outline);
     };
     set(&mut f, "floor-1.toml", r#"[["X1", "Y1"], ["X7", "Y1"], ["X7", "Y6"], ["X1", "Y6"]]"#);
-    set(&mut f, "floor-2.toml", r#"[["X1", "Y1"], ["X6", "Y1"], ["X6", "Y6"], ["X1", "Y6"]]"#);
-    let w = ok(&f);
-    near(value(&w, "weight-1"), 241.6553428571429);
-    near(value(&w, "weight-2"), 80.01203142857143);
-    near(value(&w, "seismic-1"), 2465.8708454810503);
-    near(value(&w, "seismic-2"), 1117.5300306194747);
-    assert!(!w.ok);
+    set(&mut f, "roof.toml", r#"[["X1", "Y1"], ["X6", "Y1"], ["X6", "Y6"], ["X1", "Y6"]]"#);
+    let expect = |f: &bd_api::Files| {
+        let w = ok(f);
+        near(value(&w, "area-2"), 48.0);
+        near(value(&w, "weight-1"), 241.6553428571429);
+        near(value(&w, "weight-2"), 80.01203142857143);
+        near(value(&w, "seismic-1"), 2465.8708454810503);
+        near(value(&w, "seismic-2"), 1117.5300306194747);
+        assert!(!w.ok);
+        // 下屋とみなした面と面積を書く
+        assert!(w.assumptions.iter().any(|a| a.contains("真上に小屋梁面のない 32.00 m² は、下屋")));
+    };
+    // 下屋の小屋梁面は、2階の床と1枚で書いても、分けて書いても同じ
+    let mut one = f.clone();
+    set(&mut one, "floor-2.toml", r#"[["X1", "Y1"], ["X7", "Y1"], ["X7", "Y6"], ["X1", "Y6"]]"#);
+    expect(&one);
+    let floor = r#"[["X1", "Y1"], ["X6", "Y1"], ["X6", "Y6"], ["X1", "Y6"]] }
+F3 = { level = "2F梁", outline = [["X6", "Y1"], ["X7", "Y1"], ["X7", "Y6"], ["X6", "Y6"]]"#;
+    set(&mut f, "floor-2.toml", floor);
+    expect(&f);
 }
 
 /// 1階の Y3 通りに間仕切壁を足した見本。柱は X1、X2、X3 の位置にある
@@ -329,37 +345,24 @@ F3 = { level = "2F梁", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X
     for id in ["area-2", "wall-area-2", "seismic-1", "seismic-2"] {
         near(value(&w, id), value(&one, id));
     }
-    // 1枚を減らすと、面積も減る
+    // 1枚を減らすと、その範囲は吹抜けになる
     let half = split_floor(
         r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }"#,
     );
-    near(value(&ok(&half), "area-2"), 3.64 * 1.82);
+    let w = ok(&half);
+    near(value(&w, "area-2"), 3.64 * 1.82);
+    near(value(&w, "indoor-2"), 3.64 * 3.64);
 }
 
 #[test]
 fn stops_where_a_floor_cannot_be_counted() {
     for (parts, item, message) in [
         ("", "storeys.2F", "2F の床がありません。層 2F床 のレベルで"),
-        // まわりだけに床がある
-        (
-            r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y2"], ["X1", "Y2"]] }
-F3 = { level = "2F梁", outline = [["X1", "Y4"], ["X5", "Y4"], ["X5", "Y5"], ["X1", "Y5"]] }
-F4 = { level = "2F梁", outline = [["X1", "Y2"], ["X2", "Y2"], ["X2", "Y4"], ["X1", "Y4"]] }
-F5 = { level = "2F梁", outline = [["X4", "Y2"], ["X5", "Y2"], ["X5", "Y4"], ["X4", "Y4"]] }"#,
-            "floors.F2",
-            "吹抜けか中庭か",
-        ),
         (
             r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
 F3 = { level = "2F梁", offset = [0, 0, 1200], outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y3"], ["X1", "Y3"]] }"#,
             "floors.F3",
-            "段差のある床なら",
-        ),
-        (
-            r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
-F3 = { level = "RFL", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y3"], ["X1", "Y3"]] }"#,
-            "floors.F3",
-            "屋上",
+            "段差のある床や下屋",
         ),
     ] {
         let a = analyze(&split_floor(parts));
