@@ -206,3 +206,45 @@ fn floors_of_one_layer_must_not_overlap() {
     let m: Vec<_> = a.diagnostics.iter().map(|d| d.message.as_str()).collect();
     assert!(m.len() == 1 && m[0].contains("同じ層 2F床 の F2 と、平面で重なって"), "{m:?}");
 }
+
+/// レベルごとには階高になる相手があっても、重なる床や壁の高さが階高にならなければ、数えない
+#[test]
+fn heights_between_overlapping_floors_are_checked() {
+    // 上げた1階の床の上に、上げていない2階の床が重なる。階高は 2800 − 1400 mm
+    let low = |f: &mut Files| {
+        replace(f, "floor-2.toml", r#"level = "2F段差", outline"#, r#"level = "2F梁", outline"#);
+    };
+    let mut f = split_level();
+    low(&mut f);
+    let expect = |f: &Files, height: &str| {
+        let a = analyze(f);
+        let m: Vec<_> = a.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert!(m.len() == 1 && m[0].starts_with("floors.F3: 真下の F4 の床からの高さが"), "{m:?}");
+        assert!(m[0].contains(height), "{m:?}");
+    };
+    expect(&f, "が 1400 mm で、1F の階高");
+    // 1階の床を2階の床より高くする。階高は負になる
+    let mut f = split_level();
+    low(&mut f);
+    replace(
+        &mut f,
+        "frame.toml",
+        r#"{ base = "1F土台", offset = 1400 }"#,
+        r#"{ base = "1F土台", offset = 3000 }"#,
+    );
+    replace(
+        &mut f,
+        "frame.toml",
+        r#"{ base = "2F梁", offset = 1400 }"#,
+        r#"{ base = "2F梁", offset = 2500 }"#,
+    );
+    replace(&mut f, "frame.toml", "RFL = { height = 7400 }", "RFL = { height = 8000 }");
+    expect(&f, "が -200 mm で、1F の階高");
+    // 段差の境界の、上げた1階の床から、上げていない2階の床までの壁
+    let mut f = split_level();
+    let w = r#"W9 = { spec = "B", from = ["X1", "Y5"], to = ["X2", "Y5"], bottom = "1F土台""#;
+    replace(&mut f, "floor-1.toml", w, &w.replace("1F土台", "1F段差"));
+    let (item, message) = stop(&f);
+    assert_eq!(item, "walls.W9");
+    assert!(message.contains("壁の高さが 1400 mm"), "{message}");
+}

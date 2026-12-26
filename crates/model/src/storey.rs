@@ -9,8 +9,8 @@ use crate::position::Frame;
 use crate::units::{Mm, SquareMeter};
 use crate::{Building, EPS_MM, FloorLayer, Height, Storey, WindArea};
 
-/// 横架材の天端どうしの距離として受け付ける範囲 mm
-const HEIGHTS: std::ops::RangeInclusive<f64> = 2_000.0..=6_000.0;
+/// 横架材の天端どうしの距離(階高)として受け付ける範囲 mm
+pub const STOREY_HEIGHTS: std::ops::RangeInclusive<f64> = 2_000.0..=6_000.0;
 
 /// 床の基準の高さと、横架材の天端の差の上限 mm。レベルの指し間違いを見つけるため
 const MAX_FLOOR_DEPTH: f64 = 600.0;
@@ -53,7 +53,7 @@ fn read_layer(t: &Table, name: &str, frame: &Frame) -> Option<Vec<usize>> {
     Some(levels)
 }
 
-/// 1つでも読めない階があれば None
+/// 1つでも読めない階があるか、層の数と合わなければ None
 pub(crate) fn read(
     t: &Table,
     layers: Option<&[FloorLayer]>,
@@ -80,6 +80,7 @@ pub(crate) fn read(
             storeys.len(),
             layers.len()
         ));
+        return None;
     }
     storeys.into_iter().collect()
 }
@@ -101,7 +102,7 @@ fn check(t: &Table, s: &Storey, [lower, upper]: [&FloorLayer; 2], frame: &Frame)
     };
     let (Some(lower), Some(upper)) = (heights(lower), heights(upper)) else { return };
     // どのレベルにも、相手の層に、階高になる距離のレベルが要る
-    let fits = |low: f64, high: f64| HEIGHTS.contains(&(high - low));
+    let fits = |low: f64, high: f64| STOREY_HEIGHTS.contains(&(high - low));
     let odd = (upper.iter().find(|(_, z)| !lower.iter().any(|(_, low)| fits(*low, *z))))
         .or_else(|| lower.iter().find(|(_, z)| !upper.iter().any(|(_, high)| fits(*z, *high))));
     if let Some(&(level, _)) = odd {

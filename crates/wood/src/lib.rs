@@ -10,8 +10,8 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Building, Direction, EPS_MM, Floor, GridLine, LATER_AMENDMENT, MemberRole, Source, Wall, WallCombination,
-    WallSpec,
+    Building, Direction, EPS_MM, Floor, GridLine, LATER_AMENDMENT, MemberRole, STOREY_HEIGHTS, Source, Wall,
+    WallCombination, WallSpec,
 };
 use serde::Serialize;
 
@@ -255,6 +255,16 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
                 .map_or(String::new(), |f| format!("floors.{}", f.id)),
             "2階が1階の外側に張り出しています。重さの式が張り出しを想定していないため計算しません".into(),
         ));
+    }
+    // 段差の境界では、低い床から高い床までのように、階高と言えない高さの壁も、層と層の間になる
+    for w in (0..2).flat_map(|i| b.storey_walls(i)) {
+        let height = w.top.z.0 - w.bottom.z.0;
+        if !STOREY_HEIGHTS.contains(&height) {
+            stops.push(stop(
+                format!("walls.{}", w.id),
+                format!("壁の高さが {height} mm で、階高の範囲(2000〜6000 mm)にないので、1つの階の耐力壁として数えられるか決められません"),
+            ));
+        }
     }
     if !stops.is_empty() {
         return Err(stops);

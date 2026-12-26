@@ -507,6 +507,25 @@ fn check_floors(b: &Building, docs: &Docs) {
             error(format!("同じ層 {layer} の {} と、平面で重なっています", o.id));
         }
     }
+    // レベルどうしの距離が範囲に入る相手があっても、実際に重なる床の間の階高が範囲に入るとは限らない。
+    // 段差のない層どうしの階高は、階の側で確かめてある
+    for storey in (0..b.storeys.len()).filter(|&i| b.is_stepped(i) || b.is_stepped(i + 1)) {
+        for upper in b.storey_floors(storey + 1) {
+            let height = |lower: &Floor| upper.height.z.0 - lower.height.z.0;
+            let odd = |lower: &&Floor| {
+                !STOREY_HEIGHTS.contains(&height(lower)) && lower.region().overlaps(&upper.region())
+            };
+            if let Some(lower) = b.storey_floors(storey).find(odd) {
+                let message = format!(
+                    "真下の {} の床からの高さが {} mm で、{} の階高の範囲(2000〜6000 mm)にありません",
+                    lower.id,
+                    height(lower),
+                    b.storeys[storey].name
+                );
+                error_on(b, docs, format!("floors.{}", upper.id), message);
+            }
+        }
+    }
 }
 
 fn check_members(b: &Building, docs: &Docs) {

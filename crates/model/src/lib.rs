@@ -25,7 +25,7 @@ pub use geometry::{Point, Region, area, on_segment};
 pub use line::LineWidth;
 pub use parse::parse;
 pub use source::{LATER_AMENDMENT, Source};
-pub use storey::Piece;
+pub use storey::{Piece, STOREY_HEIGHTS};
 
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
