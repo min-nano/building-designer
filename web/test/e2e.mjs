@@ -179,6 +179,18 @@ try {
   await page.selectOption('#aggregation', 'outline');
   assert.equal(await page.inputValue('#text'), start);
 
+  // 床の仕様と積載を選び直すと、その床の行だけが変わり、計算し直す
+  const stock = start.replace('[floor_specs]\n', '[floor_specs]\n"モルタル" = { weight = 1.10 }\n').replace('[live_loads]\n', '[live_loads]\n"書庫" = { seismic = 2.10 }\n');
+  await page.fill('#text', stock);
+  assert.equal(await page.inputValue('#spec-F2'), '合板24');
+  await page.selectOption('#spec-F2', 'モルタル');
+  await page.selectOption('#live_load-F2', '書庫');
+  assert.equal(await page.inputValue('#text'), stock.replace('spec = "合板24", live_load = "居室"', 'spec = "モルタル", live_load = "書庫"'));
+  assert.match(await page.textContent('#step-floor-2 summary'), /42\.40 \[kN\]/); // (1.10+2.10)×13.2496
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'live_load-F2');
+  await shot(page, 'floor-loads');
+  await page.fill('#text', start);
+
   // 図の縮尺が用紙に収まらないと、計算書を作れない理由を示し、ほかの操作は続けられる
   await page.fill('#text', start.replace('scale = "auto"', 'scale = "1/20"'));
   assert.equal(await page.inputValue('#scale'), '1/20');

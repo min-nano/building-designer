@@ -5,8 +5,9 @@
 
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
 use bd_model::seismic::{Aggregation, INNER_WALL_HEIGHT, Loads};
-use bd_model::units::{SquareMeter, WallCm};
+use bd_model::units::{KnPerM2, SquareMeter, WallCm};
 use bd_model::{Area, Building, Floor, Source};
+use serde::Serialize;
 
 const TOOL: Source = Source {
     title: "日本住宅・木材技術センター 表計算ツール(在来軸組工法用)ver1.2",
@@ -36,6 +37,58 @@ struct Storey {
     height: f64,
 }
 
+/// 仕様と積載の組が同じ床の集まり
+#[derive(Debug, Clone, Serialize)]
+pub struct FloorLoad {
+    /// 床の仕様の id
+    pub spec: String,
+    /// 積載の id
+    pub live_load: String,
+    /// G4 床の自重
+    pub weight: KnPerM2,
+    /// P1 積載(地震用)
+    pub seismic: KnPerM2,
+    pub floors: Vec<FloorPart>,
+}
+
+/// 1枚の面のうち、床として数える部分
+#[derive(Debug, Clone, Serialize)]
+pub struct FloorPart {
+    pub id: String,
+    pub area: SquareMeter,
+}
+
+impl FloorLoad {
+    pub fn area(&self) -> SquareMeter {
+        SquareMeter(self.floors.iter().map(|f| f.area.0).sum())
+    }
+}
+
+/// 2階の床を、仕様と積載の組ごとにまとめる。順は、組が初めて現れた順
+pub(crate) fn floor_loads(b: &Building) -> Vec<FloorLoad> {
+    let indoor = b.indoor(1);
+    let mut out: Vec<FloorLoad> = Vec::new();
+    for f in b.storey_floors(1) {
+        let part = Area::of([&f.region(), &indoor], |[face, above]| face && above);
+        // 下屋の小屋梁面には仕様も積載もない。床になる面で書かれていなければ、先に止めてある
+        let spec = f.spec.as_deref().and_then(|id| b.floor_spec(id));
+        let live_load = f.live_load.as_deref().and_then(|id| b.live_load(id));
+        let (false, Some(spec), Some(live)) = (part.is_empty(), spec, live_load) else { continue };
+        let part = FloorPart { id: f.id.clone(), area: part.area() };
+        match out.iter_mut().find(|l| l.spec == spec.id && l.live_load == live.id) {
+            Some(l) => l.floors.push(part),
+            None => out.push(FloorLoad {
+                spec: spec.id.clone(),
+                live_load: live.id.clone(),
+                weight: spec.weight,
+                seismic: live.seismic,
+                floors: vec![part],
+            }),
+        }
+    }
+    out
+}
+
 /// 位を指定して切り上げる。計算機の丸めで生じた端数では繰り上げない。
 fn round_up(v: f64, unit: f64) -> f64 {
     let n = v / unit;
@@ -48,7 +101,13 @@ pub(crate) fn ai(alpha: f64, t: f64) -> f64 {
 }
 
 /// 1階、2階の必要壁量と、そこまでの段。`height` は建築物の高さ m で、長方形と仮定するときは階の部分だけの高さ
-fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step>, [f64; 2]) {
+fn calculate(
+    l: &Loads,
+    floors: &[FloorLoad],
+    co: f64,
+    storeys: [Storey; 2],
+    height: f64,
+) -> (Vec<Step>, [f64; 2]) {
     let rectangle = l.aggregation == Aggregation::Rectangle;
     let source = if rectangle { TOOL } else { WEIGHT };
     let mut steps = Vec::new();
@@ -145,7 +204,17 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
     });
 
     let [a1, a2] = storeys.map(|s| s.area);
-    let floor = l.floor.0 + l.live.0;
+    let floor = floors.iter().map(|f| (f.weight.0 + f.seismic.0) * f.area().0).sum::<f64>();
+    let parts = floors.iter().map(|f| format!("({}+{})×{:.3}", f.weight.0, f.seismic.0, f.area().0));
+    steps.push(step(
+        "floor-2",
+        "2階の床と積載の重さ Wf2",
+        "Σ(床 G4 + 積載 P1)·面積、仕様と積載の組ごと",
+        parts.collect::<Vec<_>>().join(" + "),
+        floor,
+        format!("{} [kN]", ceil_text(floor, 2)),
+        source,
+    ));
     let w2 = if void { roof * upper + 0.5 * walls[1] * a2 } else { (roof + 0.5 * walls[1]) * a2 };
     steps.push(step(
         "weight-2",
@@ -160,17 +229,15 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
         format!("{} [kN]", ceil_text(w2, 2)),
         interpreted(void),
     ));
-    let w1 = roof * a1.max(upper) + (walls[1] + floor) * a2 + 0.5 * walls[0] * a1;
+    let w1 = roof * a1.max(upper) + walls[1] * a2 + floor + 0.5 * walls[0] * a1;
     steps.push(step(
         "weight-1",
         "1階が地震時に負担する重さ Σw1",
-        &format!("gr·(Af1 と {upper_name} の大きい方) + (g2 + 床 G4 + 積載 P1)·Af2 + 0.5·g1·Af1"),
+        &format!("gr·(Af1 と {upper_name} の大きい方) + g2·Af2 + Wf2 + 0.5·g1·Af1"),
         format!(
-            "{roof:.3}×{:.3} + ({:.3}+{}+{})×{a2:.3} + 0.5×{:.3}×{a1:.3}",
+            "{roof:.3}×{:.3} + {:.3}×{a2:.3} + {floor:.3} + 0.5×{:.3}×{a1:.3}",
             a1.max(upper),
             walls[1],
-            l.floor.0,
-            l.live.0,
             walls[0]
         ),
         w1,
@@ -258,13 +325,13 @@ fn size(b: &Building, storey: usize) -> Storey {
 }
 
 /// 地震力に対する必要壁量。結果は1階、2階の順。
-pub(crate) fn required(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
+pub(crate) fn required(b: &Building, floors: &[FloorLoad]) -> (Vec<Step>, [WallCm; 2]) {
     let storeys = [0, 1].map(|i| size(b, i));
     let height = match b.loads.aggregation {
         Aggregation::Outline => b.height.0,
         Aggregation::Rectangle => b.stack_height().0 / 1000.0,
     };
-    let (steps, required) = calculate(&b.loads, b.standard_shear_coefficient, storeys, height);
+    let (steps, required) = calculate(&b.loads, floors, b.standard_shear_coefficient, storeys, height);
     (steps, required.map(WallCm))
 }
 
@@ -314,7 +381,6 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use bd_model::units::KnPerM2;
 
     /// 実物の表計算ツール(ver1.2)に同じ値を入れて得た結果と比べる。作り方は docs/verification.md
     #[test]
@@ -335,13 +401,20 @@ mod tests {
                 wall_insulation: kn(9),
                 window: KnPerM2(0.4),
                 inner_wall: KnPerM2(0.2),
-                floor: KnPerM2(0.61),
-                live: KnPerM2(0.6),
                 aggregation_place: Default::default(),
             };
             // 周長は使わない
             let storey = |area, height| Storey { area, indoor: area, perimeter: f64::NAN, height };
-            let (steps, _) = calculate(&loads, c[2], [storey(c[3], c[0]), storey(c[4], c[1])], c[0] + c[1]);
+            let floor = FloorPart { id: String::new(), area: SquareMeter(c[4]) };
+            let floors = [FloorLoad {
+                spec: String::new(),
+                live_load: String::new(),
+                weight: KnPerM2(0.61),
+                seismic: KnPerM2(0.6),
+                floors: vec![floor],
+            }];
+            let (steps, _) =
+                calculate(&loads, &floors, c[2], [storey(c[3], c[0]), storey(c[4], c[1])], c[0] + c[1]);
             let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
             // ツールの重さは1階の床面積あたり
             for (id, expected) in [("weight-1", c[10]), ("weight-2", c[11])] {

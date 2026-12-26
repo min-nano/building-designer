@@ -2,12 +2,13 @@
 
 ## 計算
 
-[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs) の期待値にしています。
+[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs) の期待値にしています。
 
 | 建物 | 1階 地震力 cm | 2階 地震力 cm |
 |---|---|---|
 | 見本(1階・2階とも 3.64 m × 3.64 m) | 740.092 | 377.759 |
 | 1階 10 m × 8 m、2階 6 m × 8 m(残りは下屋) | 2465.871 | 1117.530 |
+| 見本の2階の東半分だけ、床の自重を 1.10、積載を 2.10 kN/m² にする | 874.616 | 392.725 |
 | 見本の2階に 1.82 m × 1.82 m の吹抜け | 692.676 | 368.622 |
 | 同じ吹抜けで、長方形と仮定する集計 | 476.986 | 268.304 |
 | 見本の真ん中に、1階から空まで抜ける 1.82 m × 1.82 m の中庭 | 850.062 | 416.702 |

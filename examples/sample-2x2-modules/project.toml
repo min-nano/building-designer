@@ -25,8 +25,13 @@ outer_wall = 0.60          # G2 外壁。壁面あたり
 wall_insulation = 0.07     # D3 外壁断熱材。壁面あたり
 window = 0.40              # D4 窓。開口面あたり
 inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m のときの値
-floor = 0.61               # G4 床。床面積あたり
-live = 0.60                # P1 積載(地震用)。床面積あたり
+
+# 床の仕様と積載。floors の spec と live_load で、床ごとに選ぶ。重さは床面積あたり
+[floor_specs]
+"合板24" = { weight = 0.61 }   # weight は床の自重 G4
+
+[live_loads]
+"居室" = { seismic = 0.60 }    # seismic は地震用の積載 P1
 
 # 壁の仕様。面材1面、筋かい1組ごとに分け、walls で重ねて配置する。A、B、… は図に書く符号
 [wall_specs]

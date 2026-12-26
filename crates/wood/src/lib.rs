@@ -5,6 +5,8 @@
 
 mod seismic;
 
+pub use seismic::{FloorLoad, FloorPart};
+
 use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
 use bd_model::units::{Mm, WallCm};
@@ -155,6 +157,8 @@ pub struct Judgement {
 pub struct WallQuantity {
     /// 荷重から必要壁量までの計算過程
     pub steps: Vec<Step>,
+    /// 2階の床の仕様と積載
+    pub floor_loads: Vec<FloorLoad>,
     /// 1階、2階に配置した要素。上下端がその場所の階の床と天井にそろうもの
     pub walls: [Vec<WallRow>; 2],
     /// 階の途中で終わるか階をまたぐので、存在壁量に算入していない壁の id
@@ -301,7 +305,8 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         used.push(COMBINATION);
     }
 
-    let (mut steps, seismic) = seismic::required(b);
+    let floor_loads = seismic::floor_loads(b);
+    let (mut steps, seismic) = seismic::required(b, &floor_loads);
     let mut judgements = Vec::new();
     for (storey, area) in b.storeys.iter().map(|s| s.wind_area).enumerate() {
         for direction in [Direction::X, Direction::Y] {
@@ -346,7 +351,19 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             source: s.element.source(),
         })
         .collect();
-    Ok(WallQuantity { steps, walls, uncounted, segments, specs, lines, judgements, sources, assumptions, ok })
+    Ok(WallQuantity {
+        steps,
+        floor_loads,
+        walls,
+        uncounted,
+        segments,
+        specs,
+        lines,
+        judgements,
+        sources,
+        assumptions,
+        ok,
+    })
 }
 
 /// 1つの線の上にある壁を、要素の重なりが変わる位置で区切る。`rows` は `walls` と同じ並び。
@@ -572,6 +589,27 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         let message = "2階の床の真上に小屋梁面がなく、すべて下屋とみなすので、2階の床がありません";
         stops.push((format!("storeys.{}", b.storeys[1].name), message.into()));
         return stops;
+    }
+    // 重さを使わない1階の床では、書いてあってもなくてもよい
+    for f in b.storey_floors(1).chain(b.layer_floors(top)) {
+        let chosen = [("spec", &f.spec), ("live_load", &f.live_load)];
+        let is_floor = b.layer_of(f.height) != Some(top) && f.region().overlaps(&indoor2);
+        let odd = |(_, id): &&(&'static str, &Option<String>)| id.is_some() != is_floor;
+        let keys: Vec<_> = chosen.iter().filter(odd).map(|(key, _)| *key).collect();
+        if keys.is_empty() {
+            continue;
+        }
+        let keys = keys.join(" と ");
+        let message = if is_floor {
+            format!(
+                "2階の床の重さを決める {keys} がありません。floor_specs の床の仕様と、live_loads の積載から選んで書いてください"
+            )
+        } else {
+            format!(
+                "真上に上の層の面がないので小屋梁面とみなします。床と積載の重さは加えられないので、{keys} は書けません。屋上やバルコニーには、まだ対応していません"
+            )
+        };
+        stops.push((on(f), message));
     }
     let open = Area::of([&first, &indoor1], |[floor, above]| floor && !above);
     if !open.is_empty() {

@@ -66,11 +66,14 @@ fn one_module_can_be_used_twice_and_added_to() {
     *text = text.replace("  # 小屋梁面\n", "\n");
     let outline = "outline = [[\"X1\", \"Y1\"], [\"X5\", \"Y1\"], [\"X5\", \"Y5\"], [\"X1\", \"Y5\"]]";
     let mut rest = text.replace("[floors]\n", "");
-    for (id, beam) in [("F1", "1F土台"), ("F2", "2F梁"), ("RF", "RFL")] {
-        let line = format!("{id} = {{ level = \"{beam}\", {outline} }}\n");
+    let loads = ["spec = \"合板24\"", "live_load = \"居室\""];
+    for (id, beam, loads) in [("F1", "1F土台", &[][..]), ("F2", "2F梁", &loads), ("RF", "RFL", &[])] {
+        let level = format!("level = \"{beam}\"");
+        let row = [&[level.as_str()], loads].concat();
+        let line = format!("{id} = {{ {}, {outline} }}\n", row.join(", "));
         assert!(rest.contains(&line));
         rest = rest.replace(&line, "");
-        rest += &format!("\n[floors.{id}]\nlevel = \"{beam}\"\nimport = \"outline.toml\"\n");
+        rest += &format!("\n[floors.{id}]\n{}\nimport = \"outline.toml\"\n", row.join("\n"));
     }
     let f = files(&[("project.toml", &rest), ("outline.toml", outline)]);
     assert_eq!(result(&f), result(&one));

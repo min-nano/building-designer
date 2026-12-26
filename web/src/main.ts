@@ -158,6 +158,27 @@ function loadAggregation(): HTMLElement {
   return el('div', { className: 'size' }, el('label', {}, '重さの集計', select));
 }
 
+// ---- 2階の床の仕様と積載 ----
+function floorRows(): (string | Node)[][] {
+  const { floor_specs, live_loads } = analysis.building!;
+  const pick = (floor: string, key: 'spec' | 'live_load', label: string, now: string, options: [string, number][]) => {
+    const id = `${key}-${floor}`, place = analysis.floor_places[floor]!;
+    const select = el('select', { id, ariaLabel: `${floor} の${label}` }, ...options.map(([value, weight]) =>
+      el('option', { value, selected: value === now }, `${value}(${weight} kN/m²)`))) as HTMLSelectElement;
+    select.onchange = () => {
+      change({ ...files, [place.file]: engine.setValue(files[place.file]!, [...place.path, key], JSON.stringify(select.value)) });
+      document.getElementById(id)?.focus();
+    };
+    return select;
+  };
+  return analysis.wall_quantity!.floor_loads.flatMap((l) => l.floors.map((f): (string | Node)[] => [
+    f.id,
+    pick(f.id, 'spec', '仕様', l.spec, floor_specs.map((s) => [s.id, s.weight])),
+    pick(f.id, 'live_load', '積載', l.live_load, live_loads.map((x) => [x.id, x.seismic])),
+    f.area.toFixed(2),
+  ]));
+}
+
 // ---- 計算書の用紙と縮尺 ----
 const PAPERS = ['A4', 'A4横', 'A3', 'A3横'];
 const SCALES = [30, 50, 100, 150, 200];
@@ -209,6 +230,8 @@ function drawResult() {
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
       `${j.storey}階 ${j.direction.toUpperCase()}`, up(j.required), down(j.existing), j.sufficiency_text,
       el('span', { className: j.ok ? 'ok' : 'ng' }, j.ok ? 'OK' : 'NG')])),
+    el('h3', {}, '2階の床の重さ'),
+    table(['床', '仕様(自重)', '積載(地震用)', '面積 [m²]'], floorRows()),
     el('h3', {}, '必要壁量の計算過程'),
     ...w.steps.map((s) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
       el('summary', {}, s.title, el('b', {}, s.result)),

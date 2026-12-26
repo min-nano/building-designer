@@ -142,6 +142,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         s,
         "]\n重さは、かっこの中の面積 1 m² あたりの入力値です。内壁は階高 2.8 m のときの値で、階高に比例させます。\n"
     )?;
+    floor_loads(s, w)?;
 
     writeln!(s, "= 前提と、この版で確かめていないこと\n")?;
     for a in &w.assumptions {
@@ -192,8 +193,6 @@ fn load_rows(l: &Loads) -> Vec<(&'static str, String)> {
         ("外壁断熱材 D3(壁面)", l.wall_insulation),
         ("窓 D4(開口面)", l.window),
         ("内壁 G3(床面積)", l.inner_wall),
-        ("床 G4(床面積)", l.floor),
-        ("積載(地震用) P1(床面積)", l.live),
     ];
     let mut rows = vec![
         ("重さの集計", aggregation.to_string()),
@@ -202,6 +201,32 @@ fn load_rows(l: &Loads) -> Vec<(&'static str, String)> {
     ];
     rows.extend(weights.map(|(name, v)| (name, format!("{} [kN/m²]", v.0))));
     rows
+}
+
+/// 2階の床の仕様と積載。同じ組の床は1行にまとめる
+fn floor_loads(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
+    writeln!(
+        s,
+        "#table(columns: (1fr, auto, auto, auto, auto, auto), align: (left, left, right, left, right, right),"
+    )?;
+    writeln!(
+        s,
+        "table.header([2階の床], [仕様], [床 G4 \\[kN/m²\\]], [積載], [地震用 P1 \\[kN/m²\\]], [面積 \\[m²\\]]),"
+    )?;
+    for x in &w.floor_loads {
+        let ids: Vec<&str> = x.floors.iter().map(|f| f.id.as_str()).collect();
+        writeln!(
+            s,
+            "[#{}], [#{}], [{}], [#{}], [{}], [{:.2}],",
+            text(&ids.join("、")),
+            text(&x.spec),
+            x.weight.0,
+            text(&x.live_load),
+            x.seismic.0,
+            x.area().0
+        )?;
+    }
+    writeln!(s, ")\n\n1階の床と積載の重さは、地震力に入れていません。\n")
 }
 
 /// 長い番号を折り返せるように区切る

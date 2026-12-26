@@ -40,15 +40,18 @@ def required(
 
 
 def general(
-    a1: float, a2: float, roof2: float, edge1: float, edge2: float, h1: float = 2.8, h2: float = 2.7, h: float = 7.2
+    a1: float, a2: float, roof2: float, edge1: float, edge2: float, h1: float = 2.8, h2: float = 2.7, h: float = 7.2,
+    floor2: float | None = None
 ) -> dict[str, float]:
-    """床面積 a1、a2、2階の屋根が載る面積 roof2、各階の外壁の長さ edge1、edge2 を分けて与える。吹抜けや中庭のある建物"""
+    """床面積 a1、a2、2階の屋根が載る面積 roof2、各階の外壁の長さ edge1、edge2 を分けて与える。吹抜けや中庭のある建物。
+
+    floor2 は2階の床と積載の重さの合計 kN。床ごとに仕様と積載が違うときに与える"""
     def shell(edge: float, height: float) -> float:
         return edge * height * ((1 - OPENING) * (OUTER + INSULATION) + OPENING * WINDOW)
     wall1 = shell(edge1, h1) + INNER * a1 * h1 / 2.8
     wall2 = shell(edge2, h2) + INNER * a2 * h2 / 2.8
     w2 = roof(roof2) + wall2 / 2
-    w1 = roof(a1) + wall2 + a2 * (FLOOR + LIVE) + wall1 / 2
+    w1 = roof(a1) + wall2 + (a2 * (FLOOR + LIVE) if floor2 is None else floor2) + wall1 / 2
     return result(w1, w2, 0.03 * h)
 
 
@@ -83,3 +86,5 @@ S, V = 3.64**2, 1.82**2
 print("見本の2階に 1.82×1.82 の吹抜け", general(S, S - V, S, 4 * 3.64, 4 * 3.64))
 print("同じ吹抜け、長方形と仮定", rectangle(S, S - V, S))
 print("見本の真ん中に、1階から空まで抜ける 1.82×1.82 の中庭", general(S - V, S - V, S - V, 6 * 3.64, 6 * 3.64))
+# 西半分は自重 0.61、積載 0.60。東半分は自重 1.10、積載 2.10
+print("見本の2階の東半分だけ、床の仕様と積載を変える", general(S, S, S, 4 * 3.64, 4 * 3.64, floor2=S / 2 * 0.61 + S / 2 * 0.60 + S / 2 * 1.10 + S / 2 * 2.10))

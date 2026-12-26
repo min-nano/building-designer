@@ -15,7 +15,7 @@ pub enum Aggregation {
     Rectangle,
 }
 
-/// 部位の面積あたりの重さと、集計の条件。記号は国土交通省の補足資料に合わせる。
+/// 部位の面積あたりの重さと、集計の条件。床と積載は、床ごとに選ぶので [`crate::FloorSpec`] と [`crate::LiveLoad`] にある。記号は国土交通省の補足資料に合わせる。
 #[derive(Debug, Clone, Serialize)]
 pub struct Loads {
     pub aggregation: Aggregation,
@@ -37,10 +37,6 @@ pub struct Loads {
     pub window: KnPerM2,
     /// G3 内壁(床面積。階高 [`INNER_WALL_HEIGHT`] のとき)
     pub inner_wall: KnPerM2,
-    /// G4 床(床面積)
-    pub floor: KnPerM2,
-    /// P1 積載(床面積、地震用)
-    pub live: KnPerM2,
     /// `aggregation` が書かれた場所
     #[serde(skip)]
     pub aggregation_place: Place,
@@ -62,11 +58,10 @@ impl Loads {
         });
         let roof_area_ratio = t.number("roof_area_ratio", 1.0..=3.0);
         let opening_ratio = t.number("opening_ratio", 0.0..=0.9);
-        let v = |k: &str| t.number(k, 0.0..=20.0).map(KnPerM2);
+        let v = |k: &str| t.weight(k);
         let (roof, solar, ceiling_insulation) = (v("roof"), v("solar"), v("ceiling_insulation"));
         let (outer_wall, wall_insulation) = (v("outer_wall"), v("wall_insulation"));
         let (window, inner_wall) = (v("window"), v("inner_wall"));
-        let (floor, live) = (v("floor"), v("live"));
         t.finish();
         Some(Self {
             aggregation: aggregation?,
@@ -79,8 +74,6 @@ impl Loads {
             wall_insulation: wall_insulation?,
             window: window?,
             inner_wall: inner_wall?,
-            floor: floor?,
-            live: live?,
             aggregation_place: t.place_of(KEY),
         })
     }

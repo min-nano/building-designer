@@ -24,8 +24,13 @@ outer_wall = 0.60          # G2 外壁。壁面あたり
 wall_insulation = 0.07     # D3 外壁断熱材。壁面あたり
 window = 0.40              # D4 窓。開口面あたり
 inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m のときの値
-floor = 0.61               # G4 床。床面積あたり
-live = 0.60                # P1 積載(地震用)。床面積あたり
+
+# 床の仕様と積載。floors の spec と live_load で、床ごとに選ぶ。重さは床面積あたり
+[floor_specs]
+"合板24" = { weight = 0.61 }   # weight は床の自重 G4
+
+[live_loads]
+"居室" = { seismic = 0.60 }    # seismic は地震用の積載 P1
 
 # 通り芯の位置 mm
 [grid]
@@ -66,7 +71,7 @@ RFL = { height = 6022 }                   # 小屋の横架材(軒桁、小屋�
 # 床と小屋梁面。level は横架材の天端。真上に上の層の面があれば床、なければ小屋梁面とみなす
 [floors]
 F1 = { level = "1F土台", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
-F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
+F2 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
 RF = { level = "RFL", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }  # 小屋梁面
 
 # 柱と横架材。役割は role で決める。from と to は両端の位置と高さで、C1〜C4 は小屋まで届く通し柱。

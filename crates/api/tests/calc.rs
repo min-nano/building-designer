@@ -328,7 +328,7 @@ fn stops_outside_the_supported_range() {
 fn split_floor(parts: &str) -> bd_api::Files {
     edited(
         "floor-2.toml",
-        r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }"#,
+        r#"F2 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }"#,
         &format!("{parts}\n"),
     )
 }
@@ -338,8 +338,8 @@ fn floors_of_a_storey_are_added() {
     // 分けて書いても、面積、外周、必要壁量は1枚のときと同じ
     let one = ok(&sample());
     let two = split_floor(
-        r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }
-F3 = { level = "2F梁", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]] }"#,
+        r#"F2 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }
+F3 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]] }"#,
     );
     let w = ok(&two);
     for id in ["area-2", "wall-area-2", "seismic-1", "seismic-2"] {
@@ -347,7 +347,7 @@ F3 = { level = "2F梁", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X
     }
     // 1枚を減らすと、その範囲は吹抜けになる
     let half = split_floor(
-        r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }"#,
+        r#"F2 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }"#,
     );
     let w = ok(&half);
     near(value(&w, "area-2"), 3.64 * 1.82);
@@ -359,8 +359,8 @@ fn stops_where_a_floor_cannot_be_counted() {
     for (parts, item, message) in [
         ("", "storeys.2F", "2F の床がありません。層 2F床 のレベルで"),
         (
-            r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
-F3 = { level = "2F梁", offset = [0, 0, 1200], outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y3"], ["X1", "Y3"]] }"#,
+            r#"F2 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
+F3 = { level = "2F梁", offset = [0, 0, 1200], spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y3"], ["X1", "Y3"]] }"#,
             "floors.F3",
             "段差のある床や下屋",
         ),
