@@ -207,7 +207,7 @@ fn load_rows(l: &Loads) -> Vec<(&'static str, String)> {
 fn floor_loads(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
     writeln!(
         s,
-        "#table(columns: (1fr, auto, auto, auto, auto, auto), align: (left, left, right, left, right, right),"
+        "#table(columns: (1fr, 1fr, auto, 1fr, auto, auto), align: (left, left, right, left, right, right),"
     )?;
     writeln!(
         s,

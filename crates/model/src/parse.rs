@@ -220,12 +220,12 @@ impl<'a> Names<'a> {
     }
 
     /// 項目 `key` で選んだ id
-    fn chosen(&self, t: &Table, key: &str) -> Option<String> {
+    fn chosen(&self, t: &Table, key: &str) -> Option<Choice> {
         let id = t.optional_string(key)?;
         if !self.incomplete && !self.ids.contains(&id) {
             t.error(key, format!("\"{id}\" が {} にありません", self.table));
         }
-        Some(id.to_string())
+        Some(Choice { id: id.to_string(), place: t.place_of(key) })
     }
 }
 

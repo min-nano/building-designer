@@ -162,11 +162,11 @@ function loadAggregation(): HTMLElement {
 function floorRows(): (string | Node)[][] {
   const { floor_specs, live_loads } = analysis.building!;
   const pick = (floor: string, key: 'spec' | 'live_load', label: string, now: string, options: [string, number][]) => {
-    const id = `${key}-${floor}`, place = analysis.floor_places[floor]!;
+    const id = `${key}-${floor}`, place = analysis.floor_places[floor]![key]!;
     const select = el('select', { id, ariaLabel: `${floor} の${label}` }, ...options.map(([value, weight]) =>
       el('option', { value, selected: value === now }, `${value}(${weight} kN/m²)`))) as HTMLSelectElement;
     select.onchange = () => {
-      change({ ...files, [place.file]: engine.setValue(files[place.file]!, [...place.path, key], JSON.stringify(select.value)) });
+      change({ ...files, [place.file]: engine.setValue(files[place.file]!, place.path, JSON.stringify(select.value)) });
       document.getElementById(id)?.focus();
     };
     return select;

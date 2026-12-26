@@ -594,7 +594,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     for f in b.storey_floors(1).chain(b.layer_floors(top)) {
         let chosen = [("spec", &f.spec), ("live_load", &f.live_load)];
         let is_floor = b.layer_of(f.height) != Some(top) && f.region().overlaps(&indoor2);
-        let odd = |(_, id): &&(&'static str, &Option<String>)| id.is_some() != is_floor;
+        let odd = |(_, id): &&(&'static str, &Option<bd_model::Choice>)| id.is_some() != is_floor;
         let keys: Vec<_> = chosen.iter().filter(odd).map(|(key, _)| *key).collect();
         if keys.is_empty() {
             continue;

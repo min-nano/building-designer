@@ -63,7 +63,7 @@ export interface Analysis {
   report_place: { file: string; path: string[] } | null;
   /** 重さの集計の仕方が書かれた場所 */
   aggregation_place: { file: string; path: string[] } | null;
-  /** 床の id と、書かれた場所 */
-  floor_places: Record<string, { file: string; path: string[] }>;
+  /** 床の id と、仕様と積載が書かれた場所 */
+  floor_places: Record<string, Record<'spec' | 'live_load', { file: string; path: string[] } | null>>;
   building: Building | null; bars: Bar[]; wall_quantity: WallQuantity | null;
 }

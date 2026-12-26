@@ -158,9 +158,19 @@ pub struct Floor {
     /// 床の外形(閉じる点は書かない)
     pub outline: Vec<Point>,
     /// [`FloorSpec`] の id。小屋梁面と、重さを使わない1階の床では、なくてもよい
-    pub spec: Option<String>,
+    pub spec: Option<Choice>,
     /// [`LiveLoad`] の id。省ける条件は `spec` と同じ
-    pub live_load: Option<String>,
+    pub live_load: Option<Choice>,
+}
+
+/// ほかの表の行を選ぶ id
+#[derive(Debug, Clone, Serialize)]
+#[serde(transparent)]
+pub struct Choice {
+    pub id: String,
+    /// 選んだ項目が書かれた場所。床のほかの項目と違うファイルのこともある
+    #[serde(skip)]
+    pub place: Place,
 }
 
 /// 床の構成ごとに決まる値

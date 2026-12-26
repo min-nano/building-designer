@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
-use bd_api::{Files, WallQuantity, analyze};
+use bd_api::{Files, WallQuantity, analyze, set_value};
 use common::{edited, sample};
 
 const LOADS: &str = r#"spec = "合板24", live_load = "居室", "#;
@@ -118,4 +118,20 @@ fn wrong_choices_are_pointed_out_once() {
     let t = f.get_mut("project.toml").unwrap();
     *t = t.replace("\"合板24\" = {", "\"別\" = {");
     one(&f, "project.toml", "\"none.toml\" がありません");
+}
+
+/// 仕様と積載だけを別のファイルに書いた床でも、画面から書き換える場所が分かる
+#[test]
+fn a_choice_knows_where_it_is_written() {
+    let mut f = edited("floor-2.toml", LOADS, "import = \"loads.toml\", ");
+    f.insert("loads.toml".into(), "spec = \"合板24\"\nlive_load = \"居室\"\n".into());
+    assert!((value(&ok(&f), "floor-2") - 1.21 * 13.2496).abs() < 1e-9);
+    let places = &analyze(&f).floor_places["F2"];
+    for (place, key) in [(&places.spec, "spec"), (&places.live_load, "live_load")] {
+        let place = place.as_ref().unwrap();
+        assert_eq!((place.file.as_str(), place.path.join(".").as_str()), ("loads.toml", key));
+        let path: Vec<&str> = place.path.iter().map(String::as_str).collect();
+        assert!(set_value(&f[&place.file], &path, "\"別\"").unwrap().contains(&format!("{key} = \"別\"")));
+    }
+    assert!(analyze(&f).floor_places["RF"].spec.is_none());
 }

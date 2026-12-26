@@ -71,8 +71,8 @@ pub(crate) fn floor_loads(b: &Building) -> Vec<FloorLoad> {
     for f in b.storey_floors(1) {
         let part = Area::of([&f.region(), &indoor], |[face, above]| face && above);
         // 下屋の小屋梁面には仕様も積載もない。床になる面で書かれていなければ、先に止めてある
-        let spec = f.spec.as_deref().and_then(|id| b.floor_spec(id));
-        let live_load = f.live_load.as_deref().and_then(|id| b.live_load(id));
+        let spec = f.spec.as_ref().and_then(|c| b.floor_spec(&c.id));
+        let live_load = f.live_load.as_ref().and_then(|c| b.live_load(&c.id));
         let (false, Some(spec), Some(live)) = (part.is_empty(), spec, live_load) else { continue };
         let part = FloorPart { id: f.id.clone(), area: part.area() };
         match out.iter_mut().find(|l| l.spec == spec.id && l.live_load == live.id) {
