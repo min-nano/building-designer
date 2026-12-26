@@ -11,7 +11,7 @@ use std::fmt::Write;
 /// 通りの位置を番号(1〜5)で書いた、面の角 (X, Y, レベル, 高さのずれ)
 type Corner<'a> = (f64, f64, &'a str, f64);
 
-/// 見本の床を差し替え、外皮を書き足す。通りの間隔は 910 mm なので、番号は小数でもよい
+/// 見本の床と外皮を差し替える。通りの間隔は 910 mm なので、番号は小数でもよい
 struct House {
     floors: Vec<(&'static str, &'static str, [f64; 4])>,
     faces: String,
@@ -91,7 +91,7 @@ impl House {
             assert!(text.contains(&old));
             *text = text.replace(&old, &rows);
         }
-        write!(f.get_mut("project.toml").unwrap(), "\n[envelope]\n{}", self.faces).unwrap();
+        f.insert("envelope.toml".into(), format!("[envelope]\n{}", self.faces));
         f
     }
     fn analyze(&self) -> Analysis {
@@ -133,16 +133,11 @@ fn plain() -> House {
 }
 
 #[test]
-fn a_gabled_house_agrees_with_the_stacked_faces() {
+fn a_gabled_house_has_two_storeys_and_an_attic() {
     let a = plain().gable().analyze();
     let e = a.building.as_ref().unwrap().enclosure.clone().unwrap();
     check(&e, [16., 16.], 0.);
     assert_eq!(uses(&e, "RF"), [(FloorUse::UnderAttic, 16.)]);
-    // 判定が同じなら、壁量計算の値は外皮を書かないときと変わらない
-    let (with, without) = (a.wall_quantity.unwrap(), analyze(&sample()).wall_quantity.unwrap());
-    let required = |w: &bd_api::WallQuantity| w.judgements.iter().map(|j| j.required.0).collect::<Vec<_>>();
-    assert_eq!(required(&with), required(&without));
-    assert!(with.assumptions.iter().any(|t| t.contains("envelope")));
     // 屋根1枚は、軒とけらばの出を含む 5 マス × 2.5 マスに、勾配の伸びを掛けた面積
     let roof = a.panels.iter().find(|p| p.id == "R1").unwrap();
     assert!((roof.area.0 - squares(12.5) * 1.25f64.sqrt()).abs() < 1e-9);
@@ -183,9 +178,7 @@ fn the_floor_under_a_leaning_wall_is_indoor_whatever_the_role() {
         let a = leaning(role).analyze();
         assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
         check(a.building.as_ref().unwrap().enclosure.as_ref().unwrap(), [16., 16.], 0.);
-        // 面の重なりだけでは、傾いた壁の下が下屋に見える。集計がまだ対応していないので止める
-        let stop = a.stops.iter().find(|s| s.item == "floors.F2").unwrap();
-        assert!(stop.message.contains("3.32 m² 違います"), "{}", stop.message);
+        assert!(a.stops.is_empty(), "{:?}", a.stops);
     }
 }
 
@@ -227,7 +220,6 @@ fn an_attic_over_a_lean_to_is_not_a_room_upstairs() {
     let e = lean_to().judge();
     check(&e, [16., 8.], 0.);
     assert_eq!(uses(&e, "F2"), [(FloorUse::UnderAttic, 8.), (FloorUse::Floor, 8.)]);
-    assert!(e.floors.iter().all(|f| f.differs.0 < 1e-9));
 }
 
 #[test]
@@ -239,7 +231,10 @@ fn a_terrace_and_a_missing_roof_look_alike() {
     check(&e, [16., 8.], 0.);
     assert_eq!(uses(&e, "F2"), [(FloorUse::Terrace, 8.), (FloorUse::Floor, 8.)]);
     let stops = h.analyze().stops;
-    assert!(stops.iter().any(|s| s.item == "floors.F2" && s.message.contains("屋上 6.62 m²")), "{stops:?}");
+    assert!(
+        stops.iter().any(|s| s.item == "floors.F2" && s.message.contains("上が屋外の所が 6.63 m²")),
+        "{stops:?}"
+    );
 }
 
 #[test]
@@ -258,7 +253,6 @@ fn voids_and_courtyards_are_told_apart() {
     h.floors = floors;
     let e = h.judge();
     check(&e, [16., 12.], 4.);
-    assert!(e.storeys[1].void_differs.0 < 1e-9);
     // 1階の床も小屋梁面もなく、外壁で囲まれて、空に開いていれば中庭
     let mut h = plain();
     h.floors = second;
@@ -302,7 +296,7 @@ fn an_opening_is_reported_with_its_place() {
         "{:?}",
         a.stops
     );
-    assert_eq!((a.stops[0].item.as_str(), a.stops[0].file.as_str()), ("envelope", "project.toml"));
+    assert_eq!((a.stops[0].item.as_str(), a.stops[0].file.as_str()), ("envelope", "envelope.toml"));
 }
 
 #[test]
@@ -328,7 +322,7 @@ fn mistakes_in_a_face_are_reported() {
     assert!(base(&closed).contains("最初の角を最後に"), "{}", base(&closed));
     let error = |text: &str| {
         let mut f = sample();
-        write!(f.get_mut("project.toml").unwrap(), "\n[envelope]\n{text}\n").unwrap();
+        f.insert("envelope.toml".into(), format!("[envelope]\n{text}\n"));
         analyze(&f).diagnostics.into_iter().next().unwrap().message
     };
     assert!(error(r#"Z = { role = "窓", outline = [["X1", "Y1", "RFL"]] }"#).contains("外壁、屋根 のどれか"));
@@ -442,19 +436,143 @@ fn a_soffit_under_an_overhang_does_not_hide_the_floor() {
 
 #[test]
 fn a_void_under_a_leaning_wall_is_found_and_the_result_is_readable_as_json() {
-    // 傾いた壁の下の 4 マスに2階の床がない。面の重なりだけでは、上に何もない所に見える
+    // 傾いた壁の下の 4 マスに2階の床がない。その上には小屋梁面もない
     let mut h = leaning("外壁");
     h.floors[1].2 = [1., 2., 5., 5.];
     let a = h.analyze();
     let e = a.building.as_ref().unwrap().enclosure.as_ref().unwrap();
     check(e, [16., 12.], 4.);
-    let stop = a.stops.iter().find(|s| s.item == "storeys.2F").unwrap();
-    assert!(
-        stop.message.contains("吹抜けは 3.31 m²") && stop.message.contains("3.32 m² 違います"),
-        "{stop:?}"
-    );
+    let w = a.wall_quantity.as_ref().unwrap_or_else(|| panic!("{:?}", a.stops));
+    assert!(w.assumptions.iter().any(|t| t.contains("(吹抜け)が 3.31 m²")), "{:?}", w.assumptions);
     // 画面が読む名前
     let json = serde_json::to_value(&a).unwrap();
     assert_eq!(json["building"]["enclosure"]["floors"][0]["parts"][0][0], "床");
     assert_eq!(json["panels"][0]["role"], "外壁");
+}
+
+/// 外皮のどの部分も、どれか1つの階の外壁か屋根に1回だけ入る
+#[test]
+fn every_part_of_the_envelope_is_counted_once() {
+    let soffit = [(3., 1., SECOND, 0.), (5., 1., SECOND, 0.), (5., 5., SECOND, 0.), (3., 5., SECOND, 0.)];
+    let west = [1., 1., 3., 5.];
+    let overhang = House::new(&[("F1", FIRST, west), ("F2", SECOND, FULL), ("RF", ROOF, FULL)])
+        .walls("A", west, FIRST, SECOND)
+        .walls("B", FULL, SECOND, ROOF)
+        .face("U", "外壁", &soffit)
+        .gable();
+    // 1階と2階の外壁を1枚で書いても、階ごとに分かれる
+    let tall = House::new(&plain().floors).walls("A", FULL, FIRST, ROOF).gable();
+    // 屋内のどこにも接しない袖壁と、ポーチの屋根
+    let porch = plain().gable().wall("Z", [5., 1., 6., 1.], FIRST, SECOND).face(
+        "P",
+        "屋根",
+        &[(5., 1., SECOND, -300.), (6., 1., SECOND, -400.), (6., 3., SECOND, -400.), (5., 3., SECOND, -300.)],
+    );
+    let square = 0.91 * 0.91;
+    let (first, second) = (4.0 * 3.64 * 2.8, 4.0 * 3.64 * 2.7);
+    let gable = 3.64 * 0.91;
+    let roof = 25.0 * square * 1.25f64.sqrt();
+    // 1階の外壁、小屋裏の外壁、屋根、2階の外壁、小屋裏の外壁、屋根
+    for (name, house, expected) in [
+        ("gable", plain().gable(), [first, 0.0, 0.0, second, gable, roof]),
+        ("tall", tall, [first, 0.0, 0.0, second, gable, roof]),
+        // 床の裏の面は、その床を支える1階だけに入る
+        ("overhang", overhang, [10.92 * 2.8, 8.0 * square, 0.0, second, gable, roof]),
+        ("porch", porch, [first + 0.91 * 2.8, 0.0, 1.82 * 0.91f64.hypot(0.1), second, gable, roof]),
+    ] {
+        let a = house.analyze();
+        let e = a.building.as_ref().unwrap().enclosure.as_ref().unwrap();
+        let found: Vec<f64> = e.storeys.iter().flat_map(|s| [s.wall.0, s.gable.0, s.roof.0]).collect();
+        for (a, b) in found.iter().zip(expected) {
+            assert!((a - b).abs() < 1e-6, "{name}: {found:?} と {expected:?}");
+        }
+        // 見本の耐力壁には、張り出しの下になるものがある
+        assert!(a.stops.iter().all(|s| s.item.starts_with("walls.")), "{name}: {:?}", a.stops);
+    }
+    let whole = |h: &House| {
+        let a = h.analyze();
+        let e = a.building.unwrap().enclosure.unwrap();
+        let sum: f64 = e.storeys.iter().map(|s| s.wall.0 + s.gable.0 + s.roof.0).sum();
+        assert!((sum - a.panels.iter().map(|p| p.area.0).sum::<f64>()).abs() < 1e-6);
+    };
+    whole(&lean_to());
+    whole(&leaning("外壁"));
+}
+
+/// 期待値は scripts/hand_calc.py による
+#[test]
+fn the_weights_follow_the_faces() {
+    for (house, first, second) in [
+        (lean_to(), 60.2974889345, 17.6669575530),
+        (leaning("外壁"), 69.1911911505, 25.3206207753),
+        (leaning("屋根"), 70.1691943482, 29.6469625982),
+    ] {
+        // 2階の部屋の外になる耐力壁を除く
+        let mut f = house.files();
+        let t = f.get_mut("floor-2.toml").unwrap();
+        *t = t.lines().filter(|l| !l.starts_with("W2")).collect::<Vec<_>>().join("\n");
+        let a = analyze(&f);
+        let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?}", a.stops));
+        for (id, expected) in [("weight-1", first), ("weight-2", second)] {
+            let v = w.steps.iter().find(|s| s.id == id).unwrap().value;
+            assert!((v - expected).abs() < 1e-6 * expected, "{id}: {v} と {expected}");
+        }
+    }
+}
+
+#[test]
+fn a_building_without_an_envelope_is_shown_but_not_calculated() {
+    let mut f = sample();
+    f.insert("envelope.toml".into(), "[envelope]\n".into());
+    let a = analyze(&f);
+    assert!(a.diagnostics.is_empty() && a.wall_quantity.is_none() && !a.bars.is_empty());
+    assert!(a.stops.len() == 1 && a.stops[0].message.starts_with("外皮がありません"), "{:?}", a.stops);
+    // 描く床は、書いた面のまま
+    let b = a.building.unwrap();
+    assert_eq!(b.floor_parts(&b.floors[1]), [b.floors[1].outline.clone()]);
+}
+
+#[test]
+fn places_that_cannot_be_counted_stop_with_a_reason() {
+    let stops = |h: &House| {
+        let a = h.analyze();
+        a.stops.iter().map(|s| format!("{}: {}", s.item, s.message)).collect::<Vec<_>>()
+    };
+    let has = |h: &House, item: &str, text: &str| {
+        let s = stops(h);
+        assert!(s.iter().any(|m| m.starts_with(item) && m.contains(text)), "{s:?}");
+    };
+    // 下屋の小屋梁面を書かず、2階とは外壁で仕切る
+    let mut h = lean_to().wall("Z", [3., 1., 3., 5.], FIRST, SECOND);
+    h.floors[1].2 = [1., 1., 3., 5.];
+    has(&h, "floors.F1", "1階の部屋ともつながっていない所が 6.63 m²");
+    // 平面で斜めの外壁
+    let corners = [(1., 1.), (4., 1.), (5., 2.), (5., 5.), (1., 5.)];
+    let mut h = House::new(&plain().floors);
+    for (level, top) in [(FIRST, SECOND), (SECOND, ROOF)] {
+        for i in 0..5 {
+            let ((a, b), (c, d)) = (corners[i], corners[(i + 1) % 5]);
+            h = h.wall(&format!("{}{i}", if level == FIRST { "A" } else { "B" }), [a, b, c, d], level, top);
+        }
+    }
+    has(&h.gable(), "storeys.1F", "斜めの外形には、まだ対応していません");
+    // 床下まで囲んだ建物で、1階の床の一部を書いていない
+    let mut h = plain().gable().face(
+        "U",
+        "外壁",
+        &[(1., 1., FIRST, -400.), (5., 1., FIRST, -400.), (5., 5., FIRST, -400.), (1., 5., FIRST, -400.)],
+    );
+    for (i, [a, b, c, d]) in
+        [[1., 1., 5., 1.], [5., 1., 5., 5.], [5., 5., 1., 5.], [1., 5., 1., 1.]].into_iter().enumerate()
+    {
+        let (low, high) = ((FIRST, -400.), (FIRST, 0.));
+        h = h.face(
+            &format!("V{i}"),
+            "外壁",
+            &[(a, b, low.0, low.1), (c, d, low.0, low.1), (c, d, high.0, high.1), (a, b, high.0, high.1)],
+        );
+    }
+    assert_eq!(stops(&h), [""; 0]);
+    h.floors[0].2 = [1., 1., 5., 4.];
+    has(&h, "floors.F1", "1階の屋内に、床のない所が 3.32 m²");
 }

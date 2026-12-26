@@ -19,3 +19,92 @@ pub fn edited(file: &str, from: &str, to: &str) -> Files {
     *text = text.replace(from, to);
     f
 }
+
+/// 床と小屋梁面に合わせて、鉛直な外壁と陸屋根の外皮を書き直す。
+/// 平面を床の角で区切った升ごとに、いちばん下の床からいちばん上の面までを屋内とし、その境に面を置く。
+/// 上に面のない1階の床は、屋外になる
+#[allow(dead_code)]
+pub fn enclosed(mut f: Files) -> Files {
+    use bd_model::Region;
+    use std::fmt::Write;
+    let a = bd_api::analyze(&f);
+    // 入力の誤りを確かめるテストでは、外皮はそのままでよい
+    let Some(b) = a.building else { return f };
+    let cuts = |of: fn(&bd_model::Point) -> f64| {
+        let mut v: Vec<f64> = b.floors.iter().flat_map(|f| &f.outline).map(of).collect();
+        v.sort_by(f64::total_cmp);
+        v.dedup();
+        v
+    };
+    let (xs, ys) = (cuts(|p| p.x.0), cuts(|p| p.y.0));
+    // 升の屋内の高さの範囲。屋外なら幅がない
+    let range = |i: usize, j: usize| -> [f64; 2] {
+        if i == 0 || j == 0 || i >= xs.len() || j >= ys.len() {
+            return [0.0; 2];
+        }
+        let (x, y) = ((xs[i - 1] + xs[i]) / 2.0, (ys[j - 1] + ys[j]) / 2.0);
+        let here = b.floors.iter().filter(|f| Region::from_iter([f.outline.as_slice()]).contains_point(x, y));
+        let z = |f: &bd_model::Floor| f.height.z.0;
+        here.fold(None, |r: Option<[f64; 2]>, f| {
+            Some(r.map_or([z(f); 2], |[low, high]| [low.min(z(f)), high.max(z(f))]))
+        })
+        .unwrap_or_default()
+    };
+    let level = &b.levels[b.floors[0].height.level];
+    let (grid_x, grid_y) = (&b.grid_x[0], &b.grid_y[0]);
+    let mut faces = String::from("[envelope]\n");
+    let mut count = 0;
+    let mut face = |role: &str, corners: [[f64; 3]; 4]| {
+        let corner = |[x, y, z]: [f64; 3]| {
+            let offset = [x - grid_x.position.0, y - grid_y.position.0, z - level.z.0];
+            format!(
+                "{{ at = [\"{}\", \"{}\", \"{}\"], offset = {offset:?} }}",
+                grid_x.label, grid_y.label, level.name
+            )
+        };
+        count += 1;
+        writeln!(faces, "E{count} = {{ role = \"{role}\", outline = [{}] }}", corners.map(corner).join(", "))
+            .unwrap();
+    };
+    for i in 0..=xs.len() {
+        for j in 0..=ys.len() {
+            let here = range(i, j);
+            if here[1] > here[0] {
+                let ([x0, x1], [y0, y1], z) = ([xs[i - 1], xs[i]], [ys[j - 1], ys[j]], here[1]);
+                face("屋根", [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]);
+            }
+            // 東と北の升との間で、片方だけが屋内の高さに外壁を置く
+            for (next, ends) in [
+                (
+                    range(i + 1, j),
+                    (j > 0 && j < ys.len() && i < xs.len()).then(|| [[xs[i], ys[j - 1]], [xs[i], ys[j]]]),
+                ),
+                (
+                    range(i, j + 1),
+                    (i > 0 && i < xs.len() && j < ys.len()).then(|| [[xs[i - 1], ys[j]], [xs[i], ys[j]]]),
+                ),
+            ] {
+                let Some([p, q]) = ends else { continue };
+                let mut z = [here[0], here[1], next[0], next[1]];
+                z.sort_by(f64::total_cmp);
+                for (low, high) in z.iter().zip(&z[1..]).filter(|(a, b)| b > a) {
+                    let middle = (low + high) / 2.0;
+                    let within = |[a, b]: [f64; 2]| a < middle && middle < b;
+                    if within(here) != within(next) {
+                        face(
+                            "外壁",
+                            [
+                                [p[0], p[1], *low],
+                                [q[0], q[1], *low],
+                                [q[0], q[1], *high],
+                                [p[0], p[1], *high],
+                            ],
+                        );
+                    }
+                }
+            }
+        }
+    }
+    f.insert("envelope.toml".into(), faces);
+    f
+}

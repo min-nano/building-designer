@@ -104,7 +104,7 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
     let mid = [(w.from.x.0 + w.to.x.0) / 2.0, (w.from.y.0 + w.to.y.0) / 2.0];
     let sides =
         |r: &Region| [1.0, -1.0].map(|v| r.contains_point(mid[0] + v * normal[0], mid[1] + v * normal[1]));
-    // 階の床に立つ壁は、真上に面がある側を屋内とする。床のない吹抜けも屋内、下屋の上は屋外。
+    // 階の床に立つ壁は、外皮で決めた屋内の側を見る。床のない吹抜けも屋内、下屋の上は屋外。
     // 両側とも同じなら、床の範囲で決める
     let inside = match b.layer_of(w.bottom).map(|layer| sides(&b.covered(layer))) {
         Some([inside, other]) if inside != other => inside,

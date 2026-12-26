@@ -39,7 +39,7 @@ fn cut(text: &str, header: &str) -> (String, String) {
 fn one_file_and_modules_give_the_same_result() {
     let (one, modules) = (read("sample-2x2"), sample());
     assert_eq!(one.len(), 1);
-    assert_eq!(modules.len(), 5);
+    assert_eq!(modules.len(), 6);
     assert_eq!(result(&one), result(&modules));
     let t = Timestamp { unix_seconds: 0 };
     assert_eq!(ifc(&one, t).unwrap(), ifc(&modules, t).unwrap());
@@ -83,7 +83,10 @@ fn a_member_knows_where_it_is_written() {
     let bar = a.bars.iter().find(|b| b.item == "members.R5").unwrap();
     assert_eq!((bar.place.file.as_str(), bar.place.path.join(".")), ("roof.toml", "members.R5".into()));
     assert!(f["roof.toml"].lines().nth(bar.place.line - 1).unwrap().starts_with("R5"));
-    assert_eq!(a.files, ["project.toml", "frame.toml", "floor-1.toml", "floor-2.toml", "roof.toml"]);
+    assert_eq!(
+        a.files,
+        ["project.toml", "frame.toml", "floor-1.toml", "floor-2.toml", "roof.toml", "envelope.toml"]
+    );
 }
 
 #[test]

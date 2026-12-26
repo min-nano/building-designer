@@ -157,6 +157,10 @@ impl Area {
         let filled = cells.all().filter(kept).collect();
         Self { cells, filled }
     }
+    /// 平面を `xs` と `ys`(小さい順)で区切った升のうち、番号が `filled` にある所
+    pub(crate) fn tiles(xs: Vec<f64>, ys: Vec<f64>, filled: BTreeSet<[usize; 2]>) -> Self {
+        Self { cells: Cells { xs, ys }, filled }
+    }
     pub fn is_empty(&self) -> bool {
         self.filled.is_empty()
     }
