@@ -49,20 +49,23 @@ done
 gcloud iam service-accounts add-iam-policy-binding "$SA" --project="$PROJECT" \
   --role=roles/iam.workloadIdentityUser --format=none \
   --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github/attribute.repository_id/1506652014"
-echo "FIREBASE_PROJECT_ID     = $PROJECT"
-echo "FIREBASE_PROJECT_NUMBER = $NUMBER"
+echo "FIREBASE_PROJECT_ID = $PROJECT"
+echo "FIREBASE_WORKLOAD_IDENTITY_PROVIDER = projects/$NUMBER/locations/global/workloadIdentityPools/github/providers/building-designer"
+echo "FIREBASE_SERVICE_ACCOUNT = $SA"
 )
 ```
 
 ### 3. リポジトリ変数を足す
 
-最後に表示された2つの値を、[リポジトリ変数](https://github.com/min-nano/building-designer/settings/variables/actions)に足します。どちらも秘密の値ではないので、Secrets ではなく Variables に置きます。
+最後に表示された3つの値を、[リポジトリ変数](https://github.com/min-nano/building-designer/settings/variables/actions)に足します。どれも秘密の値ではないので、Secrets ではなく Variables に置きます。
 
 | 名前 | 値 |
 |---|---|
 | `FIREBASE_PROJECT_ID` | プロジェクト ID |
-| `FIREBASE_PROJECT_NUMBER` | プロジェクト番号 |
-| `FIREBASE_SERVICE_ACCOUNT` | サービスアカウントのメールアドレス。上の手順と違う名前にしたときだけ足す |
+| `FIREBASE_WORKLOAD_IDENTITY_PROVIDER` | プロバイダの完全な名前(`projects/<プロジェクト番号>/locations/global/workloadIdentityPools/<プール>/providers/<プロバイダ>`) |
+| `FIREBASE_SERVICE_ACCOUNT` | サービスアカウントのメールアドレス |
+
+プール、プロバイダ、サービスアカウントは、上の手順と違う名前にしても構いません。
 
 次の CI から載ります。すぐに載せるときは、`main` の CI を Actions から再実行します。権限が行き渡るまで5分ほどかかることがあります。配信をやめるときは、`FIREBASE_PROJECT_ID` を消します。
 
