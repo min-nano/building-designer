@@ -14,7 +14,7 @@ scale = "auto"             # "1/100" のように選べる。auto は用紙に�
 
 # 重さ kN/m²。どの面積あたりかは項目ごとに違う
 [loads]
-aggregation = "outline"    # 集計の仕方。outline は建物の外形から、rectangle は長方形と仮定(表計算ツールと同じ)
+aggregation = "outline"    # 集計の仕方。outline は建物の外形から、rectangle は長方形と仮定(表計算ツールの方法)
 roof_area_ratio = 1.3      # 床面積に対する屋根面の面積の比(勾配と軒の出による)
 opening_ratio = 0.09       # 外壁の面積に対する開口の比
 roof = 0.74                # G1 屋根。屋根面あたり、小屋組と天井を含む

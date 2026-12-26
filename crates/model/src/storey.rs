@@ -149,9 +149,9 @@ pub struct Piece {
     pub outer: Mm,
     /// 階高
     pub height: Mm,
-    /// 階高が決まるか。上の層に高さの違うレベルがあり、真上に床がなければ決まらず、
-    /// `height` はいちばん高いレベルまでの距離になる
-    pub known: bool,
+    /// 階高が仮定か。上の層に高さの違うレベルがあり、真上に床がなければ、
+    /// `height` を、階高の範囲([`STOREY_HEIGHTS`])でいちばん高いレベルまでの距離とみなす
+    pub assumed: bool,
 }
 
 impl Building {
@@ -305,7 +305,12 @@ impl Building {
         let height_at = |layer: usize, [x, y]: [f64; 2]| {
             self.storey_floors(layer).find(|f| f.region().contains_point(x, y)).map(|f| f.height.z)
         };
-        let [_, highest] = self.layer_range(storey + 1);
+        // 階高の範囲にある、いちばん高いレベル。どのレベルにも範囲に入る相手があることは、入力の検査で確かめてある
+        let highest = |bottom: Mm| {
+            let levels = self.layers[storey + 1].levels.iter().map(|&i| self.levels[i].z);
+            let fits = levels.filter(|z| STOREY_HEIGHTS.contains(&(z.0 - bottom.0))).map(|z| z.0);
+            fits.reduce(f64::max).map_or(self.layer_range(storey + 1)[1], Mm)
+        };
         let stepped = self.is_stepped(storey + 1);
         let mut pieces = Vec::new();
         for (center, area, outer) in here.pieces(&above) {
@@ -314,17 +319,16 @@ impl Building {
             pieces.push(Piece {
                 area,
                 outer,
-                height: top.unwrap_or(highest) - bottom,
-                known: top.is_some() || !stepped,
+                height: top.unwrap_or_else(|| highest(bottom)) - bottom,
+                assumed: top.is_none() && stepped,
             });
         }
         pieces
     }
 
-    /// 階高の最小と最大。決まらない所は除く。1か所も決まらなければ None
+    /// 階高の最小と最大。床がなければ None
     pub fn storey_heights(&self, storey: usize) -> Option<[Mm; 2]> {
-        let known = self.storey_pieces(storey).into_iter().filter(|p| p.known).map(|p| p.height.0);
-        known.fold(None, |range: Option<[Mm; 2]>, h| {
+        self.storey_pieces(storey).iter().map(|p| p.height.0).fold(None, |range: Option<[Mm; 2]>, h| {
             let [low, high] = range.unwrap_or([Mm(h); 2]);
             Some([Mm(low.0.min(h)), Mm(high.0.max(h))])
         })

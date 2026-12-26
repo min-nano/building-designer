@@ -136,31 +136,65 @@ fn the_rectangle_uses_the_highest_place() {
     let w = ok(&rectangle(split_second_floor(LOWERED, r#"["2F梁", "2F段差"]"#)));
     near(&w, "wall-area-1", 45.0 * 2.8 / 99.0);
     near(&w, "wall-area-2", 45.0 * 3.0 / 99.0);
-    near(&w, "period", 0.03 * (0.5 + 2.8 + 3.0 + 0.9));
+    // 固有周期は、集計の仕方によらず、建築物の高さから求める
+    near(&w, "period", 0.03 * 7.2);
     assert!(w.assumptions.iter().any(|a| a.contains("いちばん高い所の階高")));
 }
 
-/// 2階の床のない部分があり、2階の床の層に高さの違うレベルがある。1階の壁がどこまであるか分からない
+/// 上の層に高さの違うレベルがあり、真上に床がない所は、いちばん高いレベルまで壁があるとみなす
 #[test]
-fn stops_where_the_storey_height_is_unknown() {
+fn walls_without_a_floor_above_reach_the_highest_level() {
+    let assumed = |w: &WallQuantity, layer: &str| {
+        w.assumptions.iter().any(|a| a.contains(&format!("真上に床がなく、層 {layer} のどのレベルまで")))
+    };
     let mut f = split_second_floor(LOWERED, r#"["2F梁", "2F段差"]"#);
     let lower =
         r#"F3 = { level = "2F段差", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]] }"#;
     replace(&mut f, "floor-2.toml", lower, "");
-    let (item, message) = stop(&f);
-    assert_eq!(item, "layers.2F床");
-    assert!(message.contains("1F の階高が決まらない"), "{message}");
-    // 低い側のレベルなら、いちばん高い所の階高は変わらない
+    let w = ok(&f);
+    // 高い方の 2F梁 までなので、階高は1階のどこでも 2.8 m
+    near(&w, "wall-area-1", 4.0 * 3.64 * 2.8 / (3.64 * 3.64));
+    assert!(assumed(&w, "2F床") && !assumed(&w, "小屋"));
     near(&ok(&rectangle(f.clone())), "wall-area-1", 45.0 * 2.8 / 99.0);
-    // 高い側のレベルなら、長方形と仮定しても決まらない
+    // 300 mm 高い方のレベルがあれば、床のない側だけ 3.1 m
     replace(&mut f, "frame.toml", "offset = -300", "offset = 300");
-    assert!(stop(&rectangle(f.clone())).1.contains("1F の階高が決まらない"));
-    // 小屋に高さの違うレベルがあれば、2階のどこでも決まらない
+    near(&ok(&f), "wall-area-1", (1.82 * 2.0 + 3.64) * (2.8 + 3.1) / (3.64 * 3.64));
+    near(&ok(&rectangle(f.clone())), "wall-area-1", 45.0 * 3.1 / 99.0);
+    // 階高の範囲を超えるレベルまでは、壁があるとみなさない。土台から 2F段差 までは 6300 mm
+    let mut f = split_level();
+    let raised =
+        r#"F3 = { level = "2F段差", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]] }"#;
+    replace(&mut f, "floor-2.toml", raised, "");
+    replace(
+        &mut f,
+        "floor-2.toml",
+        r#"["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }"#,
+        r#"["X2", "Y1"], ["X2", "Y5"], ["X1", "Y5"]] }"#,
+    );
+    replace(
+        &mut f,
+        "frame.toml",
+        r#"{ base = "1F土台", offset = 1400 }"#,
+        r#"{ base = "1F土台", offset = 3500 }"#,
+    );
+    replace(
+        &mut f,
+        "frame.toml",
+        r#"{ base = "2F梁", offset = 1400 }"#,
+        r#"{ base = "2F梁", offset = 3500 }"#,
+    );
+    replace(&mut f, "frame.toml", "RFL = { height = 7400 }", "RFL = { height = 9000 }");
+    replace(&mut f, "project.toml", "height = 8.6 ", "height = 10.2 ");
+    let a = analyze(&f);
+    let heights = a.building.unwrap().storey_heights(0).unwrap();
+    assert_eq!(heights.map(|h| h.0), [2800.0; 2], "{:?}", a.diagnostics);
+    // 小屋に低いレベルがあっても、高い方の RFL までなので、見本と同じ必要壁量になる
     let mut f = sample();
     replace(&mut f, "frame.toml", "[layers]\n", "\"RFL低\" = { base = \"RFL\", offset = -300 }\n[layers]\n");
     replace(&mut f, "frame.toml", r#"["RFL"]"#, r#"["RFL", "RFL低"]"#);
-    assert_eq!(stop(&f).0, "layers.小屋");
-    assert_eq!(stop(&rectangle(f)).0, "layers.小屋");
+    let w = ok(&f);
+    assert!(assumed(&w, "小屋"));
+    near(&w, "seismic-2", ok(&sample()).judgements[2].seismic.0);
 }
 
 /// 桁の低い下屋などの、真上に床がなく上端の低い壁も、層に入れたレベルの間なら数える

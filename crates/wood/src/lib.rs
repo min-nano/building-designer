@@ -281,10 +281,6 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     if !stops.is_empty() {
         return Err(stops);
     }
-    let sizes = match seismic::sizes(b) {
-        Ok(v) => v,
-        Err(e) => return Err(e.into_iter().map(|(item, m)| stop(item, m)).collect()),
-    };
     let mut used = Vec::new();
     let walls = [0, 1].map(|storey| {
         let row = |w: &Wall| {
@@ -312,7 +308,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         used.push(COMBINATION);
     }
 
-    let (mut steps, seismic) = seismic::required(b, sizes);
+    let (mut steps, seismic) = seismic::required(b);
     let mut judgements = Vec::new();
     for (storey, area) in b.storeys.iter().map(|s| s.wind_area).enumerate() {
         for direction in [Direction::X, Direction::Y] {

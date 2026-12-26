@@ -48,6 +48,8 @@ fn sample_matches_the_published_tool() {
     let mut f = edited("project.toml", OUTLINE, RECTANGLE);
     let t = f.get_mut("project.toml").unwrap();
     *t = t.replace("roof_area_ratio = 1.3", "roof_area_ratio = 1.0").replace("roof = 0.74", "roof = 1.00");
+    // 固有周期に使う高さを、ツールの仮定 0.5 + 2.8 + 2.7 + 0.9 m に合わせる
+    *t = t.replace("height = 7.2 ", "height = 6.9 ");
     let w = ok(&f);
     near(value(&w, "weight-1"), 3.832857142857143 * 13.2496);
     near(value(&w, "seismic-1"), 40.0 * 13.2496);

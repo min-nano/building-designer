@@ -149,7 +149,7 @@ function drawMember() {
 // ---- 重さの集計の仕方 ----
 function loadAggregation(): HTMLElement {
   const now = analysis.building!.loads.aggregation, place = analysis.aggregation_place!;
-  const options: [string, string][] = [['outline', '建物の外形から'], ['rectangle', '長方形と仮定(表計算ツールと同じ)']];
+  const options: [string, string][] = [['outline', '建物の外形から'], ['rectangle', '長方形と仮定(表計算ツールの方法)']];
   const select = el('select', { id: 'aggregation' }, ...options.map(([value, name]) => el('option', { value, selected: value === now }, name))) as HTMLSelectElement;
   select.onchange = () => {
     change({ ...files, [place.file]: engine.setValue(files[place.file]!, place.path, JSON.stringify(select.value)) });
