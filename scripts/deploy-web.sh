@@ -4,19 +4,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-out=$(mktemp)
 if [ -n "${PR:-}" ]; then
   # 確認用の URL は、最後に載せてから7日で消える
   args=(hosting:channel:deploy "pr-$PR" --expires 7d --no-authorized-domains)
-  url='.result | to_entries[0].value.url'
 else
   args=(deploy --only hosting)
-  # サイトの名前はプロジェクト ID と違うことがあるので、載せた版の名前(…sites/<サイト>/versions/…)から取る
-  url='.result.hosting | capture("sites/(?<site>[^/]+)/") | "https://\(.site).web.app"'
 fi
-if ! firebase "${args[@]}" --project "$PROJECT" --non-interactive --json | tee "$out"; then
+# --json は、失敗の理由を出さずに止まることがあるので使わない
+log=$(mktemp)
+NO_COLOR=1 firebase "${args[@]}" --project "$PROJECT" --non-interactive 2>&1 | tee "$log"
+url=$(sed -nE 's/.*(Channel|Hosting) URL.*(https:\/\/[a-z0-9.-]+).*/\2/p' "$log" | tail -1)
+if [ -z "$url" ]; then
+  echo "::error::載せた結果から URL を取り出せません"
   exit 1
 fi
-url=$(jq -er "$url" "$out") || { echo "::error::載せた結果から URL を取り出せません"; exit 1; }
 echo "url=$url" >> "$GITHUB_OUTPUT"
 echo "ブラウザ版: $url" | tee -a "$GITHUB_STEP_SUMMARY"
