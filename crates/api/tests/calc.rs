@@ -35,6 +35,8 @@ fn sample_matches_hand_calculation() {
         near(*a, b);
     }
     assert!(w.ok);
+    // 下屋がなければ 0 で、「-0.00」とは書かない
+    assert!(w.steps.iter().all(|s| !s.result.starts_with('-')));
     // 風圧力 17.6×50 が地震力を上回る
     near(w.judgements[0].required.0, 880.0);
 }

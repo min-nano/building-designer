@@ -168,7 +168,8 @@ impl Area {
         let of = |&[i, j]: &[usize; 2]| {
             (self.cells.xs[i + 1] - self.cells.xs[i]) * (self.cells.ys[j + 1] - self.cells.ys[j])
         };
-        SquareMeter(self.filled.iter().map(of).sum::<f64>() / 1e6)
+        // 空の和は -0 になるので、0 に直す
+        SquareMeter(self.filled.iter().map(of).sum::<f64>() / 1e6 + 0.0)
     }
     /// 周長。囲まれた空きのまわりも数える
     pub fn perimeter(&self) -> Mm {
