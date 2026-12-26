@@ -358,6 +358,14 @@ impl Wall {
         };
         ([a.min(b), a.max(b)], line)
     }
+    /// 同じ線の上で、長さも高さも重なるか
+    pub fn overlaps(&self, other: &Wall) -> bool {
+        let (([a0, a1], a), ([b0, b1], b)) = (self.span(), other.span());
+        self.direction == other.direction
+            && (a - b).abs() < EPS_MM
+            && a1.min(b1) - a0.max(b0) > EPS_MM
+            && overlaps([self.bottom.z, self.top.z], [other.bottom.z, other.top.z])
+    }
 }
 
 impl Building {
@@ -393,21 +401,30 @@ impl Building {
             .iter()
             .filter(move |m| m.role == MemberRole::Column && m.is_vertical() && overlaps(m.range(), range))
     }
-    /// 階に少しでもかかる部材か。端が層にあれば層で、階の途中にあれば高さで決める
+    /// 階に少しでもかかる部材か。端が層にあれば層で、階の途中にあれば、その位置の床と天井の高さで決める
     fn passes(&self, m: &Member, storey: usize) -> bool {
-        let [low, high] = m.low_high().map(|e| e.height);
-        let from =
-            self.layer_of(low).map_or(self.layer_range(storey + 1)[1].0 > low.z.0 + EPS_MM, |l| l <= storey);
-        let to =
-            self.layer_of(high).map_or(self.layer_range(storey)[0].0 < high.z.0 - EPS_MM, |l| l > storey);
+        let [low, high] = m.low_high();
+        let from = self.layer_of(low.height).map_or_else(
+            || self.layer_near(storey + 1, low)[1].0 > low.height.z.0 + EPS_MM,
+            |layer| layer <= storey,
+        );
+        let to = self.layer_of(high.height).map_or_else(
+            || self.layer_near(storey, high)[0].0 < high.height.z.0 - EPS_MM,
+            |layer| layer > storey,
+        );
         from && to
     }
     /// 平面図に描く柱の位置と、X方向とY方向の寸法。傾いた柱は、その階でいちばん低い所で表す
     pub fn columns_on_plan(&self, storey: usize) -> impl Iterator<Item = (Point, [Mm; 2])> {
-        let [bottom, _] = self.layer_range(storey);
-        let columns =
-            self.members.iter().filter(move |m| m.role == MemberRole::Column && self.passes(m, storey));
-        columns.map(move |m| {
+        let stepped = self.is_stepped(storey) || self.is_stepped(storey + 1);
+        let lowest = move |m: &Member| {
+            if stepped && !m.is_vertical() {
+                return self.lowest_inside(m, storey);
+            }
+            self.passes(m, storey).then(|| self.layer_range(storey)[0])
+        };
+        let columns = self.members.iter().filter(|m| m.role == MemberRole::Column);
+        columns.filter_map(move |m| Some((m, lowest(m)?))).map(|(m, bottom)| {
             let (a, b) = (m.from.at, m.to.at);
             // 傾いた柱の幅は、傾く向きに直交する
             let turned = (b.x.0 - a.x.0).abs() > (b.y.0 - a.y.0).abs();
@@ -415,9 +432,11 @@ impl Building {
             (m.at_height(bottom), if turned { [depth, width] } else { [width, depth] })
         })
     }
-    /// 下端がその階の下の層、上端が上の層にある壁。1つの階の耐力壁として数えられるもの
+    /// 下端がその階の下の層、上端が上の層にあり、その場所の床から外れていない壁。1つの階の耐力壁として数えられるもの
     pub fn storey_walls(&self, storey: usize) -> impl Iterator<Item = &Wall> {
         let layers = move |w: &Wall| [w.bottom, w.top].map(|h| self.layer_of(h));
-        self.walls.iter().filter(move |w| layers(w) == [Some(storey), Some(storey + 1)])
+        self.walls.iter().filter(move |w| {
+            layers(w) == [Some(storey), Some(storey + 1)] && self.fits(w, storey) != Some(false)
+        })
     }
 }

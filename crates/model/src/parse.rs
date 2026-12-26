@@ -459,7 +459,7 @@ fn check_walls(b: &Building, docs: &Docs) {
         if layer(w) == Some(Layer::Brace) && between {
             error("途中に柱があります。筋かいは柱と柱の間ごとに分けて書いてください".into());
         }
-        for other in b.walls[..i].iter().filter(|o| overlap(w, o)) {
+        for other in b.walls[..i].iter().filter(|o| w.overlaps(o)) {
             if w.side.is_some() && w.side == other.side {
                 error(format!("{} と同じ面で重なっています", other.id));
             } else if layer(w) == Some(Layer::Brace) && layer(other) == Some(Layer::Brace) {
@@ -482,15 +482,6 @@ fn covered(b: &Building, p: Point, [bottom, top]: [Mm; 2]) -> bool {
     let reach =
         columns.iter().fold(bottom.0, |z, [low, high]| if low.0 < z + EPS_MM { high.0.max(z) } else { z });
     reach > top.0 - EPS_MM
-}
-
-/// 同じ線の上で、長さも高さも、端が触れるだけでなく重なっているか
-fn overlap(a: &Wall, b: &Wall) -> bool {
-    let (([a0, a1], line), ([b0, b1], other)) = (a.span(), b.span());
-    a.direction == b.direction
-        && (line - other).abs() < EPS_MM
-        && a1.min(b1) - a0.max(b0) > EPS_MM
-        && overlaps([a.bottom.z, a.top.z], [b.bottom.z, b.top.z])
 }
 
 fn check_floors(b: &Building, docs: &Docs) {

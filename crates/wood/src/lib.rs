@@ -155,7 +155,7 @@ pub struct Judgement {
 pub struct WallQuantity {
     /// 荷重から必要壁量までの計算過程
     pub steps: Vec<Step>,
-    /// 1階、2階に配置した要素。上下端がその階の上下の層にあるもの
+    /// 1階、2階に配置した要素。上下端がその場所の階の床と天井にそろうもの
     pub walls: [Vec<WallRow>; 2],
     /// 階の途中で終わるか階をまたぐので、存在壁量に算入していない壁の id
     pub uncounted: Vec<String>,
@@ -263,6 +263,18 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             stops.push(stop(
                 format!("walls.{}", w.id),
                 format!("壁の高さが {height} mm で、階高の範囲(2000〜6000 mm)にないので、1つの階の耐力壁として数えられるか決められません"),
+            ));
+        }
+    }
+    // 半階ずれた段差の境界では、1階の壁と2階の壁が、同じ線の上で高さも重なりうる
+    for upper in b.storey_walls(1) {
+        if let Some(lower) = b.storey_walls(0).find(|w| w.overlaps(upper)) {
+            stops.push(stop(
+                format!("walls.{}", upper.id),
+                format!(
+                    "1階の壁 {} と、同じ位置で高さも重なっています。段差の境界の壁を、両方の階で数えてよいか決められません",
+                    lower.id
+                ),
             ));
         }
     }
@@ -566,10 +578,20 @@ fn assumptions(
         v.insert(
             0,
             format!(
-                "壁 {} は、上下端が隣り合う層にない(階の途中で終わるか、階をまたぐ)ため、存在壁量に算入せず、図にも描いていません。",
+                "壁 {} は、上下端がその場所の床から上の階の床(小屋)までにそろっていない(階の途中で終わるか、階をまたぐ)ため、存在壁量に算入せず、図にも描いていません。",
                 uncounted.join("、")
             ),
         );
+    }
+    let unknown: Vec<&str> = (0..2)
+        .flat_map(|i| b.storey_walls(i).filter(move |w| b.fits(w, i).is_none()))
+        .map(|w| w.id.as_str())
+        .collect();
+    if !unknown.is_empty() {
+        v.push(format!(
+            "壁 {} は、段差のある層の、床のない所にあります。上下端がその場所の横架材に届いているかは確かめていません。",
+            unknown.join("、")
+        ));
     }
     let ids = |role, inclined: bool| {
         let of = b.members.iter().filter(|m| m.role == role && (!inclined || !m.is_vertical()));
