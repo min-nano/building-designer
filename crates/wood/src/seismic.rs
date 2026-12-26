@@ -185,7 +185,7 @@ fn weights_by_envelope(l: &Loads, storeys: [Storey; 2], steps: &mut Vec<Step>) -
         area(
             format!("gable-area-{n}"),
             format!("{n}階の上の小屋裏を囲む外壁の面積 Sg{n}"),
-            "妻壁など。開口を除かない面積",
+            "妻壁など、階の上の層より高い所の外壁。開口を除かない面積",
             s.gable,
         );
         area(
@@ -383,7 +383,7 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
         vec!["荷重と開口の比は入力値です。仕様や形に合う値かどうかは設計者が確かめてください。".to_string()];
     v.push(match b.loads.aggregation {
         Aggregation::Outline => {
-            "外壁と屋根の重さは、envelope に書いた面の、勾配なりの面積から求めています。階の部屋を囲む外壁の重さは上下の階に半分ずつ、妻壁など小屋裏を囲む外壁の重さは、その小屋裏を支える階にすべて入れています。面の種類は、重さの違い(外壁か屋根か)にだけ使っています。loads の屋根面の面積の比(roof_area_ratio)は使っていません。".into()
+            "外壁と屋根の重さは、envelope に書いた面の、勾配なりの面積から求めています。階の部屋を囲む外壁の重さは上下の階に半分ずつ、妻壁など小屋梁面の高さより上の外壁の重さは、その小屋裏を支える階にすべて入れています。面の種類は、重さの違い(外壁か屋根か)にだけ使っています。loads の屋根面の面積の比(roof_area_ratio)は使っていません。".into()
         }
         Aggregation::Rectangle => {
             let [x, y] = PLAN;
@@ -401,9 +401,6 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
         let ids: Vec<&str> = some.iter().map(|(id, _)| *id).collect();
         (!some.is_empty()).then(|| (ids.join("、"), some.iter().map(|(_, a)| a).sum::<f64>()))
     };
-    if let Some((ids, area)) = parts(b.storeys[0].lower_layer, FloorUse::Outdoor) {
-        v.push(format!("1階の床 {ids} のうち、外皮で囲まれていない {area:.2} m² は、ポーチなどの屋外とみなし、床面積に入れていません。"));
-    }
     if let Some((ids, area)) = parts(b.storeys[1].lower_layer, FloorUse::UnderAttic) {
         v.push(format!("2階の床の層の面 {ids} のうち、2階の部屋とつながっていない {area:.2} m² は、下屋の小屋梁面とみなしています。2階の床面積に入れず、床と積載の重さも加えていません。"));
     }

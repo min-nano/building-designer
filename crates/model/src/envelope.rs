@@ -11,7 +11,7 @@ use crate::shape::{Vec3, cross, length, sub};
 use crate::units::{Mm, SquareMeter};
 use crate::{Area, Building, End, Floor, Point, area};
 use serde::{Serialize, Serializer};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// 端数の丸めで生じる、面と面のすき間とみなす大きさ mm。これより狭い所は通り抜けられない
 pub const GAP: f64 = 10.0;
@@ -313,6 +313,8 @@ pub struct FloorSpace {
     pub id: String,
     /// 使われ方ごとの面積
     pub parts: Vec<(FloorUse, SquareMeter)>,
+    /// 小屋裏の下の面のうち、真下が屋外の面積。その下の床の書き忘れか、屋外の上の小屋裏
+    pub open_below: SquareMeter,
     /// 屋根などが上にあるのに、上の空間が屋外とつながっているときの、入れる所の位置
     pub opening: Option<Vec3>,
 }
@@ -338,7 +340,7 @@ pub struct StoreySpace {
     pub has_slanted_edge: bool,
     /// 階の部屋を囲む外壁の面積
     pub wall: SquareMeter,
-    /// 階の部屋の上の小屋裏を囲む外壁(妻壁など)の面積。上の階の下にある下屋の分は、下の階に入る
+    /// 階の上の層より高い所や、小屋裏を囲む外壁(妻壁など)の面積。上の階の下にある下屋の分は、下の階に入る
     pub gable: SquareMeter,
     /// 階の部屋か、その上の小屋裏を覆う屋根の面積。軒とけらばの出を含む
     pub roof: SquareMeter,
@@ -353,13 +355,15 @@ pub struct Enclosure {
     pub storeys: Vec<StoreySpace>,
     /// 面ごと。[`Building::floors`] の順
     pub floors: Vec<FloorSpace>,
+    /// 同じ所に重ねて書かれた外皮の面の id の組。重さを二重に数えてしまう
+    pub overlaps: Vec<[String; 2]>,
 }
 
 /// 空間に接する外皮の重さが、どの階に入るか
 #[derive(Debug, Clone, Copy)]
 struct Owner {
     storey: usize,
-    /// 部屋でなく、その上の小屋裏か
+    /// 部屋でなく、その上の小屋裏か。上の層より高い所
     attic: bool,
 }
 
@@ -646,7 +650,12 @@ impl Model {
             })
             .collect();
         let mut floors: Vec<FloorSpace> = (b.floors.iter())
-            .map(|f| FloorSpace { id: f.id.clone(), parts: Vec::new(), opening: None })
+            .map(|f| FloorSpace {
+                id: f.id.clone(),
+                parts: Vec::new(),
+                open_below: SquareMeter(0.0),
+                opening: None,
+            })
             .collect();
         let mut storeys: Vec<StoreySpace> =
             b.storeys.iter().map(|s| StoreySpace { name: s.name.clone(), ..Default::default() }).collect();
@@ -679,6 +688,9 @@ impl Model {
                 continue;
             }
             let part = &mut floors[f];
+            if is == FloorUse::UnderAttic && outside[under].is_some() && !cell.is_thin() {
+                part.open_below.0 += area;
+            }
             match part.parts.iter_mut().find(|(u, _)| *u == is) {
                 Some((_, sum)) => sum.0 += area,
                 None => part.parts.push((is, SquareMeter(area))),
@@ -725,7 +737,49 @@ impl Model {
             storeys[s].indoor = merged.outlines();
         }
         self.weigh(b, &self.owners(b, &rooms, &outside, &layers), &mut storeys);
-        Enclosure { storeys, floors }
+        let overlaps =
+            self.overlaps().into_iter().map(|pair| pair.map(|i| b.envelope[i].id.clone())).collect();
+        Enclosure { storeys, floors, overlaps }
+    }
+
+    /// 同じ所に重なる外皮の面の番号の組。数 mm の重なりは、入力の端数として許す
+    fn overlaps(&self) -> BTreeSet<[usize; 2]> {
+        let mut found = BTreeSet::new();
+        let mut add = |a: usize, b: usize| found.insert([a.min(b), a.max(b)]);
+        for (i, c) in self.cells.iter().enumerate().filter(|(_, c)| !c.is_thin()) {
+            let center = c.center();
+            let on = self.of_cell[i].clone().filter_map(|i| self.spaces[i].above);
+            let on = on.filter(|&s| self.sheets[s].covers(center, 0.0));
+            let faces: Vec<(usize, f64)> =
+                on.filter_map(|s| Some((self.sheets[s].face?, self.sheets[s].at(center)))).collect();
+            for (k, (a, z)) in faces.iter().enumerate() {
+                faces[..k].iter().filter(|(_, other)| (z - other).abs() < GAP).for_each(|(b, _)| {
+                    add(*a, *b);
+                });
+            }
+        }
+        for (line, l) in self.lines.iter().enumerate() {
+            let walls: Vec<&Upright> = self.uprights.iter().filter(|w| w.line == line).collect();
+            if walls.len() < 2 {
+                continue;
+            }
+            let (low, high) = range(walls.iter().flat_map(|w| &w.outline).map(|p| p.x.0));
+            let cuts = self.cuts(l, [low, high], &walls, std::iter::empty());
+            for (a, b) in cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > GAP) {
+                let s = (a + b) / 2.0;
+                for (k, w) in walls.iter().enumerate() {
+                    for other in &walls[..k] {
+                        let meets = |(a0, a1): &(f64, f64)| {
+                            other.heights(s).iter().any(|(b0, b1)| a1.min(*b1) - a0.max(*b0) > GAP)
+                        };
+                        if w.heights(s).iter().any(meets) {
+                            add(w.face, other.face);
+                        }
+                    }
+                }
+            }
+        }
+        found
     }
 
     fn floor_of(&self, sheet: Option<usize>) -> Option<usize> {
@@ -758,7 +812,7 @@ impl Model {
     }
 
     /// 升を合わせた範囲を、軸に平行な線だけで区切り直す。斜めの縁で区切り直せない所があれば、後の値が true
-    fn merged(&self, cells: &[usize]) -> (Area, bool) {
+    fn merged(&self, inside: &[usize]) -> (Area, bool) {
         let cuts = |k: usize| {
             let on = self.lines.iter().filter(|l| l.n[1 - k].abs() < 1e-9);
             let mut v: Vec<f64> = on.map(|l| l.d / l.n[k] + 0.0).collect();
@@ -768,21 +822,27 @@ impl Model {
         };
         let [xs, ys] = [cuts(0), cuts(1)];
         // どの升も軸に平行な線で切ってあるので、1つの区画に入る
-        let mut tiles: BTreeMap<[usize; 2], f64> = BTreeMap::new();
-        for cell in cells.iter().map(|&i| &self.cells[i]) {
+        let tile = |cell: &Cell| {
             let [x, y] = cell.center();
             let [i, j] = [(&xs, x), (&ys, y)].map(|(v, at)| v.partition_point(|v| *v < at));
-            if (1..xs.len()).contains(&i) && (1..ys.len()).contains(&j) {
-                *tiles.entry([i - 1, j - 1]).or_default() += cell.area();
+            ((1..xs.len()).contains(&i) && (1..ys.len()).contains(&j)).then(|| [i - 1, j - 1])
+        };
+        let mut is_inside = vec![false; self.cells.len()];
+        inside.iter().for_each(|&i| is_inside[i] = true);
+        // 区画ごとの、範囲に入る面積から入らない面積を引いた値
+        let mut tiles: BTreeMap<[usize; 2], f64> = BTreeMap::new();
+        for (cell, is_inside) in self.cells.iter().zip(&is_inside) {
+            if let Some(t) = tile(cell) {
+                *tiles.entry(t).or_default() += if *is_inside { cell.area() } else { -cell.area() };
             }
         }
-        let full = |[i, j]: [usize; 2]| (xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j]) / 1e6;
-        let filled = tiles.iter().filter(|(t, area)| **area * 2.0 > full(**t)).map(|(t, _)| *t).collect();
-        let off: f64 = tiles.iter().map(|(t, area)| area.min(full(*t) - area).max(0.0)).sum();
-        let area = Area::tiles(xs, ys, filled);
-        // 面どうしの、すき間とみなす分のずれは許す
-        let is_slanted = off > area.perimeter().0 * GAP / 1e6;
-        (area, is_slanted)
+        let is_filled = |t: &[usize; 2]| tiles.get(t).is_some_and(|v| *v > 0.0);
+        // 区画と違う側にあってよいのは、面どうしのすき間とみなす細い升だけ
+        let is_slanted = (self.cells.iter().zip(&is_inside)).any(|(cell, is_inside)| {
+            !cell.is_thin() && tile(cell).is_some_and(|t| is_filled(&t)) != *is_inside
+        });
+        let filled = tiles.keys().copied().filter(is_filled).collect();
+        (Area::tiles(xs, ys, filled), is_slanted)
     }
 
     /// 空間に接する外皮の重さが入る階。屋外なら None
@@ -803,8 +863,14 @@ impl Model {
             let above = ceiling(i);
             (0..rooms.len()).rev().find(|&s| rooms[s][i] && above != Some(b.storeys[s].lower_layer))
         };
+        // 勾配天井のように小屋梁面がなく、部屋が小屋裏まで続いていても、上の層より高い所は小屋裏と同じに扱う
+        let is_above = |i: usize, storey: usize| {
+            let top = b.layer_range(b.storeys[storey].upper_layer)[1].0;
+            let center = self.cells[self.spaces[i].cell].center();
+            self.spaces[i].below.is_some_and(|s| self.sheets[s].at(center) > top - GAP)
+        };
         let mut out: Vec<Option<Owner>> =
-            (0..n).map(|i| room(i).map(|storey| Owner { storey, attic: false })).collect();
+            (0..n).map(|i| room(i).map(|storey| Owner { storey, attic: is_above(i, storey) })).collect();
         let is_attic = |i: usize| outside[i].is_none() && room(i).is_none();
         for part in self.parts(0..n, is_attic) {
             // 小屋裏の下にある面の層を、上の層とする階のうち、いちばん高いもの。

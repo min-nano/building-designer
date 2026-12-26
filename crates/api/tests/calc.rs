@@ -83,7 +83,7 @@ fn an_overhang_is_added_to_the_first_storey() {
     *t = t.replace(OUTLINE, RECTANGLE);
     let w = ok(&f);
     near(value(&w, "area-2"), 4.55 * 3.64);
-    assert!(w.assumptions.iter().any(|a| a.contains("張り出して")));
+    assert!(w.assumptions.iter().any(|a| a.contains("張り出しとみなして")));
 }
 
 #[test]

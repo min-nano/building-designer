@@ -200,9 +200,10 @@ function enclosure(): Node[] {
   const m2 = (v: number) => v.toFixed(2);
   return [
     el('h3', {}, '外皮による屋内の判定'),
-    table(['階', '床面積 [m²]', '吹抜け [m²]', '外皮'], e.storeys.map((s) =>
-      [s.name, m2(s.floor), m2(s.void), el('span', { className: s.leak ? 'ng' : 'ok' }, s.leak ? '開いている' : '閉じている')])), el('br'),
-    table(['面', '使われ方と面積 [m²]'], e.floors.map((f) => [f.id, f.parts.map(([use, area]) => `${use} ${m2(area)}`).join('、')])),
+    table(['階', '床面積 [m²]', '吹抜け [m²]'], e.storeys.map((s) => [s.name, m2(s.floor), m2(s.void)])), el('br'),
+    // 上に屋根などがあるのに屋外とつながる面は、外皮のどこかが開いている
+    table(['面', '使われ方と面積 [m²]', '外皮'], e.floors.map((f) => [f.id, f.parts.map(([use, area]) => `${use} ${m2(area)}`).join('、'),
+      f.opening ? el('span', { className: 'ng' }, '開いている') : ''])),
   ];
 }
 

@@ -10,7 +10,7 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Building, Direction, EPS_MM, GridLine, LATER_AMENDMENT, MemberRole, STOREY_HEIGHTS, Source, Wall,
+    Area, Building, Direction, EPS_MM, GridLine, LATER_AMENDMENT, MemberRole, STOREY_HEIGHTS, Source, Wall,
     WallCombination, WallSpec,
 };
 use serde::Serialize;
@@ -592,6 +592,12 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     if !stops.is_empty() {
         return stops;
     }
+    for [a, other] in &found.overlaps {
+        let message = format!(
+            "外皮の面 {other} と、同じ所で重なっています。重さを二重に数えるので、どちらかの範囲を直してください"
+        );
+        stops.push((format!("envelope.{a}"), message));
+    }
     for s in found.storeys.iter().filter(|s| s.has_slanted_edge) {
         let message = format!(
             "{} の屋内の範囲の縁に、X方向にもY方向にも平行でない所があります。斜めの外形には、まだ対応していません",
@@ -605,7 +611,8 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     for (f, floor) in found.floors.iter().zip(&b.floors) {
         let layer = b.layer_of(floor.height);
         let part = |of| Some(f.area(of)).filter(|a| some(*a));
-        // 1階の床で屋外の所は、ポーチなどとして除く
+        let opening =
+            f.opening.map(|at| format!("。{}で屋外とつながっています", place(at))).unwrap_or_default();
         if layer == Some(b.storeys[0].lower_layer) {
             if let Some(area) = part(FloorUse::UnderAttic) {
                 let message = format!(
@@ -614,14 +621,28 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
                 );
                 stops.push((on(&f.id), message));
             }
+            // 外壁の書き忘れと、屋外のポーチなどを区別できない
+            let outdoor = SquareMeter(f.area(FloorUse::Terrace).0 + f.area(FloorUse::Outdoor).0);
+            if some(outdoor) {
+                let message = format!(
+                    "外皮で囲まれていない所が {} あります。屋内なら、外壁か屋根の書き忘れです。ポーチなどの屋外なら、1階の床から除いてください{opening}",
+                    size(outdoor)
+                );
+                stops.push((on(&f.id), message));
+            }
             continue;
         }
-        if let Some(area) = part(FloorUse::Terrace) {
-            let opening = f.opening.map(|at| format!("。{}で屋外とつながっています", place(at)));
+        if some(f.open_below) {
             let message = format!(
-                "下が屋内で、上が屋外の所が {} あります。屋根の書き忘れなら、envelope に書いてください。屋上の重さの集計には、まだ対応していません{}",
-                size(area),
-                opening.unwrap_or_default()
+                "上が小屋裏で、真下が屋外の所が {} あります。下が屋内なら、1階の床か外壁の書き忘れです。軒の出やポーチの屋根なら、floors から除いて、envelope に屋根の面だけを書いてください",
+                size(f.open_below)
+            );
+            stops.push((on(&f.id), message));
+        }
+        if let Some(area) = part(FloorUse::Terrace) {
+            let message = format!(
+                "下が屋内で、上が屋外の所が {} あります。屋根の書き忘れなら、envelope に書いてください。屋上の重さの集計には、まだ対応していません{opening}",
+                size(area)
             );
             stops.push((on(&f.id), message));
         }
@@ -691,8 +712,12 @@ fn assumptions(
         v.push(format!("斜材 {diagonals} は、存在壁量に算入せず、図にも描いていません。"));
     }
     v.extend(seismic::assumptions(b));
-    if !b.indoor(0).contains(&b.indoor(1)) {
-        v.push("2階が1階の外側に張り出しています。張り出しを支える部材は確かめていません。".into());
+    let overhang = Area::of([&b.indoor(1), &b.indoor(0)], |[here, below]| here && !below);
+    if !overhang.is_empty() {
+        v.push(format!(
+            "2階の屋内のうち {:.2} m² は、真下が屋外なので、1階の外側への張り出しとみなしています。張り出しを支える部材は確かめていません。",
+            overhang.area().0
+        ));
     }
     if b.standard_shear_coefficient < 0.3 {
         v.push(format!(

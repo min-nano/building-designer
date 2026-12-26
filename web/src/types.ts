@@ -46,8 +46,8 @@ export interface Panel {
 }
 /** 外皮から決めた屋内と屋外 */
 export interface Enclosure {
-  storeys: { name: string; floor: number; void: number; leak: Vec3 | null }[];
-  floors: { id: string; parts: ['床' | '小屋裏の下' | '屋上' | '屋外', number][] }[];
+  storeys: { name: string; floor: number; void: number }[];
+  floors: { id: string; parts: ['床' | '小屋裏の下' | '屋上' | '屋外', number][]; opening: Vec3 | null }[];
 }
 export interface GridLine { label: string; position: number }
 export interface Building {

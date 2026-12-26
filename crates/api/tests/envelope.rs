@@ -576,3 +576,64 @@ fn places_that_cannot_be_counted_stop_with_a_reason() {
     h.floors[0].2 = [1., 1., 5., 4.];
     has(&h, "floors.F1", "1階の屋内に、床のない所が 3.32 m²");
 }
+
+/// 外壁や床の書き忘れで部屋が1つ抜けても、ほかの部屋だけで計算しない
+#[test]
+fn a_room_left_open_stops_the_calculation() {
+    let stops = |h: &House| {
+        let a = h.analyze();
+        a.stops.iter().map(|s| format!("{}: {}", s.item, s.message)).collect::<Vec<_>>()
+    };
+    let has = |h: &House, item: &str, text: &str| {
+        let s = stops(h);
+        assert!(s.iter().any(|m| m.starts_with(item) && m.contains(text)), "{s:?}");
+    };
+    // 下屋の部屋を2階の下の部屋と外皮で仕切り、東の外壁を書かない
+    let split = || lean_to().wall("Z", [3., 1., 3., 5.], FIRST, SECOND);
+    has(&without(split(), &["A1"]), "floors.F1", "外皮で囲まれていない所が 6.63 m²");
+    // 下屋の部屋の床を書かない
+    let mut h = split();
+    h.floors[0].2 = [1., 1., 3., 5.];
+    has(&h, "floors.F2", "真下が屋外の所が 6.63 m²");
+}
+
+#[test]
+fn faces_written_twice_at_one_place_stop() {
+    let overlaps = |h: House| h.judge().overlaps;
+    // 1階から小屋までの外壁と、同じ線の2階の外壁
+    let twice = plain().gable().wall("T", [1., 1., 5., 1.], FIRST, ROOF);
+    assert_eq!(overlaps(twice), [["A0", "T"], ["B0", "T"]].map(|p| p.map(String::from)));
+    let roof = plain().gable();
+    let copy = roof.faces.lines().find(|l| l.starts_with("R1 ")).unwrap().replace("R1 ", "R9 ");
+    let mut h = roof;
+    writeln!(h.faces, "{copy}").unwrap();
+    let a = h.analyze();
+    assert!(a.stops.len() == 1 && a.stops[0].item == "envelope.R1", "{:?}", a.stops);
+    assert!(a.stops[0].message.contains("外皮の面 R9 と、同じ所で重なって"));
+    for h in [plain().gable(), lean_to(), leaning("外壁")] {
+        assert!(overlaps(h).is_empty());
+    }
+}
+
+#[test]
+fn a_small_cut_corner_is_not_taken_as_a_rectangle() {
+    let cut = 5. - 0.1 / 0.91;
+    let corners = [(1., 1.), (cut, 1.), (5., 6. - cut), (5., 5.), (1., 5.)];
+    let h = (0..5).fold(House::new(&plain().floors), |h, i| {
+        let ((a, b), (c, d)) = (corners[i], corners[(i + 1) % 5]);
+        h.wall(&format!("A{i}"), [a, b, c, d], FIRST, SECOND)
+    });
+    let e = h.walls("B", FULL, SECOND, ROOF).gable().judge();
+    assert_eq!(e.storeys.iter().map(|s| s.has_slanted_edge).collect::<Vec<_>>(), [true, false]);
+}
+
+/// 小屋梁面に空きがあっても(勾配天井など)、妻壁の重さの入る階は変わらない
+#[test]
+fn an_open_ceiling_does_not_change_the_gables() {
+    let mut h = plain().gable();
+    h.floors[2].2 = [1., 1., 5., 3.];
+    let e = h.judge();
+    let gable = 3.64 * 0.91;
+    assert!((e.storeys[1].gable.0 - gable).abs() < 1e-6, "{e:?}");
+    assert!((e.storeys[1].wall.0 - 4.0 * 3.64 * 2.7).abs() < 1e-6);
+}
