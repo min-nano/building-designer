@@ -11,6 +11,7 @@ pub fn sample() -> Files {
 }
 
 /// 見本の1か所を書き換える。元の文字が1か所だけにあることを確かめる。
+#[allow(dead_code)] // 使わないテストもある
 pub fn edited(file: &str, from: &str, to: &str) -> Files {
     let mut f = sample();
     let text = f.get_mut(file).unwrap();

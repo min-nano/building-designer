@@ -1,5 +1,6 @@
 //! 部材の立体。3D表示と IFC が同じ形を使う。高さは設計GLから測る。
 
+use crate::envelope::{Face, FaceRole, normal};
 use crate::wall::{Layer, Placement, Role};
 use crate::*;
 
@@ -223,5 +224,67 @@ pub fn bars(b: &Building) -> Vec<Bar> {
             });
         }
     }
+    out
+}
+
+/// 外皮の面の形。厚さはない
+#[derive(Debug, Clone, Serialize)]
+pub struct Panel {
+    /// 入力での場所(例 "envelope.S1")
+    pub item: String,
+    #[serde(flatten)]
+    pub place: Place,
+    pub id: String,
+    pub role: FaceRole,
+    pub corners: Vec<Vec3>,
+    /// 三角形に分けたときの、角の番号
+    pub triangles: Vec<[usize; 3]>,
+    pub area: SquareMeter,
+}
+
+pub fn panels(b: &Building) -> Vec<Panel> {
+    let panel = |f: &Face| {
+        let (item, corners) = (format!("envelope.{}", f.id), f.corners());
+        Panel {
+            place: b.place(&item),
+            item,
+            id: f.id.clone(),
+            role: f.role,
+            triangles: triangles(&corners),
+            area: SquareMeter(length(normal(&corners)) / 2.0 / 1e6),
+            corners,
+        }
+    };
+    b.envelope.iter().map(panel).collect()
+}
+
+/// 面を三角形に分ける。角の番号の組で返す
+fn triangles(corners: &[Vec3]) -> Vec<[usize; 3]> {
+    let n = normal(corners);
+    // 面にいちばん直交する軸を落として、平面の多角形にする
+    let drop = (0..3).max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs())).unwrap_or(2);
+    let flat = |i: usize| [corners[i][(drop + 1) % 3], corners[i][(drop + 2) % 3]];
+    let sign = n[drop].signum();
+    let turn = |a: usize, b: usize, c: usize| {
+        let [p, q, r] = [a, b, c].map(flat);
+        ((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])) * sign
+    };
+    let mut rest: Vec<usize> = (0..corners.len()).collect();
+    let mut out = Vec::new();
+    while rest.len() > 3 {
+        let m = rest.len();
+        let ear = (0..m).find(|&k| {
+            let [a, b, c] = [rest[(k + m - 1) % m], rest[k], rest[(k + 1) % m]];
+            let within = |p: usize| turn(a, b, p) >= 0.0 && turn(b, c, p) >= 0.0 && turn(c, a, p) >= 0.0;
+            turn(a, b, c) > 0.0 && !rest.iter().any(|&p| ![a, b, c].contains(&p) && within(p))
+        });
+        // まっすぐ続く角しか残っていなければ、その角を除く
+        let k = ear.unwrap_or(0);
+        if ear.is_some() {
+            out.push([rest[(k + m - 1) % m], rest[k], rest[(k + 1) % m]]);
+        }
+        rest.remove(k);
+    }
+    out.extend(<[usize; 3]>::try_from(rest));
     out
 }

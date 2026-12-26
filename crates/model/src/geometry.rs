@@ -41,7 +41,7 @@ pub fn on_segment(p: Point, a: Point, b: Point) -> bool {
 }
 
 /// 点が多角形の内側にあるか(辺の上は対象にしない)
-fn inside(x: f64, y: f64, polygon: &[Point]) -> bool {
+pub(crate) fn inside(x: f64, y: f64, polygon: &[Point]) -> bool {
     edges(polygon).filter(|(a, b)| (a.y.0 > y) != (b.y.0 > y)).fold(false, |odd, (a, b)| {
         let cross = a.x.0 + (y - a.y.0) / (b.y.0 - a.y.0) * (b.x.0 - a.x.0);
         odd ^ (x < cross)

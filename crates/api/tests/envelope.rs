@@ -1,0 +1,441 @@
+//! 外皮の面の読み取りと、外皮による屋内と屋外の判定。面積の期待値は、寸法からの手計算による。
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+use bd_api::{Analysis, Files, analyze};
+use bd_model::envelope::{Enclosure, FloorUse};
+use common::sample;
+use std::fmt::Write;
+
+/// 通りの位置を番号(1〜5)で書いた、面の角 (X, Y, レベル, 高さのずれ)
+type Corner<'a> = (f64, f64, &'a str, f64);
+
+/// 見本の床を差し替え、外皮を書き足す。通りの間隔は 910 mm なので、番号は小数でもよい
+struct House {
+    floors: Vec<(&'static str, &'static str, [f64; 4])>,
+    faces: String,
+}
+
+const FIRST: &str = "1F土台";
+const SECOND: &str = "2F梁";
+const ROOF: &str = "RFL";
+const FULL: [f64; 4] = [1., 1., 5., 5.];
+
+impl House {
+    fn new(floors: &[(&'static str, &'static str, [f64; 4])]) -> Self {
+        Self { floors: floors.to_vec(), faces: String::new() }
+    }
+    fn face(mut self, id: &str, role: &str, corners: &[Corner]) -> Self {
+        let corner = |(x, y, level, z): &Corner| {
+            let (dx, dy) = ((x - 1.0) * 910.0, (y - 1.0) * 910.0);
+            format!("{{ at = [\"X1\", \"Y1\", \"{level}\"], offset = [{dx}, {dy}, {z}] }}")
+        };
+        let outline = corners.iter().map(corner).collect::<Vec<_>>().join(", ");
+        writeln!(self.faces, "{id} = {{ role = \"{role}\", outline = [{outline}] }}").unwrap();
+        self
+    }
+    /// 長方形の範囲を囲む4枚の外壁
+    fn walls(self, id: &str, r: [f64; 4], bottom: &str, top: &str) -> Self {
+        let [x0, y0, x1, y1] = r;
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        (0..4).fold(self, |h, i| {
+            let ((a, b), (c, d)) = (corners[i], corners[(i + 1) % 4]);
+            h.wall(&format!("{id}{i}"), [a, b, c, d], bottom, top)
+        })
+    }
+    fn wall(self, id: &str, [a, b, c, d]: [f64; 4], bottom: &str, top: &str) -> Self {
+        self.face(id, "外壁", &[(a, b, bottom, 0.), (c, d, bottom, 0.), (c, d, top, 0.), (a, b, top, 0.)])
+    }
+    /// 陸屋根のまわりの、高さ 400 mm の外壁
+    fn fascia(self, [x0, y0, x1, y1]: [f64; 4]) -> Self {
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        (0..4).fold(self, |h, i| {
+            let ((a, b), (c, d)) = (corners[i], corners[(i + 1) % 4]);
+            h.face(
+                &format!("P{i}"),
+                "外壁",
+                &[(a, b, ROOF, 0.), (c, d, ROOF, 0.), (c, d, ROOF, 400.), (a, b, ROOF, 400.)],
+            )
+        })
+    }
+    /// 小屋の上の切妻屋根と妻壁。軒とけらばを 455 mm 出す
+    fn gable(self) -> Self {
+        let (e, rise) = (0.5, 910.0);
+        // 勾配は 910 / 1820。軒先は小屋梁の天端より 227.5 mm 下がる
+        let slope = |y: f64| (ROOF, rise - (y - 3.0).abs() * 455.0);
+        let point = |x: f64, y: f64| (x, y, slope(y).0, slope(y).1);
+        let (x0, x1) = (1.0 - e, 5.0 + e);
+        self.face("R1", "屋根", &[point(x0, 1.0 - e), point(x1, 1.0 - e), point(x1, 3.), point(x0, 3.)])
+            .face("R2", "屋根", &[point(x0, 3.), point(x1, 3.), point(x1, 5.0 + e), point(x0, 5.0 + e)])
+            .face("G1", "外壁", &[point(1., 1.), point(1., 3.), point(1., 5.)])
+            .face("G2", "外壁", &[point(5., 1.), point(5., 3.), point(5., 5.)])
+    }
+    fn files(&self) -> Files {
+        let mut f = sample();
+        let whole = r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#;
+        for (file, id, level) in
+            [("floor-1.toml", "F1", FIRST), ("floor-2.toml", "F2", SECOND), ("roof.toml", "RF", ROOF)]
+        {
+            let mut rows = String::new();
+            for (id, _, [x0, y0, x1, y1]) in self.floors.iter().filter(|(_, l, _)| *l == level) {
+                let corner = |(x, y): (f64, f64)| {
+                    let (dx, dy) = ((x - 1.0) * 910.0, (y - 1.0) * 910.0);
+                    format!("{{ at = [\"X1\", \"Y1\"], offset = [{dx}, {dy}] }}")
+                };
+                let outline = [(*x0, *y0), (*x1, *y0), (*x1, *y1), (*x0, *y1)].map(corner).join(", ");
+                writeln!(rows, "{id} = {{ level = \"{level}\", outline = [{outline}] }}").unwrap();
+            }
+            let old = format!("{id} = {{ level = \"{level}\", outline = {whole} }}");
+            let text = f.get_mut(file).unwrap();
+            assert!(text.contains(&old));
+            *text = text.replace(&old, &rows);
+        }
+        write!(f.get_mut("project.toml").unwrap(), "\n[envelope]\n{}", self.faces).unwrap();
+        f
+    }
+    fn analyze(&self) -> Analysis {
+        let a = analyze(&self.files());
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        a
+    }
+    fn judge(&self) -> Enclosure {
+        self.analyze().building.unwrap().enclosure.unwrap()
+    }
+}
+
+/// 1マス(0.91 m 角)の数
+fn squares(n: f64) -> f64 {
+    n * 0.91 * 0.91
+}
+
+fn check(e: &Enclosure, floor: [f64; 2], void: f64) {
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{a} と {b}: {e:?}");
+    for (s, expected) in e.storeys.iter().zip(floor) {
+        assert_eq!(s.leak, None);
+        near(s.floor.0, squares(expected));
+    }
+    near(e.storeys[1].void.0, squares(void));
+}
+
+fn uses(e: &Enclosure, id: &str) -> Vec<(FloorUse, f64)> {
+    let f = e.floors.iter().find(|f| f.id == id).unwrap();
+    let mut parts: Vec<_> =
+        f.parts.iter().map(|(u, a)| (*u, (a.0 / squares(1.0) * 1e6).round() / 1e6)).collect();
+    parts.sort_by_key(|(u, _)| u.label());
+    parts
+}
+
+fn plain() -> House {
+    House::new(&[("F1", FIRST, FULL), ("F2", SECOND, FULL), ("RF", ROOF, FULL)])
+        .walls("A", FULL, FIRST, SECOND)
+        .walls("B", FULL, SECOND, ROOF)
+}
+
+#[test]
+fn a_gabled_house_agrees_with_the_stacked_faces() {
+    let a = plain().gable().analyze();
+    let e = a.building.as_ref().unwrap().enclosure.clone().unwrap();
+    check(&e, [16., 16.], 0.);
+    assert_eq!(uses(&e, "RF"), [(FloorUse::UnderAttic, 16.)]);
+    // 判定が同じなら、壁量計算の値は外皮を書かないときと変わらない
+    let (with, without) = (a.wall_quantity.unwrap(), analyze(&sample()).wall_quantity.unwrap());
+    let required = |w: &bd_api::WallQuantity| w.judgements.iter().map(|j| j.required.0).collect::<Vec<_>>();
+    assert_eq!(required(&with), required(&without));
+    assert!(with.assumptions.iter().any(|t| t.contains("envelope")));
+    // 屋根1枚は、軒とけらばの出を含む 5 マス × 2.5 マスに、勾配の伸びを掛けた面積
+    let roof = a.panels.iter().find(|p| p.id == "R1").unwrap();
+    assert!((roof.area.0 - squares(12.5) * 1.25f64.sqrt()).abs() < 1e-9);
+    assert_eq!((roof.triangles.len(), a.panels.len()), (2, 12));
+}
+
+/// 2階の南の壁が、床から小屋へ内側に傾く。小屋梁面の外側も、2階の床面積に入る
+fn leaning(role: &str) -> House {
+    let top = [1., 2., 5., 5.];
+    House::new(&[("F1", FIRST, FULL), ("F2", SECOND, FULL), ("RF", ROOF, top)])
+        .walls("A", FULL, FIRST, SECOND)
+        .face(
+            "S",
+            role,
+            &[(1., 1., SECOND, 0.), (5., 1., SECOND, 0.), (5., 2., ROOF, 0.), (1., 2., ROOF, 0.)],
+        )
+        .face(
+            "E",
+            "外壁",
+            &[(5., 1., SECOND, 0.), (5., 5., SECOND, 0.), (5., 5., ROOF, 0.), (5., 2., ROOF, 0.)],
+        )
+        .face(
+            "W",
+            "外壁",
+            &[(1., 1., SECOND, 0.), (1., 5., SECOND, 0.), (1., 5., ROOF, 0.), (1., 2., ROOF, 0.)],
+        )
+        .wall("N", [1., 5., 5., 5.], SECOND, ROOF)
+        .fascia(top)
+        .face(
+            "R",
+            "屋根",
+            &[(1., 2., ROOF, 400.), (5., 2., ROOF, 400.), (5., 5., ROOF, 400.), (1., 5., ROOF, 400.)],
+        )
+}
+#[test]
+fn the_floor_under_a_leaning_wall_is_indoor_whatever_the_role() {
+    for role in ["外壁", "屋根"] {
+        let a = leaning(role).analyze();
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        check(a.building.as_ref().unwrap().enclosure.as_ref().unwrap(), [16., 16.], 0.);
+        // 面の重なりだけでは、傾いた壁の下が下屋に見える。集計がまだ対応していないので止める
+        let stop = a.stops.iter().find(|s| s.item == "floors.F2").unwrap();
+        assert!(stop.message.contains("3.32 m² 違います"), "{}", stop.message);
+    }
+}
+
+/// 東の2マスが平屋で、2階の壁へ向かって上がる片流れの下屋
+fn lean_to() -> House {
+    let west = [1., 1., 3., 5.];
+    let gable = |y: f64| [(3., y, SECOND, 0.), (5., y, SECOND, 0.), (3., y, SECOND, 800.)];
+    House::new(&[("F1", FIRST, FULL), ("F2", SECOND, FULL), ("RF", ROOF, west)])
+        .walls("A", FULL, FIRST, SECOND)
+        .walls("B", west, SECOND, ROOF)
+        .face(
+            "L",
+            "屋根",
+            &[
+                (3., 0.5, SECOND, 800.),
+                (5.5, 0.5, SECOND, -200.),
+                (5.5, 5.5, SECOND, -200.),
+                (3., 5.5, SECOND, 800.),
+            ],
+        )
+        .face("L1", "外壁", &gable(1.))
+        .face("L2", "外壁", &gable(5.))
+        .face(
+            "R",
+            "屋根",
+            &[(1., 1., ROOF, 500.), (3., 1., ROOF, 0.), (3., 5., ROOF, 0.), (1., 5., ROOF, 500.)],
+        )
+        .face("R1", "外壁", &[(1., 1., ROOF, 0.), (3., 1., ROOF, 0.), (1., 1., ROOF, 500.)])
+        .face("R2", "外壁", &[(1., 5., ROOF, 0.), (3., 5., ROOF, 0.), (1., 5., ROOF, 500.)])
+        .face(
+            "R3",
+            "外壁",
+            &[(1., 1., ROOF, 0.), (1., 5., ROOF, 0.), (1., 5., ROOF, 500.), (1., 1., ROOF, 500.)],
+        )
+}
+
+#[test]
+fn an_attic_over_a_lean_to_is_not_a_room_upstairs() {
+    let e = lean_to().judge();
+    check(&e, [16., 8.], 0.);
+    assert_eq!(uses(&e, "F2"), [(FloorUse::UnderAttic, 8.), (FloorUse::Floor, 8.)]);
+    assert!(e.floors.iter().all(|f| f.differs.0 < 1e-9));
+}
+
+#[test]
+fn a_terrace_and_a_missing_roof_look_alike() {
+    // 下屋の屋根を書かないと、2階の床の層の面は空に面する
+    let mut h = lean_to();
+    h.faces = h.faces.lines().filter(|l| !l.starts_with('L')).map(|l| format!("{l}\n")).collect();
+    let e = h.judge();
+    check(&e, [16., 8.], 0.);
+    assert_eq!(uses(&e, "F2"), [(FloorUse::Terrace, 8.), (FloorUse::Floor, 8.)]);
+    let stops = h.analyze().stops;
+    assert!(stops.iter().any(|s| s.item == "floors.F2" && s.message.contains("屋上 6.62 m²")), "{stops:?}");
+}
+
+#[test]
+fn voids_and_courtyards_are_told_apart() {
+    // 真ん中の 2×2 マスに、2階の床がない
+    let ring = |level, ids: [&'static str; 4]| {
+        [[1., 1., 5., 2.], [1., 4., 5., 5.], [1., 2., 2., 4.], [4., 2., 5., 4.]]
+            .into_iter()
+            .zip(ids)
+            .map(move |(r, id)| (id, level, r))
+    };
+    let mut floors: Vec<_> = ring(SECOND, ["a", "b", "c", "d"]).collect();
+    let second = floors.clone();
+    floors.extend([("F1", FIRST, FULL), ("RF", ROOF, FULL)]);
+    let mut h = plain().gable();
+    h.floors = floors;
+    let e = h.judge();
+    check(&e, [16., 12.], 4.);
+    assert!(e.storeys[1].void_differs.0 < 1e-9);
+    // 1階の床も小屋梁面もなく、外壁で囲まれて、空に開いていれば中庭
+    let mut h = plain();
+    h.floors = second;
+    h.floors.extend(ring(FIRST, ["e", "f", "g", "h"]));
+    h.floors.extend(ring(ROOF, ["i", "j", "k", "l"]));
+    let court = [2., 2., 4., 4.];
+    let e = h.walls("C", court, FIRST, SECOND).walls("D", court, SECOND, ROOF).judge();
+    check(&e, [12., 12.], 0.);
+}
+
+#[test]
+fn a_porch_and_a_balcony_are_outdoors() {
+    // 1階の東の2マスは、屋根だけがあって壁がない。その上の面は、2階から出るバルコニー
+    let west = [1., 1., 3., 5.];
+    let h = House::new(&[("F1", FIRST, FULL), ("F2", SECOND, FULL), ("RF", ROOF, west)])
+        .walls("A", west, FIRST, SECOND)
+        .walls("B", west, SECOND, ROOF)
+        .face(
+            "R",
+            "屋根",
+            &[(0.5, 0.5, ROOF, 0.), (3.5, 0.5, ROOF, 0.), (3.5, 5.5, ROOF, 0.), (0.5, 5.5, ROOF, 0.)],
+        );
+    let e = h.judge();
+    assert_eq!(uses(&e, "F1"), [(FloorUse::Outdoor, 8.), (FloorUse::Floor, 8.)]);
+    assert_eq!(uses(&e, "F2"), [(FloorUse::Outdoor, 8.), (FloorUse::Floor, 8.)]);
+}
+
+#[test]
+fn an_opening_is_reported_with_its_place() {
+    // 2階の東の壁の、南の半分を書き忘れる
+    let mut h = plain().gable();
+    h.faces = h.faces.lines().filter(|l| !l.starts_with("B1 ")).map(|l| format!("{l}\n")).collect();
+    let h = h.wall("B1", [5., 3., 5., 5.], SECOND, ROOF);
+    let e = h.judge();
+    assert_eq!(e.storeys[0].leak, None);
+    let [x, y, z] = e.storeys[1].leak.unwrap();
+    assert!((x - 3640.0).abs() < 1.0 && y < 1820.0 && (3322.0..6022.0).contains(&z), "{x} {y} {z}");
+    let a = h.analyze();
+    assert!(
+        a.stops[0].message.contains("2F が屋外とつながっています") && a.stops.len() == 1,
+        "{:?}",
+        a.stops
+    );
+    assert_eq!((a.stops[0].item.as_str(), a.stops[0].file.as_str()), ("envelope", "project.toml"));
+}
+
+#[test]
+fn small_gaps_from_rounding_do_not_leak() {
+    // 妻壁の頂点と屋根の角が、数 mm ずれている
+    let mut h = plain().gable();
+    h.faces = h.faces.replace("910] }]", "906] }]").replace("682.5]", "679.5]");
+    assert_ne!(h.faces, plain().gable().faces);
+    check(&h.judge(), [16., 16.], 0.);
+}
+
+#[test]
+fn mistakes_in_a_face_are_reported() {
+    let base = |corners: &[Corner]| {
+        let a = analyze(&plain().face("Z", "外壁", corners).files());
+        a.diagnostics.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("\n")
+    };
+    let twisted = [(1., 1., FIRST, 0.), (5., 1., FIRST, 0.), (5., 5., SECOND, 0.), (1., 1., SECOND, 0.)];
+    assert!(base(&twisted).contains("1つの平面にありません"), "{}", base(&twisted));
+    let crossed = [(1., 1., FIRST, 0.), (5., 1., SECOND, 0.), (5., 1., FIRST, 0.), (1., 1., SECOND, 0.)];
+    assert!(base(&crossed).contains("交差"), "{}", base(&crossed));
+    let closed = [(1., 1., FIRST, 0.), (5., 1., FIRST, 0.), (5., 1., SECOND, 0.), (1., 1., FIRST, 0.)];
+    assert!(base(&closed).contains("最初の角を最後に"), "{}", base(&closed));
+    let error = |text: &str| {
+        let mut f = sample();
+        write!(f.get_mut("project.toml").unwrap(), "\n[envelope]\n{text}\n").unwrap();
+        analyze(&f).diagnostics.into_iter().next().unwrap().message
+    };
+    assert!(error(r#"Z = { role = "窓", outline = [["X1", "Y1", "RFL"]] }"#).contains("外壁、屋根 のどれか"));
+    assert!(error(r#"Z = { role = "屋根", outline = "X1" }"#).contains("位置を並べて"));
+    assert!(error(r#"Z = { role = "屋根", outline = [["X1", "Y1"]] }"#).contains("のように書いてください"));
+    assert!(error(r#"Z = { role = "屋根", outline = [["X9", "Y1", "RFL"]] }"#).contains("X9"));
+    assert!(error(r#"Z = { role = "屋根", outline = [["X1", "Y1", "9FL"]] }"#).contains("9FL"));
+}
+
+#[test]
+fn a_hipped_roof_with_diagonal_edges_encloses_the_attic() {
+    // 寄棟。隅棟が斜めなので、升は三角形にも分かれる。頂部の高さは 1/3 勾配を丸めた値
+    let (low, high) = ((ROOF, 0.), (ROOF, 607.));
+    let at = |x: f64, y: f64, (level, z): (&'static str, f64)| (x, y, level, z);
+    let ridge = at(3., 3., high);
+    let corners = [(1., 1.), (5., 1.), (5., 5.), (1., 5.)].map(|(x, y)| at(x, y, low));
+    let h = (0..4)
+        .fold(plain(), |h, i| h.face(&format!("R{i}"), "屋根", &[corners[i], corners[(i + 1) % 4], ridge]));
+    let e = h.judge();
+    check(&e, [16., 16.], 0.);
+    assert_eq!(uses(&e, "RF"), [(FloorUse::UnderAttic, 16.)]);
+    // 1枚欠ければ、小屋梁面の上が屋外になり、入れる所は欠けた所
+    let mut h = h;
+    h.faces = h.faces.lines().filter(|l| !l.starts_with("R2")).map(|l| format!("{l}\n")).collect();
+    let e = h.judge();
+    assert_eq!(uses(&e, "RF"), [(FloorUse::Terrace, 16.)]);
+    assert!(e.floors.iter().find(|f| f.id == "RF").unwrap().opening.is_some());
+}
+
+/// 指定した面を除く
+fn without(mut h: House, ids: &[&str]) -> House {
+    let is = |l: &&str| !ids.iter().any(|id| l.starts_with(&format!("{id} ")));
+    h.faces = h.faces.lines().filter(is).map(|l| format!("{l}\n")).collect();
+    h
+}
+
+#[test]
+fn faces_a_few_millimetres_apart_in_plan_are_closed_but_never_hide_an_opening() {
+    let mm = |v: f64| v / 910.0;
+    let house = || without(plain().gable(), &["B1"]);
+    // 2階の東の壁の、X の両端のずれと、南の端の Y のずれ
+    for (a, b, start) in [
+        (0.0, 0.0, 5.0),
+        (5.0, 5.0, 0.0),
+        (-5.0, -5.0, 0.0),
+        (0.9, 0.0, 0.0),
+        (-0.5, 0.5, 0.0),
+        (3.0, -4.0, 0.0),
+        (-8.0, 2.0, 3.0),
+    ] {
+        let wall = [5. + mm(a), 1. + mm(start), 5. + mm(b), 5.];
+        let h = house().wall("B1", wall, SECOND, ROOF);
+        let e = h.judge();
+        assert!(e.storeys.iter().all(|s| s.leak.is_none()), "{a} {b} {start}: {e:?}");
+        assert!((e.storeys[1].floor.0 - squares(16.)).abs() < 0.05);
+        assert!(h.analyze().stops.is_empty(), "{:?}", h.analyze().stops);
+        // その下の1階の壁がなければ、必ず見つける
+        let e = without(h, &["A1"]).judge();
+        assert!(e.storeys[0].leak.is_some() && e.storeys[1].leak.is_none(), "{a} {b} {start}: {e:?}");
+    }
+    // 30 mm 空いていれば、閉じていない
+    let e = house().wall("B1", [5., 1. + mm(30.), 5., 5.], SECOND, ROOF).judge();
+    assert!(e.storeys[1].leak.is_some());
+}
+
+#[test]
+fn a_roof_a_few_millimetres_under_the_roof_beams_is_still_above_them() {
+    for z in [-9., -5., -2., -1., 0., 1., 5.] {
+        let mut h = plain().gable();
+        // 屋根2枚だけを下げる
+        h.faces = h
+            .faces
+            .lines()
+            .map(|l| {
+                let lowered = l.replace(" }", &format!(", offset = [0, 0, {z}] }}"));
+                let last = lowered.rfind(&format!(", offset = [0, 0, {z}] }}")).unwrap();
+                let row = format!("{}{}\n", &l[..l.len() - 2], &lowered[last..]);
+                if l.starts_with('R') { row } else { format!("{l}\n") }
+            })
+            .collect();
+        let e = h.judge();
+        check(&e, [16., 16.], 0.);
+        assert_eq!(uses(&e, "RF"), [(FloorUse::UnderAttic, 16.)], "{z}");
+        // 小屋梁面にそろえた陸屋根
+        let flat = [(1., 1., ROOF, z), (5., 1., ROOF, z), (5., 5., ROOF, z), (1., 5., ROOF, z)];
+        let e = plain().face("R", "屋根", &flat).judge();
+        check(&e, [16., 16.], 0.);
+        assert_eq!(uses(&e, "RF"), [(FloorUse::UnderAttic, 16.)], "{z}");
+    }
+}
+
+#[test]
+fn a_soffit_under_an_overhang_does_not_hide_the_floor() {
+    // 2階が東へ2マス張り出し、その床の裏に外皮の面を書く
+    let west = [1., 1., 3., 5.];
+    for z in [-5., 0., 5.] {
+        let under = [(3., 1., SECOND, z), (5., 1., SECOND, z), (5., 5., SECOND, z), (3., 5., SECOND, z)];
+        let mut h = House::new(&[("F1", FIRST, west), ("F2", SECOND, FULL), ("RF", ROOF, FULL)])
+            .walls("A", west, FIRST, SECOND)
+            .walls("B", FULL, SECOND, ROOF)
+            .face("U", "外壁", &under)
+            .gable();
+        let e = h.judge();
+        check(&e, [8., 16.], 0.);
+        assert_eq!(uses(&e, "F2"), [(FloorUse::Floor, 16.)]);
+        // 面を書かなくても、2階の床が仕切る
+        h = without(h, &["U"]);
+        check(&h.judge(), [8., 16.], 0.);
+    }
+}

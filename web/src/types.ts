@@ -39,6 +39,16 @@ export interface WallQuantity {
   steps: Step[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
   sources: Source[]; uncounted: string[]; assumptions: string[]; ok: boolean;
 }
+/** 外皮の面。triangles は corners の番号の組 */
+export interface Panel {
+  item: string; file: string; line: number; path: string[]; id: string; role: '外壁' | '屋根';
+  corners: Vec3[]; triangles: [number, number, number][]; area: number;
+}
+/** 外皮から決めた屋内と屋外 */
+export interface Enclosure {
+  storeys: { name: string; floor: number; void: number; leak: Vec3 | null }[];
+  floors: { id: string; parts: ['床' | '小屋裏の下' | '屋上' | '屋外', number][] }[];
+}
 export interface GridLine { label: string; position: number }
 export interface Building {
   name: string; grid_x: GridLine[]; grid_y: GridLine[];
@@ -49,6 +59,8 @@ export interface Building {
   report: { paper: string; scale: number | null };
   /** 重さの集計の仕方 */
   loads: { aggregation: 'outline' | 'rectangle' };
+  /** 外皮が書かれていなければ null */
+  enclosure: Enclosure | null;
 }
 export interface Analysis {
   version: string; input_hash: string; files: string[]; diagnostics: Diagnostic[]; stops: Stop[];
@@ -56,5 +68,5 @@ export interface Analysis {
   report_place: { file: string; path: string[] } | null;
   /** 重さの集計の仕方が書かれた場所 */
   aggregation_place: { file: string; path: string[] } | null;
-  building: Building | null; bars: Bar[]; wall_quantity: WallQuantity | null;
+  building: Building | null; bars: Bar[]; panels: Panel[]; wall_quantity: WallQuantity | null;
 }

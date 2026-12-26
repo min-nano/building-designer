@@ -5,7 +5,7 @@ pub use bd_model::edit::set_value;
 pub use bd_model::{Building, Diagnostic, Direction, ENTRY, Files, input_hash, load};
 pub use bd_wood::{Stop, WallQuantity, ceil_text, floor_text};
 
-use bd_model::shape::Bar;
+use bd_model::shape::{Bar, Panel};
 use serde::Serialize;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -25,6 +25,8 @@ pub struct Analysis {
     pub aggregation_place: Option<bd_model::Place>,
     pub building: Option<Building>,
     pub bars: Vec<Bar>,
+    /// 外皮の面
+    pub panels: Vec<Panel>,
     pub wall_quantity: Option<WallQuantity>,
 }
 
@@ -39,6 +41,7 @@ pub fn analyze(files: &Files) -> Analysis {
         aggregation_place: None,
         building: None,
         bars: Vec::new(),
+        panels: Vec::new(),
         wall_quantity: None,
     };
     match bd_model::parse(files, bd_walls::TYPES) {
@@ -51,6 +54,7 @@ pub fn analyze(files: &Files) -> Analysis {
                 Err(s) => out.stops = s,
             }
             out.bars = bd_model::shape::bars(&b);
+            out.panels = bd_model::shape::panels(&b);
             out.building = Some(b);
         }
     }

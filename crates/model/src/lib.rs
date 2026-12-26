@@ -7,6 +7,7 @@
 mod diag;
 mod doc;
 pub mod edit;
+pub mod envelope;
 mod geometry;
 mod line;
 mod parse;
@@ -89,6 +90,10 @@ pub struct Building {
     /// 階。低い順。棟に分かれていれば、棟ごとにある
     pub storeys: Vec<Storey>,
     pub floors: Vec<Floor>,
+    /// 外皮の面。書かれた順
+    pub envelope: Vec<envelope::Face>,
+    /// 外皮から決めた屋内と屋外。外皮が書かれていなければ None
+    pub enclosure: Option<envelope::Enclosure>,
     /// 壁の仕様。書かれた順
     pub wall_specs: Vec<WallSpec>,
     pub wall_combinations: Vec<WallCombination>,

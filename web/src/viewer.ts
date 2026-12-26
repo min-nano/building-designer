@@ -7,9 +7,12 @@ export const LAYERS = [
   { name: '面材', color: '#8fb3a5' },
   { name: '筋かい・斜材', color: '#3f78b5' },
   { name: '通り芯', color: '#8a8d88' },
+  { name: '外壁', color: '#c9a58c' },
+  { name: '屋根', color: '#7d8fb0' },
 ] as const;
 const LAYER_OF = { column: 0, beam: 1, diagonal: 3, panel: 2, brace: 3, device: 3, slab: 2 } as const;
 const GRID = 4;
+const PANEL = { 外壁: 5, 屋根: 6 } as const;
 const N = 13; // 箱1つの数値の数: 中心3、半分の寸法3、材軸3、せいの向き3、種類1
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -22,7 +25,7 @@ const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) 
 const VERTEX = `#version 300 es
 layout(location=0)in vec3 p;layout(location=1)in vec3 n;
 layout(location=2)in vec3 c;layout(location=3)in vec3 h;layout(location=4)in vec3 ax;layout(location=5)in vec3 az;layout(location=6)in float k;
-uniform mat4 V;uniform vec3 eye;uniform vec2 S;uniform vec3 K[5];uniform float hid[5];
+uniform mat4 V;uniform vec3 eye;uniform vec2 S;uniform vec3 K[7];uniform float hid[7];
 out vec3 vl;out float vd;flat out vec3 vh,vc;flat out float vs;out vec3 vn;
 void main(){vec3 ay=cross(az,ax);mat3 B=mat3(ax,ay,az);vec3 w=c+B*(p*h);int i=int(k+.5);
  vl=p*h;vh=h;vn=B*n;vd=distance(eye,w);float id=float(gl_InstanceID);vs=id>=S.x&&id<S.y?1.:0.;vc=K[i];
@@ -33,6 +36,12 @@ void main(){float l=.62+.3*max(dot(normalize(vn),normalize(vec3(.45,-.7,.9))),0.
  vec3 d=vh-abs(vl);float e=max(min(d.x,d.y),min(max(d.x,d.y),d.z)),w=px*vd,t=min(vh.y,vh.z);
  float line=(1.-smoothstep(.5*w,1.5*w,e))*clamp(t/w/3.,0.,1.)*.55;
  vec3 col=mix(vc,vec3(.85,.2,.1),vs*.8)*l;o=vec4(mix(col,vec3(.08),line),1);}`;
+
+// 外皮の面。中の部材が見えるように透かして塗り、輪郭は透かさずに描く
+const PANEL_VERTEX = `#version 300 es
+layout(location=0)in vec3 p;uniform mat4 V;void main(){gl_Position=V*vec4(p,1);}`;
+const PANEL_FRAGMENT = `#version 300 es
+precision mediump float;uniform vec4 C;out vec4 o;void main(){o=C;}`;
 
 export type WheelDevice = 'auto' | 'pad' | 'mouse';
 interface Camera { y: number; p: number; d: number; t: Vec3 }
@@ -47,6 +56,12 @@ export class Viewer {
   private buffer: WebGLBuffer;
   private data = new Float32Array();
   private count = 0;
+  private program!: WebGLProgram;
+  private boxes: WebGLVertexArrayObject | null = null;
+  private panel!: { program: WebGLProgram; array: WebGLVertexArrayObject; buffer: WebGLBuffer; V: WebGLUniformLocation | null; C: WebGLUniformLocation | null };
+  private panelData = new Float32Array();
+  /** 面の種類ごとの、三角形と輪郭の頂点の範囲 */
+  private parts: { layer: number; fill: [number, number]; line: [number, number] }[] = [];
   private bars: Bar[] = [];
   private hidden = new Set<number>();
   private selected: Bar | null = null;
@@ -115,7 +130,20 @@ export class Viewer {
       const v = this.data[i * N + k]!;
       lo[k] = Math.min(lo[k]!, v); hi[k] = Math.max(hi[k]!, v);
     }
+    for (const p of a.panels) for (const c of p.corners) for (let k = 0; k < 3; k++) {
+      lo[k] = Math.min(lo[k]!, c[k]! / 1000); hi[k] = Math.max(hi[k]!, c[k]! / 1000);
+    }
     this.box = { c: mix(mix(lo, hi, 1), [0, 0, 0], 0).map((v) => v / 2) as Vec3, r: Math.hypot(...mix(hi, lo, -1)) / 2 + 1.5 };
+    this.parts = [];
+    const points: Vec3[] = [];
+    for (const [role, layer] of Object.entries(PANEL)) {
+      const faces = a.panels.filter((p) => p.role === role), start = points.length;
+      for (const f of faces) for (const t of f.triangles) points.push(...t.map((i) => f.corners[i]!));
+      const middle = points.length;
+      for (const f of faces) f.corners.forEach((c, i) => points.push(c, f.corners[(i + 1) % f.corners.length]!));
+      this.parts.push({ layer, fill: [start, middle - start], line: [middle, points.length - middle] });
+    }
+    this.panelData = new Float32Array(points.flat().map((v) => v / 1000));
     const s = this.selected;
     if (s) this.selected = a.bars.find((b) => b.item === s.item) ?? null;
     this.upload();
@@ -150,10 +178,23 @@ export class Viewer {
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s) ?? '');
       return s;
     };
-    const program = gl.createProgram();
-    gl.attachShader(program, shader(gl.VERTEX_SHADER, VERTEX));
-    gl.attachShader(program, shader(gl.FRAGMENT_SHADER, FRAGMENT));
-    gl.linkProgram(program);
+    const link = (vertex: string, fragment: string) => {
+      const p = gl.createProgram();
+      gl.attachShader(p, shader(gl.VERTEX_SHADER, vertex));
+      gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fragment));
+      gl.linkProgram(p);
+      return p;
+    };
+    const second = link(PANEL_VERTEX, PANEL_FRAGMENT), array = gl.createVertexArray(), points = gl.createBuffer();
+    gl.bindVertexArray(array);
+    gl.bindBuffer(gl.ARRAY_BUFFER, points);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    this.panel = { program: second, array, buffer: points, V: gl.getUniformLocation(second, 'V'), C: gl.getUniformLocation(second, 'C') };
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    this.boxes = gl.createVertexArray();
+    gl.bindVertexArray(this.boxes);
+    const program = this.program = link(VERTEX, FRAGMENT);
     gl.useProgram(program);
     for (const n of ['V', 'eye', 'S', 'K', 'hid', 'px']) this.u[n] = gl.getUniformLocation(program, n);
     const cube: number[] = [];
@@ -181,6 +222,8 @@ export class Viewer {
   private upload() {
     this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.buffer);
     this.gl.bufferData(this.gl.ARRAY_BUFFER, this.data, this.gl.DYNAMIC_DRAW);
+    this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.panel.buffer);
+    this.gl.bufferData(this.gl.ARRAY_BUFFER, this.panelData, this.gl.DYNAMIC_DRAW);
     this.draw();
   }
 
@@ -245,6 +288,8 @@ export class Viewer {
     gl.viewport(0, 0, this.W, this.H);
     gl.clearColor(this.bg[0]!, this.bg[1]!, this.bg[2]!, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.boxes);
     gl.uniformMatrix4fv(this.u.V!, false, m);
     gl.uniform3fv(this.u.eye!, e);
     gl.uniform1f(this.u.px!, (2 * this.T) / this.H);
@@ -254,12 +299,34 @@ export class Viewer {
     gl.uniform2f(this.u.S!, from, from < 0 ? -1 : from + this.bars.filter(same).length);
     gl.uniform1fv(this.u.hid!, LAYERS.map((_, k) => (this.hidden.has(k) ? 1 : 0)));
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, this.count);
+    this.paintPanels(m);
     const grid = !this.hidden.has(GRID);
     for (const l of this.labels) {
       const [x, y, z] = this.project(l.at);
       l.el.hidden = !grid || z < 0.1;
       l.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
     }
+  }
+
+  private paintPanels(m: Float32Array) {
+    const gl = this.gl, { program, array, V, C } = this.panel;
+    gl.useProgram(program);
+    gl.bindVertexArray(array);
+    gl.uniformMatrix4fv(V, false, m);
+    gl.enable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    // 奥の面も透けて見えるように、奥行きは比べるだけで書き込まない
+    gl.depthMask(false);
+    for (const p of this.parts.filter((p) => !this.hidden.has(p.layer))) {
+      const [r, g, b] = hex(LAYERS[p.layer]!.color) as Vec3;
+      gl.uniform4f(C, r, g, b, 0.28);
+      gl.drawArrays(gl.TRIANGLES, ...p.fill);
+      gl.uniform4f(C, r * 0.6, g * 0.6, b * 0.6, 1);
+      gl.drawArrays(gl.LINES, ...p.line);
+    }
+    gl.depthMask(true);
+    gl.enable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
   }
 
   // ---- 操作 ----

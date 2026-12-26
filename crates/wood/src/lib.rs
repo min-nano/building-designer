@@ -7,7 +7,7 @@ mod seismic;
 
 use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
-use bd_model::units::{Mm, WallCm};
+use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
     Area, Building, Direction, EPS_MM, Floor, GridLine, LATER_AMENDMENT, MemberRole, Region, STOREY_HEIGHTS,
@@ -234,6 +234,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         return Err(vec![stop("storeys".into(), message)]);
     }
     // 長方形と仮定する集計は、2階が1階より大きい場合の決まりも持つ
+    stops.extend(check_envelope(b).into_iter().map(|(item, message)| stop(item, message)));
     stops.extend(check_floors(b).into_iter().map(|(item, message)| stop(item, message)));
     // 段差の境界では、低い床から高い床までのように、階高と言えない高さの壁も、層と層の間になる
     for w in (0..2).flat_map(|i| b.storey_walls(i)) {
@@ -616,6 +617,50 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     stops
 }
 
+/// 外皮から決めた屋内と、面の重なりから決めた屋内が違えば、理由を返す。
+/// 面積と重さの集計は、まだ面の重なりによるので、違うまま計算すると外皮と合わない値になる
+fn check_envelope(b: &Building) -> Vec<(String, String)> {
+    let Some(found) = &b.enclosure else { return Vec::new() };
+    let leaks: Vec<_> = (found.storeys.iter())
+        .filter_map(|s| {
+            let [x, y, z] = s.leak?.map(|v| v.round() + 0.0);
+            let message = format!(
+                "外皮が閉じていないので、{} が屋外とつながっています。X = {x} mm、Y = {y} mm、設計GLからの高さ {z} mm のあたりに、面のない所があります",
+                s.name
+            );
+            Some(("envelope".to_string(), message))
+        })
+        .collect();
+    if !leaks.is_empty() {
+        return leaks;
+    }
+    // 升の面積の和なので、計算機の丸めの分は違いとみなさない
+    let differs = |area: SquareMeter| area.0 > 1e-4;
+    let floors = found.floors.iter().filter(|f| differs(f.differs)).map(|f| {
+        let parts = f.parts.iter().map(|(u, area)| format!("{} {} m²", u.label(), floor_text(area.0, 2)));
+        let place = |p: bd_model::shape::Vec3| {
+            let [x, y, z] = p.map(|v| v.round() + 0.0);
+            format!("。上の空間は、X = {x} mm、Y = {y} mm、設計GLからの高さ {z} mm のあたりで屋外とつながっています")
+        };
+        let message = format!(
+            "外皮による判定は {} で、上下の面の重なりによる判定と {} m² 違います{}。外皮で決めた範囲での面積と重さの集計には、まだ対応していません",
+            parts.collect::<Vec<_>>().join("、"),
+            ceil_text(f.differs.0, 2),
+            f.opening.map(place).unwrap_or_default()
+        );
+        (format!("floors.{}", f.id), message)
+    });
+    let voids = found.storeys.iter().filter(|s| differs(s.void_differs)).map(|s| {
+        let message = format!(
+            "外皮による吹抜けは {} m² で、上下の面の重なりによる判定と {} m² 違います。外皮で決めた範囲での面積と重さの集計には、まだ対応していません",
+            floor_text(s.void.0, 2),
+            ceil_text(s.void_differs.0, 2)
+        );
+        (format!("storeys.{}", s.name), message)
+    });
+    floors.chain(voids).collect()
+}
+
 fn assumptions(
     b: &Building,
     specs: &[&WallSpec],
@@ -633,6 +678,9 @@ fn assumptions(
     ]
     .map(String::from)
     .into();
+    if !b.envelope.is_empty() {
+        v.push("envelope に書いた外皮の面は、屋内と屋外の範囲を確かめるのに使いました。外壁と屋根の重さは、外皮の面の面積ではなく、loads の集計の仕方で求めています。".into());
+    }
     if !uncounted.is_empty() {
         v.insert(
             0,
