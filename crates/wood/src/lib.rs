@@ -10,8 +10,8 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Area, Building, Direction, EPS_MM, Floor, GridLine, LATER_AMENDMENT, MemberRole, STOREY_HEIGHTS, Source,
-    Wall, WallCombination, WallSpec,
+    Area, Building, Direction, EPS_MM, Floor, GridLine, LATER_AMENDMENT, MemberRole, Region, STOREY_HEIGHTS,
+    Source, Wall, WallCombination, WallSpec,
 };
 use serde::Serialize;
 
@@ -569,6 +569,14 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
                 ceil_text(open.area().0, 2)
             ),
         ));
+    }
+    let holes = Area::of([&first], |[floor]| floor).holes().outlines();
+    let holes: Region = holes.iter().map(Vec::as_slice).collect();
+    if holes.overlaps(&indoor1) {
+        // 張り出しではないので、集計の仕方によらず止める
+        let message = "1階の床が、上に2階の床か小屋梁面のある所を囲んでいて、そこに1階の床がありません。土間なども屋内なら、1階の床として floors に書いてください";
+        stops.push((b.storey_floors(0).next().map_or(String::new(), on), message.into()));
+        return stops;
     }
     let overhang = |f: &Floor| {
         !Area::of([&f.region(), &indoor2, &first], |[f, above, below]| f && above && !below).is_empty()

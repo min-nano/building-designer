@@ -162,7 +162,7 @@ impl Area {
         while let Some(&first) = rest.first() {
             let part = self.connected(first, |c| rest.contains(&c));
             rest.retain(|c| !part.contains(c));
-            if let Some([cut, _]) = self.hole(&part) {
+            if let Some(&[cut, _]) = self.enclosed(&part).first() {
                 let (left, right) = part.into_iter().partition(|[i, _]| *i < cut);
                 for filled in [left, right] {
                     out.extend(Self { cells: self.cells.clone(), filled }.outlines());
@@ -186,15 +186,19 @@ impl Area {
         }
         reached
     }
-    /// `part` に囲まれた空きの、いちばん左の升。なければ None
-    fn hole(&self, part: &BTreeSet<[usize; 2]>) -> Option<[usize; 2]> {
+    /// 範囲に囲まれた空き
+    pub fn holes(&self) -> Self {
+        Self { cells: self.cells.clone(), filled: self.enclosed(&self.filled) }
+    }
+    /// `part` に囲まれた空きの升
+    fn enclosed(&self, part: &BTreeSet<[usize; 2]>) -> BTreeSet<[usize; 2]> {
         let edge = |c: &[usize; 2]| self.cells.neighbours(*c).iter().any(|(next, _)| next.is_none());
         let mut empty: BTreeSet<_> = self.cells.all().filter(|c| !part.contains(c)).collect();
         while let Some(outside) = empty.iter().copied().find(edge) {
             let reached = self.connected(outside, |c| !part.contains(&c));
             empty.retain(|c| !reached.contains(c));
         }
-        empty.first().copied()
+        empty
     }
     /// 空きを囲まない、ひとつながりの部分の外形。左回り
     fn trace(&self, part: &BTreeSet<[usize; 2]>) -> Vec<Point> {
@@ -296,6 +300,7 @@ mod tests {
         let ring = Area::of([&region(&[&all]), &region(&[&middle])], |[a, b]| a && !b);
         // 内側の辺も数える
         assert_eq!((ring.area().0, ring.perimeter().0), (8.0, 16_000.0));
+        assert_eq!(ring.holes().outlines(), std::slice::from_ref(&middle));
         let parts = ring.outlines();
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0], square(0., 0., 1000., 3000.));

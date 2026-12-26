@@ -138,6 +138,10 @@ fn stops_where_faces_do_not_tell_what_a_place_is() {
     one(&faces(&[WHOLE], &[WEST], &[WEST]), "floors.F1", "2階の床も小屋梁面もない所が 6.63 m²");
     // 2階の床の上に小屋梁面が重ならない
     one(&faces(&[WHOLE], &[WEST], &[EAST]), "storeys.2F", "すべて下屋とみなす");
+    // 1階の床が、土間などを除いて囲んでいる。どの集計でも、床面積から黙って除かない
+    for f in [faces(&RING, &[WHOLE], &[WHOLE]), rectangle(faces(&RING, &[WHOLE], &[WHOLE]))] {
+        one(&f, "floors.F1", "1階の床が、上に2階の床か小屋梁面のある所を囲んで");
+    }
     // ポーチの屋根。長方形と仮定する集計でも、1階の外の屋根の重さは入らないので止める
     for f in [faces(&[WEST], &[WHOLE], &[WEST]), rectangle(faces(&[WEST], &[WHOLE], &[WEST]))] {
         one(&f, "floors.F2", "真下に1階の床のない所");
