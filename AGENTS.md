@@ -37,3 +37,7 @@ cargo test --workspace
 ```
 
 IFC を変えたときは `python scripts/check_ifc.py`、画面や wasm を変えたときは `cd web && npm run wasm && npm run build && node test/e2e.mjs` も通す。
+
+## PR
+
+PR は下書きで作り、内容が固まってから「Ready for review」にする。Claude の自動レビューが動き、判定を付ける([docs/review.md](docs/review.md))。push のたびに利用料がかかるので、指摘への対応はまとめて push する。

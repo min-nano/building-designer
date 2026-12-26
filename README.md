@@ -41,6 +41,7 @@ cd web && npm install && npm run wasm && npm start
 - [計算の根拠と、確認の状態](docs/sources.md)
 - [検証の方法と結果](docs/verification.md)
 - [コードの構成](docs/architecture.md)
+- [PR の自動レビュー](docs/review.md)
 - [開発の決まり](AGENTS.md)
 
 ## ライセンス

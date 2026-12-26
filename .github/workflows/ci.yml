@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # 既定の3つに ready_for_review を足す(下書きを解いたときに自動レビューを動かす)
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   push:
     branches: [main]
@@ -133,3 +135,33 @@ jobs:
         with:
           coverage-reporter-version: v0.6.22
           parallel-finished: true
+
+  # 検査とテストの結果を1つのチェックにまとめる。Coveralls の集計は外部のサービスの都合で失敗しうるので含めない
+  result:
+    needs: [test, coverage, web]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
+          jq -e 'all(to_entries[]; .value.result == "success")' <<<"$RESULTS" > /dev/null
+
+  # Claude による自動レビュー(docs/review.md)。検査とテストが失敗したときも、前の Approve を取り下げるために呼び、
+  # 成否を checks で渡す。新しい push などで取り消されたときは呼ばない
+  review:
+    needs: result
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    uses: ./.github/workflows/review.yml
+    # review.yml の各ジョブが使う権限の和。各ジョブは、このうち必要なものだけを持つ
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+      id-token: write
+    with:
+      checks: ${{ needs.result.result == 'success' && 'passed' || 'failed' }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
