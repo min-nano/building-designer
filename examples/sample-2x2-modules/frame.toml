@@ -12,8 +12,14 @@ y = { Y1 = 0, Y2 = 910, Y3 = 1820, Y4 = 2730, Y5 = 3640 }
 "2F梁" = { base = "2FL", offset = -28 }     # 2階の床梁の天端
 RFL = { height = 6022 }                   # 小屋の横架材(軒桁、小屋梁)の天端
 
-# 階。低い順。floor_level は床の基準の高さ、bottom と top は、その階の床と天井の横架材の天端。
+# 層。一体の床や小屋。beam_level は横架材の天端の代表の高さで、{ level = …, offset = … } でずらせる。段差があれば、ほかの天端を other_beam_levels に並べる。floor_level は床の基準の高さ
+[layers]
+"1F床" = { beam_level = "1F土台", floor_level = "1FL" }
+"2F床" = { beam_level = "2F梁", floor_level = "2FL" }
+"小屋" = { beam_level = "RFL" }
+
+# 階。下の層と上の層の間。低い順に書く。
 # wind_area は見付面積 m²(床から1.35 m以下を除き、上の階を含む)
 [storeys]
-1F = { floor_level = "1FL", bottom = "1F土台", top = "2F梁", wind_area = { x = 17.6, y = 17.6 } }
-2F = { floor_level = "2FL", bottom = "2F梁", top = "RFL", wind_area = { x = 7.6, y = 7.6 } }
+1F = { lower_layer = "1F床", upper_layer = "2F床", wind_area = { x = 17.6, y = 17.6 } }
+2F = { lower_layer = "2F床", upper_layer = "小屋", wind_area = { x = 7.6, y = 7.6 } }

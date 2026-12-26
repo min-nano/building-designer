@@ -2,12 +2,14 @@
 
 ## 計算
 
-[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) の期待値にしています。
+[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) と [crates/api/tests/layers.rs](../crates/api/tests/layers.rs) の期待値にしています。
 
 | 建物 | 1階 地震力 cm | 2階 地震力 cm |
 |---|---|---|
 | 見本(1階・2階とも 3.64 m × 3.64 m) | 740.092 | 377.759 |
 | 1階 10 m × 8 m、2階 6 m × 8 m | 2465.871 | 1117.530 |
+| 見本の2階の床の半分を 300 mm 下げ、平均を代表の高さとする(階高は1階 2.65 m、2階 2.85 m) | 748.011 | 386.686 |
+| 見本の半分を 1400 mm 上げたスキップフロア(階高は、低い側を代表の高さとして1階 2.8 m、2階 4.078 m。建物の高さ 8.6 m) | 885.595 | 480.557 |
 
 存在壁量と、通りごとの集計は手計算です。見本の1階X方向は 91 × 2.5 × 3 + 91 × (2.5 + 2.0) = 1092.0 cm です。
 

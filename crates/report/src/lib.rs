@@ -113,11 +113,16 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     writeln!(s, ")\n")?;
 
     writeln!(s, "= 建物の概要と入力値\n")?;
-    let h = |i| b.storey_height(i).0;
+    let h = |i| (b.storey_height(i).0 * 100.0).round() / 100.0;
+    let height_name = if b.has_representative_heights() {
+        "階高(層の代表の高さの間)"
+    } else {
+        "階高(横架材の天端の間)"
+    };
     let mut rows: Vec<(&str, String)> = vec![
         ("構造・階数", "木造軸組構法 2階建て".into()),
         ("建築物の高さ h", format!("{} [m]", b.height.0)),
-        ("階高(横架材の天端の間)", format!("1階 {} [mm]、2階 {} [mm]", h(0), h(1))),
+        (height_name, format!("1階 {} [mm]、2階 {} [mm]", h(0), h(1))),
         ("標準せん断力係数 Co", b.standard_shear_coefficient.to_string()),
         ("見付面積に乗じる値", format!("{} [cm/m²]", b.wind_wall_quantity_per_area)),
     ];
@@ -444,6 +449,19 @@ mod tests {
         }
         let Err(Error::Input(message)) = pdf(&with("A4", "1/20")) else { panic!("収まらない縮尺") };
         assert!(message[0].contains("1/20") && message[0].contains("1/50"), "{message:?}");
+    }
+
+    /// 代表の高さをずらせば、横架材の天端の間とは書かない
+    #[test]
+    fn a_shifted_storey_height_is_named_so() {
+        let mut f = sample();
+        assert!(body(&f).contains("階高(横架材の天端の間)"));
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace(r#"beam_level = "2F梁""#, r#"beam_level = { level = "2F梁", offset = -150.3 }"#);
+        let text = body(&f);
+        assert!(
+            text.contains("階高(層の代表の高さの間)") && text.contains("1階 2649.7 [mm]、2階 2850.3 [mm]")
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ scale = "auto"             # "1/100" のように選べる。auto は用紙に�
 
 # 重さ kN/m²。どの面積あたりかは項目ごとに違う
 [loads]
-aggregation = "outline"    # 集計の仕方。outline は建物の外形から、rectangle は長方形と仮定(表計算ツールと同じ)
+aggregation = "outline"    # 集計の仕方。outline は建物の外形から、rectangle は長方形と仮定(表計算ツールの方法)
 roof_area_ratio = 1.3      # 床面積に対する屋根面の面積の比(勾配と軒の出による)
 opening_ratio = 0.09       # 外壁の面積に対する開口の比
 roof = 0.74                # G1 屋根。屋根面あたり、小屋組と天井を含む
@@ -47,11 +47,17 @@ C = { type = "timber-brace", arrangement = "crossed", size = [45, 90] }  # 木�
 "2F梁" = { base = "2FL", offset = -28 }     # 2階の床梁の天端
 RFL = { height = 6022 }                   # 小屋の横架材(軒桁、小屋梁)の天端
 
-# 階。低い順。floor_level は床の基準の高さ、bottom と top は、その階の床と天井の横架材の天端。
+# 層。一体の床や小屋。beam_level は横架材の天端の代表の高さで、{ level = …, offset = … } でずらせる。段差があれば、ほかの天端を other_beam_levels に並べる。floor_level は床の基準の高さ
+[layers]
+"1F床" = { beam_level = "1F土台", floor_level = "1FL" }
+"2F床" = { beam_level = "2F梁", floor_level = "2FL" }
+"小屋" = { beam_level = "RFL" }
+
+# 階。下の層と上の層の間。低い順に書く。
 # wind_area は見付面積 m²(床から1.35 m以下を除き、上の階を含む)
 [storeys]
-1F = { floor_level = "1FL", bottom = "1F土台", top = "2F梁", wind_area = { x = 17.6, y = 17.6 } }
-2F = { floor_level = "2FL", bottom = "2F梁", top = "RFL", wind_area = { x = 7.6, y = 7.6 } }
+1F = { lower_layer = "1F床", upper_layer = "2F床", wind_area = { x = 17.6, y = 17.6 } }
+2F = { lower_layer = "2F床", upper_layer = "小屋", wind_area = { x = 7.6, y = 7.6 } }
 
 # 位置は、通りとレベルの名前を並べて指す。名前から外れるときは、offset にずれを mm で書く。
 #   部材全体をずらす: offset = [X, Y, 高さ] を足す

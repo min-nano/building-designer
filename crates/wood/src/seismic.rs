@@ -16,7 +16,7 @@ const TOOL: Source = Source {
 
 /// 長方形と仮定するときの2辺 m
 const PLAN: [f64; 2] = [6.0, 16.5];
-/// 長方形と仮定するときの、土台と基礎の高さと、屋根部分の高さの半分 m
+/// 長方形と仮定するときの、土台と基礎の高さと、屋根部分の高さの半分 m。屋根の勾配によらない
 const BASE_HEIGHT: f64 = 0.5;
 const HALF_ROOF_HEIGHT: f64 = 0.9;
 /// 長方形と仮定するときに、壁の重さを切り上げる単位 kN/m²
@@ -41,7 +41,7 @@ pub(crate) fn ai(alpha: f64, t: f64) -> f64 {
     1.0 + (1.0 / alpha.sqrt() - alpha) * 2.0 * t / (1.0 + 3.0 * t)
 }
 
-/// 1階、2階の必要壁量と、そこまでの段。`height` は建築物の高さ m
+/// 1階、2階の必要壁量と、そこまでの段。`height` は建築物の高さ m で、長方形と仮定するときは階の部分だけの高さ
 fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step>, [f64; 2]) {
     let rectangle = l.aggregation == Aggregation::Rectangle;
     let source = if rectangle { TOOL } else { WEIGHT };
@@ -143,11 +143,10 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
     ));
 
     let (t, formula, substitution) = if rectangle {
-        let [h1, h2] = storeys.map(|s| s.height);
         (
-            0.03 * (BASE_HEIGHT + h1 + h2 + HALF_ROOF_HEIGHT),
-            "0.03·h、h = 土台と基礎 0.5 m + 階高の合計 + 屋根部分の半分 0.9 m と仮定",
-            format!("0.03×({BASE_HEIGHT}+{h1}+{h2}+{HALF_ROOF_HEIGHT})"),
+            0.03 * (BASE_HEIGHT + height + HALF_ROOF_HEIGHT),
+            "0.03·h、h = 土台と基礎 0.5 m + 最上階の上の層から最下階の下の層まで + 屋根部分の半分 0.9 m と仮定",
+            format!("0.03×({BASE_HEIGHT}+{height:.3}+{HALF_ROOF_HEIGHT})"),
         )
     } else {
         (0.03 * height, "h·(0.02+0.01α) = 0.03·h", format!("0.03×{height}"))
@@ -208,15 +207,22 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
     (steps, required)
 }
 
+/// 重さを集計する階の寸法
+fn size(b: &Building, storey: usize) -> Storey {
+    let region = b.storey_region(storey);
+    let SquareMeter(area) = region.area();
+    let perimeter = region.perimeter().0 / 1000.0;
+    Storey { area, perimeter, height: b.storey_height(storey).0 / 1000.0 }
+}
+
 /// 地震力に対する必要壁量。結果は1階、2階の順。
 pub(crate) fn required(b: &Building) -> (Vec<Step>, [WallCm; 2]) {
-    let storeys = [0, 1].map(|i| {
-        let region = b.storey_region(i);
-        let SquareMeter(area) = region.area();
-        let height = b.storey_height(i).0 / 1000.0;
-        Storey { area, perimeter: region.perimeter().0 / 1000.0, height }
-    });
-    let (steps, required) = calculate(&b.loads, b.standard_shear_coefficient, storeys, b.height.0);
+    let storeys = [0, 1].map(|i| size(b, i));
+    let height = match b.loads.aggregation {
+        Aggregation::Outline => b.height.0,
+        Aggregation::Rectangle => b.stack_height().0 / 1000.0,
+    };
+    let (steps, required) = calculate(&b.loads, b.standard_shear_coefficient, storeys, height);
     (steps, required.map(WallCm))
 }
 
@@ -232,9 +238,15 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
         }
         Aggregation::Rectangle => {
             let [x, y] = PLAN;
-            format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールと同じ集計です。この建物の外壁の長さと、建築物の高さの入力値は使っていません。")
+            format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールの方法で重さを集計しています。この建物の外壁の長さと、建築物の高さの入力値は使っていません。固有周期に使う高さは、屋根の勾配によらず、屋根部分の高さの半分を {HALF_ROOF_HEIGHT} m と仮定しています。")
         }
     });
+    if b.has_representative_heights() {
+        v.push("壁の重さは、場所ごとの横架材の高さでなく、設計者が決めた層の代表の高さ(beam_level)の間を階高として求めています。代表の高さが壁の重さを小さく見積もらないかは、設計者が確かめてください。".into());
+    }
+    if b.storeys.iter().any(|s| b.is_stepped(s.lower_layer)) {
+        v.push("床に段差があります。壁量は建物全体で階ごとに集計しています。段差で分けた部分ごとの壁量、段差の境界での力の伝わり方、境界の柱は確かめていません。".into());
+    }
     v
 }
 
@@ -267,9 +279,9 @@ mod tests {
                 live: KnPerM2(0.6),
                 aggregation_place: Default::default(),
             };
-            // 周長と建築物の高さは使わない
+            // 周長は使わない
             let storey = |area, height| Storey { area, perimeter: f64::NAN, height };
-            let (steps, _) = calculate(&loads, c[2], [storey(c[3], c[0]), storey(c[4], c[1])], f64::NAN);
+            let (steps, _) = calculate(&loads, c[2], [storey(c[3], c[0]), storey(c[4], c[1])], c[0] + c[1]);
             let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
             // ツールの重さは1階の床面積あたり
             for (id, expected) in [("weight-1", c[10]), ("weight-2", c[11])] {

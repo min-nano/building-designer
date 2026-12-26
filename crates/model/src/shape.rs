@@ -101,11 +101,7 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
     // 壁の中点から法線方向に少し動いた点が床の内側なら、反対側が屋外
     let normal = cross(along, Z);
     let mid = [(w.from.x.0 + w.to.x.0) / 2.0, (w.from.y.0 + w.to.y.0) / 2.0];
-    let region = |storey| {
-        let floors = b.floors.iter().filter(move |f| b.storey_of(f.height) == storey);
-        floors.map(|f| f.outline.as_slice()).collect::<Region>()
-    };
-    let region = (0..=b.storey_of(w.bottom)).rev().map(region).find(|r| !r.is_empty()).unwrap_or_default();
+    let region = b.region_at_or_below(w.bottom);
     let inside = region.contains_point(mid[0] + normal[0], mid[1] + normal[1]);
     let outward = if inside { normal.map(|v| -v) } else { normal };
     let over = |p| beam_depth_over(b, w.top.z, p);

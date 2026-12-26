@@ -25,6 +25,7 @@ pub use geometry::{Point, Region, area, on_segment};
 pub use line::LineWidth;
 pub use parse::parse;
 pub use source::{LATER_AMENDMENT, Source};
+pub use storey::STOREY_HEIGHTS;
 
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
@@ -83,7 +84,9 @@ pub struct Building {
     pub grid_y: Vec<GridLine>,
     /// 名前の付いた高さ。書かれた順
     pub levels: Vec<Level>,
-    /// 階。1階から
+    /// 層。書かれた順
+    pub layers: Vec<FloorLayer>,
+    /// 階。低い順。棟に分かれていれば、棟ごとにある
     pub storeys: Vec<Storey>,
     pub floors: Vec<Floor>,
     /// 壁の仕様。書かれた順
@@ -116,17 +119,29 @@ pub struct Level {
     pub storey: usize,
 }
 
-/// 階。2つのレベルの間。レベルは [`Building::levels`] の番号で表す
+/// 層。一体の床か小屋の、横架材の天端のレベルの集まり。棟に分かれた床は別の層にする。
+/// 段差のある所では、高さの違うレベルが1つの層に入る
+#[derive(Debug, Clone, Serialize)]
+pub struct FloorLayer {
+    /// 例 "2F床"
+    pub name: String,
+    /// 横架材の天端の代表の高さ。階高を決める。レベルからずらして書け、実際の横架材の高さでなくてもよい
+    pub beam_level: Height,
+    /// 実際の横架材の天端のレベル([`Building::levels`] の番号)。先頭は `beam_level` の基準のレベル
+    pub levels: Vec<usize>,
+    /// 床の代表の高さ。IFC の階の高さになる。階の床にならない層(小屋)では、なくてもよい
+    pub floor_level: Option<Height>,
+}
+
+/// 階。下の層と上の層の間
 #[derive(Debug, Clone, Serialize)]
 pub struct Storey {
     /// 例 "1F"
     pub name: String,
-    /// 床の基準の高さ。IFC の階の高さになる
-    pub floor_level: usize,
-    /// 床の横架材の天端
-    pub bottom: usize,
-    /// 天井(上の階の床か小屋)の横架材の天端
-    pub top: usize,
+    /// 下の層([`Building::layers`] の番号)
+    pub lower_layer: usize,
+    /// 上の層
+    pub upper_layer: usize,
     pub wind_area: WindArea,
 }
 
@@ -158,6 +173,10 @@ pub struct Height {
 impl Height {
     pub fn same(self, z: Mm) -> bool {
         (self.z.0 - z.0).abs() < EPS_MM
+    }
+    /// 基準のレベルも高さも同じか
+    fn is(self, other: Height) -> bool {
+        self.level == other.level && self.same(other.z)
     }
 }
 
@@ -349,6 +368,14 @@ impl Wall {
         };
         ([a.min(b), a.max(b)], line)
     }
+    /// 同じ線の上で、長さも高さも重なるか
+    pub fn overlaps(&self, other: &Wall) -> bool {
+        let (([a0, a1], a), ([b0, b1], b)) = (self.span(), other.span());
+        self.direction == other.direction
+            && (a - b).abs() < EPS_MM
+            && a1.min(b1) - a0.max(b0) > EPS_MM
+            && overlaps([self.bottom.z, self.top.z], [other.bottom.z, other.top.z])
+    }
 }
 
 impl Building {
@@ -360,29 +387,46 @@ impl Building {
     pub fn wall_spec(&self, id: &str) -> Option<&WallSpec> {
         self.wall_specs.iter().find(|s| s.id == id)
     }
-    /// 階の床と天井の、横架材の天端の高さ。0 = 1階
-    pub fn storey_range(&self, storey: usize) -> [Mm; 2] {
-        let s = &self.storeys[storey];
-        [self.levels[s.bottom].z, self.levels[s.top].z]
+    /// 層を代表する高さ(重複なし)。階の床の代表の高さに、上に階のない層の高さが続く。
+    /// 名前は基準のレベルの名前。IFC の番号のもとになるので、代表の高さをずらしても変えない。
+    /// 同じレベルを基準にした違う高さがあるときと、離れたレベルを基準にしたときだけ、「2FL-150」のようにずれを付ける
+    pub fn storey_levels(&self) -> Vec<Level> {
+        let heights = storey::reference_heights(&self.layers, &self.storeys);
+        let level = |(storey, height): (usize, &Height)| {
+            let base = &self.levels[height.level];
+            let shared = heights.iter().filter(|h| h.level == height.level).count() > 1;
+            let mut name = base.name.clone();
+            let offset = ((height.z.0 - base.z.0) * 100.0).round() / 100.0;
+            if (shared || offset.abs() > storey::MAX_FLOOR_DEPTH) && !height.same(base.z) {
+                name = format!("{name}{offset:+}");
+                while self.levels.iter().any(|l| l.name == name) {
+                    name.push('\'');
+                }
+            }
+            Level { name, z: height.z, storey }
+        };
+        heights.iter().enumerate().map(level).collect()
     }
-    /// 階ごとの床の基準のレベル。最後に、いちばん上の階の上端が付く
-    pub fn storey_levels(&self) -> Vec<&Level> {
-        let floors = self.storeys.iter().map(|s| s.floor_level);
-        floors.chain(self.storeys.last().map(|s| s.top)).map(|i| &self.levels[i]).collect()
+    /// 階高が、実際の横架材の天端の間の距離と違うことがあるか。段差があるか、代表の高さをずらしている
+    pub fn has_representative_heights(&self) -> bool {
+        let shifted = |l: &FloorLayer| !l.beam_level.same(self.levels[l.beam_level.level].z);
+        self.layers.iter().enumerate().any(|(i, l)| self.is_stepped(i) || shifted(l))
     }
     /// 高さの基準にしたレベルが属する階([`Building::storey_levels`] の番号)
     pub fn storey_of(&self, height: Height) -> usize {
         self.levels[height.level].storey
     }
-    /// 横架材の天端どうしの垂直距離
-    pub fn storey_height(&self, storey: usize) -> Mm {
-        let [bottom, top] = self.storey_range(storey);
-        top - bottom
+    /// 層にある床
+    pub fn layer_floors(&self, layer: usize) -> impl Iterator<Item = &Floor> {
+        self.floors.iter().filter(move |f| self.layer_of(f.height) == Some(layer))
     }
-    /// 階の床の高さ(横架材の天端)にそろう床
+    /// 層の床を合わせた範囲
+    pub fn layer_region(&self, layer: usize) -> Region<'_> {
+        self.layer_floors(layer).map(|f| f.outline.as_slice()).collect()
+    }
+    /// 階の下の層にある床
     pub fn storey_floors(&self, storey: usize) -> impl Iterator<Item = &Floor> {
-        let [z, _] = self.storey_range(storey);
-        self.floors.iter().filter(move |f| f.height.same(z))
+        self.layer_floors(self.storeys[storey].lower_layer)
     }
     /// 階の床を合わせた範囲
     pub fn storey_region(&self, storey: usize) -> Region<'_> {
@@ -394,22 +438,47 @@ impl Building {
             .iter()
             .filter(move |m| m.role == MemberRole::Column && m.is_vertical() && overlaps(m.range(), range))
     }
+    /// 階に少しでもかかる部材か。端が層にあれば層で、階の途中にあれば、その位置の床と天井の高さで決める
+    fn passes(&self, m: &Member, storey: usize) -> bool {
+        let [low, high] = m.low_high();
+        let [lower, upper] = self.storeys[storey].layers();
+        let from = self.layer_of(low.height).map_or_else(
+            || self.layer_near(upper, low)[1].0 > low.height.z.0 + EPS_MM,
+            |layer| self.leads(layer, lower),
+        );
+        let to = self.layer_of(high.height).map_or_else(
+            || self.layer_near(lower, high)[0].0 < high.height.z.0 - EPS_MM,
+            |layer| self.leads(upper, layer),
+        );
+        from && to
+    }
     /// 平面図に描く柱の位置と、X方向とY方向の寸法。傾いた柱は、その階でいちばん低い所で表す
     pub fn columns_on_plan(&self, storey: usize) -> impl Iterator<Item = (Point, [Mm; 2])> {
-        let range = self.storey_range(storey);
-        let columns =
-            self.members.iter().filter(move |m| m.role == MemberRole::Column && overlaps(m.range(), range));
-        columns.map(move |m| {
+        let layers = self.storeys[storey].layers();
+        let stepped = layers.iter().any(|&l| self.is_stepped(l));
+        let lowest = move |m: &Member| {
+            if let Some(here) = self.holds_step(m, storey) {
+                return here.then(|| m.low_high()[0].height.z);
+            }
+            if stepped && !m.is_vertical() {
+                return self.lowest_inside(m, storey);
+            }
+            self.passes(m, storey).then(|| self.layer_range(layers[0])[0])
+        };
+        let columns = self.members.iter().filter(|m| m.role == MemberRole::Column);
+        columns.filter_map(move |m| Some((m, lowest(m)?))).map(|(m, bottom)| {
             let (a, b) = (m.from.at, m.to.at);
             // 傾いた柱の幅は、傾く向きに直交する
             let turned = (b.x.0 - a.x.0).abs() > (b.y.0 - a.y.0).abs();
             let [width, depth] = m.size;
-            (m.at_height(range[0]), if turned { [depth, width] } else { [width, depth] })
+            (m.at_height(bottom), if turned { [depth, width] } else { [width, depth] })
         })
     }
-    /// 上下端が、その階の床と天井の横架材の天端にそろう壁。1つの階の耐力壁として数えられるもの
+    /// 下端がその階の下の層、上端が上の層にあり、その場所の床から外れていない壁。1つの階の耐力壁として数えられるもの
     pub fn storey_walls(&self, storey: usize) -> impl Iterator<Item = &Wall> {
-        let [bottom, top] = self.storey_range(storey);
-        self.walls.iter().filter(move |w| w.bottom.same(bottom) && w.top.same(top))
+        let layers = move |w: &Wall| [w.bottom, w.top].map(|h| self.layer_of(h));
+        self.walls.iter().filter(move |w| {
+            layers(w) == self.storeys[storey].layers().map(Some) && self.fits(w, storey) != Some(false)
+        })
     }
 }

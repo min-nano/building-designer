@@ -26,7 +26,7 @@ fn stepped(level: &str, g5: &str) -> Files {
         &format!("{g5}, alignment"),
     );
     let t = f.get_mut("frame.toml").unwrap();
-    *t = t.replace("[storeys]\n", &format!("{level}\n[storeys]\n"));
+    *t = t.replace("[layers]\n", &format!("{level}\n[layers]\n"));
     f
 }
 
@@ -145,7 +145,7 @@ fn storeys_are_written_from_the_bottom() {
     *t = t.replace(&format!("{line}\n"), "") + &line;
     let a = analyze(&f);
     assert_eq!(a.diagnostics.len(), 1, "{:?}", a.diagnostics);
-    assert!(a.diagnostics[0].message.contains("低い順"));
+    assert!(a.diagnostics[0].message.contains("階 2F より先に"), "{:?}", a.diagnostics);
 }
 
 #[test]

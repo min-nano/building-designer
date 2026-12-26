@@ -10,8 +10,8 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Building, Direction, EPS_MM, Floor, GridLine, LATER_AMENDMENT, MemberRole, Source, Wall, WallCombination,
-    WallSpec,
+    Building, Direction, EPS_MM, Floor, GridLine, LATER_AMENDMENT, MemberRole, STOREY_HEIGHTS, Source, Wall,
+    WallCombination, WallSpec,
 };
 use serde::Serialize;
 
@@ -155,7 +155,7 @@ pub struct Judgement {
 pub struct WallQuantity {
     /// 荷重から必要壁量までの計算過程
     pub steps: Vec<Step>,
-    /// 1階、2階に配置した要素。上下端がその階の横架材の天端にそろうもの
+    /// 1階、2階に配置した要素。上下端がその場所の階の床と天井にそろうもの
     pub walls: [Vec<WallRow>; 2],
     /// 階の途中で終わるか階をまたぐので、存在壁量に算入していない壁の id
     pub uncounted: Vec<String>,
@@ -216,6 +216,19 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         let at = b.place(&item);
         Stop { file: at.file, line: at.line, item, message }
     };
+    // 層の名前の書き間違いでもこうなるので、つながらない階を示す
+    let detached = |s: &&bd_model::Storey| !b.storeys.iter().any(|o| o.upper_layer == s.lower_layer);
+    if let Some(s) = b.storeys.iter().skip(1).find(detached) {
+        let message = format!(
+            "{} の下の層 {} を、上の層とする階がありません。下の階とつながらない棟のある建物の壁量計算には、まだ対応していません",
+            s.name, b.layers[s.lower_layer].name
+        );
+        return Err(vec![stop(format!("storeys.{}", s.name), message)]);
+    }
+    if !b.is_single_stack() {
+        let message = "上の階が棟に分かれた建物の壁量計算には、まだ対応していません(棟ごとの集計が要るため)";
+        return Err(vec![stop("storeys".into(), message.into())]);
+    }
     if b.storeys.len() != 2 {
         let message = format!("{}階建てです。この版の壁量計算は2階建てだけに対応しています", b.storeys.len());
         return Err(vec![stop("storeys".into(), message)]);
@@ -227,7 +240,10 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         if region.is_empty() {
             stops.push(stop(
                 format!("storeys.{name}"),
-                format!("{name} の bottom の高さに床がありません。floors に書いてください"),
+                format!(
+                    "{name} の床がありません。層 {} のレベルで floors に書いてください",
+                    b.layers[b.storeys[i].lower_layer].name
+                ),
             ));
         } else if region.has_hole() {
             let item = b.storey_floors(i).next().map_or(String::new(), |f| format!("floors.{}", f.id));
@@ -237,11 +253,11 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             ));
         }
     }
-    let on_storey = |f: &Floor| (0..2).any(|i| f.height.same(b.storey_range(i)[0]));
+    let on_storey = |f: &Floor| b.storeys.iter().any(|s| b.layer_of(f.height) == Some(s.lower_layer));
     for f in b.floors.iter().filter(|f| !on_storey(f)) {
         stops.push(stop(
             format!("floors.{}", f.id),
-            "階の横架材の天端にそろっていない床(小屋裏、屋上、段差のある床など)の面積と重さは、まだ計算できません".into(),
+            "1階と2階の床の層にない床(小屋裏、屋上など)の面積と重さは、まだ計算できません。段差のある床なら、その高さに名前を付けて layers に入れてください".into(),
         ));
     }
     let overhang = !first.contains(&second);
@@ -252,6 +268,28 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
                 .map_or(String::new(), |f| format!("floors.{}", f.id)),
             "2階が1階の外側に張り出しています。重さの式が張り出しを想定していないため計算しません".into(),
         ));
+    }
+    // 段差の境界では、低い床から高い床までのように、階高と言えない高さの壁も、層と層の間になる
+    for w in (0..2).flat_map(|i| b.storey_walls(i)) {
+        let height = w.top.z.0 - w.bottom.z.0;
+        if !STOREY_HEIGHTS.contains(&height) {
+            stops.push(stop(
+                format!("walls.{}", w.id),
+                format!("壁の高さが {height} mm で、階高の範囲(2000〜6000 mm)にないので、1つの階の耐力壁として数えられるか決められません"),
+            ));
+        }
+    }
+    // 半階ずれた段差の境界では、1階の壁と2階の壁が、同じ線の上で高さも重なりうる
+    for upper in b.storey_walls(1) {
+        if let Some(lower) = b.storey_walls(0).find(|w| w.overlaps(upper)) {
+            stops.push(stop(
+                format!("walls.{}", upper.id),
+                format!(
+                    "1階の壁 {} と、同じ位置で高さも重なっています。段差の境界の壁を、両方の階で数えてよいか決められません",
+                    lower.id
+                ),
+            ));
+        }
     }
     if !stops.is_empty() {
         return Err(stops);
@@ -375,6 +413,17 @@ fn find_segments(
                 })
                 .collect();
             let Some((first, _)) = here.first() else { continue };
+            let apart = |w: &Wall| !w.bottom.same(first.bottom.z) || !w.top.same(first.top.z);
+            if let Some((other, _)) = here.iter().find(|(w, _)| apart(w)) {
+                errors.push((
+                    other.id.clone(),
+                    format!(
+                        "同じ階の壁 {} と、上下端の高さが違うまま重なっています。段差の境界の壁を、どちらの高さの壁として数えるか決められません",
+                        first.id
+                    ),
+                ));
+                continue;
+            }
             let symbols: Vec<String> = here.iter().map(|(w, _)| w.spec.clone()).collect();
             let ends = [*start, *end].map(|v| line_label(along, Mm(v)));
             let (combination, max) = match limit(b, &symbols) {
@@ -538,10 +587,20 @@ fn assumptions(
         v.insert(
             0,
             format!(
-                "壁 {} は、上端か下端が階の横架材の天端にそろっていない(階の途中にあるか、階をまたぐ)ため、存在壁量に算入せず、図にも描いていません。",
+                "壁 {} は、上下端がその場所の床から上の階の床(小屋)までにそろっていない(階の途中で終わるか、階をまたぐ)ため、存在壁量に算入せず、図にも描いていません。",
                 uncounted.join("、")
             ),
         );
+    }
+    let unknown: Vec<&str> = (0..2)
+        .flat_map(|i| b.storey_walls(i).filter(move |w| b.fits(w, i).is_none()))
+        .map(|w| w.id.as_str())
+        .collect();
+    if !unknown.is_empty() {
+        v.push(format!(
+            "壁 {} は、段差のある層の、床のない所にあります。上下端がその場所の横架材に届いているかは確かめていません。",
+            unknown.join("、")
+        ));
     }
     let ids = |role, inclined: bool| {
         let of = b.members.iter().filter(|m| m.role == role && (!inclined || !m.is_vertical()));

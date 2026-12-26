@@ -102,7 +102,7 @@ pub fn parse(files: &Files, types: &[WallType]) -> Result<Building, Vec<Diagnost
 fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let root = docs.root()?;
     let project = read_project(&root);
-    let [grid, levels, storeys] = ["grid", "levels", "storeys"].map(|key| root.table(key));
+    let [grid, levels, layers, storeys] = ["grid", "levels", "layers", "storeys"].map(|key| root.table(key));
     let tables = ["floors", "members", "walls"].map(|key| root.optional_table(key));
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
@@ -115,7 +115,8 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let mut places = Places::new();
     // 読み込めないファイルがあれば、レベルの名前の間違いは言えない
     let frame = Frame::read(grid, levels, root.is_broken(), &mut places);
-    let storeys = storeys.and_then(|t| storey::read(&t, &frame, &mut places));
+    let layers = layers.and_then(|t| storey::read_layers(&t, &frame, &mut places));
+    let storeys = storeys.and_then(|t| storey::read(&t, layers.as_deref(), &frame, &mut places));
     let specs = specs.map_or_else(Specs::missing, |t| Specs::read(&t, types, &mut places));
     let wall_combinations =
         combinations.map_or_else(Vec::new, |t| t.rows(&mut places, |id, c| read_combination(id, c, &specs)));
@@ -125,14 +126,15 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let walls =
         walls.map_or_else(Vec::new, |t| t.rows(&mut places, |id, w| read_wall(id, w, &frame, &specs)));
     let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, loads) = project?;
-    let storeys = storeys?;
-    let (grid_x, grid_y, levels) = frame.finish(&storeys)?;
-    let top = &levels[storeys.last()?.top];
-    if height.0 * 1000.0 < top.z.0 {
-        root.error(
-            "height",
-            format!("建築物の高さが、いちばん上の階の上端 {} より低くなっています", top.name),
-        );
+    let (layers, storeys) = (layers?, storeys?);
+    let (grid_x, grid_y, levels) = frame.finish(&layers, &storeys)?;
+    let highest = |l: &FloorLayer| {
+        let z = l.levels.iter().map(|&i| levels[i].z.0);
+        z.fold(l.beam_level.z.0, f64::max)
+    };
+    let top = layers.iter().max_by(|a, b| highest(a).total_cmp(&highest(b)))?;
+    if height.0 * 1000.0 < highest(top) {
+        root.error("height", format!("建築物の高さが、いちばん高い層 {} より低くなっています", top.name));
     }
 
     let b = Building {
@@ -143,6 +145,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         height,
         loads,
         levels,
+        layers,
         storeys,
         grid_x,
         grid_y,
@@ -442,6 +445,11 @@ fn error_on(b: &Building, docs: &Docs, item: String, message: String) {
 
 /// 耐力壁の両端に柱があること、重なりがないことを確かめる。
 fn check_walls(b: &Building, docs: &Docs) {
+    for w in &b.walls {
+        for height in [w.bottom, w.top] {
+            check_beam_level(b, docs, format!("walls.{}", w.id), height);
+        }
+    }
     let layer = |w: &Wall| b.wall_spec(&w.spec).map(|s| s.element.layer());
     for (i, w) in b.walls.iter().enumerate() {
         let error = |m: String| error_on(b, docs, format!("walls.{}", w.id), m);
@@ -459,7 +467,7 @@ fn check_walls(b: &Building, docs: &Docs) {
         if layer(w) == Some(Layer::Brace) && between {
             error("途中に柱があります。筋かいは柱と柱の間ごとに分けて書いてください".into());
         }
-        for other in b.walls[..i].iter().filter(|o| overlap(w, o)) {
+        for other in b.walls[..i].iter().filter(|o| w.overlaps(o)) {
             if w.side.is_some() && w.side == other.side {
                 error(format!("{} と同じ面で重なっています", other.id));
             } else if layer(w) == Some(Layer::Brace) && layer(other) == Some(Layer::Brace) {
@@ -484,20 +492,54 @@ fn covered(b: &Building, p: Point, [bottom, top]: [Mm; 2]) -> bool {
     reach > top.0 - EPS_MM
 }
 
-/// 同じ線の上で、長さも高さも、端が触れるだけでなく重なっているか
-fn overlap(a: &Wall, b: &Wall) -> bool {
-    let (([a0, a1], line), ([b0, b1], other)) = (a.span(), b.span());
-    a.direction == b.direction
-        && (line - other).abs() < EPS_MM
-        && a1.min(b1) - a0.max(b0) > EPS_MM
-        && overlaps([a.bottom.z, a.top.z], [b.bottom.z, b.top.z])
+/// 代表の高さは実際の横架材の高さとは限らないので、そこに床や壁の端を置いていれば、層に入れるように知らせる
+fn check_beam_level(b: &Building, docs: &Docs, item: String, height: Height) {
+    let at = |l: &&FloorLayer| l.beam_level.is(height);
+    if b.layer_of(height).is_none()
+        && let Some(layer) = b.layers.iter().find(at)
+    {
+        let message = format!(
+            "層 {} の代表の高さにありますが、その高さは層の横架材の天端になっていません。横架材がこの高さなら、levels で名前を付けて、beam_level か other_beam_levels に書いてください",
+            layer.name
+        );
+        error_on(b, docs, item, message);
+    }
 }
 
 fn check_floors(b: &Building, docs: &Docs) {
+    for f in &b.floors {
+        check_beam_level(b, docs, format!("floors.{}", f.id), f.height);
+    }
     for (i, f) in b.floors.iter().enumerate() {
         let over = |o: &&Floor| o.height.same(f.height.z) && o.region().overlaps(&f.region());
+        let layer = b.layer_of(f.height);
+        let stacked =
+            |o: &&Floor| layer.is_some() && b.layer_of(o.height) == layer && o.region().overlaps(&f.region());
+        let error = |m: String| error_on(b, docs, format!("floors.{}", f.id), m);
         if let Some(o) = b.floors[..i].iter().find(over) {
-            error_on(b, docs, format!("floors.{}", f.id), format!("{} と同じ高さで重なっています", o.id));
+            error(format!("{} と同じ高さで重なっています", o.id));
+        } else if let Some(o) = b.floors[..i].iter().find(stacked) {
+            let layer = layer.map_or("", |i| b.layers[i].name.as_str());
+            error(format!("同じ層 {layer} の {} と、平面で重なっています", o.id));
+        }
+    }
+    // レベルどうしの距離が範囲に入る相手があっても、実際に重なる床の間の階高が範囲に入るとは限らない。
+    // 段差のない層どうしは、階の側で確かめてある
+    for storey in b.storeys.iter().filter(|s| s.layers().iter().any(|&l| b.is_stepped(l))) {
+        for upper in b.layer_floors(storey.upper_layer) {
+            let height = |lower: &Floor| upper.height.z.0 - lower.height.z.0;
+            let odd = |lower: &&Floor| {
+                !STOREY_HEIGHTS.contains(&height(lower)) && lower.region().overlaps(&upper.region())
+            };
+            if let Some(lower) = b.layer_floors(storey.lower_layer).find(odd) {
+                let message = format!(
+                    "真下の {} の床からの高さが {} mm で、{} の階高の範囲(2000〜6000 mm)にありません",
+                    lower.id,
+                    height(lower),
+                    storey.name
+                );
+                error_on(b, docs, format!("floors.{}", upper.id), message);
+            }
         }
     }
 }
