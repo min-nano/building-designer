@@ -97,14 +97,16 @@ fn a_void_keeps_its_roof_and_outer_walls() {
         assert_eq!(interpreted(&w), ["indoor-2", "wall-area-2", "wall-2", "weight-2", "weight-1"]);
         assert!(w.assumptions.iter().any(|a| a.contains("(吹抜け)が 3.31 m²")), "{:?}", w.assumptions);
         let w = ok(&rectangle(faces(&[WHOLE], second, &[WHOLE])));
-        assert_eq!(interpreted(&w), ["indoor-2", "wall-2", "weight-2", "weight-1"]);
+        // 床面積だけを使う表計算ツールと同じ式で、吹抜けの分の屋根と外壁は入らない
+        assert!(interpreted(&w).is_empty() && !w.steps.iter().any(|s| s.id == "indoor-2"));
+        assert!(w.assumptions.iter().any(|a| a.contains("(吹抜け)が 3.31 m²") && a.contains("小さく出ます")));
         near(
             &w,
             &[
-                ("weight-1", 45.6335152),
-                ("weight-2", 20.3953932),
-                ("seismic-1", 476.9856),
-                ("seismic-2", 268.3044),
+                ("weight-1", 42.9504712),
+                ("weight-2", 15.5361024),
+                ("seismic-1", 450.4864),
+                ("seismic-2", 218.6184),
             ],
         );
     }
