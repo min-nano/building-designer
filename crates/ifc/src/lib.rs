@@ -234,7 +234,7 @@ pub fn write(b: &Building, now: Timestamp) -> String {
         owner,
         context: owner, // すぐ下で置き換える
         types: BTreeMap::new(),
-        contained: vec![Vec::new(); b.storeys.len() + 1],
+        contained: vec![Vec::new(); b.storey_levels().len()],
         storey_placement: Vec::new(),
         storeys: b.storey_levels().into_iter().map(|l| (l.name.clone(), l.z.0)).collect(),
     };

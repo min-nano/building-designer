@@ -252,10 +252,10 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
         v.push(format!(
             "{} のうち、真上に床がなく、層 {} のどのレベルまで壁があるか分からない所では、階高の範囲(2000〜6000 mm)でいちばん高いレベルまで壁があるとして重さを求めています。",
             b.storeys[i].name,
-            b.layers[i + 1].name
+            b.layers[b.storeys[i].upper_layer].name
         ));
     }
-    if (0..2).any(|i| b.is_stepped(i)) {
+    if b.storeys.iter().any(|s| b.is_stepped(s.lower_layer)) {
         v.push("床に段差があります。壁量は建物全体で階ごとに集計しています。段差で分けた部分ごとの壁量、段差の境界での力の伝わり方、境界の柱は確かめていません。".into());
     }
     v

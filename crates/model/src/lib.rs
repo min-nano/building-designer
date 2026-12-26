@@ -84,9 +84,9 @@ pub struct Building {
     pub grid_y: Vec<GridLine>,
     /// 名前の付いた高さ。書かれた順
     pub levels: Vec<Level>,
-    /// 層。低い順
+    /// 層。書かれた順
     pub layers: Vec<FloorLayer>,
-    /// 階。1階から。`storeys[i]` は `layers[i]` と `layers[i + 1]` の間で、層より1つ少ない
+    /// 階。低い順。棟に分かれていれば、棟ごとにある
     pub storeys: Vec<Storey>,
     pub floors: Vec<Floor>,
     /// 壁の仕様。書かれた順
@@ -119,23 +119,27 @@ pub struct Level {
     pub storey: usize,
 }
 
-/// 層。階の床か、いちばん上の小屋の、横架材の天端のレベルの集まり。
+/// 層。一体の床か小屋の、横架材の天端のレベルの集まり。棟に分かれた床は別の層にする。
 /// 段差のある所では、高さの違うレベルが1つの層に入る
 #[derive(Debug, Clone, Serialize)]
 pub struct FloorLayer {
     /// 例 "2F床"
     pub name: String,
-    /// [`Building::levels`] の番号。書かれた順で、1つ以上ある
+    /// 横架材の天端のレベル([`Building::levels`] の番号)。書かれた順で、1つ以上ある
     pub levels: Vec<usize>,
+    /// 床の基準のレベル。IFC の階の高さになる。階の床にならない層(小屋)では、なくてもよい
+    pub floor_level: Option<usize>,
 }
 
-/// 階。隣り合う層の間
+/// 階。下の層と上の層の間
 #[derive(Debug, Clone, Serialize)]
 pub struct Storey {
     /// 例 "1F"
     pub name: String,
-    /// 床の基準の高さ([`Building::levels`] の番号)。IFC の階の高さになる
-    pub floor_level: usize,
+    /// 下の層([`Building::layers`] の番号)
+    pub lower_layer: usize,
+    /// 上の層
+    pub upper_layer: usize,
     pub wind_area: WindArea,
 }
 
@@ -377,19 +381,25 @@ impl Building {
     pub fn wall_spec(&self, id: &str) -> Option<&WallSpec> {
         self.wall_specs.iter().find(|s| s.id == id)
     }
-    /// 階ごとの床の基準のレベル。最後に、いちばん上の層の最初のレベルが付く
+    /// 層を代表するレベル(重複なし)。階の床の基準のレベルに、上に階のない層のレベルが続く
     pub fn storey_levels(&self) -> Vec<&Level> {
-        let floors = self.storeys.iter().map(|s| s.floor_level);
-        let top = self.layers.last().and_then(|l| l.levels.first()).copied();
-        floors.chain(top).map(|i| &self.levels[i]).collect()
+        storey::reference_levels(&self.layers, &self.storeys).into_iter().map(|i| &self.levels[i]).collect()
     }
     /// 高さの基準にしたレベルが属する階([`Building::storey_levels`] の番号)
     pub fn storey_of(&self, height: Height) -> usize {
         self.levels[height.level].storey
     }
-    /// 階の下の層にある床。階の数を渡すと、いちばん上の層にある床
+    /// 層にある床
+    pub fn layer_floors(&self, layer: usize) -> impl Iterator<Item = &Floor> {
+        self.floors.iter().filter(move |f| self.layer_of(f.height) == Some(layer))
+    }
+    /// 層の床を合わせた範囲
+    pub fn layer_region(&self, layer: usize) -> Region<'_> {
+        self.layer_floors(layer).map(|f| f.outline.as_slice()).collect()
+    }
+    /// 階の下の層にある床
     pub fn storey_floors(&self, storey: usize) -> impl Iterator<Item = &Floor> {
-        self.floors.iter().filter(move |f| self.layer_of(f.height) == Some(storey))
+        self.layer_floors(self.storeys[storey].lower_layer)
     }
     /// 階の床を合わせた範囲
     pub fn storey_region(&self, storey: usize) -> Region<'_> {
@@ -404,24 +414,26 @@ impl Building {
     /// 階に少しでもかかる部材か。端が層にあれば層で、階の途中にあれば、その位置の床と天井の高さで決める
     fn passes(&self, m: &Member, storey: usize) -> bool {
         let [low, high] = m.low_high();
+        let [lower, upper] = self.storeys[storey].layers();
         let from = self.layer_of(low.height).map_or_else(
-            || self.layer_near(storey + 1, low)[1].0 > low.height.z.0 + EPS_MM,
-            |layer| layer <= storey,
+            || self.layer_near(upper, low)[1].0 > low.height.z.0 + EPS_MM,
+            |layer| self.leads(layer, lower),
         );
         let to = self.layer_of(high.height).map_or_else(
-            || self.layer_near(storey, high)[0].0 < high.height.z.0 - EPS_MM,
-            |layer| layer > storey,
+            || self.layer_near(lower, high)[0].0 < high.height.z.0 - EPS_MM,
+            |layer| self.leads(upper, layer),
         );
         from && to
     }
     /// 平面図に描く柱の位置と、X方向とY方向の寸法。傾いた柱は、その階でいちばん低い所で表す
     pub fn columns_on_plan(&self, storey: usize) -> impl Iterator<Item = (Point, [Mm; 2])> {
-        let stepped = self.is_stepped(storey) || self.is_stepped(storey + 1);
+        let layers = self.storeys[storey].layers();
+        let stepped = layers.iter().any(|&l| self.is_stepped(l));
         let lowest = move |m: &Member| {
             if stepped && !m.is_vertical() {
                 return self.lowest_inside(m, storey);
             }
-            self.passes(m, storey).then(|| self.layer_range(storey)[0])
+            self.passes(m, storey).then(|| self.layer_range(layers[0])[0])
         };
         let columns = self.members.iter().filter(|m| m.role == MemberRole::Column);
         columns.filter_map(move |m| Some((m, lowest(m)?))).map(|(m, bottom)| {
@@ -436,7 +448,7 @@ impl Building {
     pub fn storey_walls(&self, storey: usize) -> impl Iterator<Item = &Wall> {
         let layers = move |w: &Wall| [w.bottom, w.top].map(|h| self.layer_of(h));
         self.walls.iter().filter(move |w| {
-            layers(w) == [Some(storey), Some(storey + 1)] && self.fits(w, storey) != Some(false)
+            layers(w) == self.storeys[storey].layers().map(Some) && self.fits(w, storey) != Some(false)
         })
     }
 }

@@ -144,8 +144,8 @@ fn storeys_are_written_from_the_bottom() {
     let line = t.lines().find(|l| l.starts_with("1F = ")).unwrap().to_string();
     *t = t.replace(&format!("{line}\n"), "") + &line;
     let a = analyze(&f);
-    assert_eq!(a.diagnostics.len(), 2, "{:?}", a.diagnostics);
-    assert!(a.diagnostics.iter().all(|d| d.message.contains("低い順")));
+    assert_eq!(a.diagnostics.len(), 1, "{:?}", a.diagnostics);
+    assert!(a.diagnostics[0].message.contains("階 2F より先に"), "{:?}", a.diagnostics);
 }
 
 #[test]

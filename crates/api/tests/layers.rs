@@ -371,20 +371,29 @@ fn storeys_need_different_floor_levels() {
     }
     let a = analyze(&f);
     let m: Vec<_> = a.diagnostics.iter().map(|d| d.message.as_str()).collect();
-    assert!(m.len() == 1 && m[0].starts_with("storeys.2F.floor_level: 1つ下の階"), "{m:?}");
+    assert!(
+        m.len() == 1 && m[0].starts_with("storeys.2F.lower_layer: 層 2F床 の floor_level が、1つ下の階"),
+        "{m:?}"
+    );
 }
 
-/// 階の表の import が読めず、層と数が合わなくても、読めないことだけを知らせる
+/// 階か層の表の import が読めなければ、読めないことだけを知らせる
 #[test]
 fn a_broken_import_in_storeys_is_reported() {
-    let mut f = edited("frame.toml", "[storeys]\n", "[storeys]\nimport = \"missing.toml\"\n");
-    replace(&mut f, "frame.toml", "\"小屋\" = [\"RFL\"]\n", "");
-    let a = analyze(&f);
-    assert!(
-        a.diagnostics.len() == 1 && a.diagnostics[0].message.contains("missing.toml"),
-        "{:?}",
-        a.diagnostics
-    );
+    let broken = |table: &str, from: &str, to: &str| {
+        let mut f = edited("frame.toml", table, &format!("{table}import = \"missing.toml\"\n"));
+        replace(&mut f, "frame.toml", from, to);
+        let a = analyze(&f);
+        assert!(
+            a.diagnostics.len() == 1 && a.diagnostics[0].message.contains("missing.toml"),
+            "{:?}",
+            a.diagnostics
+        );
+    };
+    // 残りの階が、読めないファイルにあるかもしれない
+    broken("[storeys]\n", "\n[layers]\n", "\n[layers]\n\"塔屋\" = { beam_levels = [\"2FL\"] }\n");
+    // 残りの層が、読めないファイルにあるかもしれない
+    broken("[layers]\n", "\"小屋\" = { beam_levels = [\"RFL\"] }\n", "");
 }
 
 /// 下屋との境界の、下屋の側の低い横架材までの壁は、確かめられないので数えて id を書く
@@ -459,4 +468,123 @@ fn columns_are_drawn_from_the_floor_at_their_place() {
     let through = r#"P1 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = { at = ["X3", "Y3", "1F土台"], offset = [110, 0, 3478] }, alignment = "center", size = [120, 120] }"#;
     let [_, second] = on_plan(through);
     assert!((second[0][0] - 1930.0 * 2800.0 / 3478.0).abs() < 1e-6, "{second:?}");
+}
+
+/// 1階がつながり、2階が X1〜X2 と X4〜X5 の2棟に分かれる見本。小屋の高さは同じか、`offset` だけずれる
+fn towers(offset: i32) -> Files {
+    let mut f = sample();
+    let levels = format!("\"B軒\" = {{ base = \"RFL\", offset = {offset} }}\n[layers]\n");
+    replace(&mut f, "frame.toml", "[layers]\n", &levels);
+    replace(
+        &mut f,
+        "frame.toml",
+        r#""小屋" = { beam_levels = ["RFL"] }"#,
+        "\"A小屋\" = { beam_levels = [\"RFL\"] }\n\"B小屋\" = { beam_levels = [\"B軒\"] }",
+    );
+    let storey = r#"2F = { lower_layer = "2F床", upper_layer = "小屋", wind_area = { x = 7.6, y = 7.6 } }"#;
+    let of = |tower: &str| {
+        storey.replace("2F = ", &format!("{tower}2F = ")).replace("小屋", &format!("{tower}小屋"))
+    };
+    replace(&mut f, "frame.toml", storey, &format!("{}\n{}", of("A"), of("B")));
+    // B棟の壁と柱の上端
+    for file in ["floor-1.toml", "floor-2.toml"] {
+        let text = f.get_mut(file).unwrap();
+        let of_b = |l: &str| l.contains("\"X4\"") || l.contains("\"X5\"");
+        *text =
+            text.lines().map(|l| if of_b(l) { l.replace("RFL", "B軒") } else { l.into() } + "\n").collect();
+    }
+    f.remove("roof.toml");
+    replace(&mut f, "project.toml", ", \"roof.toml\"", "");
+    replace(&mut f, "project.toml", "height = 7.2 ", "height = 8.0 ");
+    f
+}
+
+/// 棟ごとに層と階を分ければ、高さが重なっても同じでも、壁と柱の階が棟ごとに決まる
+#[test]
+fn towers_have_their_own_storeys() {
+    for offset in [0, 300] {
+        let f = towers(offset);
+        let a = analyze(&f);
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        assert!(a.wall_quantity.is_none());
+        assert_eq!((a.stops.len(), a.stops[0].item.as_str()), (1, "storeys"));
+        assert!(a.stops[0].message.contains("棟に分かれた"), "{:?}", a.stops);
+        let b = a.building.unwrap();
+        assert_eq!(b.storeys.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["1F", "A2F", "B2F"]);
+        let walls = |i| b.storey_walls(i).map(|w| w.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(walls(0).len(), 9);
+        assert_eq!(walls(1), ["W21", "W23", "W25"]);
+        assert_eq!(walls(2), ["W22", "W24", "W27", "W28"]);
+        // 通し柱は1階と自分の棟だけに描く
+        let columns = |i| b.columns_on_plan(i).map(|(at, _)| at.x.0).collect::<Vec<_>>();
+        assert_eq!(columns(0).len(), 11);
+        assert!(columns(1).len() == 5 && columns(1).iter().all(|x| *x < 1000.0), "{:?}", columns(1));
+        assert!(columns(2).len() == 6 && columns(2).iter().all(|x| *x > 2000.0), "{:?}", columns(2));
+        // 同じ床の基準を使う2つの階は、IFC では1つの階にまとめる
+        let levels: Vec<_> = b.storey_levels().iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(levels, ["1FL", "2FL", "RFL", "B軒"]);
+        let top = b.levels.iter().find(|l| l.name == "B軒").unwrap();
+        assert_eq!(top.storey, 3);
+    }
+}
+
+/// 高さだけでは棟が決まらないずれは、基準にしたレベルの棟とみなす
+#[test]
+fn an_offset_stays_in_the_tower_of_its_level() {
+    let mut f = towers(0);
+    for level in ["RFL", "B軒"] {
+        let low = format!("\"{level}低\"");
+        replace(
+            &mut f,
+            "frame.toml",
+            "[layers]\n",
+            &format!("{low} = {{ base = \"{level}\", offset = -300 }}\n[layers]\n"),
+        );
+        replace(&mut f, "frame.toml", &format!("[\"{level}\"]"), &format!("[\"{level}\", {low}]"));
+    }
+    let w = r#"to = ["X5", "Y1"], bottom = "2F梁", top = "B軒""#;
+    replace(&mut f, "floor-2.toml", w, &w.replace(r#""B軒""#, r#"{ level = "B軒", offset = -300 }"#));
+    let a = analyze(&f);
+    assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+    let b = a.building.unwrap();
+    assert!(b.storey_walls(2).any(|w| w.id == "W22"));
+    assert!(!b.storey_walls(1).any(|w| w.id == "W22"));
+}
+
+#[test]
+fn storeys_of_towers_are_checked() {
+    let expect = |from: &str, to: &str, message: &str| {
+        let mut f = towers(0);
+        replace(&mut f, "frame.toml", from, to);
+        let a = analyze(&f);
+        let m: Vec<_> = a.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert!(m.len() == 1 && m[0].contains(message), "{m:?}");
+    };
+    expect(
+        r#"upper_layer = "B小屋""#,
+        r#"upper_layer = "A小屋""#,
+        "storeys.B2F: 上下の層が、階 A2F と同じです",
+    );
+    expect(
+        r#"upper_layer = "B小屋""#,
+        r#"upper_layer = "C小屋""#,
+        "\"C小屋\" がありません(1F床、2F床、A小屋、B小屋 のどれか)",
+    );
+}
+
+/// 2棟が載る一体の床に段差があれば、床の各レベルは、どれかの棟で階高になればよい
+#[test]
+fn towers_may_stand_on_a_stepped_floor() {
+    let messages = |offset: i32| {
+        let mut f = towers(offset);
+        let level = "\"2F段差\" = { base = \"2F梁\", offset = 1400 }\n[layers]\n";
+        replace(&mut f, "frame.toml", "[layers]\n", level);
+        replace(&mut f, "frame.toml", r#"["2F梁"]"#, r#"["2F梁", "2F段差"]"#);
+        analyze(&f).diagnostics.into_iter().map(|d| d.message).collect::<Vec<_>>()
+    };
+    // 2F段差 から A軒 までは 1300 mm、B軒 までは 2700 mm
+    assert!(messages(1400).is_empty(), "{:?}", messages(1400));
+    // B軒 までも 1600 mm なら、どの棟でも階高にならない
+    let m = messages(300);
+    assert!(!m.is_empty() && m.iter().all(|m| m.contains("レベル \"2F段差\" にはありません")), "{m:?}");
 }

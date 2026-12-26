@@ -5,6 +5,7 @@
 
 use crate::doc::Table;
 use crate::parse::{Places, number};
+use crate::storey::reference_levels;
 use crate::units::Mm;
 use crate::{End, FloorLayer, GridLine, Height, Level, Point, Storey};
 use toml_edit::Value;
@@ -86,17 +87,23 @@ impl Frame {
         Some((self.x?, self.y?, levels.collect::<Option<_>>()?))
     }
 
-    /// レベルが属する階。層に入れたレベルと階の床の基準、それを基準にしたものはその階、ほかは高さで決める。
-    /// いちばん上の層は、階の数の番号になる
+    /// レベルが属する階([`crate::Building::storey_levels`] の番号)。
+    /// 層に入れたレベルと階の床の基準、それを基準にしたものはその階、ほかは高さで決める
     fn owner(&self, level: usize, layers: &[FloorLayer], storeys: &[Storey]) -> usize {
+        let levels = reference_levels(layers, storeys);
+        let of_level = |l: usize| levels.iter().position(|&r| r == l);
+        let of_layer = |i: usize| of_level(layers[i].reference());
         let direct = |l: usize| {
             let layer = layers.iter().position(|layer| layer.levels.contains(&l));
-            layer.or_else(|| storeys.iter().position(|s| s.floor_level == l))
+            layer.map_or_else(|| of_level(l), of_layer)
         };
         std::iter::successors(Some(level), |&l| self.levels[l].base).find_map(direct).unwrap_or_else(|| {
             let z = |l: usize| self.z(l).map_or(0.0, |z| z.0);
-            let below = |layer: &&FloorLayer| layer.levels.iter().any(|&l| z(l) <= z(level));
-            layers.iter().filter(below).count().saturating_sub(1)
+            // 下にある、いちばん高い層
+            let below =
+                layers.iter().enumerate().flat_map(|(i, layer)| layer.levels.iter().map(move |&l| (i, z(l))));
+            let below = below.filter(|(_, height)| *height <= z(level));
+            below.max_by(|a, b| a.1.total_cmp(&b.1)).and_then(|(i, _)| of_layer(i)).unwrap_or(0)
         })
     }
 

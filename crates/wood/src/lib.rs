@@ -216,6 +216,10 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         let at = b.place(&item);
         Stop { file: at.file, line: at.line, item, message }
     };
+    if !b.is_single_stack() {
+        let message = "上の階が棟に分かれた建物の壁量計算には、まだ対応していません(棟ごとの集計が要るため)";
+        return Err(vec![stop("storeys".into(), message.into())]);
+    }
     if b.storeys.len() != 2 {
         let message = format!("{}階建てです。この版の壁量計算は2階建てだけに対応しています", b.storeys.len());
         return Err(vec![stop("storeys".into(), message)]);
@@ -229,7 +233,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
                 format!("storeys.{name}"),
                 format!(
                     "{name} の床がありません。層 {} のレベルで floors に書いてください",
-                    b.layers[i].name
+                    b.layers[b.storeys[i].lower_layer].name
                 ),
             ));
         } else if region.has_hole() {
@@ -240,7 +244,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             ));
         }
     }
-    let on_storey = |f: &Floor| b.layer_of(f.height).is_some_and(|layer| layer < 2);
+    let on_storey = |f: &Floor| b.storeys.iter().any(|s| b.layer_of(f.height) == Some(s.lower_layer));
     for f in b.floors.iter().filter(|f| !on_storey(f)) {
         stops.push(stop(
             format!("floors.{}", f.id),

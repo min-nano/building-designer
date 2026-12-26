@@ -47,17 +47,17 @@ C = { type = "timber-brace", arrangement = "crossed", size = [45, 90] }  # 木�
 "2F梁" = { base = "2FL", offset = -28 }     # 2階の床梁の天端
 RFL = { height = 6022 }                   # 小屋の横架材(軒桁、小屋梁)の天端
 
-# 層。低い順。それぞれの床や小屋の、横架材の天端のレベルを並べる。段差があれば、1つの層に高さの違うレベルを並べる
+# 層。一体の床や小屋。beam_levels は横架材の天端のレベルで、段差があれば高さの違うレベルを並べる。floor_level は床の基準の高さ
 [layers]
-"1F床" = ["1F土台"]
-"2F床" = ["2F梁"]
-"小屋" = ["RFL"]
+"1F床" = { beam_levels = ["1F土台"], floor_level = "1FL" }
+"2F床" = { beam_levels = ["2F梁"], floor_level = "2FL" }
+"小屋" = { beam_levels = ["RFL"] }
 
-# 階。層と層の間を、低い順に書く。floor_level は床の基準の高さ。
+# 階。下の層と上の層の間。低い順に書く。
 # wind_area は見付面積 m²(床から1.35 m以下を除き、上の階を含む)
 [storeys]
-1F = { floor_level = "1FL", wind_area = { x = 17.6, y = 17.6 } }
-2F = { floor_level = "2FL", wind_area = { x = 7.6, y = 7.6 } }
+1F = { lower_layer = "1F床", upper_layer = "2F床", wind_area = { x = 17.6, y = 17.6 } }
+2F = { lower_layer = "2F床", upper_layer = "小屋", wind_area = { x = 7.6, y = 7.6 } }
 
 # 位置は、通りとレベルの名前を並べて指す。名前から外れるときは、offset にずれを mm で書く。
 #   部材全体をずらす: offset = [X, Y, 高さ] を足す

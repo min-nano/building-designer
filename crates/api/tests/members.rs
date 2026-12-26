@@ -140,8 +140,12 @@ fn three_storeys_are_read_but_not_calculated() {
     *r = r
         .replace("[layers]\n", "\"3F梁\" = { height = 6022 }\n[layers]\n")
         .replace("RFL = { height = 6022 }", "RFL = { height = 8800 }")
-        .replace("\"小屋\" = [", "\"3F床\" = [\"3F梁\"]\n\"小屋\" = [")
-        + r#"3F = { floor_level = "3F梁", wind_area = { x = 1, y = 1 } }"#;
+        .replace(
+            "\"小屋\" = {",
+            "\"3F床\" = { beam_levels = [\"3F梁\"], floor_level = \"3F梁\" }\n\"小屋\" = {",
+        )
+        .replace("upper_layer = \"小屋\"", "upper_layer = \"3F床\"")
+        + r#"3F = { lower_layer = "3F床", upper_layer = "小屋", wind_area = { x = 1, y = 1 } }"#;
     for name in ["floor-1.toml", "floor-2.toml", "roof.toml"] {
         let t = f.get_mut(name).unwrap();
         *t = t.replace("\"RFL\"", "\"3F梁\"");

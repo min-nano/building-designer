@@ -129,9 +129,9 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let (layers, storeys) = (layers?, storeys?);
     let (grid_x, grid_y, levels) = frame.finish(&layers, &storeys)?;
     let highest = |a: &Level, b: &Level| a.z.0.total_cmp(&b.z.0);
-    let top = layers.last()?.levels.iter().map(|&i| &levels[i]).max_by(|a, b| highest(a, b))?;
+    let top = layers.iter().flat_map(|l| &l.levels).map(|&i| &levels[i]).max_by(|a, b| highest(a, b))?;
     if height.0 * 1000.0 < top.z.0 {
-        root.error("height", format!("建築物の高さが、いちばん上の層の {} より低くなっています", top.name));
+        root.error("height", format!("建築物の高さが、いちばん高い層の {} より低くなっています", top.name));
     }
 
     let b = Building {
@@ -500,18 +500,18 @@ fn check_floors(b: &Building, docs: &Docs) {
     }
     // レベルどうしの距離が範囲に入る相手があっても、実際に重なる床の間の階高が範囲に入るとは限らない。
     // 段差のない層どうしの階高は、階の側で確かめてある
-    for storey in (0..b.storeys.len()).filter(|&i| b.is_stepped(i) || b.is_stepped(i + 1)) {
-        for upper in b.storey_floors(storey + 1) {
+    for storey in b.storeys.iter().filter(|s| s.layers().iter().any(|&l| b.is_stepped(l))) {
+        for upper in b.layer_floors(storey.upper_layer) {
             let height = |lower: &Floor| upper.height.z.0 - lower.height.z.0;
             let odd = |lower: &&Floor| {
                 !STOREY_HEIGHTS.contains(&height(lower)) && lower.region().overlaps(&upper.region())
             };
-            if let Some(lower) = b.storey_floors(storey).find(odd) {
+            if let Some(lower) = b.layer_floors(storey.lower_layer).find(odd) {
                 let message = format!(
                     "真下の {} の床からの高さが {} mm で、{} の階高の範囲(2000〜6000 mm)にありません",
                     lower.id,
                     height(lower),
-                    b.storeys[storey].name
+                    storey.name
                 );
                 error_on(b, docs, format!("floors.{}", upper.id), message);
             }
