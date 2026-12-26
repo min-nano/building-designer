@@ -22,6 +22,9 @@ const HALF_ROOF_HEIGHT: f64 = 0.9;
 /// 長方形と仮定するときに、壁の重さを切り上げる単位 kN/m²
 const WALL_UNIT: f64 = 0.01;
 
+/// 吹抜けのある階の重さについて、根拠の資料で確かめられていない点
+const VOID: &str = "吹抜けのある階の重さの集計は、この資料に記載が見つからず、独自の解釈";
+
 /// 1つの階の寸法。m と m²
 #[derive(Debug, Clone, Copy)]
 struct Storey {
@@ -64,6 +67,7 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
     // 吹抜けがなければ、2階の屋根が載る面積は2階の床面積なので、分けて書かない
     let void = (storeys[1].indoor - storeys[1].area).abs() > TOLERANCE * storeys[1].indoor;
     let upper = storeys[1].indoor;
+    let interpreted = |yes: bool| if yes { Source { unverified: VOID, ..source } } else { source };
     let (upper_name, upper_label) = if void { ("Ar2", "吹抜けを含む範囲") } else { ("Af2", "床") };
     if void {
         steps.push(step(
@@ -73,7 +77,7 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
             format!("{:.3} + {:.3}", storeys[1].area, upper - storeys[1].area),
             upper,
             format!("{upper:.2} [m²]"),
-            source,
+            interpreted(true),
         ));
     }
 
@@ -112,7 +116,7 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
             format!("{perimeter:.3}×{:.3}/{area:.3}", s.height),
             ratio,
             format!("{ratio:.4} [m²/m²]"),
-            source,
+            interpreted(void && !rectangle),
         ));
         let solid = 1.0 - l.opening_ratio;
         let outer = up(l.outer_wall.0 * ratio * solid) * spread;
@@ -135,7 +139,7 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
             format!("{outer:.4} + {insulation:.4} + {window:.4} + {inner:.4}"),
             sum,
             format!("{} [kN/m²]", ceil_text(sum, 3)),
-            source,
+            interpreted(void),
         ));
         sum
     });
@@ -154,7 +158,7 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
         },
         w2,
         format!("{} [kN]", ceil_text(w2, 2)),
-        source,
+        interpreted(void),
     ));
     let w1 = roof * a1.max(upper) + (walls[1] + floor) * a2 + 0.5 * walls[0] * a1;
     steps.push(step(
@@ -171,7 +175,7 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
         ),
         w1,
         format!("{} [kN]", ceil_text(w1, 2)),
-        source,
+        interpreted(void),
     ));
 
     let (t, formula, substitution) = if rectangle {

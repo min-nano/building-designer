@@ -68,6 +68,11 @@ fn near(w: &WallQuantity, expected: &[(&str, f64)]) {
     }
 }
 
+/// 根拠の資料で確かめられていない、吹抜けの解釈を使う段
+fn interpreted(w: &WallQuantity) -> Vec<&str> {
+    w.steps.iter().filter(|s| s.source.unverified.contains("吹抜け")).map(|s| s.id.as_str()).collect()
+}
+
 fn slabs(f: &Files) -> Vec<String> {
     let text = ifc(f, Timestamp { unix_seconds: 0 }).unwrap();
     text.lines().filter(|l| l.contains("=IFCSLAB(")).map(String::from).collect()
@@ -89,8 +94,10 @@ fn a_void_keeps_its_roof_and_outer_walls() {
                 ("seismic-2", 368.622138302),
             ],
         );
+        assert_eq!(interpreted(&w), ["indoor-2", "wall-area-2", "wall-2", "weight-2", "weight-1"]);
         assert!(w.assumptions.iter().any(|a| a.contains("(吹抜け)が 3.31 m²")), "{:?}", w.assumptions);
         let w = ok(&rectangle(faces(&[WHOLE], second, &[WHOLE])));
+        assert_eq!(interpreted(&w), ["indoor-2", "wall-2", "weight-2", "weight-1"]);
         near(
             &w,
             &[
@@ -106,7 +113,7 @@ fn a_void_keeps_its_roof_and_outer_walls() {
 #[test]
 fn a_building_without_a_void_has_no_extra_step() {
     let w = ok(&sample());
-    assert!(!w.steps.iter().any(|s| s.id == "indoor-2"));
+    assert!(!w.steps.iter().any(|s| s.id == "indoor-2") && interpreted(&w).is_empty());
     assert!(!w.assumptions.iter().any(|a| a.contains("吹抜け)が") || a.contains("下屋")));
     assert!(w.assumptions.iter().any(|a| a.contains("層 小屋 の面は小屋梁面")));
 }
