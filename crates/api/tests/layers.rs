@@ -5,7 +5,7 @@
 
 mod common;
 use bd_api::{Files, Timestamp, WallQuantity, analyze, ifc};
-use common::{edited, sample};
+use common::{edited, enclosed, sample};
 
 fn replace(f: &mut Files, file: &str, from: &str, to: &str) {
     let text = f.get_mut(file).unwrap();
@@ -25,7 +25,7 @@ F3 = { level = "2F段差", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], 
     replace(&mut f, "frame.toml", r#"beam_level = "2F梁""#, layer);
     move_walls(&mut f, "floor-1.toml", r#"top = "2F梁""#, r#"top = "2F段差""#);
     move_walls(&mut f, "floor-2.toml", r#"bottom = "2F梁""#, r#"bottom = "2F段差""#);
-    f
+    enclosed(f)
 }
 
 /// 段差のある側(X4〜X5)の壁の上下端を、その場所の床に合わせる
@@ -66,7 +66,7 @@ fn split_level() -> Files {
     replace(&mut f, "frame.toml", "RFL = { height = 6022 }", "RFL = { height = 7400 }");
     replace(&mut f, "project.toml", "height = 7.2 ", "height = 8.6 ");
     move_walls(&mut f, "floor-1.toml", r#"bottom = "1F土台""#, r#"bottom = "1F段差""#);
-    f
+    enclosed(f)
 }
 
 fn ok(f: &Files) -> WallQuantity {
@@ -101,7 +101,7 @@ fn a_stepped_floor_belongs_to_its_storey() {
     let f = split_second_floor(LOWERED, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
     let w = ok(&f);
     near(&w, "area-2", 3.64 * 3.64);
-    for (id, expected) in [("seismic-1", 740.092228571), ("seismic-2", 377.759381672)] {
+    for (id, expected) in [("seismic-1", 717.272771429), ("seismic-2", 351.891400790)] {
         near(&w, id, expected);
     }
     assert_eq!(existing(&w), existing(&ok(&sample())));
@@ -116,10 +116,10 @@ fn storeys_may_overlap_in_height() {
     let f = split_level();
     let w = ok(&f);
     for (id, expected) in [
-        ("weight-1", 86.788295776),
-        ("weight-2", 35.170223088),
-        ("seismic-1", 885.594854857),
-        ("seismic-2", 480.556972468),
+        ("weight-1", 78.911153776),
+        ("weight-2", 28.938324688),
+        ("seismic-1", 805.215854857),
+        ("seismic-2", 405.623906679),
     ] {
         near(&w, id, expected);
     }
@@ -143,7 +143,9 @@ fn the_representative_levels_set_the_storey_height() {
             let mut f = split_second_floor(LOWERED, layer);
             replace(&mut f, "floor-2.toml", lower, floor);
             let w = ok(&f);
-            near(&w, "wall-area-1", 4.0 * 3.64 * first / (3.64 * 3.64));
+            near(&w, "inner-1", 0.2 * first / 2.8 * 3.64 * 3.64);
+            // 外壁の面積は、代表の高さによらず、書いた面による。東の半分は2階の床の層が 0.3 m 低い
+            near(&w, "wall-area-1", 4.0 * 3.64 * 2.8 - 7.28 * 0.3);
             assert!(w.assumptions.iter().any(|a| a.contains("層の代表の高さ")));
             let w = ok(&rectangle(f));
             near(&w, "wall-area-1", 45.0 * first / 99.0);
@@ -388,7 +390,7 @@ fn upper_walls_do_not_stand_on_the_roof_beams_of_a_lean_to() {
             "[walls]\nZ1 = {{ spec = \"A\", side = \"+X\", bottom = \"{bottom}\", top = \"RFL\", from = [\"X4\", \"Y1\"], to = [\"X4\", \"Y5\"] }}"
         );
         replace(&mut f, "floor-2.toml", "[walls]", &wall);
-        ok(&f).uncounted.contains(&"Z1".to_string())
+        ok(&enclosed(f)).uncounted.contains(&"Z1".to_string())
     };
     assert!(!build("2F段差"));
     assert!(build("2F梁"));
@@ -659,6 +661,7 @@ fn an_offset_from_a_floor_level_stays_in_its_layer() {
         replace(&mut f, "frame.toml", from, to);
     }
     replace(&mut f, "project.toml", "height = 8.6 ", "height = 10.0 ");
+    let mut f = enclosed(f);
     let before = ok(&f);
     let w = r#"to = ["X2", "Y1"], bottom = "2F梁""#;
     replace(&mut f, "floor-2.toml", w, &w.replace(r#""2F梁""#, r#"{ level = "2FL", offset = -28 }"#));
@@ -711,8 +714,8 @@ fn the_representative_height_may_be_away_from_the_levels() {
     let w = ok(&f);
     let b = analyze(&f).building.unwrap();
     assert_eq!([0, 1].map(|i| b.storey_height(i).0), [2650.0, 2850.0]);
-    near(&w, "seismic-1", 748.011457143);
-    near(&w, "seismic-2", 386.685925640);
+    near(&w, "seismic-1", 717.997057143);
+    near(&w, "seismic-2", 352.715955213);
     assert!(w.assumptions.iter().any(|a| a.contains("層の代表の高さ")));
     // 壁と床の階は、実際の横架材のレベルから決まる
     assert!(w.uncounted.is_empty());

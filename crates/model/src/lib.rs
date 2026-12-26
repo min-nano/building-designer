@@ -7,6 +7,7 @@
 mod diag;
 mod doc;
 pub mod edit;
+pub mod envelope;
 mod geometry;
 mod line;
 mod parse;
@@ -89,6 +90,10 @@ pub struct Building {
     /// 階。低い順。棟に分かれていれば、棟ごとにある
     pub storeys: Vec<Storey>,
     pub floors: Vec<Floor>,
+    /// 外皮の面。書かれた順
+    pub envelope: Vec<envelope::Face>,
+    /// 外皮から決めた屋内と屋外。外皮が書かれていなければ None
+    pub enclosure: Option<envelope::Enclosure>,
     /// 壁の仕様。書かれた順
     pub wall_specs: Vec<WallSpec>,
     pub wall_combinations: Vec<WallCombination>,
@@ -379,10 +384,15 @@ impl Wall {
 }
 
 impl Building {
-    /// 項目が書かれた場所。分からなければ `project.toml` の先頭
+    /// 項目が書かれた場所。表の名前なら、その最初の行。分からなければ `project.toml` の先頭
     pub fn place(&self, item: &str) -> Place {
         let unknown = || Place { file: ENTRY.into(), line: 1, path: Vec::new() };
-        self.places.get(item).cloned().unwrap_or_else(unknown)
+        let first_row = || {
+            let rows =
+                self.places.iter().filter(|(k, _)| k.strip_prefix(item).is_some_and(|k| k.starts_with('.')));
+            rows.map(|(_, place)| place).min_by_key(|p| (&p.file, p.line))
+        };
+        self.places.get(item).or_else(first_row).cloned().unwrap_or_else(unknown)
     }
     pub fn wall_spec(&self, id: &str) -> Option<&WallSpec> {
         self.wall_specs.iter().find(|s| s.id == id)
@@ -428,24 +438,29 @@ impl Building {
     pub fn storey_floors(&self, storey: usize) -> impl Iterator<Item = &Floor> {
         self.layer_floors(self.storeys[storey].lower_layer)
     }
-    /// 階の床を合わせた範囲
-    pub fn storey_region(&self, storey: usize) -> Region<'_> {
-        self.storey_floors(storey).map(|f| f.outline.as_slice()).collect()
-    }
-    /// 層の真上に、上の層の面(床か小屋梁面)がある範囲。その層を下の層とする階の屋内で、
-    /// 床があってもなくても(吹抜け)入る
-    pub fn covered(&self, layer: usize) -> Region<'_> {
+    /// 層より上の層の面(床か小屋梁面)を、すべて投影した範囲。屋内かどうかは、外皮から [`Building::covered`] で決める
+    pub(crate) fn under(&self, layer: usize) -> Region<'_> {
         let above = (0..self.layers.len()).filter(|&l| l != layer && self.leads(layer, l));
         above.flat_map(|l| self.layer_floors(l)).map(|f| f.outline.as_slice()).collect()
     }
-    /// 階の屋内の範囲。下の層の真上に、上の層の面がある所
+    /// 層を下の層とする階の、層の高さでの屋内の範囲。床があってもなくても(吹抜け)入る。外皮がなければ空
+    pub fn covered(&self, layer: usize) -> Region<'_> {
+        let found = self.enclosure.iter().flat_map(|e| &e.storeys).zip(&self.storeys);
+        let here = found.filter(|(_, s)| s.lower_layer == layer).flat_map(|(found, _)| &found.indoor);
+        here.map(Vec::as_slice).collect()
+    }
+    /// 階の屋内の範囲
     pub fn indoor(&self, storey: usize) -> Region<'_> {
         self.covered(self.storeys[storey].lower_layer)
     }
-    /// 1枚の面のうち、床になる部分。真上に上の層の面がない所は小屋梁面(下屋か小屋)で、床ではない
+    /// 1枚の面のうち、床になる部分。階の部屋の外は小屋梁面(下屋か小屋)などで、床ではない。
+    /// 外皮がなければ決められないので、面の全体
     pub fn floor_parts(&self, floor: &Floor) -> Vec<Vec<Point>> {
         let Some(layer) = self.layer_of(floor.height) else { return Vec::new() };
         let above = self.covered(layer);
+        if self.enclosure.is_none() {
+            return vec![floor.outline.clone()];
+        }
         // 切り取らない面は、入力の角の順のままにする
         if above.contains(&floor.region()) {
             return vec![floor.outline.clone()];

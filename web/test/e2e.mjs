@@ -191,6 +191,26 @@ try {
     .replace('[members]\n', '[members]\nZ3 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], size = [120, 120] }\n'));
   assert.match(await page.textContent('#result'), /7\.00\(上限\)/);
 
+  // 外皮の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上は屋上とみなして止め、外皮がなければ書くように知らせる
+  const bare = start.slice(0, start.indexOf('[envelope]'));
+  const wall = (id, [a, b], [c, d], [low, high]) => `${id} = { role = "外壁", outline = [["${a}", "${b}", "${low}"], ["${c}", "${d}", "${low}"], ["${c}", "${d}", "${high}"], ["${a}", "${b}", "${high}"]] }\n`;
+  const round = [['X1', 'Y1'], ['X5', 'Y1'], ['X5', 'Y5'], ['X1', 'Y5']];
+  const outer = [['1F土台', '2F梁'], ['2F梁', 'RFL']].flatMap((z, i) => round.map((p, k) => wall(`E${i}${k}`, p, round[(k + 1) % 4], z))).join('');
+  const hipped = round.map(([x, y], k) => `R${k}0 = { role = "屋根", outline = [["${x}", "${y}", "RFL"], ["${round[(k + 1) % 4].join('", "')}", "RFL"], { at = ["X3", "Y3", "RFL"], offset = [0, 0, 728] }] }\n`).join('');
+  await page.fill('#text', `${bare}\n[envelope]\n${outer}${hipped}`);
+  await page.waitForFunction(() => /小屋裏の下 13\.25/.test(document.getElementById('result').textContent));
+  assert.match(await page.textContent('#result h2'), /足りています/);
+  assert.equal(await page.evaluate(() => window.app.analysis().panels.length), 12);
+  await settle(page);
+  await shot(page, 'envelope');
+  await page.fill('#text', `${bare}\n[envelope]\n${outer}`);
+  await page.waitForFunction(() => /屋上 13\.25/.test(document.getElementById('result').textContent));
+  assert.match(await page.textContent('#problems'), /floors\.RF.*上が屋外の所が 13\.25 m²/);
+  await page.fill('#text', bare);
+  await page.waitForFunction(() => !/外皮による/.test(document.getElementById('result').textContent));
+  assert.match(await page.textContent('#problems'), /外皮がありません/);
+  await page.fill('#text', start);
+
   // 対応範囲の外では、入力の誤りとは別の案内を出す
   await page.fill('#text', start.replace(/^F2 = .*\n/m, ''));
   assert.match(await page.textContent('#result'), /対応範囲を外れています/);
@@ -341,7 +361,7 @@ try {
   const parts = `${import.meta.dirname}/../../examples/sample-2x2-modules`;
   const before = await page.textContent('#result table');
   await page.setInputFiles('#files', readdirSync(parts).map((n) => `${parts}/${n}`));
-  await page.waitForFunction(() => window.app.analysis().files.length === 5);
+  await page.waitForFunction(() => window.app.analysis().files.length === 6);
   assert.equal(await page.textContent('#result table'), before);
   const g1 = await page.evaluate(() => window.app.viewer.locate(window.app.analysis().bars.find((b) => b.id === 'R5')));
   await page.mouse.click(canvas.x + g1[0], canvas.y + g1[1]);

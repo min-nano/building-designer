@@ -189,17 +189,32 @@ function reportSetup(): HTMLElement {
 const up = (v: number) => (Math.ceil(v * 10 - 1e-6) / 10).toFixed(1);
 const down = (v: number) => (Math.floor(v * 10 + 1e-6) / 10).toFixed(1);
 
+const table = (head: string[], rows: (string | Node)[][]) => el('div', { className: 'scroll' }, el('table', {},
+  el('thead', {}, el('tr', {}, ...head.map((h) => el('th', {}, h)))),
+  el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => (c instanceof HTMLTableCellElement ? c : el('td', {}, c))))))));
+
+/** 外皮から決めた屋内と屋外。外皮が書かれていなければ何も出さない */
+function enclosure(): Node[] {
+  const e = analysis.building?.enclosure;
+  if (!e) return [];
+  const m2 = (v: number) => v.toFixed(2);
+  return [
+    el('h3', {}, '外皮による屋内の判定'),
+    table(['階', '床面積 [m²]', '吹抜け [m²]'], e.storeys.map((s) => [s.name, m2(s.floor), m2(s.void)])), el('br'),
+    // 上に屋根などがあるのに屋外とつながる面は、外皮のどこかが開いている
+    table(['面', '使われ方と面積 [m²]', '外皮'], e.floors.map((f) => [f.id, f.parts.map(([use, area]) => `${use} ${m2(area)}`).join('、'),
+      f.opening ? el('span', { className: 'ng' }, '開いている') : ''])),
+  ];
+}
+
 function drawResult() {
   const w = analysis.wall_quantity, box = $('result');
   if (!w) {
     box.replaceChildren(el('h2', { className: 'ng' }, '計算していません'),
-      el('p', {}, analysis.diagnostics.length ? '入力の誤りを直すと計算します。' : 'この版の対応範囲を外れています。理由は入力欄の下にあります。'));
+      el('p', {}, analysis.diagnostics.length ? '入力の誤りを直すと計算します。' : 'この版の対応範囲を外れています。理由は入力欄の下にあります。'), ...enclosure());
     return;
   }
   const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.id));
-  const table = (head: string[], rows: (string | Node)[][]) => el('div', { className: 'scroll' }, el('table', {},
-    el('thead', {}, el('tr', {}, ...head.map((h) => el('th', {}, h)))),
-    el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => (c instanceof HTMLTableCellElement ? c : el('td', {}, c))))))));
   const ng = w.judgements.filter((j) => !j.ok);
   const nodes: Node[] = [
     el('h2', { className: w.ok ? 'ok' : 'ng' }, w.ok ? '壁量は足りています' : `壁量が足りません(${ng.map((j) => `${j.storey}階${j.direction.toUpperCase()}方向`).join('、')})`),
@@ -219,6 +234,7 @@ function drawResult() {
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
       r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),
+    ...enclosure(),
     el('h3', {}, '前提と、確かめていないこと'),
     el('ul', {}, ...w.assumptions.map((a) => el('li', {}, a))),
   ];
