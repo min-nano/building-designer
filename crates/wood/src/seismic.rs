@@ -214,7 +214,7 @@ fn calculate(
     });
 
     let [a1, a2] = storeys.map(|s| s.area);
-    let floor = floors.iter().map(|f| (f.weight.0 + f.seismic.0) * f.area().0).sum::<f64>();
+    let floor = floors.iter().map(|f| ((f.weight + f.seismic) * f.area()).0).sum::<f64>();
     let parts = floors.iter().map(|f| format!("({}+{})×{:.3}", f.weight.0, f.seismic.0, f.area().0));
     steps.push(step(
         "floor-2",
