@@ -568,7 +568,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     let mut stops = Vec::new();
     let on = |f: &Floor| format!("floors.{}", f.id);
     for f in b.floors.iter().filter(|f| b.layer_of(f.height).is_none()) {
-        let message = "どの層にもない高さの床(小屋裏など)の面積と重さは、まだ計算できません。段差のある床や下屋の小屋梁面なら、その高さに名前を付けて layers に入れてください";
+        let message = "どの層にもない高さの床(ロフトなど)の面積と重さは、まだ計算できません。小屋裏の床なら、小屋の層のレベルで、ほかの小屋梁面と分けて書いてください。段差のある床や下屋の小屋梁面なら、その高さに名前を付けて layers に入れてください";
         stops.push((on(f), message.into()));
     }
     let top = b.storeys[1].upper_layer;
@@ -592,22 +592,21 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     }
     // 重さを使わない1階の床では、書いてあってもなくてもよい
     for f in b.storey_floors(1).chain(b.layer_floors(top)) {
-        let chosen = [("spec", &f.spec), ("live_load", &f.live_load)];
+        let missing: Vec<_> = [("spec", &f.spec), ("live_load", &f.live_load)]
+            .into_iter()
+            .filter_map(|(key, choice)| choice.is_none().then_some(key))
+            .collect();
         let is_floor = b.layer_of(f.height) != Some(top) && f.region().overlaps(&indoor2);
-        let odd = |(_, id): &&(&'static str, &Option<bd_model::Choice>)| id.is_some() != is_floor;
-        let keys: Vec<_> = chosen.iter().filter(odd).map(|(key, _)| *key).collect();
-        if keys.is_empty() {
-            continue;
-        }
-        let keys = keys.join(" と ");
-        let message = if is_floor {
-            format!(
-                "2階の床の重さを決める {keys} がありません。floor_specs の床の仕様と、live_loads の積載から選んで書いてください"
-            )
-        } else {
-            format!(
-                "真上に上の層の面がないので小屋梁面とみなします。床と積載の重さは加えられないので、{keys} は書けません。屋上やバルコニーには、まだ対応していません"
-            )
+        let message = match (is_floor, missing.as_slice()) {
+            (_, []) | (false, [_, _]) => continue,
+            (true, keys) => format!(
+                "2階の床の重さを決める {} がありません。floor_specs の床の仕様と、live_loads の積載から選んで書いてください",
+                keys.join(" と ")
+            ),
+            (false, keys) => format!(
+                "{} がありません。屋上、小屋裏の床、バルコニーの重さを加えるときは spec と live_load の両方を、加えない小屋梁面ではどちらも書かないでください",
+                keys.join(" と ")
+            ),
         };
         stops.push((on(f), message));
     }
@@ -645,10 +644,14 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         !Area::of([&f.region(), &second, &indoor2, &first], beyond).is_empty()
     };
     let above = b.storey_floors(1).chain(b.layer_floors(top));
-    for f in above.filter(|f| porch(f)) {
+    // 2階の床と分けて書き、仕様と積載を選んだ面は、張り出したバルコニーとして、その重さだけを加える。
+    // 2階の床と1枚なら、外形か1階の床の書き間違いかもしれないので止める
+    let balcony =
+        |f: &Floor| f.spec.is_some() && b.layer_of(f.height) != Some(top) && !f.region().overlaps(&indoor2);
+    for f in above.filter(|f| !balcony(f) && porch(f)) {
         stops.push((
             on(f),
-            "真下に1階の床のない所に出ています。軒の出やポーチの屋根なら、1階の床の範囲までにしてください。1階の床をその下まで書けば、屋内として床面積と重さに入れます".into(),
+            "真下に1階の床のない所に出ています。軒の出やポーチの屋根なら、1階の床の範囲までにしてください。1階の床をその下まで書けば、屋内として床面積と重さに入れます。2階の床の高さのバルコニーなら、2階の床と分けて書き、spec と live_load を選んでください".into(),
         ));
     }
     stops
@@ -662,7 +665,7 @@ fn assumptions(
 ) -> Vec<String> {
     let mut v: Vec<String> = [
         "確かめたのは壁量だけです。壁の配置(四分割法)、柱の小径、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。",
-        "床面積は、floors に書いた床の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
+        "床面積は、floors に書いた床の面積の合計です。小屋梁面、屋上、バルコニーは入れていません。小屋裏の物置等の水平投影面積が真下の階の床面積の 1/8 を超えるときは、平12建告1351号による面積を階の床面積に加える必要がありますが、加えていないので、この結果は使えません。",
         "見付面積は入力値です。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",

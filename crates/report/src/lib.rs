@@ -203,22 +203,23 @@ fn load_rows(l: &Loads) -> Vec<(&'static str, String)> {
     rows
 }
 
-/// 2階の床の仕様と積載。同じ組の床は1行にまとめる
+/// 床の仕様と積載。同じ層で同じ組の面は1行にまとめる
 fn floor_loads(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
     writeln!(
         s,
-        "#table(columns: (1fr, 1fr, auto, 1fr, auto, auto), align: (left, left, right, left, right, right),"
+        "#table(columns: (1fr, auto, 1fr, auto, 1fr, auto, auto), align: (left, left, left, right, left, right, right),"
     )?;
     writeln!(
         s,
-        "table.header([2階の床], [仕様], [床 G4 \\[kN/m²\\]], [積載], [地震用 P1 \\[kN/m²\\]], [面積 \\[m²\\]]),"
+        "table.header([床などの面], [層], [仕様], [床 G4 \\[kN/m²\\]], [積載], [地震用 P1 \\[kN/m²\\]], [面積 \\[m²\\]]),"
     )?;
     for x in &w.floor_loads {
         let ids: Vec<&str> = x.floors.iter().map(|f| f.id.as_str()).collect();
         writeln!(
             s,
-            "[#{}], [#{}], [{}], [#{}], [{}], [{:.2}],",
+            "[#{}], [#{}], [#{}], [{}], [#{}], [{}], [{:.2}],",
             text(&ids.join("、")),
+            text(&x.layer),
             text(&x.spec),
             x.weight.0,
             text(&x.live_load),

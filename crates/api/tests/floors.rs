@@ -64,18 +64,109 @@ fn floors_with_the_same_choice_are_put_together() {
     }
 }
 
-/// 下屋とまたがる面では、床になる部分の面積だけに重さを掛ける
+const HEAVY: &str = r#"spec = "モルタル", live_load = "書庫", "#;
+
+fn near(w: &WallQuantity, expected: &[(&str, f64)]) {
+    for (id, expected) in expected {
+        let v = value(w, id);
+        assert!((v - expected).abs() < 1e-6 * expected, "{id}: {v} と {expected}");
+    }
+}
+
+fn noted(w: &WallQuantity, text: &str) -> bool {
+    w.assumptions.iter().any(|a| a.contains(text))
+}
+
+/// 小屋裏の床や屋上は、小屋の層の面に選んだ重さを、屋根の重さに加える
 #[test]
-fn only_the_floor_part_of_a_face_is_weighed() {
-    let mut f = sample();
+fn a_loaded_face_in_the_roof_layer_adds_to_the_roof() {
+    let mut f = halves(LOADS, LOADS);
     let t = f.get_mut("roof.toml").unwrap();
-    *t = t.replace(r#"["X5", "Y1"], ["X5", "Y5"]"#, r#"["X4", "Y1"], ["X4", "Y5"]"#);
-    let t = f.get_mut("floor-2.toml").unwrap();
-    // 下屋の上になる2階の壁を除く
-    let outside = ["W22 ", "W24 ", "W27 ", "W28 "];
-    *t = t.lines().filter(|l| !outside.iter().any(|w| l.starts_with(w))).collect::<Vec<_>>().join("\n");
+    let row = t.lines().find(|l| l.starts_with("RF =")).unwrap().to_string();
+    let east = row.replace("RF =", "RS =").replace("X1", "X3").replace("outline", &format!("{HEAVY}outline"));
+    *t = t.replace(&row, &format!("{}\n{east}", row.replace("X5", "X3")));
     let w = ok(&f);
-    assert!((value(&w, "floor-2") - (0.61 + 0.60) * 2.73 * 3.64).abs() < 1e-9);
+    near(
+        &w,
+        &[
+            ("floor-roof", 3.2 * 6.6248),
+            ("weight-1", 93.7283984),
+            ("weight-2", 49.2399544),
+            ("seismic-1", 956.412228571),
+            ("seismic-2", 614.971850652),
+        ],
+    );
+    assert!(noted(&w, "面 RS には、屋根と天井断熱材の重さに加えて"));
+    assert!(noted(&w, "面 RF には、仕様と積載が選ばれていない"));
+    // 長方形と仮定する集計でも、同じ重さを加える
+    let rectangle = |f: &Files| {
+        let mut f = f.clone();
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace(r#"aggregation = "outline""#, r#"aggregation = "rectangle""#);
+        ok(&f)
+    };
+    let (with, without) = (rectangle(&f), rectangle(&halves(LOADS, LOADS)));
+    for id in ["weight-1", "weight-2"] {
+        assert!((value(&with, id) - value(&without, id) - 3.2 * 6.6248).abs() < 1e-9);
+    }
+}
+
+/// 1階の上の屋上やルーフバルコニー。2階の床面積には入れない
+#[test]
+fn a_loaded_face_without_a_roof_is_a_terrace() {
+    let build = |east: &str| {
+        let mut f = halves(LOADS, east);
+        let t = f.get_mut("roof.toml").unwrap();
+        *t = t.replace(r#"["X5", "Y1"], ["X5", "Y5"]"#, r#"["X3", "Y1"], ["X3", "Y5"]"#);
+        // 屋上の側に立つ2階の壁を除く
+        let outside = ["W22 ", "W24 ", "W27 ", "W28 "];
+        let t = f.get_mut("floor-2.toml").unwrap();
+        *t = t.lines().filter(|l| !outside.iter().any(|w| l.starts_with(w))).collect::<Vec<_>>().join("\n");
+        ok(&f)
+    };
+    let w = build(HEAVY);
+    near(
+        &w,
+        &[
+            ("area-2", 6.6248),
+            ("weight-1", 78.0888108),
+            ("weight-2", 17.193267),
+            ("seismic-1", 796.8246),
+            ("seismic-2", 263.326551553),
+        ],
+    );
+    assert!(noted(&w, "面 F3 のうち、真上に小屋梁面のない 6.62 m² は、屋上かバルコニーとみなして"));
+    let plain = build("");
+    assert!((value(&w, "weight-1") - value(&plain, "weight-1") - 3.2 * 6.6248).abs() < 1e-9);
+    assert!(noted(&plain, "面 F3 のうち、真上に小屋梁面のない 6.62 m² は、下屋の小屋梁面とみなして"));
+}
+
+/// 真下に1階の床がないバルコニー。重さを選べば、2階の床の層の重さとして加える
+#[test]
+fn an_overhanging_balcony_can_be_weighed() {
+    let build = |loads: &str| {
+        let mut f = halves(LOADS, LOADS);
+        let t = f.get_mut("floor-2.toml").unwrap();
+        let balcony = format!(
+            r#"B1 = {{ level = "2F梁", {loads}outline = [["X5", "Y1"], {{ at = ["X5", "Y1"], offset = [910, 0] }}, {{ at = ["X5", "Y5"], offset = [910, 0] }}, ["X5", "Y5"]] }}"#
+        );
+        *t = t.replace("[floors]\n", &format!("[floors]\n{balcony}\n"));
+        f
+    };
+    let w = ok(&build(HEAVY));
+    near(
+        &w,
+        &[
+            ("area-2", 13.2496),
+            ("weight-1", 83.1287184),
+            ("weight-2", 28.0405944),
+            ("seismic-1", 848.252228571),
+            ("seismic-2", 389.970948966),
+        ],
+    );
+    let a = analyze(&build(""));
+    assert_eq!((a.stops.len(), a.stops[0].item.as_str()), (1, "floors.B1"));
+    assert!(a.stops[0].message.contains("バルコニーなら、2階の床と分けて書き、spec と live_load"));
 }
 
 #[test]
@@ -88,9 +179,13 @@ fn stops_when_a_choice_is_missing_or_cannot_be_used() {
     };
     stop(&halves(LOADS, ""), "floors.F3", "spec と live_load がありません");
     stop(&halves(r#"spec = "合板24", "#, LOADS), "floors.F2", "決める live_load がありません");
-    // 屋上のつもりで小屋梁面に書いても、重さを加えずに計算を進めない
+    // 小屋梁面では、片方だけを書くと止める
     let rf = r#"RF = { level = "RFL", "#;
-    stop(&edited("roof.toml", rf, &format!("{rf}{LOADS}")), "floors.RF", "spec と live_load は書けません");
+    stop(
+        &edited("roof.toml", rf, &format!("{rf}spec = \"合板24\", ")),
+        "floors.RF",
+        "live_load がありません。屋上",
+    );
     // 1階の床では、書いても結果は変わらない
     let f1 = r#"F1 = { level = "1F土台", "#;
     let w = ok(&edited("floor-1.toml", f1, &format!("{f1}{LOADS}")));

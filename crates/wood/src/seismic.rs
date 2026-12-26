@@ -37,9 +37,13 @@ struct Storey {
     height: f64,
 }
 
-/// 仕様と積載の組が同じ床の集まり
+/// 層と、仕様と積載の組が同じ面の集まり
 #[derive(Debug, Clone, Serialize)]
 pub struct FloorLoad {
+    /// 層の名前
+    pub layer: String,
+    /// 小屋の層か。そうでなければ2階の床の層
+    pub is_roof: bool,
     /// 床の仕様の id
     pub spec: String,
     /// 積載の id
@@ -51,7 +55,7 @@ pub struct FloorLoad {
     pub floors: Vec<FloorPart>,
 }
 
-/// 1枚の面のうち、床として数える部分
+/// 仕様と積載を選んだ面1枚
 #[derive(Debug, Clone, Serialize)]
 pub struct FloorPart {
     pub id: String,
@@ -64,26 +68,32 @@ impl FloorLoad {
     }
 }
 
-/// 2階の床を、仕様と積載の組ごとにまとめる。順は、組が初めて現れた順
+/// 仕様と積載を選んだ2階の床の層と小屋の層の面を、組ごとにまとめる。順は、組が初めて現れた順。
+/// 重さは、真上に面があるかどうかによらず、書かれた面の全体にかかる
 pub(crate) fn floor_loads(b: &Building) -> Vec<FloorLoad> {
-    let indoor = b.indoor(1);
     let mut out: Vec<FloorLoad> = Vec::new();
-    for f in b.storey_floors(1) {
-        let part = Area::of([&f.region(), &indoor], |[face, above]| face && above);
-        // 下屋の小屋梁面には仕様も積載もない。床になる面で書かれていなければ、先に止めてある
-        let spec = f.spec.as_ref().and_then(|c| b.floor_spec(&c.id));
-        let live_load = f.live_load.as_ref().and_then(|c| b.live_load(&c.id));
-        let (false, Some(spec), Some(live)) = (part.is_empty(), spec, live_load) else { continue };
-        let part = FloorPart { id: f.id.clone(), area: part.area() };
-        match out.iter_mut().find(|l| l.spec == spec.id && l.live_load == live.id) {
-            Some(l) => l.floors.push(part),
-            None => out.push(FloorLoad {
-                spec: spec.id.clone(),
-                live_load: live.id.clone(),
-                weight: spec.weight,
-                seismic: live.seismic,
-                floors: vec![part],
-            }),
+    for (is_roof, layer) in [(false, b.storeys[1].lower_layer), (true, b.storeys[1].upper_layer)] {
+        for f in b.layer_floors(layer) {
+            // 2階の床で選んでいなければ、先に止めてある
+            let spec = f.spec.as_ref().and_then(|c| b.floor_spec(&c.id));
+            let live = f.live_load.as_ref().and_then(|c| b.live_load(&c.id));
+            let (Some(spec), Some(live)) = (spec, live) else { continue };
+            let part =
+                FloorPart { id: f.id.clone(), area: Area::of([&f.region()], |[inside]| inside).area() };
+            let same =
+                |l: &&mut FloorLoad| l.is_roof == is_roof && l.spec == spec.id && l.live_load == live.id;
+            match out.iter_mut().find(same) {
+                Some(l) => l.floors.push(part),
+                None => out.push(FloorLoad {
+                    layer: b.layers[layer].name.clone(),
+                    is_roof,
+                    spec: spec.id.clone(),
+                    live_load: live.id.clone(),
+                    weight: spec.weight,
+                    seismic: live.seismic,
+                    floors: vec![part],
+                }),
+            }
         }
     }
     out
@@ -204,38 +214,53 @@ fn calculate(
     });
 
     let [a1, a2] = storeys.map(|s| s.area);
-    let floor = floors.iter().map(|f| (f.weight.0 + f.seismic.0) * f.area().0).sum::<f64>();
-    let parts = floors.iter().map(|f| format!("({}+{})×{:.3}", f.weight.0, f.seismic.0, f.area().0));
-    steps.push(step(
-        "floor-2",
-        "2階の床と積載の重さ Wf2",
-        "Σ(床 G4 + 積載 P1)·面積、仕様と積載の組ごと",
-        parts.collect::<Vec<_>>().join(" + "),
-        floor,
-        format!("{} [kN]", ceil_text(floor, 2)),
-        source,
-    ));
-    let w2 = if void { roof * upper + 0.5 * walls[1] * a2 } else { (roof + 0.5 * walls[1]) * a2 };
+    let mut loaded = |is_roof: bool, id: &str, title: &str| {
+        let floors: Vec<_> = floors.iter().filter(|f| f.is_roof == is_roof).collect();
+        if floors.is_empty() {
+            return None;
+        }
+        let sum = floors.iter().map(|f| (f.weight.0 + f.seismic.0) * f.area().0).sum::<f64>();
+        let parts = floors.iter().map(|f| format!("({}+{})×{:.3}", f.weight.0, f.seismic.0, f.area().0));
+        steps.push(step(
+            id,
+            title,
+            "Σ(床 G4 + 積載 P1)·面積、仕様と積載の組ごと",
+            parts.collect::<Vec<_>>().join(" + "),
+            sum,
+            format!("{} [kN]", ceil_text(sum, 2)),
+            source,
+        ));
+        Some(sum)
+    };
+    let floor = loaded(false, "floor-2", "2階の床の層の、床と積載の重さ Wf2").unwrap_or(0.0);
+    let on_roof = loaded(true, "floor-roof", "小屋の層の、床と積載の重さ Wfr");
+    // 小屋の層に床の重さがなければ、式に書かない
+    let (roof_term, roof_value) = match on_roof {
+        Some(v) => (" + Wfr", format!(" + {v:.3}")),
+        None => ("", String::new()),
+    };
+    let on_roof = on_roof.unwrap_or(0.0);
+    let w2 = if void { roof * upper + 0.5 * walls[1] * a2 } else { (roof + 0.5 * walls[1]) * a2 } + on_roof;
     steps.push(step(
         "weight-2",
         "2階が地震時に負担する重さ Σw2",
-        if void { "gr·Ar2 + 0.5·g2·Af2" } else { "(gr + 0.5·g2)·Af2" },
+        &format!("{}{roof_term}", if void { "gr·Ar2 + 0.5·g2·Af2" } else { "(gr + 0.5·g2)·Af2" }),
         if void {
-            format!("{roof:.3}×{upper:.3} + 0.5×{:.3}×{a2:.3}", walls[1])
+            format!("{roof:.3}×{upper:.3} + 0.5×{:.3}×{a2:.3}{roof_value}", walls[1])
         } else {
-            format!("({roof:.3} + 0.5×{:.3})×{a2:.3}", walls[1])
+            format!("({roof:.3} + 0.5×{:.3})×{a2:.3}{roof_value}", walls[1])
         },
         w2,
         format!("{} [kN]", ceil_text(w2, 2)),
         interpreted(void),
     ));
-    let w1 = roof * a1.max(upper) + walls[1] * a2 + floor + 0.5 * walls[0] * a1;
+    let w1 = roof * a1.max(upper) + walls[1] * a2 + floor + on_roof + 0.5 * walls[0] * a1;
     steps.push(step(
         "weight-1",
         "1階が地震時に負担する重さ Σw1",
-        &format!("gr·(Af1 と {upper_name} の大きい方) + g2·Af2 + Wf2 + 0.5·g1·Af1"),
+        &format!("gr·(Af1 と {upper_name} の大きい方) + g2·Af2 + Wf2{roof_term} + 0.5·g1·Af1"),
         format!(
-            "{roof:.3}×{:.3} + {:.3}×{a2:.3} + {floor:.3} + 0.5×{:.3}×{a1:.3}",
+            "{roof:.3}×{:.3} + {:.3}×{a2:.3} + {floor:.3}{roof_value} + 0.5×{:.3}×{a1:.3}",
             a1.max(upper),
             walls[1],
             walls[0]
@@ -343,21 +368,35 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
     ];
     v.push(match b.loads.aggregation {
         Aggregation::Outline => {
-            "外壁の重さは、屋内の範囲(吹抜けを含む)の外形の周長と階高から求めた面積によります。妻壁の三角形の部分、バルコニーやパラペットの重さは加えていません。".into()
+            "外壁の重さは、屋内の範囲(吹抜けを含む)の外形の周長と階高から求めた面積によります。妻壁の三角形の部分、バルコニーの手すりやパラペットの重さは加えていません。".into()
         }
         Aggregation::Rectangle => {
             let [x, y] = PLAN;
             format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールの方法で重さを集計しています。この建物の外壁の長さと、建築物の高さの入力値は使っていません。固有周期に使う高さは、屋根の勾配によらず、屋根部分の高さの半分を {HALF_ROOF_HEIGHT} m と仮定しています。")
         }
     });
-    let top = &b.layers[b.storeys[1].upper_layer].name;
-    v.push(format!("層 {top} の面は小屋梁面とみなし、屋根と天井断熱材の重さだけを見込んでいます。屋上など、床や積載の重さがかかる使い方なら、必要壁量が小さく出るので使えません。"));
+    let top = b.storeys[1].upper_layer;
+    let name = &b.layers[top].name;
+    let (loaded, plain): (Vec<&Floor>, Vec<&Floor>) = b.layer_floors(top).partition(|f| f.spec.is_some());
+    let ids = |floors: &[&Floor]| floors.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join("、");
+    if !plain.is_empty() {
+        v.push(format!("層 {name} の面 {} には、仕様と積載が選ばれていないので、屋根と天井断熱材の重さだけを見込んでいます。屋上や小屋裏の床があるのに選んでいなければ、必要壁量が小さく出ます。", ids(&plain)));
+    }
+    if !loaded.is_empty() {
+        v.push(format!("層 {name} の面 {} には、屋根と天井断熱材の重さに加えて、選んだ床と積載の重さを見込んでいます。小屋裏の床でも屋上でも同じです。屋上なら、屋根の重さが重なっています。", ids(&loaded)));
+    }
     let (floors, indoor) = (b.storey_region(1), b.indoor(1));
-    let lean_to = |f: &&Floor| !indoor.contains(&f.region());
-    let ids: Vec<&str> = b.storey_floors(1).filter(lean_to).map(|f| f.id.as_str()).collect();
-    if !ids.is_empty() {
-        let SquareMeter(area) = Area::of([&floors, &indoor], |[face, above]| face && !above).area();
-        v.push(format!("2階の床の層の面 {} のうち、真上に小屋梁面のない {area:.2} m² は、下屋の小屋梁面とみなしています。2階の床面積に入れず、床と積載の重さも加えていません。屋上やバルコニーなら、必要壁量が小さく出るので使えません。", ids.join("、")));
+    let uncovered = b.storey_floors(1).filter(|f| !indoor.contains(&f.region()));
+    let (loaded, plain): (Vec<&Floor>, Vec<&Floor>) = uncovered.partition(|f| f.spec.is_some());
+    let open_area = |of: &[&Floor]| {
+        let region = of.iter().map(|f| f.outline.as_slice()).collect();
+        Area::of([&region, &indoor], |[face, above]| face && !above).area().0
+    };
+    if !plain.is_empty() {
+        v.push(format!("2階の床の層の面 {} のうち、真上に小屋梁面のない {:.2} m² は、下屋の小屋梁面とみなしています。2階の床面積に入れず、仕様と積載が選ばれていないので、床と積載の重さも加えていません。屋上やバルコニーなら、選ばないと必要壁量が小さく出ます。", ids(&plain), open_area(&plain)));
+    }
+    if !loaded.is_empty() {
+        v.push(format!("2階の床の層の面 {} のうち、真上に小屋梁面のない {:.2} m² は、屋上かバルコニーとみなして、選んだ床と積載の重さを加えています。2階の床面積には入れていません。床面積に算入する部分(建築基準法施行令第2条)があれば、必要壁量が小さく出ます。真下に1階の床がある所では、屋根の重さも重ねて見込んでいます。真下に1階の床のない所では、屋根の重さは見込まず、張り出しを支える部材は確かめていません。", ids(&loaded), open_area(&loaded)));
     }
     let void = Area::of([&indoor, &floors], |[above, face]| above && !face);
     if !void.is_empty() {
@@ -407,6 +446,8 @@ mod tests {
             let storey = |area, height| Storey { area, indoor: area, perimeter: f64::NAN, height };
             let floor = FloorPart { id: String::new(), area: SquareMeter(c[4]) };
             let floors = [FloorLoad {
+                layer: String::new(),
+                is_roof: false,
                 spec: String::new(),
                 live_load: String::new(),
                 weight: KnPerM2(0.61),
