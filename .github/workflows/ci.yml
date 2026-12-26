@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -45,20 +45,6 @@ jobs:
         run: |
           pip install ifcopenshell==0.9.0.post1 pytest
           python scripts/check_ifc.py
-
-  # macOS は実行機が割り当てられないことがあり、result で別に扱うため、ジョブを分ける
-  test-macos:
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: test-macos-latest-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - run: cargo test --workspace --locked
 
   coverage:
     runs-on: ubuntu-latest
@@ -150,12 +136,9 @@ jobs:
           coverage-reporter-version: v0.6.22
           parallel-finished: true
 
-  # 検査とテストの結果を1つのチェックにまとめる。Coveralls の集計は外部のサービスの都合で失敗しうるので含めない。
-  # macOS は、実行機が割り当てられずに始まらなかったとき(abandoned)だけ、警告を出して通す。テストの失敗は通さない
-  # abandoned は GitHub の資料の一覧(success・failure・cancelled・skipped)にないが、実際の実行の needs に入っていた値
-  # (実行 51782970304 の result の記録)。GitHub が値を変えたときは、通さない側に倒れる
+  # 検査とテストの結果を1つのチェックにまとめる。Coveralls の集計は外部のサービスの都合で失敗しうるので含めない
   result:
-    needs: [test, test-macos, coverage, web]
+    needs: [test, coverage, web]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -164,11 +147,7 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
-          if jq -e '."test-macos".result == "abandoned"' <<<"$RESULTS" > /dev/null; then
-            echo "::warning::macOS の実行機が割り当てられず、macOS のテストは動いていません"
-          fi
-          jq -e 'all(to_entries[]; .value.result == "success"
-            or (.key == "test-macos" and .value.result == "abandoned"))' <<<"$RESULTS" > /dev/null
+          jq -e 'all(to_entries[]; .value.result == "success")' <<<"$RESULTS" > /dev/null
 
   # Claude による自動レビュー(docs/review.md)。検査とテストが失敗したときも、前の Approve を取り下げるために呼び、
   # 成否を checks で渡す。新しい push などで取り消されたときは呼ばない

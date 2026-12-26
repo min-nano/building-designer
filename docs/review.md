@@ -20,7 +20,7 @@
 - **指摘を退けるとき**は、そのスレッドを解決済み(Resolve)にする。次から前回の指摘として扱わない。`main` へのマージには、すべてのスレッドの解決が要る。
 - **もう一度全体を見てほしいとき**は、最新の判定を却下(Dismiss)してから、Actions で再実行する。
 - Dependabot などの bot と、fork からの PR は対象にしない。
-- macOS の実行機が割り当てられず、macOS のテストが始まらなかったときは、`result` に警告を出してレビューへ進む。macOS のテストが失敗したときは進まない。
+- macOS のテストも必須とする。実行機が割り当てられずに中止されたときは、失敗したジョブを再実行する。成功すれば、続けてレビューする。
 - レビューのたびに API の利用料がかかる。細かい修正はまとめて push する。金額は `review` ジョブのログの末尾(`total_cost_usd`)に出る。
 
 ## 何を見るか
@@ -92,8 +92,11 @@ Anthropic の組織の管理者の権限が要ります。[Workload identity](ht
 
 [Settings → Actions → General](https://github.com/min-nano/building-designer/settings/actions) の「Allow GitHub Actions to create and approve pull requests」を有効にします。無効だと、Approve を出すところで失敗します。
 
-### 4. 任意の設定
+### 4. `result` を必須のチェックにする
 
-- **必須のチェック**: [ルールセット](https://github.com/min-nano/building-designer/settings/rules)の「Require status checks to pass」に `result` を足すと、検査やテストが失敗した PR がマージされなくなる。
+[ルールセット](https://github.com/min-nano/building-designer/settings/rules)の `default` で「Require status checks to pass」を有効にし、`result` を足します。足さないと、検査やテスト(macOS を含む)が失敗・中止した PR もマージできます。
+
+### 5. 任意の設定
+
 - **利用の上限**: service account のワークスペースに、Console で利用の上限を設ける。
 - **API のクレジットが足りないときの予備**: 手元で `claude setup-token` を実行し、出たトークンを Secret の `CLAUDE_CODE_OAUTH_TOKEN` に置くと、足りないときだけそれでやり直す。作った人のサブスクリプションの枠を使う。
