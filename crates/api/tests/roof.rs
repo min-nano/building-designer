@@ -97,14 +97,17 @@ fn a_void_keeps_its_roof_and_outer_walls() {
         assert_eq!(interpreted(&w), ["indoor-2", "wall-area-2", "wall-2", "weight-2", "weight-1"]);
         assert!(w.assumptions.iter().any(|a| a.contains("(吹抜け)が 3.31 m²")), "{:?}", w.assumptions);
         let w = ok(&rectangle(faces(&[WHOLE], second, &[WHOLE])));
-        assert_eq!(interpreted(&w), ["indoor-2", "wall-2", "weight-2", "weight-1"]);
+        // 床面積だけを使う表計算ツールと同じ式で、吹抜けの分の屋根と外壁は入らない
+        assert_eq!(interpreted(&w), ["weight-2", "weight-1"]);
+        assert!(!w.steps.iter().any(|s| s.id == "indoor-2"));
+        assert!(w.assumptions.iter().any(|a| a.contains("(吹抜け)が 3.31 m²") && a.contains("小さく出ます")));
         near(
             &w,
             &[
-                ("weight-1", 45.6335152),
-                ("weight-2", 20.3953932),
-                ("seismic-1", 476.9856),
-                ("seismic-2", 268.3044),
+                ("weight-1", 42.9504712),
+                ("weight-2", 15.5361024),
+                ("seismic-1", 450.4864),
+                ("seismic-2", 218.6184),
             ],
         );
     }
@@ -164,12 +167,24 @@ fn stops_where_faces_do_not_tell_what_a_place_is() {
 /// 長方形と仮定する集計は2階の張り出しを認めるが、その下は屋外なので、耐力壁を1階に数えない
 #[test]
 fn walls_under_an_overhang_are_not_counted() {
-    let s = stops(&rectangle(faces(&[WEST], &[WHOLE], &[WHOLE])));
+    let mut f = rectangle(faces(&[WEST], &[WHOLE], &[WHOLE]));
+    let s = stops(&f);
     assert_eq!(
         s.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(),
         ["walls.W2", "walls.W4", "walls.W7", "walls.W8"]
     );
     assert!(s[0].1.starts_with("1階の屋内の範囲"), "{}", s[0].1);
+    // 張り出しのある建物の吹抜けでは、1階の必要壁量からも屋根が抜けることを書く
+    let first = f.get_mut("floor-1.toml").unwrap();
+    let keep = |l: &&str| !["W2 =", "W4 =", "W7 =", "W8 ="].iter().any(|w| l.starts_with(w));
+    *first = first.lines().filter(keep).collect::<Vec<_>>().join("\n");
+    let second = f.get_mut("floor-2.toml").unwrap();
+    // 1階のある西側の角を吹抜けにする
+    let corner = r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"], ["X3", "Y3"], ["X1", "Y3"]]"#;
+    *second = second.replace(WHOLE, corner);
+    let noted = |f: &Files, text: &str| ok(f).assumptions.iter().any(|a| a.contains(text));
+    assert!(noted(&f, "吹抜けの分の2階の外壁と屋根の重さが入らず"));
+    assert!(noted(&rectangle(faces(&[WHOLE], &[CORNER], &[WHOLE])), "吹抜けの分の2階の外壁の重さが入らず"));
 }
 
 /// 小屋梁面には床版を作らず、床と下屋の小屋梁面にまたがる面は床の範囲だけにする
