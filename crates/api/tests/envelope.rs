@@ -439,3 +439,22 @@ fn a_soffit_under_an_overhang_does_not_hide_the_floor() {
         check(&h.judge(), [8., 16.], 0.);
     }
 }
+
+#[test]
+fn a_void_under_a_leaning_wall_is_found_and_the_result_is_readable_as_json() {
+    // 傾いた壁の下の 4 マスに2階の床がない。面の重なりだけでは、上に何もない所に見える
+    let mut h = leaning("外壁");
+    h.floors[1].2 = [1., 2., 5., 5.];
+    let a = h.analyze();
+    let e = a.building.as_ref().unwrap().enclosure.as_ref().unwrap();
+    check(e, [16., 12.], 4.);
+    let stop = a.stops.iter().find(|s| s.item == "storeys.2F").unwrap();
+    assert!(
+        stop.message.contains("吹抜けは 3.31 m²") && stop.message.contains("3.32 m² 違います"),
+        "{stop:?}"
+    );
+    // 画面が読む名前
+    let json = serde_json::to_value(&a).unwrap();
+    assert_eq!(json["building"]["enclosure"]["floors"][0]["parts"][0][0], "床");
+    assert_eq!(json["panels"][0]["role"], "外壁");
+}
