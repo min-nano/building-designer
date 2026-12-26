@@ -39,8 +39,8 @@ gcloud iam workload-identity-pools providers create-oidc building-designer \
   --issuer-uri=https://token.actions.githubusercontent.com \
   --attribute-mapping='google.subject=assertion.sub,attribute.repository_id=assertion.repository_id' \
   --attribute-condition="assertion.repository_id == '1506652014'"
-SA="github-deploy@$PROJECT.iam.gserviceaccount.com"
-gcloud iam service-accounts create github-deploy --project="$PROJECT"
+SA="github-deploy-hosting@$PROJECT.iam.gserviceaccount.com"
+gcloud iam service-accounts create github-deploy-hosting --project="$PROJECT"
 sleep 10 # 作ったアカウントが使えるようになるまで待つ
 for role in roles/firebasehosting.admin roles/serviceusage.serviceUsageConsumer; do
   gcloud projects add-iam-policy-binding "$PROJECT" \
@@ -56,12 +56,13 @@ echo "FIREBASE_PROJECT_NUMBER = $NUMBER"
 
 ### 3. リポジトリ変数を足す
 
-最後に表示された2つを、[リポジトリ変数](https://github.com/min-nano/building-designer/settings/variables/actions)に足します。どちらも秘密の値ではないので、Secrets ではなく Variables に置きます。
+最後に表示された2つの値を、[リポジトリ変数](https://github.com/min-nano/building-designer/settings/variables/actions)に足します。どちらも秘密の値ではないので、Secrets ではなく Variables に置きます。
 
 | 名前 | 値 |
 |---|---|
 | `FIREBASE_PROJECT_ID` | プロジェクト ID |
 | `FIREBASE_PROJECT_NUMBER` | プロジェクト番号 |
+| `FIREBASE_SERVICE_ACCOUNT` | サービスアカウントのメールアドレス。上の手順と違う名前にしたときだけ足す |
 
 次の CI から載ります。すぐに載せるときは、`main` の CI を Actions から再実行します。権限が行き渡るまで5分ほどかかることがあります。配信をやめるときは、`FIREBASE_PROJECT_ID` を消します。
 

@@ -172,7 +172,7 @@ jobs:
           project_id: ${{ vars.FIREBASE_PROJECT_ID }}
           workload_identity_provider: projects/${{ vars.FIREBASE_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github/providers/building-designer
           # Firebase の管理 API は、WIF のトークンを直接には受け付けない(401)ので、サービスアカウントを通す
-          service_account: github-deploy@${{ vars.FIREBASE_PROJECT_ID }}.iam.gserviceaccount.com
+          service_account: ${{ vars.FIREBASE_SERVICE_ACCOUNT || format('github-deploy-hosting@{0}.iam.gserviceaccount.com', vars.FIREBASE_PROJECT_ID) }}
           # firebase は認証に失敗した理由を出さないので、ここで一度トークンを取り、理由をログに出す
           token_format: access_token
       - name: Firebase Hosting に載せる
