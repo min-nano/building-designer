@@ -74,6 +74,17 @@ impl Face {
                 !next_to && gap_between([corners[i], next(i)], [corners[j], next(j)]) < FLAT
             })
         });
+        // 隣り合う辺が折り返して重なっていれば、線になっているか、同じ所を2回通っている
+        let folded = (0..count).any(|i| {
+            let (a, b, c) = (corners[i], next(i), corners[(i + 2) % count]);
+            gap_between([a, b], [c, c]) < FLAT || gap_between([b, c], [a, a]) < FLAT
+        });
+        if folded {
+            return Some(
+                "外形の辺が折り返して重なっているので、面になりません。角の位置とずれを確かめてください"
+                    .into(),
+            );
+        }
         if crossing {
             return Some("外形の辺が交差しているか、触れています。角は面を囲む順に書いてください".into());
         }
@@ -108,7 +119,8 @@ fn gap_between([a, b]: [Vec3; 2], [c, d]: [Vec3; 2]) -> f64 {
     let (u, v, w) = (sub(b, a), sub(d, c), sub(a, c));
     let at = |p: Vec3, q: Vec3, t: f64| -> Vec3 { std::array::from_fn(|k| p[k] + q[k] * t) };
     let to_segment = |p: Vec3, from: Vec3, along: Vec3| {
-        let t = (dot(sub(p, from), along) / dot(along, along)).clamp(0.0, 1.0);
+        // 長さのない線分は点とみなす
+        let t = (dot(sub(p, from), along) / dot(along, along).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
         length(sub(p, at(from, along, t)))
     };
     let ends = [to_segment(a, c, v), to_segment(b, c, v), to_segment(c, a, u), to_segment(d, a, u)];
@@ -397,6 +409,9 @@ impl Model {
     fn new(b: &Building) -> Self {
         let mut sheets: Vec<Sheet> = b.floors.iter().enumerate().map(|(i, f)| Sheet::floor(i, f)).collect();
         sheets.extend((0..b.layers.len()).map(|l| Sheet::level(b.layer_range(l)[0])));
+        // 段差のある層では、いちばん高い所でも、部屋とその上の小屋裏を分ける
+        let stepped = (0..b.layers.len()).filter(|&l| b.is_stepped(l));
+        sheets.extend(stepped.map(|l| Sheet::level(b.layer_range(l)[1])));
         let plans = b.envelope.iter().map(Face::plan).chain(b.floors.iter().map(|f| f.outline.clone()));
         let points: Vec<Point> = plans.flatten().collect();
         let ((x0, x1), (y0, y1)) = (range(points.iter().map(|p| p.x.0)), range(points.iter().map(|p| p.y.0)));
@@ -1029,14 +1044,14 @@ fn by_height(b: &Building, z: f64) -> Owner {
     Owner { storey: storey.unwrap_or(b.storeys.len() - 1), attic: storey.is_none() }
 }
 
-/// 投影が1本の線になれば、鉛直な面のある線
+/// 投影が1本の線になれば、鉛直な面のある線。線をまとめると幅がなくなるので、すき間より細い投影も線とみなす
 pub(crate) fn upright(plan: &[Point]) -> Option<Line> {
     let far = |a: Point, b: Point| (a.x.0 - b.x.0).hypot(a.y.0 - b.y.0);
     // いちばん離れた2つの角を結ぶ
     let pairs = plan.iter().enumerate().flat_map(|(i, a)| plan[..i].iter().map(move |b| (*a, *b)));
     let (a, b) = pairs.max_by(|p, q| far(p.0, p.1).total_cmp(&far(q.0, q.1)))?;
     let line = Line::through(a, b)?;
-    plan.iter().all(|p| line.distance([p.x.0, p.y.0]).abs() < FLAT).then_some(line)
+    plan.iter().all(|p| line.distance([p.x.0, p.y.0]).abs() < GAP).then_some(line)
 }
 
 impl Upright {

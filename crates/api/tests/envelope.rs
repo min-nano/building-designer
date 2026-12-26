@@ -318,6 +318,11 @@ fn mistakes_in_a_face_are_reported() {
     assert!(base(&twisted).contains("1つの平面にありません"), "{}", base(&twisted));
     let crossed = [(1., 1., FIRST, 0.), (5., 1., SECOND, 0.), (5., 1., FIRST, 0.), (1., 1., SECOND, 0.)];
     assert!(base(&crossed).contains("交差"), "{}", base(&crossed));
+    // 棟の高さのずれを書き忘れた妻壁と、途中で折り返す外形
+    let line = [(1., 1., ROOF, 0.), (1., 3., ROOF, 0.), (1., 5., ROOF, 0.)];
+    assert!(base(&line).contains("折り返して"), "{}", base(&line));
+    let spike = [(1., 1., FIRST, 0.), (5., 1., FIRST, 0.), (5., 1., SECOND, 0.), (5., 1., FIRST, 900.)];
+    assert!(base(&spike).contains("折り返して"), "{}", base(&spike));
     let closed = [(1., 1., FIRST, 0.), (5., 1., FIRST, 0.), (5., 1., SECOND, 0.), (1., 1., FIRST, 0.)];
     assert!(base(&closed).contains("最初の角を最後に"), "{}", base(&closed));
     let error = |text: &str| {
@@ -636,4 +641,33 @@ fn an_open_ceiling_does_not_change_the_gables() {
     let gable = 3.64 * 0.91;
     assert!((e.storeys[1].gable.0 - gable).abs() < 1e-6, "{e:?}");
     assert!((e.storeys[1].wall.0 - 4.0 * 3.64 * 2.7).abs() < 1e-6);
+}
+
+/// 上端が数 mm ずれた外壁も、鉛直な外壁と同じに囲み、重さに入れる
+#[test]
+fn a_wall_a_few_millimetres_out_of_plumb_is_a_wall() {
+    for z in [0.5, 2., 5., -9.] {
+        let x = 5. + z / 910.;
+        let lean = [(5., 1., SECOND, 0.), (5., 5., SECOND, 0.), (x, 5., ROOF, 0.), (x, 1., ROOF, 0.)];
+        let h = without(plain().gable(), &["B1"]).face("B1", "外壁", &lean);
+        let a = h.analyze();
+        assert!(a.stops.is_empty(), "{z}: {:?}", a.stops);
+        let e = a.building.unwrap().enclosure.unwrap();
+        assert!((e.storeys[1].wall.0 - 4.0 * 3.64 * 2.7).abs() < 1e-3, "{z}: {e:?}");
+    }
+}
+
+/// 段差のある小屋の層で小屋梁面に空きがあっても、妻壁は小屋裏の外壁
+#[test]
+fn an_open_ceiling_under_a_stepped_roof_layer_does_not_change_the_gables() {
+    let mut h = plain().gable();
+    h.floors[2].2 = [1., 1., 5., 3.];
+    let mut f = h.files();
+    let t = f.get_mut("frame.toml").unwrap();
+    *t = t
+        .replace("[layers]\n", "\"低い桁\" = { base = \"RFL\", offset = -300 }\n[layers]\n")
+        .replace(r#"beam_level = "RFL""#, r#"beam_level = "RFL", other_beam_levels = ["低い桁"]"#);
+    let a = analyze(&f);
+    let e = a.building.unwrap_or_else(|| panic!("{:?}", a.diagnostics)).enclosure.unwrap();
+    assert!((e.storeys[1].gable.0 - 3.64 * 0.91).abs() < 1e-6, "{e:?}");
 }
