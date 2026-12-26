@@ -247,13 +247,13 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     }
     // 屋外の壁を数えると、床面積と重さから除いた所の壁で、必要壁量を満たすことになる
     if stops.is_empty() {
-        for (i, name) in ["1階", "2階"].iter().enumerate() {
-            let indoor = b.indoor(i);
+        // 2階の張り出しの下は、真上に床があっても屋外なので、1階は床の範囲で確かめる
+        for (i, name, indoor) in [(0, "1階", b.storey_region(0)), (1, "2階", b.indoor(1))] {
             for w in b.storey_walls(i).filter(|w| !indoor.is_beside(w.from, w.to)) {
                 stops.push(stop(
                     format!("walls.{}", w.id),
                     format!(
-                        "{name}の屋内の範囲(真上に床か小屋梁面のある所)に接していない部分があるので、耐力壁として数えられるか決められません。小屋梁面の書き忘れでないか確かめてください"
+                        "{name}の屋内の範囲に接していない部分があるので、耐力壁として数えられるか決められません。床か小屋梁面の書き忘れでないか確かめてください"
                     ),
                 ));
             }

@@ -149,6 +149,17 @@ fn stops_where_faces_do_not_tell_what_a_place_is() {
     one(&faces(&[WEST], &[WEST], &[WHOLE]), "floors.RF", "真下に1階の床のない所");
 }
 
+/// 長方形と仮定する集計は2階の張り出しを認めるが、その下は屋外なので、耐力壁を1階に数えない
+#[test]
+fn walls_under_an_overhang_are_not_counted() {
+    let s = stops(&rectangle(faces(&[WEST], &[WHOLE], &[WHOLE])));
+    assert_eq!(
+        s.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(),
+        ["walls.W2", "walls.W4", "walls.W7", "walls.W8"]
+    );
+    assert!(s[0].1.starts_with("1階の屋内の範囲"), "{}", s[0].1);
+}
+
 /// 小屋梁面には床版を作らず、床と下屋の小屋梁面にまたがる面は床の範囲だけにする
 #[test]
 fn slabs_are_written_only_for_floors() {
