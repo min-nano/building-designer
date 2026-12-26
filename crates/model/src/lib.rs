@@ -125,10 +125,12 @@ pub struct Level {
 pub struct FloorLayer {
     /// 例 "2F床"
     pub name: String,
-    /// 横架材の天端のレベル([`Building::levels`] の番号)。先頭が代表で、必ずある。続きは、代表からずれた高さ
+    /// 横架材の天端の代表の高さ。階高を決める。レベルからずらして書け、実際の横架材の高さでなくてもよい
+    pub beam_level: Height,
+    /// 実際の横架材の天端のレベル([`Building::levels`] の番号)。先頭は `beam_level` の基準のレベル
     pub levels: Vec<usize>,
-    /// 床の基準のレベル。IFC の階の高さになる。階の床にならない層(小屋)では、なくてもよい
-    pub floor_level: Option<usize>,
+    /// 床の代表の高さ。IFC の階の高さになる。階の床にならない層(小屋)では、なくてもよい
+    pub floor_level: Option<Height>,
 }
 
 /// 階。下の層と上の層の間
@@ -171,6 +173,10 @@ pub struct Height {
 impl Height {
     pub fn same(self, z: Mm) -> bool {
         (self.z.0 - z.0).abs() < EPS_MM
+    }
+    /// 基準のレベルも高さも同じか
+    fn is(self, other: Height) -> bool {
+        self.level == other.level && self.same(other.z)
     }
 }
 
@@ -381,9 +387,30 @@ impl Building {
     pub fn wall_spec(&self, id: &str) -> Option<&WallSpec> {
         self.wall_specs.iter().find(|s| s.id == id)
     }
-    /// 層を代表するレベル(重複なし)。階の床の基準のレベルに、上に階のない層のレベルが続く
-    pub fn storey_levels(&self) -> Vec<&Level> {
-        storey::reference_levels(&self.layers, &self.storeys).into_iter().map(|i| &self.levels[i]).collect()
+    /// 層を代表する高さ(重複なし)。階の床の代表の高さに、上に階のない層の高さが続く。
+    /// 名前は基準のレベルの名前。IFC の番号のもとになるので、代表の高さをずらしても変えない。
+    /// 同じレベルを基準にした違う高さがあるときと、離れたレベルを基準にしたときだけ、「2FL-150」のようにずれを付ける
+    pub fn storey_levels(&self) -> Vec<Level> {
+        let heights = storey::reference_heights(&self.layers, &self.storeys);
+        let level = |(storey, height): (usize, &Height)| {
+            let base = &self.levels[height.level];
+            let shared = heights.iter().filter(|h| h.level == height.level).count() > 1;
+            let mut name = base.name.clone();
+            let offset = ((height.z.0 - base.z.0) * 100.0).round() / 100.0;
+            if (shared || offset.abs() > storey::MAX_FLOOR_DEPTH) && !height.same(base.z) {
+                name = format!("{name}{offset:+}");
+                while self.levels.iter().any(|l| l.name == name) {
+                    name.push('\'');
+                }
+            }
+            Level { name, z: height.z, storey }
+        };
+        heights.iter().enumerate().map(level).collect()
+    }
+    /// 階高が、実際の横架材の天端の間の距離と違うことがあるか。段差があるか、代表の高さをずらしている
+    pub fn has_representative_heights(&self) -> bool {
+        let shifted = |l: &FloorLayer| !l.beam_level.same(self.levels[l.beam_level.level].z);
+        self.layers.iter().enumerate().any(|(i, l)| self.is_stepped(i) || shifted(l))
     }
     /// 高さの基準にしたレベルが属する階([`Building::storey_levels`] の番号)
     pub fn storey_of(&self, height: Height) -> usize {
@@ -430,6 +457,9 @@ impl Building {
         let layers = self.storeys[storey].layers();
         let stepped = layers.iter().any(|&l| self.is_stepped(l));
         let lowest = move |m: &Member| {
+            if let Some(here) = self.holds_step(m, storey) {
+                return here.then(|| m.low_high()[0].height.z);
+            }
             if stepped && !m.is_vertical() {
                 return self.lowest_inside(m, storey);
             }

@@ -41,7 +41,7 @@ const LOWERED: &str = r#"{ base = "2F梁", offset = -300 }"#;
 fn split_level() -> Files {
     let mut f = split_second_floor(
         r#"{ base = "2F梁", offset = 1400 }"#,
-        r#"beam_level = "2F梁", offset_beam_levels = ["2F段差"]"#,
+        r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#,
     );
     let f1 = F2.replace("F2", "F1").replace("2F梁", "1F土台");
     let half = |id: &str, level: &str, a: &str, b: &str| {
@@ -61,7 +61,7 @@ fn split_level() -> Files {
         &mut f,
         "frame.toml",
         r#"beam_level = "1F土台""#,
-        r#"beam_level = "1F土台", offset_beam_levels = ["1F段差"]"#,
+        r#"beam_level = "1F土台", other_beam_levels = ["1F段差"]"#,
     );
     replace(&mut f, "frame.toml", "RFL = { height = 6022 }", "RFL = { height = 7400 }");
     replace(&mut f, "project.toml", "height = 7.2 ", "height = 8.6 ");
@@ -98,7 +98,7 @@ fn stop(f: &Files) -> (String, String) {
 
 #[test]
 fn a_stepped_floor_belongs_to_its_storey() {
-    let f = split_second_floor(LOWERED, r#"beam_level = "2F梁", offset_beam_levels = ["2F段差"]"#);
+    let f = split_second_floor(LOWERED, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
     let w = ok(&f);
     near(&w, "area-2", 3.64 * 3.64);
     for (id, expected) in [("seismic-1", 740.092228571), ("seismic-2", 377.759381672)] {
@@ -134,10 +134,10 @@ fn storeys_may_overlap_in_height() {
 /// 階高は、どの集計でも、設計者が選んだ代表の高さの間とする。どこに床があるかでは変わらない
 #[test]
 fn the_representative_levels_set_the_storey_height() {
-    let raised = r#"beam_level = "2F段差", offset_beam_levels = ["2F梁"]"#;
+    let raised = r#"beam_level = "2F段差", other_beam_levels = ["2F梁"]"#;
     let lower =
         r#"F3 = { level = "2F段差", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]] }"#;
-    let steps = r#"beam_level = "2F梁", offset_beam_levels = ["2F段差"]"#;
+    let steps = r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#;
     for (layer, [first, second]) in [(steps, [2.8, 2.7]), (raised, [2.5, 3.0])] {
         for floor in [lower, ""] {
             let mut f = split_second_floor(LOWERED, layer);
@@ -164,7 +164,7 @@ fn counts_a_wall_that_reaches_a_lower_level() {
         replace(&mut f, "floor-2.toml", lower, "");
         ok(&rectangle(f))
     };
-    let w = lowered(r#"beam_level = "2F梁", offset_beam_levels = ["2F段差"]"#);
+    let w = lowered(r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
     assert!(w.uncounted.is_empty());
     assert_eq!(existing(&w), existing(&ok(&sample())));
     let note = "壁 W2、W4、W7、W8、W22、W24、W27、W28 は、段差のある層の、床のない所にあります";
@@ -176,7 +176,7 @@ fn counts_a_wall_that_reaches_a_lower_level() {
 
 #[test]
 fn floors_of_one_layer_must_not_overlap() {
-    let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", offset_beam_levels = ["2F段差"]"#);
+    let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
     replace(
         &mut f,
         "floor-2.toml",
@@ -300,7 +300,7 @@ fn walls_away_from_their_floor_are_not_counted() {
 /// 層に入れていないレベルは、層のレベルと同じ高さでも階の途中の高さ
 #[test]
 fn a_level_outside_the_layers_stays_outside() {
-    let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", offset_beam_levels = ["2F段差"]"#);
+    let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
     replace(&mut f, "frame.toml", "[layers]\n", "\"ロフト\" = { base = \"2F段差\", offset = 0 }\n[layers]\n");
     let w = r#"to = ["X5", "Y1"], bottom = "1F土台", top = "2F段差""#;
     replace(&mut f, "floor-1.toml", w, &w.replace("2F段差", "ロフト"));
@@ -346,7 +346,7 @@ fn walls_between_a_floor_and_a_lean_to_are_counted() {
 #[test]
 fn upper_walls_stand_on_their_floor_beside_a_lean_to() {
     let build = |bottom: &str| {
-        let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", offset_beam_levels = ["2F段差"]"#);
+        let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
         let floor = r#"F3 = { level = "2F段差", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]] }"#;
         replace(&mut f, "floor-2.toml", floor, &floor.replace("X5", "X4"));
         let wall = format!(
@@ -451,7 +451,7 @@ fn towers_have_their_own_storeys() {
         assert!(columns(1).len() == 5 && columns(1).iter().all(|x| *x < 1000.0), "{:?}", columns(1));
         assert!(columns(2).len() == 6 && columns(2).iter().all(|x| *x > 2000.0), "{:?}", columns(2));
         // 同じ床の基準を使う2つの階は、IFC では1つの階にまとめる
-        let levels: Vec<_> = b.storey_levels().iter().map(|l| l.name.as_str()).collect();
+        let levels: Vec<_> = b.storey_levels().into_iter().map(|l| l.name).collect();
         assert_eq!(levels, ["1FL", "2FL", "RFL", "B軒"]);
         let top = b.levels.iter().find(|l| l.name == "B軒").unwrap();
         assert_eq!(top.storey, 3);
@@ -474,7 +474,7 @@ fn an_offset_stays_in_the_tower_of_its_level() {
             &mut f,
             "frame.toml",
             &format!("beam_level = \"{level}\""),
-            &format!("beam_level = \"{level}\", offset_beam_levels = [{low}]"),
+            &format!("beam_level = \"{level}\", other_beam_levels = [{low}]"),
         );
     }
     let w = r#"to = ["X5", "Y1"], bottom = "2F梁", top = "B軒""#;
@@ -518,7 +518,7 @@ fn towers_may_stand_on_a_stepped_floor() {
             &mut f,
             "frame.toml",
             r#"beam_level = "2F梁""#,
-            r#"beam_level = "2F梁", offset_beam_levels = ["2F段差"]"#,
+            r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#,
         );
         analyze(&f).diagnostics.into_iter().map(|d| d.message).collect::<Vec<_>>()
     };
@@ -588,7 +588,7 @@ fn a_storey_apart_from_the_one_below_is_named() {
 /// 2階の床のない所(下屋)で2階の層まで届いて止まる傾いた柱は、2階の図に描かない
 #[test]
 fn a_leaning_column_under_a_lean_to_stays_in_its_storey() {
-    let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", offset_beam_levels = ["2F段差"]"#);
+    let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
     let floor =
         r#"F3 = { level = "2F段差", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]] }"#;
     replace(&mut f, "floor-2.toml", floor, "");
@@ -666,4 +666,173 @@ fn a_floor_level_flush_with_the_beams_is_in_the_layer() {
     let after = ok(&f);
     assert!(after.uncounted.is_empty(), "{:?}", after.uncounted);
     assert_eq!(existing(&after), existing(&before));
+}
+
+/// 代表の高さはレベルからずらして書ける。下げた床と下げていない床の平均を階高にする例
+#[test]
+fn the_representative_height_may_be_away_from_the_levels() {
+    let layer = r#"beam_level = { level = "2F梁", offset = -150 }, other_beam_levels = ["2F段差"]"#;
+    let mut f = split_second_floor(LOWERED, layer);
+    let w = ok(&f);
+    let b = analyze(&f).building.unwrap();
+    assert_eq!([0, 1].map(|i| b.storey_height(i).0), [2650.0, 2850.0]);
+    near(&w, "seismic-1", 748.011457143);
+    near(&w, "seismic-2", 386.685925640);
+    assert!(w.assumptions.iter().any(|a| a.contains("層の代表の高さ")));
+    // 壁と床の階は、実際の横架材のレベルから決まる
+    assert!(w.uncounted.is_empty());
+    assert_eq!(existing(&w), existing(&ok(&sample())));
+    // 床の代表の高さもずらせる。IFC の階は、番号が変わらないように、レベルの名前のままその高さに作る
+    let floor = r#"floor_level = { level = "2FL", offset = -150 }"#;
+    replace(&mut f, "frame.toml", r#"floor_level = "2FL""#, floor);
+    let levels = storey_names(&f);
+    assert_eq!(levels, [("1FL".into(), 550.0), ("2FL".into(), 3200.0), ("RFL".into(), 6022.0)]);
+    assert_eq!(existing(&ok(&f)), existing(&w));
+    assert!(ifc(&f, Timestamp { unix_seconds: 0 }).is_ok());
+    // 建築物の高さは、代表の高さとも比べる
+    replace(
+        &mut f,
+        "frame.toml",
+        r#"beam_level = "RFL""#,
+        r#"beam_level = { level = "RFL", offset = 1500 }"#,
+    );
+    let a = analyze(&f);
+    assert!(a.diagnostics.len() == 1 && a.diagnostics[0].message.contains("いちばん高い層 小屋"));
+}
+
+fn storey_names(f: &Files) -> Vec<(String, f64)> {
+    let b = analyze(f).building.unwrap();
+    b.storey_levels().into_iter().map(|l| (l.name, l.z.0)).collect()
+}
+
+/// 1つのレベルから違う高さをとる層があれば、階の名前を分ける。レベルそのものは、いちばん近い高さの階に入る
+#[test]
+fn storeys_sharing_a_base_level_have_different_names() {
+    let mut f = towers(0);
+    let roof = |tower: &str, offset: &str| {
+        format!("floor_level = {{ level = \"2FL\", offset = {offset} }} }}{tower}")
+    };
+    replace(
+        &mut f,
+        "frame.toml",
+        r#""A小屋" = { beam_level = "RFL" }"#,
+        &format!("\"A小屋\" = {{ beam_level = \"RFL\", {}", roof("", "2700.1")),
+    );
+    replace(
+        &mut f,
+        "frame.toml",
+        r#""B小屋" = { beam_level = "B軒" }"#,
+        &format!("\"B小屋\" = {{ beam_level = \"B軒\", {}", roof("", "2700")),
+    );
+    replace(&mut f, "frame.toml", "[layers]\n", "\"2FL+2700\" = { height = 100 }\n[layers]\n");
+    let names: Vec<String> = storey_names(&f).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["1FL", "2FL", "2FL+2700.1", "2FL+2700'"]);
+    let b = analyze(&f).building.unwrap();
+    assert_eq!(b.levels.iter().find(|l| l.name == "2FL").unwrap().storey, 1);
+}
+
+/// 床の高さを下の階のレベルから書いても、そのレベルは下の階のもの
+#[test]
+fn a_floor_level_may_be_written_from_the_storey_below() {
+    let mut f = sample();
+    replace(&mut f, "frame.toml", r#"{ base = "1FL", offset = -28 }"#, r#"{ base = "1FL", offset = 0 }"#);
+    replace(
+        &mut f,
+        "frame.toml",
+        r#"floor_level = "2FL""#,
+        r#"floor_level = { level = "1FL", offset = 2800 }"#,
+    );
+    replace(&mut f, "floor-1.toml", r#"level = "1F土台", outline"#, r#"level = "1FL", outline"#);
+    let w = ok(&f);
+    assert_eq!(existing(&w), existing(&ok(&sample())));
+    assert_eq!(analyze(&f).building.unwrap().storey_floors(1).count(), 1);
+}
+
+/// 代表の高さをずらしても、床の代表の高さは下の階の床より高くする
+#[test]
+fn floors_must_rise_from_storey_to_storey() {
+    let mut f = sample();
+    for (from, to) in [
+        (
+            r#"beam_level = "1F土台", floor_level = "1FL""#,
+            r#"beam_level = { level = "1F土台", offset = -2000 }, floor_level = { level = "1FL", offset = 500 }"#,
+        ),
+        (
+            r#"beam_level = "2F梁", floor_level = "2FL""#,
+            r#"beam_level = { level = "2F梁", offset = -2400 }, floor_level = { level = "2FL", offset = -2400 }"#,
+        ),
+        (r#"beam_level = "RFL""#, r#"beam_level = { level = "RFL", offset = -200 }"#),
+    ] {
+        replace(&mut f, "frame.toml", from, to);
+    }
+    let a = analyze(&f);
+    let m: Vec<_> = a.diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert!(m.len() == 1 && m[0].starts_with("storeys.1F.upper_layer: 層 2F床 の高さ"), "{m:?}");
+}
+
+/// 2棟の層が同じ床のレベルを使えば、そこからずらした高さは、どちらの棟とも決めない
+#[test]
+fn an_offset_from_a_shared_floor_level_is_not_guessed() {
+    let mut f = towers(0);
+    let shared = r#"{ beam_level = "RFL", floor_level = "屋上" }"#;
+    replace(&mut f, "frame.toml", r#"{ beam_level = "RFL" }"#, shared);
+    replace(&mut f, "frame.toml", r#"{ beam_level = "B軒" }"#, &shared.replace("RFL", "B軒"));
+    replace(&mut f, "frame.toml", "[layers]\n", "\"屋上\" = { base = \"RFL\", offset = 28 }\n[layers]\n");
+    let w = r#"to = ["X5", "Y1"], bottom = "2F梁", top = "B軒""#;
+    replace(&mut f, "floor-2.toml", w, &w.replace(r#""B軒""#, r#"{ level = "屋上", offset = -28 }"#));
+    let a = analyze(&f);
+    assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+    let b = a.building.unwrap();
+    assert!((1..3).all(|i| !b.storey_walls(i).any(|w| w.id == "W22")));
+}
+
+/// 床の高さを離れたレベルから書いた層は、そのレベルを自分のものにしない
+#[test]
+fn a_distant_base_level_stays_in_its_own_storey() {
+    let mut f = sample();
+    replace(&mut f, "frame.toml", r#"floor_level = "1FL""#, r#"floor_level = "1F土台""#);
+    replace(
+        &mut f,
+        "frame.toml",
+        r#"floor_level = "2FL""#,
+        r#"floor_level = { level = "1FL", offset = 2800 }"#,
+    );
+    let names: Vec<_> = storey_names(&f).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["1F土台", "1FL+2800", "RFL"]);
+    let b = analyze(&f).building.unwrap();
+    assert_eq!(b.levels.iter().find(|l| l.name == "1FL").unwrap().storey, 0);
+}
+
+/// 実際の横架材を代表の高さのずれで書くと壁を数えられないので、書き方を知らせる
+#[test]
+fn a_wall_at_a_shifted_representative_height_is_an_error() {
+    let mut f = sample();
+    let height = r#"{ level = "2FL", offset = -28 }"#;
+    replace(&mut f, "frame.toml", r#"beam_level = "2F梁""#, &format!("beam_level = {height}"));
+    let w = r#"to = ["X2", "Y1"], bottom = "1F土台", top = "2F梁""#;
+    replace(&mut f, "floor-1.toml", w, &w.replace(r#""2F梁""#, height));
+    let a = analyze(&f);
+    let m: Vec<_> = a.diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert!(m.len() == 1 && m[0].starts_with("walls.W1: 層 2F床 の代表の高さに"), "{m:?}");
+}
+
+/// 段差の低い天端から高い天端まで立つ短い柱も、どれか1つの階の図に描く
+#[test]
+fn a_post_within_a_step_is_drawn_once() {
+    let count = |f: &Files| {
+        let a = analyze(f);
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        let b = a.building.unwrap();
+        [0, 1].map(|i| b.columns_on_plan(i).count())
+    };
+    let f = split_level();
+    let [first, second] = count(&f);
+    for (low, high) in [("1F土台", "1F段差"), ("2F梁", "2F段差")] {
+        let post = format!(
+            r#"P1 = {{ role = "柱", from = ["X3", "Y3", "{low}"], to = ["X3", "Y3", "{high}"], size = [120, 120] }}"#
+        );
+        let mut f = f.clone();
+        replace(&mut f, "floor-2.toml", "[members]\n", &format!("[members]\n{post}\n"));
+        assert_eq!(count(&f), [first + 1, second], "{low}");
+    }
 }

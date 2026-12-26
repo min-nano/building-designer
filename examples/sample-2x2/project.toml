@@ -47,7 +47,7 @@ C = { type = "timber-brace", arrangement = "crossed", size = [45, 90] }  # 木�
 "2F梁" = { base = "2FL", offset = -28 }     # 2階の床梁の天端
 RFL = { height = 6022 }                   # 小屋の横架材(軒桁、小屋梁)の天端
 
-# 層。一体の床や小屋。beam_level は横架材の天端の代表の高さで、段差があれば、ずれた高さを offset_beam_levels に並べる。floor_level は床の基準の高さ
+# 層。一体の床や小屋。beam_level は横架材の天端の代表の高さで、{ level = …, offset = … } でずらせる。段差があれば、ほかの天端を other_beam_levels に並べる。floor_level は床の基準の高さ
 [layers]
 "1F床" = { beam_level = "1F土台", floor_level = "1FL" }
 "2F床" = { beam_level = "2F梁", floor_level = "2FL" }

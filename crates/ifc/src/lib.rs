@@ -236,7 +236,7 @@ pub fn write(b: &Building, now: Timestamp) -> String {
         types: BTreeMap::new(),
         contained: vec![Vec::new(); b.storey_levels().len()],
         storey_placement: Vec::new(),
-        storeys: b.storey_levels().into_iter().map(|l| (l.name.clone(), l.z.0)).collect(),
+        storeys: b.storey_levels().into_iter().map(|l| (l.name, l.z.0)).collect(),
     };
     let x = [1.0, 0.0, 0.0];
     let world = w.axis([0.0; 3], Z, x);

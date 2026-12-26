@@ -128,10 +128,13 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, loads) = project?;
     let (layers, storeys) = (layers?, storeys?);
     let (grid_x, grid_y, levels) = frame.finish(&layers, &storeys)?;
-    let highest = |a: &Level, b: &Level| a.z.0.total_cmp(&b.z.0);
-    let top = layers.iter().flat_map(|l| &l.levels).map(|&i| &levels[i]).max_by(|a, b| highest(a, b))?;
-    if height.0 * 1000.0 < top.z.0 {
-        root.error("height", format!("建築物の高さが、いちばん高い層の {} より低くなっています", top.name));
+    let highest = |l: &FloorLayer| {
+        let z = l.levels.iter().map(|&i| levels[i].z.0);
+        z.fold(l.beam_level.z.0, f64::max)
+    };
+    let top = layers.iter().max_by(|a, b| highest(a).total_cmp(&highest(b)))?;
+    if height.0 * 1000.0 < highest(top) {
+        root.error("height", format!("建築物の高さが、いちばん高い層 {} より低くなっています", top.name));
     }
 
     let b = Building {
@@ -442,6 +445,11 @@ fn error_on(b: &Building, docs: &Docs, item: String, message: String) {
 
 /// 耐力壁の両端に柱があること、重なりがないことを確かめる。
 fn check_walls(b: &Building, docs: &Docs) {
+    for w in &b.walls {
+        for height in [w.bottom, w.top] {
+            check_beam_level(b, docs, format!("walls.{}", w.id), height);
+        }
+    }
     let layer = |w: &Wall| b.wall_spec(&w.spec).map(|s| s.element.layer());
     for (i, w) in b.walls.iter().enumerate() {
         let error = |m: String| error_on(b, docs, format!("walls.{}", w.id), m);
@@ -484,7 +492,24 @@ fn covered(b: &Building, p: Point, [bottom, top]: [Mm; 2]) -> bool {
     reach > top.0 - EPS_MM
 }
 
+/// 代表の高さは実際の横架材の高さとは限らないので、そこに床や壁の端を置いていれば、層に入れるように知らせる
+fn check_beam_level(b: &Building, docs: &Docs, item: String, height: Height) {
+    let at = |l: &&FloorLayer| l.beam_level.is(height);
+    if b.layer_of(height).is_none()
+        && let Some(layer) = b.layers.iter().find(at)
+    {
+        let message = format!(
+            "層 {} の代表の高さにありますが、その高さは層の横架材の天端になっていません。横架材がこの高さなら、levels で名前を付けて、beam_level か other_beam_levels に書いてください",
+            layer.name
+        );
+        error_on(b, docs, item, message);
+    }
+}
+
 fn check_floors(b: &Building, docs: &Docs) {
+    for f in &b.floors {
+        check_beam_level(b, docs, format!("floors.{}", f.id), f.height);
+    }
     for (i, f) in b.floors.iter().enumerate() {
         let over = |o: &&Floor| o.height.same(f.height.z) && o.region().overlaps(&f.region());
         let layer = b.layer_of(f.height);
