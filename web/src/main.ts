@@ -249,7 +249,9 @@ function drawResult() {
   const w = analysis.wall_quantity, box = $('result');
   if (!w) {
     box.replaceChildren(el('h2', { className: 'ng' }, '計算していません'),
-      el('p', {}, analysis.diagnostics.length ? '入力の誤りを直すと計算します。' : 'この版の対応範囲を外れています。理由は入力欄の下にあります。'), ...enclosure());
+      el('p', {}, analysis.diagnostics.length ? '入力の誤りを直すと計算します。' : 'この版の対応範囲を外れています。理由は入力欄の下にあります。'),
+      // 集計の仕方を切り替えて止まったときに、戻せるようにする
+      ...(analysis.building ? [loadAggregation()] : []), ...enclosure());
     return;
   }
   const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.id));

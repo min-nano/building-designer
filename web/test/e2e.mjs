@@ -186,6 +186,16 @@ try {
   assert.match(await page.textContent('#aggregation'), /\[loads\.rectangle\] に重さがありません/);
   await page.fill('#text', start);
 
+  // 切り替えた先で計算が止まっても、元の集計の仕方に戻せる
+  const unchosen = start.replace('spec = "合板24", live_load = "居室", ', '').replace('aggregation = "outline"', 'aggregation = "rectangle"');
+  await page.fill('#text', unchosen);
+  assert.match(await page.textContent('#result h2'), /壁量は足りています/);
+  await page.selectOption('#aggregation', 'outline');
+  assert.match(await page.textContent('#result h2'), /計算していません/);
+  await page.selectOption('#aggregation', 'rectangle');
+  assert.equal(await page.inputValue('#text'), unchosen);
+  await page.fill('#text', start);
+
   // 床の仕様と積載を選び直すと、その床の行だけが変わり、計算し直す
   const stock = start.replace('[floor_specs]\n', '[floor_specs]\n"モルタル" = { weight = 1.10 }\n').replace('[live_loads]\n', '[live_loads]\n"書庫" = { seismic = 2.10 }\n');
   await page.fill('#text', stock);

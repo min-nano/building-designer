@@ -93,7 +93,7 @@ fn stops_when_a_choice_is_missing_or_cannot_be_used() {
         assert_eq!((a.stops.len(), a.stops[0].item.as_str()), (1, item), "{:?}", a.stops);
         assert!(a.stops[0].message.contains(message), "{}", a.stops[0].message);
     };
-    stop(&halves(LOADS, ""), "floors.F3", "spec と live_load がありません");
+    stop(&halves(LOADS, ""), "floors.F3", "spec と live_load がありません。2階の部屋の床になる所が 6.63 m²");
     stop(&halves(r#"spec = "合板24", "#, LOADS), "floors.F2", "決める live_load がありません");
     // 屋上のつもりで小屋梁面に書いても、重さを加えずに計算を進めない
     let rf = r#"RF = { level = "RFL", "#;

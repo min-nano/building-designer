@@ -651,7 +651,8 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             continue;
         }
         // 重さを使わない1階の床と、長方形と仮定する集計では、書いてあってもなくてもよい
-        let is_floor = layer == Some(b.storeys[1].lower_layer) && part(FloorUse::Floor).is_some();
+        let room = part(FloorUse::Floor).filter(|_| layer == Some(b.storeys[1].lower_layer));
+        let is_floor = room.is_some();
         let chosen = [("spec", &floor.spec), ("live_load", &floor.live_load)];
         let keys: Vec<_> =
             chosen.iter().filter(|(_, c)| c.is_some() != is_floor).map(|(key, _)| *key).collect();
@@ -659,9 +660,10 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         let outdoor = part(FloorUse::Terrace).or(part(FloorUse::Outdoor)).is_some() || some(f.open_below);
         if b.loads.aggregation == Aggregation::Outline && !keys.is_empty() && (is_floor || !outdoor) {
             let keys = keys.join(" と ");
-            let message = if is_floor {
+            let message = if let Some(area) = room {
                 format!(
-                    "2階の床の重さを決める {keys} がありません。floor_specs の床の仕様と、live_loads の積載から選んで書いてください"
+                    "2階の床の重さを決める {keys} がありません。2階の部屋の床になる所が {} あるので、floor_specs の床の仕様と、live_loads の積載から選んで書いてください。下屋の小屋梁面のつもりなら、2階の外壁の位置までにしてください",
+                    size(area)
                 )
             } else {
                 format!(
