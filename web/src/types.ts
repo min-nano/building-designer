@@ -65,7 +65,7 @@ export interface Building {
   /** 計算書の用紙と縮尺の分母(null は自動) */
   report: { paper: string; scale: number | null };
   /** 重さの集計の仕方 */
-  loads: { aggregation: 'outline' | 'rectangle' };
+  loads: { aggregation: Aggregation; /** 重さの表が書かれている集計の仕方 */ written: Aggregation[] };
   /** 外皮が書かれていなければ null */
   enclosure: Enclosure | null;
 }
@@ -79,3 +79,5 @@ export interface Analysis {
   floor_places: Record<string, Record<'spec' | 'live_load', { file: string; path: string[] } | null>>;
   building: Building | null; bars: Bar[]; panels: Panel[]; wall_quantity: WallQuantity | null;
 }
+
+export type Aggregation = 'outline' | 'rectangle';

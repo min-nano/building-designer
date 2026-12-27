@@ -142,3 +142,51 @@ fn a_choice_knows_where_it_is_written() {
     }
     assert!(analyze(&f).floor_places["RF"].spec.is_none());
 }
+
+/// 床ごとに実際の重さを書いた入力でも、集計の仕方を切り替えるだけで、表計算ツールの値だけを使った結果になる
+#[test]
+fn one_input_serves_both_aggregations() {
+    let rectangle = |mut f: Files| {
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("aggregation = \"outline\"", "aggregation = \"rectangle\"");
+        f
+    };
+    let plain = ok(&rectangle(sample()));
+    let heavy = r#"spec = "モルタル", live_load = "書庫", "#;
+    for f in [halves(LOADS, heavy), halves("", "")] {
+        let w = ok(&rectangle(f));
+        assert!(w.floor_loads.is_empty() && w.assumptions.iter().any(|a| a.contains("床ごとに選んだ")));
+        for id in ["weight-1", "weight-2", "seismic-1", "seismic-2"] {
+            assert!((value(&w, id) - value(&plain, id)).abs() < 1e-9, "{id}");
+        }
+    }
+    // 長方形と仮定するときの床と積載は、実荷重の結果に影響しない
+    let mut f = sample();
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace("\nfloor = 0.61", "\nfloor = 1.61").replace("\nlive = 0.60", "\nlive = 1.60");
+    assert_eq!(value(&ok(&f), "seismic-1"), value(&ok(&sample()), "seismic-1"));
+    let more = value(&ok(&rectangle(f)), "weight-1") - value(&plain, "weight-1");
+    assert!((more - 2.0 * 13.2496).abs() < 1e-9, "{more}");
+}
+
+#[test]
+fn a_table_is_needed_only_for_the_chosen_aggregation() {
+    let without = |table: &str, chosen: &str| {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let start = t.find(&format!("[loads.{table}]\n")).unwrap();
+        let end = start + t[start..].find("\n\n").unwrap();
+        t.replace_range(start..end, "");
+        *t = t.replace("aggregation = \"outline\"", &format!("aggregation = \"{chosen}\""));
+        analyze(&f)
+    };
+    for (table, other) in [("outline", "rectangle"), ("rectangle", "outline")] {
+        let a = without(table, other);
+        assert!(a.diagnostics.is_empty() && a.wall_quantity.is_some(), "{:?}", a.diagnostics);
+        let d = without(table, table).diagnostics;
+        assert!(d.len() == 1 && d[0].message.contains(&format!("[loads.{table}] に書いて")), "{d:?}");
+    }
+    // 使わない方の表も、書き間違いは知らせる
+    let d = analyze(&edited("project.toml", "\nfloor = 0.61", "\nflooor = 0.61")).diagnostics;
+    assert!(d.iter().all(|d| d.message.contains("loads.rectangle.floo")) && d.len() == 2, "{d:?}");
+}

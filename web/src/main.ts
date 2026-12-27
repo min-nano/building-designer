@@ -1,5 +1,5 @@
 import * as engine from './engine';
-import type { Analysis, Bar, Files } from './types';
+import type { Aggregation, Analysis, Bar, Files } from './types';
 import { LAYERS, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -148,9 +148,12 @@ function drawMember() {
 
 // ---- 重さの集計の仕方 ----
 function loadAggregation(): HTMLElement {
-  const now = analysis.building!.loads.aggregation, place = analysis.aggregation_place!;
-  const options: [string, string][] = [['outline', '建物の外形から'], ['rectangle', '長方形と仮定(表計算ツールの方法)']];
-  const select = el('select', { id: 'aggregation' }, ...options.map(([value, name]) => el('option', { value, selected: value === now }, name))) as HTMLSelectElement;
+  const { aggregation: now, written } = analysis.building!.loads, place = analysis.aggregation_place!;
+  const options: [Aggregation, string][] = [['outline', '建物の外形から'], ['rectangle', '長方形と仮定(表計算ツールの方法)']];
+  const select = el('select', { id: 'aggregation' }, ...options.map(([value, name]) => {
+    const ready = written.includes(value);
+    return el('option', { value, selected: value === now, disabled: !ready }, ready ? name : `${name}。[loads.${value}] に重さがありません`);
+  })) as HTMLSelectElement;
   select.onchange = () => {
     change({ ...files, [place.file]: engine.setValue(files[place.file]!, place.path, JSON.stringify(select.value)) });
     document.getElementById('aggregation')?.focus();
@@ -259,9 +262,9 @@ function drawResult() {
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
       `${j.storey}階 ${j.direction.toUpperCase()}`, up(j.required), down(j.existing), j.sufficiency_text,
       el('span', { className: j.ok ? 'ok' : 'ng' }, j.ok ? 'OK' : 'NG')])),
-    el('h3', {}, '2階の床の重さ'),
-    table(['床', '仕様(自重)', '積載(地震用)', '面積 [m²]'], floorRows()),
-    ...sharedChoices(),
+    // 長方形と仮定する集計では、床ごとの仕様と積載を使わない
+    ...(w.floor_loads.length ? [el('h3', {}, '2階の床の重さ'),
+      table(['床', '仕様(自重)', '積載(地震用)', '面積 [m²]'], floorRows()), ...sharedChoices()] : []),
     el('h3', {}, '必要壁量の計算過程'),
     ...w.steps.map((s) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
       el('summary', {}, s.title, el('b', {}, s.result)),

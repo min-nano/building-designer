@@ -176,8 +176,15 @@ try {
   assert.equal(await page.inputValue('#text'), start.replace('aggregation = "outline"', 'aggregation = "rectangle"'));
   assert.match(await page.textContent('#step-lw-1 summary'), /床面積あたりの必要壁量 Lw1\d+ \[cm\/m²\]/);
   await shot(page, 'rectangle');
+  assert.equal(await page.locator('#spec-F2').count(), 0); // 床ごとの仕様と積載は使わない
   await page.selectOption('#aggregation', 'outline');
   assert.equal(await page.inputValue('#text'), start);
+
+  // 重さの表がない集計の仕方は選べず、足りない表を示す
+  await page.fill('#text', start.replace(/\[loads\.rectangle\][^[]*/, ''));
+  assert.ok(await page.locator('#aggregation option[value=rectangle]').evaluate((o) => o.disabled));
+  assert.match(await page.textContent('#aggregation'), /\[loads\.rectangle\] に重さがありません/);
+  await page.fill('#text', start);
 
   // 床の仕様と積載を選び直すと、その床の行だけが変わり、計算し直す
   const stock = start.replace('[floor_specs]\n', '[floor_specs]\n"モルタル" = { weight = 1.10 }\n').replace('[live_loads]\n', '[live_loads]\n"書庫" = { seismic = 2.10 }\n');

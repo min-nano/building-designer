@@ -15,12 +15,30 @@ pub enum Aggregation {
     Rectangle,
 }
 
-/// 部位の面積あたりの重さと、集計の条件。床と積載は、床ごとに選ぶので [`crate::FloorSpec`] と [`crate::LiveLoad`] にある。記号は国土交通省の補足資料に合わせる。
+/// 重さと、選んだ集計の仕方。重さは集計の仕方ごとの表に書き、1つの入力で切り替えられるようにする
 #[derive(Debug, Clone, Serialize)]
 pub struct Loads {
     pub aggregation: Aggregation,
-    /// 床面積に対する屋根面の面積の比。勾配と軒の出による
-    pub roof_area_ratio: f64,
+    /// 重さの表が書かれている集計の仕方。`aggregation` は、このどれかに切り替えられる
+    pub written: Vec<Aggregation>,
+    /// 選んだ集計の仕方で使う重さ
+    #[serde(skip)]
+    pub weights: Weights,
+    /// `aggregation` が書かれた場所
+    #[serde(skip)]
+    pub aggregation_place: Place,
+}
+
+#[derive(Debug, Clone)]
+pub enum Weights {
+    /// 実荷重。床と積載は、床ごとに選ぶので [`crate::FloorSpec`] と [`crate::LiveLoad`] にある
+    Outline(PartWeights),
+    Rectangle(RectangleWeights),
+}
+
+/// 部位の面積あたりの重さ。記号は国土交通省の補足資料に合わせる
+#[derive(Debug, Clone)]
+pub struct PartWeights {
     /// 外壁の面積に対する開口の面積の比
     pub opening_ratio: f64,
     /// G1 屋根(屋根面)
@@ -37,9 +55,18 @@ pub struct Loads {
     pub window: KnPerM2,
     /// G3 内壁(床面積。階高 [`INNER_WALL_HEIGHT`] のとき)
     pub inner_wall: KnPerM2,
-    /// `aggregation` が書かれた場所
-    #[serde(skip)]
-    pub aggregation_place: Place,
+}
+
+/// 長方形と仮定するときの重さ。床と積載も、建物全体で1つずつ
+#[derive(Debug, Clone)]
+pub struct RectangleWeights {
+    pub parts: PartWeights,
+    /// 床面積に対する屋根面の面積の比。勾配と軒の出による
+    pub roof_area_ratio: f64,
+    /// G4 床の自重(床面積)
+    pub floor: KnPerM2,
+    /// P1 積載(床面積)
+    pub live: KnPerM2,
 }
 
 /// 内壁の重さが表す階高 m。ほかの階高では比例させる
@@ -56,16 +83,41 @@ impl Loads {
                 None
             }
         });
-        let roof_area_ratio = t.number("roof_area_ratio", 1.0..=3.0);
+        let [outline, rectangle] = ["outline", "rectangle"].map(|key| t.optional_table(key));
+        let mut written = Vec::new();
+        written.extend(outline.is_some().then_some(Aggregation::Outline));
+        written.extend(rectangle.is_some().then_some(Aggregation::Rectangle));
+        // 使わない方の表も、誤りは確かめる
+        let outline = outline.and_then(|t| {
+            let parts = PartWeights::read(&t);
+            t.finish();
+            parts.map(Weights::Outline)
+        });
+        let rectangle = rectangle.and_then(|t| RectangleWeights::read(&t).map(Weights::Rectangle));
+        let aggregation = aggregation?;
+        let (weights, table) = match aggregation {
+            Aggregation::Outline => (outline, "outline"),
+            Aggregation::Rectangle => (rectangle, "rectangle"),
+        };
+        if !written.contains(&aggregation) && !t.is_broken() {
+            t.error(
+                KEY,
+                format!("\"{table}\" で集計するときの重さがありません。[loads.{table}] に書いてください"),
+            );
+        }
+        t.finish();
+        Some(Self { aggregation, written, weights: weights?, aggregation_place: t.place_of(KEY) })
+    }
+}
+
+impl PartWeights {
+    fn read(t: &Table) -> Option<Self> {
         let opening_ratio = t.number("opening_ratio", 0.0..=0.9);
         let v = |k: &str| t.weight(k);
         let (roof, solar, ceiling_insulation) = (v("roof"), v("solar"), v("ceiling_insulation"));
         let (outer_wall, wall_insulation) = (v("outer_wall"), v("wall_insulation"));
         let (window, inner_wall) = (v("window"), v("inner_wall"));
-        t.finish();
         Some(Self {
-            aggregation: aggregation?,
-            roof_area_ratio: roof_area_ratio?,
             opening_ratio: opening_ratio?,
             roof: roof?,
             solar: solar?,
@@ -74,7 +126,15 @@ impl Loads {
             wall_insulation: wall_insulation?,
             window: window?,
             inner_wall: inner_wall?,
-            aggregation_place: t.place_of(KEY),
         })
+    }
+}
+
+impl RectangleWeights {
+    fn read(t: &Table) -> Option<Self> {
+        let (parts, roof_area_ratio) = (PartWeights::read(t), t.number("roof_area_ratio", 1.0..=3.0));
+        let (floor, live) = (t.weight("floor"), t.weight("live"));
+        t.finish();
+        Some(Self { parts: parts?, roof_area_ratio: roof_area_ratio?, floor: floor?, live: live? })
     }
 }

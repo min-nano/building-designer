@@ -8,6 +8,7 @@ mod seismic;
 pub use seismic::{FloorLoad, FloorPart};
 
 use bd_model::envelope::FloorUse;
+use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
@@ -649,14 +650,14 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             }
             continue;
         }
-        // 重さを使わない1階の床では、書いてあってもなくてもよい
+        // 重さを使わない1階の床と、長方形と仮定する集計では、書いてあってもなくてもよい
         let is_floor = layer == Some(b.storeys[1].lower_layer) && part(FloorUse::Floor).is_some();
         let chosen = [("spec", &floor.spec), ("live_load", &floor.live_load)];
         let keys: Vec<_> =
             chosen.iter().filter(|(_, c)| c.is_some() != is_floor).map(|(key, _)| *key).collect();
         // 屋外の床は、書いてあってもなくても、下で止める
         let outdoor = part(FloorUse::Terrace).or(part(FloorUse::Outdoor)).is_some() || some(f.open_below);
-        if !keys.is_empty() && (is_floor || !outdoor) {
+        if b.loads.aggregation == Aggregation::Outline && !keys.is_empty() && (is_floor || !outdoor) {
             let keys = keys.join(" と ");
             let message = if is_floor {
                 format!(

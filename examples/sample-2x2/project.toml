@@ -12,10 +12,12 @@ height = 7.2               # 建築物の高さ m
 paper = "A4"               # A4、A4横、A3、A3横
 scale = "auto"             # "1/100" のように選べる。auto は用紙に収まる縮尺
 
-# 重さ kN/m²。どの面積あたりかは項目ごとに違う
+# 重さ。集計の仕方ごとに表を分けて書き、aggregation で切り替える。使わない方の表は省ける
 [loads]
-aggregation = "outline"    # 集計の仕方。outline は建物の外形(外皮の面の面積)から、rectangle は長方形と仮定(表計算ツールの方法)
-roof_area_ratio = 1.3      # 床面積に対する屋根面の面積の比(勾配と軒の出による)。rectangle だけで使う
+aggregation = "outline"    # outline は建物の外形(外皮の面の面積)から、rectangle は長方形と仮定(表計算ツールの方法)
+
+# 建物の外形から集計するときの重さ kN/m²。どの面積あたりかは項目ごとに違う。床と積載は、下の floor_specs と live_loads に書く
+[loads.outline]
 opening_ratio = 0.09       # 外壁の面積に対する開口の比
 roof = 0.74                # G1 屋根。屋根面あたり、小屋組と天井を含む
 solar = 0.0                # D2 太陽光発電設備等。屋根面あたり
@@ -25,7 +27,21 @@ wall_insulation = 0.07     # D3 外壁断熱材。壁面あたり
 window = 0.40              # D4 窓。開口面あたり
 inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m のときの値
 
-# 床の仕様と積載。floors の spec と live_load で、床ごとに選ぶ。重さは床面積あたり
+# 長方形と仮定するときの重さ kN/m²。床と積載も、建物全体で1つずつ書く
+[loads.rectangle]
+roof_area_ratio = 1.3      # 床面積に対する屋根面の面積の比(勾配と軒の出による)
+opening_ratio = 0.09       # 外壁の面積に対する開口の比
+roof = 0.74                # G1 屋根。屋根面あたり、小屋組と天井を含む
+solar = 0.0                # D2 太陽光発電設備等。屋根面あたり
+ceiling_insulation = 0.10  # D1 天井断熱材。床面積あたり
+outer_wall = 0.60          # G2 外壁。壁面あたり
+wall_insulation = 0.07     # D3 外壁断熱材。壁面あたり
+window = 0.40              # D4 窓。開口面あたり
+inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m のときの値
+floor = 0.61               # G4 床の自重。床面積あたり
+live = 0.60                # P1 積載(地震用)。床面積あたり
+
+# 床の仕様と積載。floors の spec と live_load で、床ごとに選ぶ。outline だけで使う。重さは床面積あたり
 [floor_specs]
 "合板24" = { weight = 0.61 }   # weight は床の自重 G4
 

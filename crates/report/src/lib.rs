@@ -6,7 +6,7 @@ mod typeset;
 
 pub use typeset::Error;
 
-use bd_model::seismic::{Aggregation, Loads};
+use bd_model::seismic::Weights;
 use bd_model::wall::Reduction;
 use bd_model::{Building, Direction, LineWidth, input_hash};
 use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
@@ -126,7 +126,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         ("標準せん断力係数 Co", b.standard_shear_coefficient.to_string()),
         ("見付面積に乗じる値", format!("{} [cm/m²]", b.wind_wall_quantity_per_area)),
     ];
-    rows.extend(load_rows(&b.loads));
+    rows.extend(load_rows(&b.loads.weights));
     writeln!(s, "#columns(2, gutter: 6mm)[")?;
     for (i, half) in rows.chunks(rows.len().div_ceil(2)).enumerate() {
         if i > 0 {
@@ -142,7 +142,9 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         s,
         "]\n重さは、かっこの中の面積 1 m² あたりの入力値です。内壁は階高 2.8 m のときの値で、階高に比例させます。\n"
     )?;
-    floor_loads(s, w)?;
+    if !w.floor_loads.is_empty() {
+        floor_loads(s, w)?;
+    }
 
     writeln!(s, "= 前提と、この版で確かめていないこと\n")?;
     for a in &w.assumptions {
@@ -180,12 +182,15 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
 }
 
 /// 重さと、その集計の条件
-fn load_rows(l: &Loads) -> Vec<(&'static str, String)> {
-    let aggregation = match l.aggregation {
-        Aggregation::Outline => "建物の外形から",
-        Aggregation::Rectangle => "長方形と仮定",
+fn load_rows(weights: &Weights) -> Vec<(&'static str, String)> {
+    let (aggregation, l, whole) = match weights {
+        Weights::Outline(l) => ("建物の外形から", l, None),
+        Weights::Rectangle(r) => ("長方形と仮定", &r.parts, Some(r)),
     };
-    let weights = [
+    let mut rows = vec![("重さの集計", aggregation.to_string())];
+    rows.extend(whole.map(|r| ("屋根面の面積の比", r.roof_area_ratio.to_string())));
+    rows.push(("開口の比", l.opening_ratio.to_string()));
+    let mut weights = vec![
         ("屋根 G1(屋根面)", l.roof),
         ("太陽光発電設備等 D2(屋根面)", l.solar),
         ("天井断熱材 D1(床面積)", l.ceiling_insulation),
@@ -194,12 +199,8 @@ fn load_rows(l: &Loads) -> Vec<(&'static str, String)> {
         ("窓 D4(開口面)", l.window),
         ("内壁 G3(床面積)", l.inner_wall),
     ];
-    let mut rows = vec![
-        ("重さの集計", aggregation.to_string()),
-        ("屋根面の面積の比", l.roof_area_ratio.to_string()),
-        ("開口の比", l.opening_ratio.to_string()),
-    ];
-    rows.extend(weights.map(|(name, v)| (name, format!("{} [kN/m²]", v.0))));
+    weights.extend(whole.into_iter().flat_map(|r| [("床 G4(床面積)", r.floor), ("積載 P1(床面積)", r.live)]));
+    rows.extend(weights.into_iter().map(|(name, v)| (name, format!("{} [kN/m²]", v.0))));
     rows
 }
 
