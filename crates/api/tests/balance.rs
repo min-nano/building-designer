@@ -1,0 +1,182 @@
+//! 壁の配置(四分割法)。期待値は、Rust とは別に書いた検算(scripts/hand_calc.py)による。
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+use bd_api::{Direction, Files, WallQuantity, analyze};
+use bd_wood::{Balance, BalanceCheck};
+use common::{at_level, edited, enclosed, sample};
+
+fn ok(f: &Files) -> WallQuantity {
+    let a = analyze(f);
+    assert!(a.diagnostics.is_empty() && a.stops.is_empty(), "{:?} {:?}", a.diagnostics, a.stops);
+    a.wall_quantity.unwrap()
+}
+
+fn near(found: f64, expected: f64) {
+    assert!((found - expected).abs() < 1e-5, "{found} と {expected}");
+}
+
+fn balance(w: &WallQuantity, storey: usize, direction: Direction) -> &Balance {
+    w.balances.iter().find(|x| x.storey == storey && x.direction == direction).unwrap()
+}
+
+fn is(c: &BalanceCheck, sufficiency: [f64; 2], ratio: f64) {
+    for (found, expected) in c.sufficiency.iter().zip(sufficiency) {
+        near(found.unwrap(), expected);
+    }
+    near(c.ratio.unwrap(), ratio);
+}
+
+#[test]
+fn sample_matches_hand_calculation() {
+    let w = ok(&sample());
+    assert!(w.ok && w.balances.len() == 4 && w.balance_steps.is_empty());
+    for (storey, direction, required, sufficiency, ratio) in [
+        (1, Direction::X, 204.351852, [2.226552, 3.117173], 0.714286),
+        (1, Direction::Y, 204.351852, [4.453104, 2.894517], 0.65),
+        (2, Direction::X, 112.592213, [4.041132, 4.041132], 1.0),
+        (2, Direction::Y, 112.592213, [4.041132, 4.041132], 1.0),
+    ] {
+        let x = balance(&w, storey, direction);
+        for side in &x.sides {
+            near(side.area.0, 0.91 * 3.64);
+            near(side.required.0, required);
+            assert!(!side.is_one_storey);
+        }
+        assert_eq!(x.checks.len(), 1);
+        is(&x.checks[0], sufficiency, ratio);
+    }
+    let names = |d| balance(&w, 1, d).sides.each_ref().map(|s| (s.name, s.lines[0].0.clone()));
+    assert_eq!(names(Direction::X), [("下", "Y1".into()), ("上", "Y5".into())]);
+    assert_eq!(names(Direction::Y), [("左", "X1".into()), ("右", "X5".into())]);
+}
+
+/// 壁量は足りていても、片側に寄っていれば NG にする
+#[test]
+fn walls_on_one_side_are_ng() {
+    let mut f = sample();
+    let t = f.get_mut("floor-2.toml").unwrap();
+    *t = t.lines().filter(|l| !l.starts_with("W25 ")).collect::<Vec<_>>().join("\n");
+    let w = ok(&f);
+    assert!(w.judgements.iter().all(|j| j.ok), "{:?}", w.judgements);
+    let c = &balance(&w, 2, Direction::Y).checks[0];
+    assert_eq!((c.ok, c.is_sufficient, c.ratio_text.as_str()), (false, false, "0.00"));
+    assert!(balance(&w, 2, Direction::X).ok && !w.ok);
+}
+
+/// 和が 7 を超えれば、上限をかけた値とかけない値の両方で確かめる
+#[test]
+fn a_sum_over_the_limit_is_checked_twice() {
+    let wall = |id: &str, side: &str| {
+        format!(
+            r#"{id} = {{ spec = "A", from = ["X5", "Y4"], to = ["X5", "Y5"], bottom = "1F土台", top = "2F梁", side = "{side}" }}"#
+        )
+    };
+    let more = format!("[walls]\n{}\n{}\n", wall("P1", "+X"), wall("P2", "-X"));
+    let w = ok(&edited("floor-1.toml", "[walls]\n", &more));
+    let x = balance(&w, 1, Direction::Y);
+    assert_eq!(x.checks.iter().map(|c| c.is_uncapped).collect::<Vec<_>>(), [false, true]);
+    is(&x.checks[0], [4.453104, 4.230449], 0.95);
+    is(&x.checks[1], [4.453104, 5.121069], 0.869565);
+    assert!(w.sources.contains(&bd_wood::UNCAPPED));
+    assert_eq!(balance(&w, 1, Direction::X).checks.len(), 1);
+}
+
+/// 端から 1/4 の線の上の壁は側端部分に入れて、前提に書く。線から離れた壁は入れない
+#[test]
+fn a_wall_on_the_quarter_line_is_counted_and_reported() {
+    let build = |offset: f64| {
+        let wall = format!(
+            "[walls]\nZ1 = {{ spec = \"B\", from = [\"X2\", \"Y2\"], to = [\"X3\", \"Y2\"], bottom = \"1F土台\", top = \"2F梁\", foot = \"to\", offset = [0, {offset}, 0] }}\n"
+        );
+        let mut f = edited("floor-1.toml", "[walls]\n", &wall);
+        // 壁の両端に柱を置く
+        let t = f.get_mut("floor-1.toml").unwrap();
+        let column = |id: &str, x: &str| {
+            format!(
+                "{id} = {{ role = \"柱\", from = [\"{x}\", \"Y2\", \"1F土台\"], to = [\"{x}\", \"Y2\", \"2F梁\"], size = [120, 120], offset = [0, {offset}, 0] }}\n"
+            )
+        };
+        *t = t.replace("[members]\n", &format!("[members]\n{}{}", column("ZA", "X2"), column("ZB", "X3")));
+        ok(&f)
+    };
+    let of = |w: &WallQuantity| {
+        let c = balance(w, 1, Direction::X).checks[0].existing[0].0;
+        (c, w.assumptions.iter().any(|a| a.starts_with("壁 Z1 は、端から 1/4 の線の上")))
+    };
+    let w = build(0.0);
+    let (on, is_told) = of(&w);
+    // 455 と、長さ 91 cm × 倍率 2.0
+    near(on, 455.0 + 182.0);
+    assert!(is_told);
+    let (off, is_told) = of(&build(1.0));
+    near(off, 455.0);
+    assert!(!is_told);
+}
+
+/// 2階が X1 から `x` mm まで載る、1階が 3.64 m 角の建物。残りは下屋
+fn partly_upstairs(x: f64) -> Files {
+    let mut f = sample();
+    let whole = r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#;
+    // 平面の `from` を、X1 から x の位置へ動かす
+    let moved = |from: &str, level: &str| {
+        let at = |y: &str| format!("{{ at = [\"X1\", \"{y}\", \"{level}\"], offset = [{x}, 0, 0] }}");
+        ["Y1", "Y5"].into_iter().fold(at_level(whole, level), |t, y| {
+            t.replace(&format!("[\"{from}\", \"{y}\", \"{level}\"]"), &at(y))
+        })
+    };
+    for (file, level) in [("floor-2.toml", "2F梁"), ("roof.toml", "RFL")] {
+        let t = f.get_mut(file).unwrap();
+        *t = t.replace(&at_level(whole, level), &moved("X5", level));
+        // 2階の東の壁は、2階の範囲の外になる
+        let outside = ["W22 ", "W24 ", "W27 ", "W28 "];
+        *t = t
+            .lines()
+            .filter(|l| !outside.iter().any(|w| l.starts_with(w)))
+            .fold(String::new(), |a, l| a + l + "\n");
+        if level == "2F梁" {
+            let lean_to = moved("X1", level);
+            *t = t.replace(
+                "[walls]",
+                &format!(
+                    "[surfaces.LF]\nrole = \"床\"\ndead_load = \"天井断熱\"\noutline = {lean_to}\n[walls]"
+                ),
+            );
+        }
+    }
+    enclosed(f)
+}
+
+/// 2階が少しでもかかる側端部分は、平屋とみなさない
+#[test]
+fn a_side_is_one_storey_only_without_any_floor_upstairs() {
+    for (x, one_storey) in [(2000.0, true), (2730.5, true), (2780.0, false)] {
+        let w = ok(&partly_upstairs(x));
+        let sides = |d| balance(&w, 1, d).sides.each_ref().map(|s| s.is_one_storey);
+        assert_eq!(sides(Direction::Y), [false, one_storey], "{x}");
+        assert_eq!(sides(Direction::X), [false, false], "{x}");
+        assert_eq!(w.balance_steps.len(), if one_storey { 2 } else { 0 }, "{x}");
+        // 2階の側端部分は、2階の範囲の両端から測る
+        let upstairs = balance(&w, 2, Direction::Y).sides.each_ref().map(|s| s.half.at.0);
+        near(upstairs[0], x / 4.0);
+        near(upstairs[1], x * 0.75);
+    }
+}
+
+/// 側端部分がすべて吹抜けなら必要壁量が 0 になるので、判定できない理由を書いて NG にする
+#[test]
+fn a_side_without_a_floor_is_ng_with_a_reason() {
+    let f = edited(
+        "floor-2.toml",
+        r#"[["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]]"#,
+        r#"[["X2", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X2", "Y5", "2F梁"]]"#,
+    );
+    let w = ok(&f);
+    let x = balance(&w, 2, Direction::Y);
+    // 端は吹抜けを含む屋内の範囲から測る
+    near(x.sides[0].half.at.0, 910.0);
+    assert!(x.sides[0].parts.is_empty() && !x.ok && !w.ok);
+    assert_eq!((x.checks[0].sufficiency[0], x.checks[0].ratio), (None, None));
+    assert!(w.assumptions.iter().any(|a| a.starts_with("2階の左 の側端部分には床がなく")));
+}

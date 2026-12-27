@@ -6,20 +6,20 @@ use bd_wood::{FloorArea, meters};
 
 /// 算定範囲の縁と、長方形の境
 const EDGE: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
-const DIVISION: Pen = Pen(LineWidth::Fine, "#000000", Dash::Solid);
+pub(super) const DIVISION: Pen = Pen(LineWidth::Fine, "#000000", Dash::Solid);
 /// 床のない所の縁と対角線。二点鎖線
 const VOID: Pen = Pen(LineWidth::ExtraFine, "#555555", Dash::DoubleChain);
 /// 長方形の符号の文字の大きさ pt。小さい長方形では下限まで縮める
 const MARK: f64 = 10.0;
 /// 図と表の間 mm
-const TABLE_GAP: f64 = 8.0;
+pub(super) const TABLE_GAP: f64 = 8.0;
 /// 表の1行の高さ mm
-const ROW: f64 = 5.2;
+pub(super) const ROW: f64 = 5.2;
 /// 表の見出し
 const HEAD: [&str; 3] = ["符号", "幅 [m] × 奥行 [m]", "面積 [m²]"];
 
 /// 長方形の符号
-fn mark(index: usize) -> String {
+pub(super) fn mark(index: usize) -> String {
     let n = index as u32 + 1;
     let circled = match n {
         1..=20 => char::from_u32(0x2460 + n - 1),
@@ -62,22 +62,33 @@ pub fn area_plan(
 
 /// 平面の置き方と、図の大きさ mm。階によって範囲や寸法の段が違っても、紙の上の位置はそろえる
 fn plane(b: &Building, areas: &[FloorArea; 2], storey: usize, scale: u32) -> (Plane, [f64; 2]) {
+    let held = areas.each_ref().map(|a| [ends(&a.parts, |p| p.x.0, &[]), ends(&a.parts, |p| p.y.0, &[])]);
+    plane_of(b, &held, storey, scale)
+}
+
+/// 長方形の端の位置と `more` を、重なりを除いて小さい順に並べる
+pub(super) fn ends(parts: &[Rectangle], of: fn(&Point) -> f64, more: &[f64]) -> Vec<f64> {
+    let mut v: Vec<f64> =
+        parts.iter().flat_map(|r| [of(&r.low), of(&r.high)]).chain(more.iter().copied()).collect();
+    v.sort_by(f64::total_cmp);
+    v.dedup_by(|a, b| (*a - *b).abs() < EPS_MM);
+    v
+}
+
+/// 並べる図のうち `index` 番目の、平面の置き方と大きさ。`held` は図ごとの、寸法を押さえる X と Y の位置
+pub(super) fn plane_of(b: &Building, held: &[[Vec<f64>; 2]], index: usize, scale: u32) -> (Plane, [f64; 2]) {
     let ranges = [0, 1].map(|i| plan_range(b, i));
     let [(x0, x1), (y0, y1)] =
         [0, 1].map(|k| (ranges[0][k].0.min(ranges[1][k].0), ranges[0][k].1.max(ranges[1][k].1)));
     let k = 1.0 / f64::from(scale);
     let [width, height] = [(x1 - x0) * k, (y1 - y0) * k];
-    let ends = |area: &FloorArea, of: fn(&Point) -> f64| {
-        let mut v: Vec<f64> = area.parts.iter().flat_map(|r| [of(&r.low), of(&r.high)]).collect();
-        v.sort_by(f64::total_cmp);
-        v.dedup_by(|a, b| (*a - *b).abs() < EPS_MM);
-        v
-    };
-    let below = areas.each_ref().map(|a| Dimensions::new(ends(a, |p| p.x.0), &b.grid_x, k, 1.0, true, 3.5));
-    let beside = areas.each_ref().map(|a| Dimensions::new(ends(a, |p| p.y.0), &b.grid_y, k, 1.0, false, 3.5));
-    let [bottom, left] = [&below, &beside].map(|d| d[0].end().max(d[1].end()));
+    let below = |i: usize| Dimensions::new(held[i][0].clone(), &b.grid_x, k, 1.0, true, 3.5);
+    let beside = |i: usize| Dimensions::new(held[i][1].clone(), &b.grid_y, k, 1.0, false, 3.5);
+    let all = 0..held.len();
+    let bottom = all.clone().map(|i| below(i).end()).fold(0.0, f64::max);
+    let left = all.map(|i| beside(i).end()).fold(0.0, f64::max);
     let size = [left + width + OVERRUN, OVERRUN + height + bottom];
-    let [dims_x, dims_y] = [below, beside].map(|[first, second]| if storey == 0 { first } else { second });
+    let (dims_x, dims_y) = (below(index), beside(index));
     let plane = Plane { k, origin: (x0, y1), corner: (left, OVERRUN), plan: [width, height], dims_x, dims_y };
     (plane, size)
 }
@@ -120,7 +131,7 @@ fn draw(
 }
 
 /// 長方形の中央に置く符号。入らなければ下限の大きさまで縮め、それでも入らないときははみ出させる
-fn label(plane: &Plane, r: &Rectangle, t: &str) -> Label {
+pub(super) fn label(plane: &Plane, r: &Rectangle, t: &str) -> Label {
     let [w, h] = r.size().map(|v| v.0 * plane.k);
     let at_one = typeset::width(1.0, false, t);
     // 1 ポイントの文字の高さは、ゆとりを入れて 0.4 mm

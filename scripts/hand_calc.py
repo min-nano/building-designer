@@ -132,3 +132,35 @@ SIDE = 4.55 * 2.275 * STEEP  # 見本の屋根の片面
 print("見本の屋根の片面に、固定荷重 0.15 を重ねる", actual(**SAMPLE, extra=(0, SIDE * 0.15)))
 print("見本の屋根の片面に、積載 0.60 をかける", actual(**SAMPLE, extra=(0, SIDE * 0.60)))
 print("下屋の建物の屋上で、積載を見込まない", actual(**HALF, wall=(E * 2.8, 10.92 * 2.7), extra=(W * 1.10, 0)))
+
+
+def balance(required: tuple[float, float], existing: tuple[float, float]) -> str:
+    """四分割法。両側の必要壁量と存在壁量 cm から、壁量充足率と壁率比を求める"""
+    a, b = (e / r for e, r in zip(existing, required))
+    ok = min(a, b) > 1 or min(a, b) / max(a, b) >= 0.5
+    return f"必要 {required[0]:.6f} {required[1]:.6f} 充足率 {a:.6f} {b:.6f} 壁率比 {min(a, b) / max(a, b):.6f} {'OK' if ok else 'NG'}"
+
+
+print("以下は四分割法。側端部分は 0.91 m × 3.64 m。(下、上)か(左、右)の順")
+Q = 0.91 * 3.64
+v = actual(**SAMPLE)
+R1, R2 = v["1階 cm"] / S * Q, v["2階 cm"] / S * Q
+PLY, CROSS = 91 * 2.5, 91 * 4.0  # 長さ 0.91 m の面材と、たすき掛けの筋かい
+print("見本 1階 X方向", balance((R1, R1), (2 * PLY, 2 * PLY + 91 * 2.0)))
+print("見本 1階 Y方向", balance((R1, R1), (4 * PLY, PLY + CROSS)))
+print("見本 2階 X方向", balance((R2, R2), (2 * PLY, 2 * PLY)))
+print("見本 2階 Y方向", balance((R2, R2), (2 * PLY, 2 * PLY)))
+print("右のたすき掛けの両面に面材を重ねる。上限 7", balance((R1, R1), (4 * PLY, PLY + 91 * 7)))
+print("同じ所で、上限をかけない和 9", balance((R1, R1), (4 * PLY, PLY + 91 * 9.0)))
+# 下屋の建物の東の端から 0.91 m。屋根は軒の出 0.455 m とけらばの出を含む。妻壁は高さ 0.4 m から 0 の三角形が2つ
+end_roof = (0.91 + 0.455) * sqrt(2.275**2 + 1) / 2.275 * 4.55
+end_weight = end_roof * (ROOF + SOLAR) + Q * CEILING + shell(0.91 * 0.4) + shell((3.64 + 2 * 0.91) * 2.8) / 2
+one = CO * end_weight / 0.0196
+v = actual(**{**LEAN_TO, "ceiling": (W, W)})
+print("下屋の建物の、平屋とみなす右の側端部分。重さ kN", end_weight, "1 m² あたり", one / Q)
+print("下屋の建物 1階 Y方向", balance((v["1階 cm"] / S * Q, one), (4 * PLY, PLY + CROSS)))
+w1 = rectangle(S, W)["1階 cm"] / S
+wall1 = 45 * 2.8 / 99
+wall1 = sum(ceil(p * 100 - 1e-9) / 100 for p in (OUTER * wall1 * 0.91, INSULATION * wall1 * 0.91, WINDOW * wall1 * 0.09)) + INNER
+one = ceil(CO * (SLOPE * (ROOF + SOLAR) + CEILING + wall1 / 2) / 0.0196)
+print("同じ建物、長方形と仮定。1 m² あたり", w1, one, balance((w1 * Q, one * Q), (4 * PLY, PLY + CROSS)))

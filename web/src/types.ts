@@ -40,7 +40,20 @@ export interface Judgement {
   storey: number; direction: 'x' | 'y'; seismic: number; wind: number; required: number; existing: number;
   sufficiency: number | null; sufficiency_text: string; ok: boolean;
 }
+/** 平面の端から 1/4 の側端部分 */
+export interface BalanceSide {
+  name: '上' | '下' | '左' | '右'; area: number; is_one_storey: boolean; per_area: number; required: number;
+}
+/** 値の組は sides の順 */
+export interface BalanceCheck {
+  is_uncapped: boolean; existing: [number, number]; sufficiency_text: [string, string]; ratio_text: string; ok: boolean;
+}
+/** 階と方向ごとの壁の配置(四分割法) */
+export interface Balance {
+  storey: number; direction: 'x' | 'y'; sides: [BalanceSide, BalanceSide]; checks: BalanceCheck[]; ok: boolean;
+}
 export interface WallQuantity {
+  balances: Balance[]; balance_steps: Step[];
   steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
   sources: Source[]; uncounted: string[]; assumptions: string[]; ok: boolean;
 }

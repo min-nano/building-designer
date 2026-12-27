@@ -4,8 +4,10 @@
 //! 最後の行の先に方向ごとの合計を置き、壁量の列にそろえる。値は [`bd_wood::WallLine`] のもので、ここでは計算しない。
 
 mod area;
+mod balance;
 
 pub use area::area_plan;
+pub use balance::{balance_plan, on_paper};
 
 use crate::direction;
 use crate::labels::{self, Rect, Request};
@@ -634,6 +636,14 @@ impl Plane {
         (left + (p.x.0 - x0) * self.k, top + (y1 - p.y.0) * self.k)
     }
 
+    /// 記号の文字を添える側。平面の端にある壁では外側、ほかでは平面の中央に近い側。紙の上の向きで返す
+    fn label_side(&self, direction: Direction, (x, y): At) -> f64 {
+        let ((left, top), [width, height]) = (self.corner, self.plan);
+        let (v, start, length) = if direction == Direction::Y { (x, left, width) } else { (y, top, height) };
+        let (low, edge) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
+        if low == edge { -1.0 } else { 1.0 }
+    }
+
     /// 基準線と通り名、寸法線と補助線。`labels` の文字の所は線を空ける
     fn guides(&self, c: &mut Canvas, b: &Building, labels: &[Label]) -> Result {
         let Self { k, origin: (x0, y1), corner: (left, top), plan: [width, height], dims_x, dims_y } = self;
@@ -793,12 +803,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
     table(&mut c, *beside, rows, ys, |v| top + v, |l| top + (y1 - l.position.0) * k)?;
     table(&mut c, *above, columns, xs, |v| left + v, |l| left + (l.position.0 - x0) * k)?;
 
-    // 記号の文字を添える側。平面の端にある壁では外側、ほかでは平面の中央に近い側。紙の上の向きで返す
-    let label_side = |direction: Direction, (x, y): At| {
-        let (v, start, length) = if direction == Direction::Y { (x, left, width) } else { (y, top, height) };
-        let (low, edge) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
-        if low == edge { -1.0 } else { 1.0 }
-    };
+    let label_side = |direction: Direction, at: At| plane.label_side(direction, at);
     let mut fixed: Vec<Rect> = Vec::new();
     for (position, size) in b.columns_on_plan(storey) {
         fixed.push(Rect::around(at(position), size.map(|v| paper.column(v.0))));

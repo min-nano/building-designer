@@ -1004,3 +1004,32 @@ fn a_missing_gable_is_not_taken_as_a_terrace() {
         "{s:?}"
     );
 }
+
+/// 上に2階のない側端部分は、平屋とみなした必要壁量で確かめる。期待値は scripts/hand_calc.py による
+#[test]
+fn a_side_under_a_lean_to_is_balanced_as_one_storey() {
+    for (aggregation, weight, per_area, sufficiency, ratio) in [
+        ("actual", Some(10.716959589), 33.014349263, [6.045241, 5.408903], 0.894737),
+        ("rectangle", None, 17.0, [9.811617, 10.504202], 0.934066),
+    ] {
+        let mut f = lean_to().files();
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("aggregation = \"actual\"", &format!("aggregation = \"{aggregation}\""));
+        // 2階の壁は、下屋の上にあるものを除く
+        let t = f.get_mut("floor-2.toml").unwrap();
+        *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
+        let a = analyze(&f);
+        let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?}", a.stops));
+        let x = w.balances.iter().find(|x| x.storey == 1 && x.direction == bd_api::Direction::Y).unwrap();
+        assert_eq!(x.sides.each_ref().map(|s| s.is_one_storey), [false, true]);
+        assert!((x.sides[1].per_area - per_area).abs() < 1e-6, "{}", x.sides[1].per_area);
+        let step = w.balance_steps.iter().find(|s| s.id == "one-storey-weight-y2").map(|s| s.value);
+        assert_eq!(step.is_some(), weight.is_some());
+        assert!(step.zip(weight).is_none_or(|(a, b)| (a - b).abs() < 1e-6), "{step:?}");
+        let c = &x.checks[0];
+        for (found, expected) in c.sufficiency.iter().zip(sufficiency) {
+            assert!((found.unwrap() - expected).abs() < 1e-5, "{c:?}");
+        }
+        assert!((c.ratio.unwrap() - ratio).abs() < 1e-5, "{c:?}");
+    }
+}

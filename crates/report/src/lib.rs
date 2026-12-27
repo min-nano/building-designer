@@ -10,7 +10,7 @@ use bd_model::seismic::{ActualLoads, Weights};
 use bd_model::units::KnPerM2;
 use bd_model::wall::Reduction;
 use bd_model::{Building, Direction, LineWidth, input_hash};
-use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
+use bd_wood::{Balance, Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
 use std::fmt::Write;
 use typeset::{math, text};
 
@@ -91,14 +91,19 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     )?;
 
     writeln!(s, "= 判定\n")?;
-    let head = if w.ok {
+    let head = if w.judgements.iter().all(|j| j.ok) {
         "各階・各方向とも、存在壁量が必要壁量以上です。"
     } else {
         "存在壁量が不足する階・方向があります。"
     };
+    let placement = if w.balances.iter().all(|x| x.ok) {
+        "壁の配置(四分割法)も、各階・各方向とも基準を満たします。"
+    } else {
+        "壁の配置(四分割法)が基準を満たさない階・方向があります。"
+    };
     writeln!(
         s,
-        "{head}この計算書が確かめたのは壁量だけです。 \\\n壁量充足率 = 存在壁量 ÷ 必要壁量で、1.00 以上を OK とします。\n"
+        "{head}{placement}この計算書が確かめたのは、壁量と壁の配置だけです。 \\\n壁量充足率 = 存在壁量 ÷ 必要壁量で、1.00 以上を OK とします。\n"
     )?;
     writeln!(
         s,
@@ -113,6 +118,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         judgement(s, j)?;
     }
     writeln!(s, ")\n")?;
+    balances(s, &w.balances)?;
 
     writeln!(s, "= 建物の概要と入力値\n")?;
     let h = |i| (b.storey_height(i).0 * 100.0).round() / 100.0;
@@ -191,6 +197,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         )?;
     }
     corrections(s, w)?;
+    placement_section(s, b, w, scale)?;
     writeln!(s, "= 作成に使ったプログラムと入力\n")?;
     writeln!(s, "- みんなの建築設計 {version}(行列計算は使っていません)")?;
     writeln!(s, "- 入力ファイルの SHA-256: #{}", text(&spaced(meta.input_hash)))
@@ -292,6 +299,100 @@ fn judgement(s: &mut String, j: &Judgement) -> std::fmt::Result {
         j.sufficiency_text,
         verdict(j.ok)
     )
+}
+
+/// 壁の配置の判定の表。側端部分を1行にし、壁率比は2行を合わせて書く
+fn balances(s: &mut String, all: &[Balance]) -> std::fmt::Result {
+    writeln!(
+        s,
+        "*壁の配置(四分割法)*\n\n平面の両端から 1/4 の側端部分ごとに壁量充足率を求め、壁率比(小さい方 ÷ 大きい方)が 0.5 以上か、壁量充足率がどちらも 1 を超えれば OK とします(#{})。\n",
+        text(bd_wood::BALANCE.title)
+    )?;
+    writeln!(
+        s,
+        "#table(columns: (auto, auto, auto, 1fr, 1fr, 1fr, 1fr, auto, auto, auto), align: (x, y) => if x < 3 or x > 7 {{ center + horizon }} else {{ right + horizon }},"
+    )?;
+    writeln!(
+        s,
+        "table.header([階], [方向], [側端 \\ 部分], [床面積 \\ \\[m²\\]], [#{} \\ \\[cm/m²\\]], [必要壁量 \\ \\[cm\\]], [存在壁量 \\ \\[cm\\]], [壁量 \\ 充足率], [壁率比], [判定]),",
+        math("Lw")
+    )?;
+    for x in all.chunk_by(|a, b| a.storey == b.storey).rev().flatten() {
+        for c in &x.checks {
+            let note = if c.is_uncapped { " \\ #text(size: 7pt)[上限なし]" } else { "" };
+            write!(
+                s,
+                "table.cell(rowspan: 2)[{}階], table.cell(rowspan: 2)[{}{note}], ",
+                x.storey,
+                direction(x.direction)
+            )?;
+            for (row, side) in plan::on_paper(x).into_iter().enumerate() {
+                let i = usize::from(side.half.upper);
+                write!(
+                    s,
+                    "[{}], [{:.2}], [{}], [{}], [{}], [{}], ",
+                    side.name,
+                    side.area.0,
+                    bd_wood::ceil_text(side.per_area, 2),
+                    bd_wood::ceil_text(side.required.0, 1),
+                    floor_text(c.existing[i].0, 1),
+                    c.sufficiency_text[i]
+                )?;
+                if row == 0 {
+                    write!(
+                        s,
+                        "table.cell(rowspan: 2)[{}], table.cell(rowspan: 2)[{}], ",
+                        c.ratio_text,
+                        verdict(c.ok)
+                    )?;
+                }
+            }
+            writeln!(s)?;
+        }
+    }
+    writeln!(s, ")\n")?;
+    if all.iter().any(|x| x.checks.len() > 1) {
+        writeln!(
+            s,
+            "「上限なし」は、重なった倍率の和に上限 7 をかけない値で求めた行です。和が 7 を超える壁がある方向では、どちらの値でも基準を満たすことを確かめます(#{})。\n",
+            text(bd_wood::UNCAPPED.title)
+        )?;
+    }
+    Ok(())
+}
+
+/// 壁の配置の節。側端部分の図と床面積、平屋とみなした側端部分の必要壁量
+fn placement_section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt::Result {
+    writeln!(s, "#pagebreak(weak: true)\n= 壁の配置(四分割法)\n")?;
+    writeln!(
+        s,
+        "濃い茶色が側端部分の床、黒い一点鎖線が屋内の範囲の端から 1/4 の線です。赤い形は検討する向きの耐力壁、丸囲みの数字は表の符号(図を通した番号)、寸法の単位は [mm] です。\
+         必要壁量は床面積 × #{}、存在壁量は側端部分にある耐力壁の壁量の合計で、結果は「判定」の表にあります。\n",
+        math("Lw")
+    )?;
+    for (i, x) in w.balances.iter().enumerate() {
+        let [figure, table] = plan::balance_plan(b, &w.balances, i, scale);
+        writeln!(
+            s,
+            "#block(breakable: false, width: 100%, below: 1.6em)[*{}階 {}方向* #h(2mm) S=1/{scale}({})\n#v(1mm)\n{figure}]\n\n{table}",
+            x.storey,
+            direction(x.direction),
+            b.report.paper.name
+        )?;
+    }
+    if !w.balance_steps.is_empty() {
+        writeln!(
+            s,
+            "*上に2階のない側端部分の必要壁量*\n\n上に2階が少しもかからない側端部分では、2階建ての1階の値でなく、平屋とみなした値を使います。\n"
+        )?;
+    }
+    for x in &w.balance_steps {
+        step(s, x)?;
+    }
+    for (note, titles) in unverified(w.balance_steps.iter().map(|x| (x.source, x.source.title))) {
+        writeln!(s, "- #{}\n", text(&format!("根拠({}): {note}。", titles.join("、"))))?;
+    }
+    Ok(())
 }
 
 /// 床面積の段。代入の式の代わりに、算定範囲の図と長方形ごとの面積の表を示す
@@ -806,6 +907,101 @@ mod tests {
         let s = body(&f);
         assert!(s.contains("存在壁量が不足する階・方向があります。"));
         assert!(!s.contains("各方向とも、存在壁量が必要壁量以上です。"));
+    }
+
+    /// 四分割法の結果は判定の節に1度だけ書き、上の階、紙の上の並びの順にする
+    #[test]
+    fn the_placement_of_walls_is_judged() {
+        let mut f = sample();
+        let s = body(&f);
+        assert!(s.contains("壁の配置(四分割法)も、各階・各方向とも基準を満たします。"));
+        assert!(!s.contains("上限なし") && !s.contains("上に2階のない側端部分"));
+        let row = "table.cell(rowspan: 2)[1階], table.cell(rowspan: 2)[X], [上], [3.31], [61.70], [204.4], [637.0], [3.11], table.cell(rowspan: 2)[0.71], table.cell(rowspan: 2)[OK], [下], [3.31], [61.70], [204.4], [455.0], [2.22], ";
+        assert!(s.contains(row), "{s}");
+        // 2階の壁を片側に寄せ、1階に倍率の和が 7 を超える所を作る
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.lines().filter(|l| !l.starts_with("W25 ")).collect::<Vec<_>>().join("\n");
+        let wall = |id: &str, side: &str| {
+            format!(
+                "{id} = {{ spec = \"A\", from = [\"X5\", \"Y4\"], to = [\"X5\", \"Y5\"], bottom = \"1F土台\", top = \"2F梁\", side = \"{side}\" }}\n"
+            )
+        };
+        *t = t.replace("[walls]\n", &format!("[walls]\n{}{}", wall("P1", "+X"), wall("P2", "-X")));
+        let s = body(&f);
+        assert!(s.contains("存在壁量が必要壁量以上です。壁の配置(四分割法)が基準を満たさない"));
+        assert!(s.contains("耐力壁の壁量 [cm] なし") && s.contains("「上限なし」は"));
+        let (_, warnings) = typeset::typeset(s).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    /// 上に2階のない側端部分は、平屋とみなした計算を添える
+    #[test]
+    fn a_side_under_a_lean_to_shows_its_own_requirement() {
+        let (s, b, w) = with_lean_to();
+        assert_eq!(w.balance_steps.len(), 2);
+        assert!(s.contains("上に2階のない側端部分の必要壁量") && s.contains("独自の解釈"));
+        assert!(s.contains("(「階の上」の面積)"));
+        let (_, warnings) = typeset::typeset(s).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        // 図の右に入らなければ、表を図の下に置く
+        let below = |scale| !plan::balance_plan(&b, &w.balances, 0, scale)[1].is_empty();
+        assert_eq!([50, 20].map(below), [false, true]);
+    }
+
+    /// 東の半分が平屋で、陸屋根の建物
+    fn with_lean_to() -> (String, Building, WallQuantity) {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let removed = [
+            "W22 ",
+            "W24 ",
+            "W27 ",
+            "W28 ",
+            "R1 = { role = \"屋根",
+            "R2 = { role = \"屋根",
+            "G1 = { role = \"外壁",
+            "G2 = { role = \"外壁",
+            "F2 ",
+            "RF ",
+            "B1 ",
+            "B2 ",
+            "B3 ",
+            "P2 ",
+        ];
+        *t = t
+            .lines()
+            .filter(|l| !removed.iter().any(|r| l.starts_with(r)))
+            .fold(String::new(), |a, l| a + l + "\n");
+        let level = |x: [&str; 2], z: &str| {
+            let corner = |x: &str, y: &str| format!("[\"{x}\", \"{y}\", \"{z}\"]");
+            format!(
+                "[{}, {}, {}, {}]",
+                corner(x[0], "Y1"),
+                corner(x[1], "Y1"),
+                corner(x[1], "Y5"),
+                corner(x[0], "Y5")
+            )
+        };
+        let wall = |[x0, y0, x1, y1]: [&str; 4]| {
+            format!(
+                "[[\"{x0}\", \"{y0}\", \"2F梁\"], [\"{x1}\", \"{y1}\", \"2F梁\"], [\"{x1}\", \"{y1}\", \"RFL\"], [\"{x0}\", \"{y0}\", \"RFL\"]]"
+            )
+        };
+        for (id, role, load, outline) in [
+            ("F2", "床", "合板24\", live_load = \"居室", level(["X1", "X3"], "2F梁")),
+            ("LF", "床", "天井断熱", level(["X3", "X5"], "2F梁")),
+            ("RF", "床", "天井断熱", level(["X1", "X3"], "RFL")),
+            ("LR", "屋根", "瓦屋根", level(["X3", "X5"], "2F梁")),
+            ("RR", "屋根", "瓦屋根", level(["X1", "X3"], "RFL")),
+            ("B1", "外壁", "外壁", wall(["X1", "Y1", "X3", "Y1"])),
+            ("B2", "外壁", "外壁", wall(["X3", "Y1", "X3", "Y5"])),
+            ("B3", "外壁", "外壁", wall(["X3", "Y5", "X1", "Y5"])),
+        ] {
+            *t += &format!("{id} = {{ role = \"{role}\", dead_load = \"{load}\", outline = {outline} }}\n");
+        }
+        let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
+        let w = bd_wood::wall_quantity(&b).unwrap();
+        (source(&b, &w, plan::scale(&b, &w).unwrap(), Meta { input_hash: "0123456789abcdef0123" }), b, w)
     }
 
     #[test]

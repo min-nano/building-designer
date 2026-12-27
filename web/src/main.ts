@@ -1,6 +1,6 @@
 import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Bar, Files, Place } from './types';
+import type { Aggregation, Analysis, Balance, Bar, Files, Place } from './types';
 import { LAYERS, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -256,6 +256,17 @@ function enclosure(): Node[] {
   ];
 }
 
+/** 四分割法の行。平面図で上から、左から並べ、壁率比と判定は2行に1つ書く */
+function balanceRows(b: Balance): (string | Node)[][] {
+  const order: (0 | 1)[] = b.direction === 'x' ? [1, 0] : [0, 1];
+  return b.checks.flatMap((c) => order.map((i, row) => [
+    row ? '' : `${b.storey}階 ${b.direction.toUpperCase()}${c.is_uncapped ? '(倍率の上限なし)' : ''}`,
+    b.sides[i].name + (b.sides[i].is_one_storey ? '(平屋の値)' : ''),
+    up(b.sides[i].required), down(c.existing[i]), c.sufficiency_text[i],
+    ...(row ? ['', ''] : [c.ratio_text, el('span', { className: c.ok ? 'ok' : 'ng' }, c.ok ? 'OK' : 'NG')]),
+  ]));
+}
+
 function drawResult() {
   const w = analysis.wall_quantity, box = $('result');
   if (!w) {
@@ -266,20 +277,25 @@ function drawResult() {
     return;
   }
   const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.id));
-  const ng = w.judgements.filter((j) => !j.ok);
+  const ng = (list: { storey: number; direction: string; ok: boolean }[]) =>
+    list.filter((x) => !x.ok).map((x) => `${x.storey}階${x.direction.toUpperCase()}方向`).join('、');
+  const [short, unbalanced] = [ng(w.judgements), ng(w.balances)];
   const nodes: Node[] = [
-    el('h2', { className: w.ok ? 'ok' : 'ng' }, w.ok ? '壁量は足りています' : `壁量が足りません(${ng.map((j) => `${j.storey}階${j.direction.toUpperCase()}方向`).join('、')})`),
-    el('p', {}, '確かめたのは壁量だけです。壁の配置や柱、接合部、基礎は計算していません。'),
+    el('h2', { className: short ? 'ng' : 'ok' }, short ? `壁量が足りません(${short})` : '壁量は足りています'),
+    ...(unbalanced ? [el('h2', { className: 'ng' }, `壁の配置が偏っています(${unbalanced})`)] : []),
+    el('p', {}, '確かめたのは壁量と壁の配置(四分割法)だけです。柱、接合部、基礎は計算していません。'),
     loadAggregation(),
     reportSetup(),
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
       `${j.storey}階 ${j.direction.toUpperCase()}`, up(j.required), down(j.existing), j.sufficiency_text,
       el('span', { className: j.ok ? 'ok' : 'ng' }, j.ok ? 'OK' : 'NG')])),
+    el('h3', {}, '壁の配置(四分割法)'),
+    el('div', { id: 'balance' }, table(['階・方向', '側端部分', '必要 [cm]', '存在 [cm]', '壁量充足率', '壁率比', '判定'], w.balances.flatMap(balanceRows))),
     // 長方形と仮定する集計では、面ごとの荷重を使わない
     ...(w.surface_loads.length ? [el('details', { id: 'surface-loads', open: open.has('surface-loads') },
       el('summary', {}, '面ごとの荷重'), table(['面', '固定荷重', '積載(地震用)', '地震力に入れる重さ [kN/m²]'], loadRows()), ...sharedChoices())] : []),
     el('h3', {}, '必要壁量の計算過程'),
-    ...w.steps.map((s) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
+    ...[...w.steps, ...w.balance_steps].map((s) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
       el('summary', {}, s.storey ? `${s.storey}階 ${s.title}` : s.title, el('b', {}, s.result)),
       el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
       el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`))),

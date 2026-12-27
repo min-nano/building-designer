@@ -1,0 +1,302 @@
+//! 壁の配置の検討(四分割法)。階と方向ごとに、両端 1/4 の側端部分の壁量充足率と壁率比を求める。
+
+use crate::seismic::{OneStorey, one_storey};
+use crate::{MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text};
+use bd_model::envelope::GAP;
+use bd_model::units::{Mm, SquareMeter, WallCm};
+use bd_model::{Area, Building, Direction, EPS_MM, Half, Point, Rectangle, Region, Source};
+use serde::Serialize;
+
+/// 側端部分の取り方と、壁率比の判定の根拠。令和7年告示第976号までを反映した法令集の条文で、第四に改正がないことを確かめた
+pub const BALANCE: Source =
+    Source { title: "昭56建告1100号 第四", checked_on: "2026-12-27", unverified: "" };
+
+/// 倍率の和が 7 を超えるときに、上限をかけない値でも確かめる根拠
+pub const UNCAPPED: Source =
+    Source {
+        title: "令和7年3月17日 国住指第425号 別添", checked_on: "2026-12-27", unverified: ""
+    };
+
+/// 壁率比の下限
+const LEAST_RATIO: f64 = 0.5;
+
+/// 平面の外まで十分に届く長さ mm
+const FAR: f64 = 1e7;
+
+/// 側端部分1つ
+#[derive(Debug, Clone, Serialize)]
+pub struct BalanceSide {
+    /// 平面図での位置。上、下、左、右
+    pub name: &'static str,
+    /// 端から 1/4 の線と、この部分のある側
+    pub half: Half,
+    /// 床のある範囲を分けた長方形。平面図で上から、左から
+    pub parts: Vec<Rectangle>,
+    pub area: SquareMeter,
+    /// 上に2階がないので、平屋の必要壁量を使うか
+    pub is_one_storey: bool,
+    /// 床面積あたりの必要壁量 cm/m²
+    pub per_area: f64,
+    pub required: WallCm,
+    /// 範囲にある耐力壁の、通りの名前と壁量。位置の小さい順
+    pub lines: Vec<(String, WallCm)>,
+}
+
+/// 倍率の取り方1つについての、両側の壁量充足率と壁率比。値の組は [`Balance::sides`] の順
+#[derive(Debug, Clone, Serialize)]
+pub struct BalanceCheck {
+    /// 重なった倍率の和に、上限 7 をかけない値で求めたか
+    pub is_uncapped: bool,
+    pub existing: [WallCm; 2],
+    /// 存在壁量 ÷ 必要壁量。床がなく、必要壁量が 0 なら None
+    pub sufficiency: [Option<f64>; 2],
+    /// 切り捨てた壁量充足率
+    pub sufficiency_text: [String; 2],
+    /// 壁量充足率の小さい方 ÷ 大きい方。求められなければ None
+    pub ratio: Option<f64>,
+    pub ratio_text: String,
+    /// 両側の壁量充足率が 1 を超えるので、壁率比を問わないか
+    pub is_sufficient: bool,
+    pub ok: bool,
+}
+
+/// 1つの階の、1つの向きの壁の配置
+#[derive(Debug, Clone, Serialize)]
+pub struct Balance {
+    /// 1 か 2
+    pub storey: usize,
+    /// 壁の向き。X方向の壁は平面の上下の、Y方向の壁は左右の側端部分を比べる
+    pub direction: Direction,
+    /// 座標の小さい側(下か左)、大きい側(上か右)の順
+    pub sides: [BalanceSide; 2],
+    /// 倍率の和が 7 を超える壁が側端部分にあれば、上限をかけた値とかけない値の2つ
+    pub checks: Vec<BalanceCheck>,
+    pub ok: bool,
+}
+
+/// 側端部分の範囲。両端は、階の床の高さでの屋内の範囲の端
+fn halves(b: &Building, storey: usize, direction: Direction) -> [Half; 2] {
+    let by_x = direction == Direction::Y;
+    let corners = b.enclosure.iter().flat_map(|e| &e.storeys[storey].indoor).flatten();
+    let (low, high) = corners
+        .map(|p| if by_x { p.x.0 } else { p.y.0 })
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+    let quarter = (high - low) / 4.0;
+    [Half { by_x, at: Mm(low + quarter), upper: false }, Half { by_x, at: Mm(high - quarter), upper: true }]
+}
+
+/// 平面の片側を覆う多角形
+fn cover(half: &Half) -> Vec<Point> {
+    let square = [(-FAR, -FAR), (FAR, -FAR), (FAR, FAR), (-FAR, FAR)].map(|(x, y)| Point::new(x, y));
+    half.clip(&square)
+}
+
+/// 線の位置(壁に直交する向き)が、側端部分にあるか。1/4 の線の上も入れる
+fn holds(half: &Half, position: Mm) -> bool {
+    half.depth(Point { x: position, y: position }) > -EPS_MM
+}
+
+/// 告示の判定。側端部分ごとの必要壁量と存在壁量の組は、同じ順
+fn check(required: [WallCm; 2], existing: [WallCm; 2], is_uncapped: bool) -> BalanceCheck {
+    let sufficiency = [0, 1].map(|i| (required[i].0 > 0.0).then(|| existing[i].0 / required[i].0));
+    let both = sufficiency[0].zip(sufficiency[1]);
+    let is_sufficient = both.is_some_and(|(a, b)| a.min(b) > 1.0 + TOLERANCE);
+    // どちらの側にも壁がなければ、比を求められない
+    let ratio = both.filter(|(a, b)| a.max(*b) > 0.0).map(|(a, b)| a.min(b) / a.max(b));
+    BalanceCheck {
+        is_uncapped,
+        existing,
+        sufficiency,
+        sufficiency_text: sufficiency.map(|v| v.map_or("—".into(), over_one)),
+        ratio,
+        ratio_text: ratio.map_or("—".into(), |r| floor_text(r, 2)),
+        is_sufficient,
+        ok: is_sufficient || ratio.is_some_and(|r| r >= LEAST_RATIO - TOLERANCE),
+    }
+}
+
+/// 小数第2位に切り捨てた壁量充足率。1 をわずかに超える値は、1 と見分けられるまで桁を増やす
+fn over_one(v: f64) -> String {
+    let short = floor_text(v, 2);
+    if short != "1.00" || v <= 1.0 + TOLERANCE {
+        return short;
+    }
+    (3..=9).map(|digits| floor_text(v, digits)).find(|t| t.trim_end_matches('0') != "1.").unwrap_or(short)
+}
+
+/// 上限 7 をかけない倍率。設計者が決めた組み合わせの上限は、和が 7 を超えないかぎりそのまま使う
+fn uncapped(s: &Segment) -> f64 {
+    if s.sum > MAX_MULTIPLIER + TOLERANCE { s.sum } else { s.multiplier }
+}
+
+/// 階と方向ごとの検討と、平屋とみなした側端部分の必要壁量の段。`whole` は建物全体の必要壁量の段
+pub(crate) fn balances(
+    b: &Building,
+    whole: &[Step],
+    segments: &[Vec<Segment>; 2],
+    lines: &[Vec<WallLine>; 2],
+) -> (Vec<Balance>, Vec<Step>) {
+    let mut out = Vec::new();
+    let mut lean_to = Vec::new();
+    for storey in [0, 1] {
+        let parts = b.enclosure.iter().flat_map(|e| &e.storeys[storey].floor_parts);
+        let corners: Vec<[Point; 4]> = parts.map(Rectangle::corners).collect();
+        let floor: Region = corners.iter().map(<[Point; 4]>::as_slice).collect();
+        let per_area = |s: &&Step| s.id == format!("lw-{}", storey + 1);
+        let per_area = whole.iter().find(per_area).map_or(0.0, |s| s.value);
+        for direction in [Direction::X, Direction::Y] {
+            let (axis, names) = match direction {
+                Direction::X => ("X", ["下", "上"]),
+                Direction::Y => ("Y", ["左", "右"]),
+            };
+            let halves = halves(b, storey, direction);
+            let sides = [0, 1].map(|i| {
+                let (half, name) = (halves[i], names[i]);
+                let cover = cover(&half);
+                let within: Region = [cover.as_slice()].into_iter().collect();
+                let parts = Area::of([&floor, &within], |[a, b]| a && b).rectangles();
+                let area = SquareMeter(parts.iter().map(|r| r.area().0).sum());
+                // 2階の外壁の、数 mm のずれの分は、2階がかかっているとみなさない
+                let upstairs = Area::of([&b.indoor(1), &within], |[a, b]| a && b).rectangles();
+                let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > GAP);
+                let is_one_storey = storey == 0 && !upstairs.iter().any(is_wide);
+                if is_one_storey && area.0 > 0.0 {
+                    lean_to.push((
+                        out.len(),
+                        OneStorey {
+                            half,
+                            name: format!("1階{axis}方向 側端部分({name})"),
+                            key: format!("{}{}", axis.to_lowercase(), if half.upper { 2 } else { 1 }),
+                            area: area.0,
+                        },
+                    ));
+                }
+                let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position);
+                let lines =
+                    lines[storey].iter().filter(here).map(|l| (l.label.clone(), l.quantity)).collect();
+                BalanceSide {
+                    name,
+                    half,
+                    parts,
+                    area,
+                    is_one_storey,
+                    per_area,
+                    required: WallCm(per_area * area.0),
+                    lines,
+                }
+            });
+            out.push(Balance { storey: storey + 1, direction, sides, checks: Vec::new(), ok: false });
+        }
+    }
+    let (places, lean_to): (Vec<usize>, Vec<OneStorey>) = lean_to.into_iter().unzip();
+    let (found, steps) = one_storey(b, &lean_to, whole);
+    for ((place, side), per_area) in places.into_iter().zip(&lean_to).zip(found) {
+        let side = &mut out[place].sides[usize::from(side.half.upper)];
+        side.per_area = per_area;
+        side.required = WallCm(per_area * side.area.0);
+    }
+    for x in &mut out {
+        let (direction, all) = (x.direction, &segments[x.storey - 1]);
+        let here =
+            |half: Half| all.iter().filter(move |s| s.direction == direction && holds(&half, s.position));
+        let halves = x.sides.each_ref().map(|s| s.half);
+        let required = x.sides.each_ref().map(|s| s.required);
+        let is_over = |half: &Half| here(*half).any(|s| uncapped(s) > s.multiplier + TOLERANCE);
+        let mut checks = vec![check(required, halves.map(|h| here(h).map(|s| s.quantity).sum()), false)];
+        if halves.iter().any(is_over) {
+            let quantity = |s: &Segment| Mm(s.span[1] - s.span[0]).wall_quantity(uncapped(s));
+            checks.push(check(required, halves.map(|h| here(h).map(quantity).sum()), true));
+        }
+        x.ok = checks.iter().all(|c| c.ok);
+        x.checks = checks;
+    }
+    (out, steps)
+}
+
+/// 検討の前提
+pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::FloorArea; 2]) -> Vec<String> {
+    let mut v = vec!["壁の配置(四分割法)の側端部分は、各階の床の高さでの屋内の範囲(吹抜けを含む)の両端から 1/4 の範囲です。必要壁量は地震力に対するもので、風圧力は見込みません。上に2階が少しでもかかる側端部分には、2階建ての1階の値を使います。偏心率を計算して確かめる方法には対応していません。".to_string()];
+    let mut on_line = Vec::new();
+    for x in balances {
+        for side in &x.sides {
+            let is_on = |w: &&bd_model::Wall| {
+                w.direction == x.direction && (w.span().1 - side.half.at.0).abs() <= EPS_MM
+            };
+            on_line.extend(b.storey_walls(x.storey - 1).filter(is_on).map(|w| w.id.clone()));
+        }
+    }
+    if !on_line.is_empty() {
+        v.push(format!(
+            "壁 {} は、端から 1/4 の線の上にあるので、側端部分の存在壁量に入れています。線の上の壁の扱いは、告示と国のマニュアルに記載が見つからず、独自の解釈です。",
+            on_line.join("、")
+        ));
+    }
+    let empty: Vec<String> = (balances.iter())
+        .flat_map(|x| x.sides.iter().filter(|s| s.required.0 <= 0.0).map(move |s| (x, s)))
+        .map(|(x, s)| format!("{}階の{}", x.storey, s.name))
+        .collect();
+    if !empty.is_empty() {
+        v.push(format!(
+            "{} の側端部分には床がなく、必要壁量が 0 なので、四分割法では判定できません(NG としています)。",
+            empty.join("、")
+        ));
+    }
+    if areas.iter().any(crate::FloorArea::has_rest) {
+        v.push("側端部分の床面積には、面と面の細いすき間の分を入れていません。".into());
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn judge(required: [f64; 2], existing: [f64; 2]) -> BalanceCheck {
+        check(required.map(WallCm), existing.map(WallCm), false)
+    }
+
+    /// 国の確認申請・審査マニュアル(2024年11月 第3版)98頁の表の、必要壁量と存在壁量
+    #[test]
+    fn agrees_with_the_published_example() {
+        for (required, existing, sufficiency, ratio) in [
+            ([357.75, 357.75], [728.0, 637.0], [2.03, 1.78], 0.87),
+            ([357.75, 357.75], [910.0, 728.0], [2.54, 2.03], 0.79),
+            ([775.32, 233.60], [1092.0, 455.0], [1.41, 1.95], 0.72),
+            ([516.75, 775.32], [1456.0, 1820.0], [2.82, 2.35], 0.83),
+        ] {
+            let c = judge(required, existing);
+            for (found, expected) in c.sufficiency.iter().zip(sufficiency) {
+                assert!((found.unwrap_or_default() - expected).abs() <= 0.0051, "{c:?}");
+            }
+            assert!((c.ratio.unwrap_or_default() - ratio).abs() <= 0.0101, "{c:?}");
+            assert!(c.ok && c.is_sufficient);
+        }
+    }
+
+    #[test]
+    fn sufficiency_must_exceed_one_on_both_sides() {
+        // ちょうど 1 は「超える」に入らないので、壁率比で決まる
+        let c = judge([100.0, 100.0], [100.0, 300.0]);
+        assert!(!c.is_sufficient && !c.ok);
+        assert_eq!((c.sufficiency_text[0].as_str(), c.ratio_text.as_str()), ("1.00", "0.33"));
+        // わずかに超えるときは、1.00 と書いて紛らわしくしない
+        let c = judge([100.0, 100.0], [100.04, 300.0]);
+        assert!(c.is_sufficient && c.ok);
+        assert_eq!(c.sufficiency_text, ["1.0004", "3.00"]);
+        // どちらも足りなくても、釣り合っていればよい
+        assert!(judge([100.0, 100.0], [20.0, 40.0]).ok);
+        let c = judge([100.0, 100.0], [19.99, 40.0]);
+        assert!(!c.ok);
+        assert_eq!(c.ratio_text, "0.49");
+    }
+
+    #[test]
+    fn a_side_without_walls_or_floor_is_not_balanced() {
+        let c = judge([100.0, 100.0], [0.0, 90.0]);
+        assert_eq!((c.ok, c.ratio), (false, Some(0.0)));
+        let c = judge([100.0, 100.0], [0.0, 0.0]);
+        assert_eq!((c.ok, c.ratio, c.ratio_text.as_str()), (false, None, "—"));
+        let c = judge([0.0, 100.0], [0.0, 200.0]);
+        assert_eq!((c.ok, c.sufficiency_text[0].as_str()), (false, "—"));
+    }
+}

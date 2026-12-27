@@ -60,6 +60,11 @@ try {
   assert.match(await page.textContent('#result h2'), /足りています/);
   assert.match(await page.textContent('#result table'), /880\.0/);
 
+  // 四分割法は、側端部分ごとに1行で、壁率比と判定を添える。1階Y方向は 910.0 と 591.5 cm
+  const balance = () => page.locator('#balance tbody tr').evaluateAll((rows) => rows.map((r) => [...r.cells].map((c) => c.textContent)));
+  assert.deepEqual((await balance()).slice(2, 4), [
+    ['1階 Y', '左', '204.4', '910.0', '4.45', '0.65', 'OK'], ['', '右', '204.4', '591.5', '2.89', '', '']]);
+
   // 描いた画面が背景だけではないこと
   const countColors = () => page.evaluate(() => {
     const c = document.getElementById('canvas'), x = new OffscreenCanvas(c.width, c.height).getContext('2d');
@@ -113,6 +118,14 @@ try {
   assert.match(await page.evaluate(() => window.app.files()['project.toml']), /W1 = \{ spec = "D", from = \["X1", "Y1"\], to = \["X2", "Y1"\], bottom = "1F土台", top = "2F梁", side = "-Y" \}/);
   assert.match(await page.textContent('#result table'), /1201\.2/); // 1092 + 91×(3.7−2.5)
   await shot(page, 'wall');
+
+  // 壁量が足りていても、壁が片側に寄っていれば知らせる。倍率の和が 7 を超える所は、上限をかけない値でも確かめる
+  const extra = ['+X', '-X'].map((side, i) => `P${i} = { spec = "A", from = ["X5", "Y4"], to = ["X5", "Y5"], bottom = "1F土台", top = "2F梁", side = "${side}" }\n`);
+  await page.fill('#text', start.replace(/^W25 .*\n/m, '').replace('[walls]\n', `[walls]\n${extra.join('')}`));
+  assert.deepEqual(await page.locator('#result h2').allTextContents(), ['壁量は足りています', '壁の配置が偏っています(2階Y方向)']);
+  const rows = await balance();
+  assert.deepEqual(rows.map((r) => r[0]).filter(Boolean), ['1階 X', '1階 Y', '1階 Y(倍率の上限なし)', '2階 X', '2階 Y']);
+  assert.deepEqual(rows[8].slice(3), ['0.0', '0.00', '0.00', 'NG']);
   await page.fill('#text', start);
 
   // 斜めの部材は、同じ形でも role で呼び名が変わる
