@@ -154,6 +154,57 @@ P2 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"]
     }
 }
 
+/// 床大梁 G5(せい 270)の下に納まらない壁は、つぶれた形を書き出さずに誤りにする
+#[test]
+fn a_wall_needs_height_below_the_beam() {
+    let columns = TALL.replace("RFL", "2F梁");
+    let low = |spec: &str, height: f64| {
+        let rest = match spec {
+            "N" | "A" => ", side = \"+Y\"",
+            "B" => ", foot = \"from\"",
+            _ => "",
+        };
+        let wall = format!(
+            r#"Q1 = {{ spec = "{spec}", from = ["X2", "Y3"], to = ["X3", "Y3"], bottom = {{ level = "2F梁", offset = -{height} }}, top = "2F梁"{rest} }}"#
+        );
+        let mut f = with(&columns, &wall);
+        let p = f.get_mut("project.toml").unwrap();
+        *p = p.replace(
+            "[wall_specs]\n",
+            "[wall_specs]\nN = { type = \"plywood\", mount = \"inset\", thickness = 9, nail = \"CN50\", spacing = [75, 150] }\nK = { type = \"example-damper\" }\n",
+        );
+        f
+    };
+    // 真壁の面材、片側とたすき掛けの筋かいは、梁の下に高さが残ればよい。ダンパーは箱の高さ 300 も要る
+    for (spec, short, enough) in [
+        ("N", [200.0, 270.0], 300.0),
+        ("B", [200.0, 270.0], 300.0),
+        ("C", [200.0, 270.0], 300.0),
+        ("K", [400.0, 570.0], 600.0),
+    ] {
+        for height in short {
+            let f = low(spec, height);
+            let m = messages(&f);
+            assert_eq!(m.len(), 1, "{spec} {height} {m:?}");
+            assert!(m[0].starts_with("walls.Q1: ") && m[0].contains("せい 270 mm を引くと"), "{m:?}");
+            assert!(ifc(&f, Timestamp { unix_seconds: 0 }).is_err());
+        }
+        let f = low(spec, enough);
+        assert!(messages(&f).is_empty(), "{spec} {:?}", messages(&f));
+        assert!(!ifc(&f, Timestamp { unix_seconds: 0 }).unwrap().contains("(NaN"));
+    }
+    // 上に横架材が載らない腰壁
+    let f = low("K", 200.0);
+    let wainscot = f["floor-1.toml"].replace(
+        r#"bottom = { level = "2F梁", offset = -200 }, top = "2F梁""#,
+        r#"bottom = "1F土台", top = { level = "1F土台", offset = 200 }"#,
+    );
+    let m = messages(&f.into_iter().chain([("floor-1.toml".to_string(), wainscot)]).collect());
+    assert!(m.len() == 1 && m[0].contains("高さが、200 mm で、仕様 K"), "{m:?}");
+    // 大壁の面材は横架材の天端から天端まで張るので、低くても形になる
+    assert!(messages(&low("A", 200.0)).is_empty());
+}
+
 /// 3階建てでは、通し柱が何階までかを区別できる。壁量計算は対応していないと知らせる
 #[test]
 fn three_storeys_are_read_but_not_calculated() {

@@ -148,6 +148,19 @@ pub fn placement(b: &Building, w: &Wall) -> Placement {
     }
 }
 
+/// 横架材の間が低すぎて、立体が壁の下端から上端までに納まらないか、つぶれるか
+pub(crate) fn is_too_low(spec: &WallSpec, at: &Placement) -> bool {
+    let [bottom, top] = at.beam_tops;
+    let inside = |z: f64| (bottom - EPS_MM..=top + EPS_MM).contains(&z);
+    spec.element.solids(at).iter().any(|s| {
+        let [along, rise] = [0, 1].map(|i| s.to[i] - s.from[i]);
+        s.depth < EPS_MM
+            || along.hypot(rise) < EPS_MM
+            || (s.role == Role::Brace && rise < EPS_MM)
+            || !(inside(s.from[1]) && inside(s.to[1]))
+    })
+}
+
 /// 床以外の部材の立体
 pub fn bars(b: &Building) -> Vec<Bar> {
     let mut out = Vec::new();
