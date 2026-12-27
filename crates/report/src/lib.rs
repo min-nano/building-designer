@@ -551,9 +551,10 @@ mod tests {
         let line = t.lines().find(|l| l.starts_with("F2 = ")).unwrap().to_string();
         let strip = |i: usize| {
             let (low, high) = (i * 104, if i + 1 == count { 3640 } else { i * 104 + 52 });
-            let at = |y: &str, x: usize| format!("{{ at = [\"X1\", \"{y}\"], offset = [{x}, 0] }}");
+            let at =
+                |y: &str, x: usize| format!("{{ at = [\"X1\", \"{y}\", \"2F梁\"], offset = [{x}, 0, 0] }}");
             format!(
-                "F2-{i} = {{ level = \"2F梁\", spec = \"合板24\", live_load = \"居室\", outline = [{}, {}, {}, {}] }}",
+                "F2-{i} = {{ role = \"床\", spec = \"合板24\", live_load = \"居室\", outline = [{}, {}, {}, {}] }}",
                 at("Y1", low),
                 at("Y1", high),
                 at("Y5", high),

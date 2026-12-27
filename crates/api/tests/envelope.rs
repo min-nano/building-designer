@@ -5,7 +5,7 @@
 mod common;
 use bd_api::{Analysis, Files, analyze};
 use bd_model::envelope::{Enclosure, FloorUse};
-use common::sample;
+use common::{at_level, sample};
 use std::fmt::Write;
 
 /// 通りの位置を番号(1〜5)で書いた、面の角 (X, Y, レベル, 高さのずれ)
@@ -82,12 +82,12 @@ impl House {
             for (id, _, [x0, y0, x1, y1]) in self.floors.iter().filter(|(_, l, _)| *l == level) {
                 let corner = |(x, y): (f64, f64)| {
                     let (dx, dy) = ((x - 1.0) * 910.0, (y - 1.0) * 910.0);
-                    format!("{{ at = [\"X1\", \"Y1\"], offset = [{dx}, {dy}] }}")
+                    format!("{{ at = [\"X1\", \"Y1\", \"{level}\"], offset = [{dx}, {dy}, 0] }}")
                 };
                 let outline = [(*x0, *y0), (*x1, *y0), (*x1, *y1), (*x0, *y1)].map(corner).join(", ");
-                writeln!(rows, "{id} = {{ level = \"{level}\", {loads}outline = [{outline}] }}").unwrap();
+                writeln!(rows, "{id} = {{ role = \"床\", {loads}outline = [{outline}] }}").unwrap();
             }
-            let old = format!("{id} = {{ level = \"{level}\", {loads}outline = {whole} }}");
+            let old = format!("{id} = {{ role = \"床\", {loads}outline = {} }}", at_level(whole, level));
             let text = f.get_mut(file).unwrap();
             assert!(text.contains(&old));
             *text = text.replace(&old, &rows);
@@ -233,7 +233,7 @@ fn a_terrace_and_a_missing_roof_look_alike() {
     assert_eq!(uses(&e, "F2"), [(FloorUse::Terrace, 8.), (FloorUse::Floor, 8.)]);
     let stops = h.analyze().stops;
     assert!(
-        stops.iter().any(|s| s.item == "floors.F2" && s.message.contains("上が屋外の所が 6.63 m²")),
+        stops.iter().any(|s| s.item == "surfaces.F2" && s.message.contains("上が屋外の所が 6.63 m²")),
         "{stops:?}"
     );
 }
@@ -297,7 +297,8 @@ fn an_opening_is_reported_with_its_place() {
         "{:?}",
         a.stops
     );
-    assert_eq!((a.stops[0].item.as_str(), a.stops[0].file.as_str()), ("surfaces", "surfaces.toml"));
+    // どの面の書き忘れかは分からないので、最初の surfaces を示す
+    assert_eq!((a.stops[0].item.as_str(), a.stops[0].file.as_str()), ("surfaces", "floor-1.toml"));
 }
 
 #[test]
@@ -333,7 +334,7 @@ fn mistakes_in_a_face_are_reported() {
     };
     assert!(
         error(r#"Z = { role = "窓", outline = [["X1", "Y1", "RFL"]] }"#)
-            .contains("外壁、屋根、間仕切壁 のどれか")
+            .contains("外壁、屋根、間仕切壁、床 のどれか")
     );
     assert!(error(r#"Z = { role = "屋根", outline = "X1" }"#).contains("位置を並べて"));
     assert!(error(r#"Z = { role = "屋根", outline = [["X1", "Y1"]] }"#).contains("のように書いてください"));
@@ -554,7 +555,7 @@ fn places_that_cannot_be_counted_stop_with_a_reason() {
     // 下屋の小屋梁面を書かず、2階とは外壁で仕切る
     let mut h = lean_to().wall("Z", [3., 1., 3., 5.], FIRST, SECOND);
     h.floors[1].2 = [1., 1., 3., 5.];
-    has(&h, "floors.F1", "1階の部屋ともつながっていない所が 6.63 m²");
+    has(&h, "surfaces.F1", "1階の部屋ともつながっていない所が 6.63 m²");
     // 平面で斜めの外壁
     let corners = [(1., 1.), (4., 1.), (5., 2.), (5., 5.), (1., 5.)];
     let mut h = House::new(&plain().floors);
@@ -583,7 +584,7 @@ fn places_that_cannot_be_counted_stop_with_a_reason() {
     }
     assert_eq!(stops(&h), [""; 0]);
     h.floors[0].2 = [1., 1., 5., 4.];
-    has(&h, "floors.F1", "1階の屋内に、床のない所が 3.32 m²");
+    has(&h, "surfaces.F1", "1階の屋内に、床のない所が 3.32 m²");
 }
 
 /// 外壁や床の書き忘れで部屋が1つ抜けても、ほかの部屋だけで計算しない
@@ -599,11 +600,11 @@ fn a_room_left_open_stops_the_calculation() {
     };
     // 下屋の部屋を2階の下の部屋と外皮で仕切り、東の外壁を書かない
     let split = || lean_to().wall("Z", [3., 1., 3., 5.], FIRST, SECOND);
-    has(&without(split(), &["A1"]), "floors.F1", "外皮で囲まれていない所が 6.63 m²");
+    has(&without(split(), &["A1"]), "surfaces.F1", "外皮で囲まれていない所が 6.63 m²");
     // 下屋の部屋の床を書かない
     let mut h = split();
     h.floors[0].2 = [1., 1., 3., 5.];
-    has(&h, "floors.F2", "真下が屋外の所が 6.63 m²");
+    has(&h, "surfaces.F2", "真下が屋外の所が 6.63 m²");
 }
 
 #[test]

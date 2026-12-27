@@ -7,7 +7,7 @@ use crate::doc::{Docs, Table};
 use crate::envelope::{Face, FaceRole};
 use crate::geometry::{edges, on_segment};
 use crate::position::Frame;
-use crate::shape::beam_depth_over;
+use crate::shape::{beam_depth_over, is_too_low, placement};
 use crate::units::{KnPerM2, Meter, Mm};
 use crate::wall::{Layer, SpecInput, WallType};
 use crate::*;
@@ -110,7 +110,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let root = docs.root()?;
     let project = read_project(&root);
     let [grid, levels, layers, storeys] = ["grid", "levels", "layers", "storeys"].map(|key| root.table(key));
-    let tables = ["floors", "surfaces", "members", "walls"].map(|key| root.optional_table(key));
+    let tables = ["surfaces", "members", "walls"].map(|key| root.optional_table(key));
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
     let [floor_specs, live_loads] = ["floor_specs", "live_loads"].map(|key| root.optional_table(key));
@@ -136,11 +136,16 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let live_loads = live_loads.map_or_else(Vec::new, |t| {
         t.rows(&mut places, |id, l| Some(LiveLoad { id: id.to_string(), seismic: l.weight("seismic")? }))
     });
-    let [floors, surfaces, members, walls] = tables;
-    let floors = floors.map_or_else(Vec::new, |t| {
-        t.rows(&mut places, |id, f| read_floor(id, f, &frame, &spec_names, &live_names))
-    });
-    let surfaces = surfaces.map_or_else(Vec::new, |t| t.rows(&mut places, |id, f| read_face(id, f, &frame)));
+    let [surfaces, members, walls] = tables;
+    let (mut floors, mut faces) = (Vec::new(), Vec::new());
+    for surface in surfaces.map_or_else(Vec::new, |t| {
+        t.rows(&mut places, |id, s| read_surface(id, s, &frame, &spec_names, &live_names))
+    }) {
+        match surface {
+            Surface::Floor(f) => floors.push(f),
+            Surface::Face(f) => faces.push(f),
+        }
+    }
     let members = members.map_or_else(Vec::new, |t| t.rows(&mut places, |id, m| read_member(id, m, &frame)));
     let walls =
         walls.map_or_else(Vec::new, |t| t.rows(&mut places, |id, w| read_wall(id, w, &frame, &specs)));
@@ -173,7 +178,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         floors,
         floor_specs,
         live_loads,
-        surfaces,
+        surfaces: faces,
         enclosure: None,
         members,
         walls,
@@ -235,47 +240,75 @@ impl<'a> Names<'a> {
     }
 }
 
-fn read_floor(id: &str, f: &Table, frame: &Frame, specs: &Names, live_loads: &Names) -> Option<Floor> {
-    let (spec, live_load) = (specs.chosen(f, "spec"), live_loads.chosen(f, "live_load"));
-    let shift = f.shift("offset");
-    let (height, outline) = (
-        f.level("level", frame).and_then(|level| Some(Height { level, z: frame.z(level)? })),
-        read_outline(f, frame),
-    );
-    let (shift, height, outline) = (shift?, height?, outline?);
-    let outline = outline.into_iter().map(|p| shift.point(p)).collect();
-    Some(Floor { id: id.to_string(), height: shift.height(height), outline, spec, live_load })
+/// 床の面の役割の名前。床か小屋梁面かは、書かずに外皮と層から決める
+const FLOOR: &str = "床";
+
+/// 面1枚。床は層をつくり、ほかの面とは違う検査と計算をするので、読み取った後は分けて持つ
+enum Surface {
+    Floor(Floor),
+    Face(Face),
 }
 
-fn read_face(id: &str, f: &Table, frame: &Frame) -> Option<Face> {
-    let role = f.string("role").and_then(|name| {
-        let role = FaceRole::ALL.into_iter().find(|r| r.label() == name);
-        if role.is_none() {
-            f.error(
-                "role",
-                format!("{} のどれかで書いてください", FaceRole::ALL.map(FaceRole::label).join("、")),
-            );
+fn read_surface(id: &str, t: &Table, frame: &Frame, specs: &Names, live_loads: &Names) -> Option<Surface> {
+    let name = t.string("role");
+    let (shift, outline) = (t.shift("offset"), t.ends("outline", frame));
+    let role = FaceRole::ALL.into_iter().find(|r| Some(r.label()) == name);
+    let live_load = live_loads.chosen(t, "live_load");
+    if name == Some(FLOOR) {
+        let spec = specs.chosen(t, "spec");
+        let (shift, corners) = (shift?, outline?);
+        let (height, outline) = floor_outline(t, frame, &corners)?;
+        let outline = outline.into_iter().map(|p| shift.point(p)).collect();
+        let height = shift.height(height);
+        return Some(Surface::Floor(Floor { id: id.to_string(), height, outline, spec, live_load }));
+    }
+    let Some(role) = role else {
+        if name.is_some() {
+            let known: Vec<&str> = FaceRole::ALL.map(FaceRole::label).into_iter().chain([FLOOR]).collect();
+            t.error("role", format!("{} のどれかで書いてください", known.join("、")));
         }
-        role
-    });
-    let (shift, outline) = (f.shift("offset"), f.ends("outline", frame));
+        t.ignore_rest();
+        return None;
+    };
+    if t.optional("spec").is_some() {
+        t.error("spec", format!("役割が{FLOOR}の面だけに書きます"));
+    }
     let (shift, outline) = (shift?, outline?);
     let moved = |e: End| End { at: shift.point(e.at), height: shift.height(e.height) };
-    let face = Face { id: id.to_string(), role: role?, outline: outline.into_iter().map(moved).collect() };
+    let outline = outline.into_iter().map(moved).collect();
+    let face = Face { id: id.to_string(), role, outline, live_load };
     if let Some(message) = face.mistake() {
-        f.error("outline", message);
+        t.error("outline", message);
         return None;
     }
-    Some(face)
+    Some(Surface::Face(face))
 }
 
-fn read_outline(t: &Table, frame: &Frame) -> Option<Vec<Point>> {
-    let points = t.points("outline", frame)?;
+/// 床の高さと外形。どの層の床かはレベルの名前で決まるので、高さが同じでも、違うレベルの角は混ぜられない
+fn floor_outline(t: &Table, frame: &Frame, corners: &[End]) -> Option<(Height, Vec<Point>)> {
+    const SHAPE: &str = "角は4つ以上、辺はX方向かY方向に平行にしてください(斜めの辺には対応していません)";
+    let Some(height) = corners.first().map(|e| e.height) else {
+        t.error("outline", SHAPE);
+        return None;
+    };
+    if let Some(other) = corners.iter().find(|e| !e.height.is(height)) {
+        let name = |h: Height| format!("{}({} mm)", frame.level_name(h.level), h.z.0);
+        t.error(
+            "outline",
+            format!(
+                "床の角は、すべて同じレベルと同じ高さのずれで書いてください。{} と {} があります。段差のある床は、高さごとに分けてください",
+                name(height),
+                name(other.height)
+            ),
+        );
+        return None;
+    }
+    let points: Vec<Point> = corners.iter().map(|e| e.at).collect();
     let n = points.len();
     let parallel =
         |(a, b): (Point, Point)| ((a.x.0 - b.x.0).abs() < EPS_MM) != ((a.y.0 - b.y.0).abs() < EPS_MM);
     if n < 4 || !edges(&points).all(parallel) {
-        t.error("outline", "角は4つ以上、辺はX方向かY方向に平行にしてください(斜めの辺には対応していません)");
+        t.error("outline", SHAPE);
         return None;
     }
     // 隣り合わない辺が触れていたら、外形が交差しているか、同じ所を2回通っている
@@ -290,7 +323,7 @@ fn read_outline(t: &Table, frame: &Frame) -> Option<Vec<Point>> {
         t.error("outline", "外形の辺が交差しているか、重なっています");
         return None;
     }
-    Some(points)
+    Some((height, points))
 }
 
 type Edge = (Point, Point);
@@ -535,6 +568,22 @@ fn check_walls(b: &Building, docs: &Docs) {
                 error(format!("{key} の位置の柱が、壁の下端から上端まで続いていません"));
             }
         }
+        let at = placement(b, w);
+        if let Some(spec) = b.wall_spec(&w.spec)
+            && is_too_low(spec, &at)
+        {
+            let clear = at.clear[1] - at.clear[0];
+            let over = at.storey_height - clear;
+            let left = if over > EPS_MM {
+                format!("上に載る横架材のせい {over} mm を引くと {clear} mm で")
+            } else {
+                format!("{clear} mm で")
+            };
+            error(format!(
+                "下端から上端までの高さが、{left}、仕様 {} が納まりません。bottom と top の高さか、横架材の size を確かめてください",
+                spec.id
+            ));
+        }
         let between = b
             .columns_between(range)
             .any(|c| on_segment(c.from.at, w.from, w.to) && !c.from.at.same(w.from) && !c.from.at.same(w.to));
@@ -582,14 +631,14 @@ fn check_beam_level(b: &Building, docs: &Docs, item: String, height: Height) {
 
 fn check_floors(b: &Building, docs: &Docs) {
     for f in &b.floors {
-        check_beam_level(b, docs, format!("floors.{}", f.id), f.height);
+        check_beam_level(b, docs, format!("surfaces.{}", f.id), f.height);
     }
     for (i, f) in b.floors.iter().enumerate() {
         let over = |o: &&Floor| o.height.same(f.height.z) && o.region().overlaps(&f.region());
         let layer = b.layer_of(f.height);
         let stacked =
             |o: &&Floor| layer.is_some() && b.layer_of(o.height) == layer && o.region().overlaps(&f.region());
-        let error = |m: String| error_on(b, docs, format!("floors.{}", f.id), m);
+        let error = |m: String| error_on(b, docs, format!("surfaces.{}", f.id), m);
         if let Some(o) = b.floors[..i].iter().find(over) {
             error(format!("{} と同じ高さで重なっています", o.id));
         } else if let Some(o) = b.floors[..i].iter().find(stacked) {
@@ -612,7 +661,7 @@ fn check_floors(b: &Building, docs: &Docs) {
                     height(lower),
                     storey.name
                 );
-                error_on(b, docs, format!("floors.{}", upper.id), message);
+                error_on(b, docs, format!("surfaces.{}", upper.id), message);
             }
         }
     }

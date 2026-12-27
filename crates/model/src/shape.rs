@@ -64,16 +64,62 @@ pub fn unit(a: Vec3) -> Vec3 {
 
 const Z: Vec3 = [0.0, 0.0, 1.0];
 
-/// 高さ `z` に天端をそろえて、柱や壁の上に載る横架材のせい。なければ 0。
-pub(crate) fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
+/// 高さ `z` に天端をそろえた横架材
+fn beams_at(b: &Building, z: Mm) -> impl Iterator<Item = &Member> {
     let top = |m: &Member| match m.alignment {
         Alignment::Top => m.from.height.z,
         Alignment::Center => m.from.height.z + Mm(m.size[1].0 / 2.0),
     };
-    let over = b.members.iter().filter(|m| {
-        m.is_horizontal() && (top(m).0 - z.0).abs() < EPS_MM && on_segment(p, m.from.at, m.to.at)
-    });
+    b.members.iter().filter(move |m| m.is_horizontal() && (top(m).0 - z.0).abs() < EPS_MM)
+}
+
+/// 高さ `z` に天端をそろえて、柱の上に載る横架材のせい。なければ 0。
+pub(crate) fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
+    let over = beams_at(b, z).filter(|m| on_segment(p, m.from.at, m.to.at));
     over.map(|g| g.size[1].0).fold(0.0, f64::max)
+}
+
+/// 壁の上に載る横架材のせい。`along` は両端の柱の壁に沿う方向の寸法、`across` は直交する方向の寸法。
+///
+/// 両端の柱の面の間に、平面でかかる横架材を数える。壁と平行なものと、端の柱に載るものだけを見て、
+/// 途中で壁の上の横架材に取り付くものは数えない。壁と平行なものがなければ、端の柱に載るものをすべて数える
+fn beam_depth_over_wall(b: &Building, w: &Wall, along: [f64; 2], across: f64) -> f64 {
+    // [壁に沿う位置, 壁に直交する位置]
+    let flat = |p: Point| if w.direction == Direction::X { [p.x.0, p.y.0] } else { [p.y.0, p.x.0] };
+    let mut ends = [(flat(w.from)[0], along[0] / 2.0), (flat(w.to)[0], along[1] / 2.0)];
+    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (low, high, n) = (ends[0].0 + ends[0].1, ends[1].0 - ends[1].1, flat(w.from)[1]);
+    let line = |m: &Member| [flat(m.from.at), flat(m.to.at)];
+    let is_parallel = |m: &Member| (line(m)[0][1] - line(m)[1][1]).abs() < EPS_MM;
+    let on_end = |m: &Member| [w.from, w.to].iter().any(|p| on_segment(*p, m.from.at, m.to.at));
+    // 2つの長方形は、どちらの辺の向きに投影しても重なるときだけ重なる
+    let is_inside = |m: &Member| {
+        let ([[s, p], [t, q]], half) = (line(m), m.size[0].0 / 2.0);
+        let length = (t - s).hypot(q - p);
+        let (dx, dy) = ((t - s) / length, (q - p) / length);
+        let beam = [(s, p), (t, q)]
+            .map(|(x, y)| [1.0, -1.0].map(|side| [x - side * dy * half, y + side * dx * half]))
+            .concat();
+        let room = [low, high].map(|x| [across, -across].map(|y| [x, n + y / 2.0])).concat();
+        let range = |points: &[[f64; 2]], [x, y]: [f64; 2]| {
+            let at = points.iter().map(|p| p[0] * x + p[1] * y);
+            at.fold([f64::MAX, f64::MIN], |[low, high], v| [low.min(v), high.max(v)])
+        };
+        [[1.0, 0.0], [0.0, 1.0], [dx, dy], [-dy, dx]].into_iter().all(|axis| {
+            let ([a, b], [c, d]) = (range(&beam, axis), range(&room, axis));
+            b.min(d) - a.max(c) > EPS_MM
+        })
+    };
+    // 柱どうしが重なる短い壁では、間に何もかからない
+    let inside: Vec<&Member> = beams_at(b, w.top.z)
+        .filter(|m| low < high && (is_parallel(m) || on_end(m)) && is_inside(m))
+        .collect();
+    let deepest = |beams: Vec<&Member>| beams.iter().map(|m| m.size[1].0).fold(0.0, f64::max);
+    if inside.iter().any(|m| is_parallel(m)) {
+        deepest(inside)
+    } else {
+        deepest(beams_at(b, w.top.z).filter(|m| on_end(m)).collect())
+    }
 }
 
 /// 壁1枚分の枠
@@ -111,10 +157,9 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
         _ => sides(&b.region_at_or_below(w.bottom))[0],
     };
     let outward = if inside { normal.map(|v| -v) } else { normal };
-    let over = |p| beam_depth_over(b, w.top.z, p);
     WallFrame {
         inner: [c0[a] / 2.0, w.length().0 - c1[a] / 2.0],
-        z: [w.bottom.z.0, w.top.z.0 - over(w.from).max(over(w.to))],
+        z: [w.bottom.z.0, w.top.z.0 - beam_depth_over_wall(b, w, [c0[a], c1[a]], c0[n].max(c1[n]))],
         along,
         outward,
         column_width: c0[n].max(c1[n]),
@@ -146,6 +191,20 @@ pub fn placement(b: &Building, w: &Wall) -> Placement {
         column_width: f.column_width,
         foot: w.foot,
     }
+}
+
+/// 横架材の間が低すぎて、立体が壁の下端から上端までに納まらないか、つぶれるか
+pub(crate) fn is_too_low(spec: &WallSpec, at: &Placement) -> bool {
+    let [bottom, top] = at.beam_tops;
+    let inside = |z: f64| (bottom - EPS_MM..=top + EPS_MM).contains(&z);
+    spec.element.solids(at).iter().any(|s| {
+        let [along, rise] = [0, 1].map(|i| s.to[i] - s.from[i]);
+        s.depth < EPS_MM
+            || along.hypot(rise) < EPS_MM
+            // 筋かいは傾くので、少なくとも断面のせいだけの高さが要る
+            || (s.role == Role::Brace && rise < s.depth)
+            || !(inside(s.from[1]) && inside(s.to[1]))
+    })
 }
 
 /// 床以外の部材の立体

@@ -572,7 +572,7 @@ fn wall_row(b: &Building, w: &Wall) -> Option<WallRow> {
 /// 層と外皮から、床、小屋梁面、吹抜けを判別できない所と、重さを集計できない所
 fn check_floors(b: &Building) -> Vec<(String, String)> {
     let mut stops = Vec::new();
-    let on = |id: &str| format!("floors.{id}");
+    let on = |id: &str| format!("surfaces.{id}");
     for f in b.floors.iter().filter(|f| b.layer_of(f.height).is_none()) {
         let message = "どの層にもない高さの床(小屋裏など)の面積と重さは、まだ計算できません。段差のある床や下屋の小屋梁面なら、その高さに名前を付けて layers に入れてください";
         stops.push((on(&f.id), message.into()));
@@ -583,7 +583,9 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     let missing: Vec<_> = layers.iter().filter(|(_, _, layer)| b.layer_region(*layer).is_empty()).collect();
     for (storey, what, layer) in &missing {
         let (storey, layer) = (&b.storeys[*storey].name, &b.layers[*layer].name);
-        let message = format!("{storey} の{what}がありません。層 {layer} のレベルで floors に書いてください");
+        let message = format!(
+            "{storey} の{what}がありません。層 {layer} のレベルで、役割が床の面を surfaces に書いてください"
+        );
         stops.push((format!("storeys.{storey}"), message));
     }
     if !missing.is_empty() {
@@ -603,7 +605,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             Some(at) => {
                 // 外皮が1階の床まで囲んでいれば、床のない所から床下を通って屋外に出る
                 let is_floor = at[2] <= b.layer_range(b.storeys[0].lower_layer)[1].0;
-                let hint = if is_floor { "。1階の床の書き忘れなら、土間なども床として floors に書いてください" } else { "" };
+                let hint = if is_floor { "。1階の床の書き忘れなら、土間なども床として surfaces に書いてください" } else { "" };
                 let message = format!("外皮が閉じていないので、{} が屋外とつながっています。{}に、面のない所があります{hint}", s.name, place(at));
                 ("surfaces".into(), message)
             }
@@ -621,6 +623,15 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             "面 {other} と、同じ所で重なっています。重さを二重に数えるので、どちらかの範囲を直してください"
         );
         stops.push((format!("surfaces.{a}"), message));
+    }
+    // 書かれた積載を、加えないまま計算を進めない。長方形と仮定する集計では、床の積載も使わない
+    let actual = b.loads.aggregation == Aggregation::Actual;
+    for f in b.surfaces.iter().filter(|f| actual && f.live_load.is_some()) {
+        let message = format!(
+            "{}の面に live_load があります。床のほかの面の積載は、重さの集計にまだ対応していないので、計算に入れられません。壁量を計算するときは、除いてください",
+            f.role.label()
+        );
+        stops.push((on(&f.id), message));
     }
     for (id, area) in &found.partitions_outside {
         let message = format!(
@@ -647,7 +658,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         if layer == Some(b.storeys[0].lower_layer) {
             if let Some(area) = part(FloorUse::UnderAttic) {
                 let message = format!(
-                    "外皮で囲まれているのに、上に2階の床も小屋梁面もなく、1階の部屋ともつながっていない所が {} あります。その上の小屋梁面(下屋は2階の床の層、2階の屋根の下は小屋の層のレベル)を floors に書いてください",
+                    "外皮で囲まれているのに、上に2階の床も小屋梁面もなく、1階の部屋ともつながっていない所が {} あります。その上の小屋梁面(下屋は2階の床の層、2階の屋根の下は小屋の層のレベル)を、役割を床として surfaces に書いてください",
                     size(area)
                 );
                 stops.push((on(&f.id), message));
@@ -671,7 +682,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             chosen.iter().filter(|(_, c)| c.is_some() != is_floor).map(|(key, _)| *key).collect();
         // 屋外の床は、書いてあってもなくても、下で止める
         let outdoor = part(FloorUse::Terrace).or(part(FloorUse::Outdoor)).is_some() || some(f.open_below);
-        if b.loads.aggregation == Aggregation::Actual && !keys.is_empty() && (is_floor || !outdoor) {
+        if actual && !keys.is_empty() && (is_floor || !outdoor) {
             let keys = keys.join(" と ");
             let message = if let Some(area) = room {
                 format!(
@@ -687,7 +698,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         }
         if some(f.open_below) {
             let message = format!(
-                "上が小屋裏で、真下が屋外の所が {} あります。下が屋内なら、1階の床か外壁の書き忘れです。軒の出やポーチの屋根なら、floors から除いて、surfaces に屋根の面だけを書いてください",
+                "上が小屋裏で、真下が屋外の所が {} あります。下が屋内なら、1階の床か外壁の書き忘れです。軒の出やポーチの屋根なら、床の面から除いて、屋根の面だけを書いてください",
                 size(f.open_below)
             );
             stops.push((on(&f.id), message));
@@ -701,7 +712,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         }
         if let Some(area) = part(FloorUse::Outdoor) {
             let message = format!(
-                "上も下も屋外の所が {} あります。軒の出やポーチの屋根なら、floors から除いて、surfaces に屋根の面だけを書いてください。バルコニーなど屋外の床の重さの集計には、まだ対応していません",
+                "上も下も屋外の所が {} あります。軒の出やポーチの屋根なら、床の面から除いて、屋根の面だけを書いてください。バルコニーなど屋外の床の重さの集計には、まだ対応していません",
                 size(area)
             );
             stops.push((on(&f.id), message));
@@ -709,7 +720,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     }
     if some(found.storeys[0].void) {
         let message = format!(
-            "1階の屋内に、床のない所が {} あります。土間なども、1階の床として floors に書いてください",
+            "1階の屋内に、床のない所が {} あります。土間なども、1階の床として surfaces に書いてください",
             size(found.storeys[0].void)
         );
         stops.push((b.storey_floors(0).next().map_or(String::new(), |f| on(&f.id)), message));
@@ -725,7 +736,7 @@ fn assumptions(
 ) -> Vec<String> {
     let mut v: Vec<String> = [
         "確かめたのは壁量だけです。壁の配置(四分割法)、柱の小径、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。",
-        "屋内の範囲は、surfaces に書いた外壁と屋根の面で囲まれた所です。床面積は、floors に書いた床のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
+        "屋内の範囲は、surfaces に書いた外壁と屋根の面で囲まれた所です。床面積は、役割が床の面のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "見付面積は入力値です。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",

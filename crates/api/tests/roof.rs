@@ -7,7 +7,7 @@ mod common;
 use bd_api::{Files, Timestamp, WallQuantity, analyze, ifc};
 use bd_model::Point;
 use bd_wood::FloorArea;
-use common::{edited, enclosed, sample};
+use common::{at_level, edited, enclosed, sample};
 
 const WHOLE: &str = r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#;
 const EAST: &str = r#"[["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]]"#;
@@ -34,10 +34,10 @@ fn faces(first: &[&str], second: &[&str], roof: &[&str]) -> Files {
     ] {
         let row = |(i, outline): (usize, &&str)| {
             let id = if i == 0 { id.to_string() } else { format!("{id}{i}") };
-            format!("{id} = {{ level = \"{level}\", {loads}outline = {outline} }}")
+            format!("{id} = {{ role = \"床\", {loads}outline = {} }}", at_level(outline, level))
         };
         let rows: Vec<String> = outlines.iter().enumerate().map(row).collect();
-        let old = format!("{id} = {{ level = \"{level}\", {loads}outline = {WHOLE} }}");
+        let old = format!("{id} = {{ role = \"床\", {loads}outline = {} }}", at_level(WHOLE, level));
         let text = f.get_mut(file).unwrap();
         assert!(text.contains(&old));
         *text = text.replace(&old, &rows.join("\n"));
@@ -178,7 +178,7 @@ fn walls_under_an_overhang_are_not_counted() {
     let second = f.get_mut("floor-2.toml").unwrap();
     // 1階のある西側の角を吹抜けにする
     let corner = r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"], ["X3", "Y3"], ["X1", "Y3"]]"#;
-    *second = second.replace(WHOLE, corner);
+    *second = second.replace(&at_level(WHOLE, "2F梁"), &at_level(corner, "2F梁"));
     let w = ok(&f);
     let noted = |text: &str| w.assumptions.iter().any(|a| a.contains(text));
     assert!(noted("(吹抜け)が 3.31 m²") && noted("外壁と屋根の重さが抜けて"));
@@ -296,11 +296,13 @@ fn a_wall_must_reach_the_roof_beams_at_its_place() {
     let t = f.get_mut("frame.toml").unwrap();
     *t = t.replace("[layers]\n", "\"低い軒\" = { base = \"RFL\", offset = -400 }\n[layers]\n");
     let t = f.get_mut("roof.toml").unwrap();
-    let old = format!("RF = {{ level = \"RFL\", outline = {WHOLE} }}");
+    let old = format!("RF = {{ role = \"床\", outline = {} }}", at_level(WHOLE, "RFL"));
     *t = t.replace(
         &old,
         &format!(
-            "RF = {{ level = \"RFL\", outline = {WEST} }}\nRG = {{ level = \"低い軒\", outline = {EAST} }}"
+            "RF = {{ role = \"床\", outline = {} }}\nRG = {{ role = \"床\", outline = {} }}",
+            at_level(WEST, "RFL"),
+            at_level(EAST, "低い軒")
         ),
     );
     // 東の壁は、低い軒桁より高い所まで書いてある
