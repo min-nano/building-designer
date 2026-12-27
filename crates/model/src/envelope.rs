@@ -387,6 +387,8 @@ pub struct StoreySpace {
     pub partition: SquareMeter,
     /// 小屋裏など、階の上の層より高い所にある間仕切壁の面積
     pub attic_partition: SquareMeter,
+    /// 階の部屋の中に間仕切壁があるか。ほかの階の壁の縁が数 mm はみ出す分は数えない
+    pub has_partition: bool,
     /// 上下に面があるのに屋内がないときの、外から入れる所の位置
     pub leak: Option<Vec3>,
 }
@@ -829,29 +831,33 @@ impl Model {
                 });
             }
         }
-        for (line, l) in self.wall_lines.iter().enumerate() {
-            let walls: Vec<&Upright> =
-                self.uprights.iter().chain(&self.partitions).filter(|w| w.line == line).collect();
-            if walls.len() < 2 {
-                continue;
-            }
-            let (low, high) = range(walls.iter().flat_map(|w| &w.outline).map(|p| p.x.0));
-            let cuts = self.cuts(l, [low, high], &walls, std::iter::empty());
-            for (a, b) in cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > GAP) {
-                let s = (a + b) / 2.0;
-                for (k, w) in walls.iter().enumerate() {
-                    for other in &walls[..k] {
-                        let meets = |(a0, a1): &(f64, f64)| {
-                            other.heights(s).iter().any(|(b0, b1)| a1.min(*b1) - a0.max(*b0) > GAP)
-                        };
-                        if w.heights(s).iter().any(meets) {
-                            add(w.face, other.face);
-                        }
-                    }
-                }
+        let walls: Vec<&Upright> = self.uprights.iter().chain(&self.partitions).collect();
+        for (k, w) in walls.iter().enumerate() {
+            for other in walls[..k].iter().filter(|other| self.is_stacked(w, other)) {
+                add(w.face, other.face);
             }
         }
         found
+    }
+
+    /// 鉛直な面どうしが、同じ所に重なっているか。短い壁では、線の向きがわずかに違っても重なるので、
+    /// まとめた線が同じかでなく、2つの面がともにある範囲での離れで決める
+    fn is_stacked(&self, a: &Upright, b: &Upright) -> bool {
+        let [line, other] = [a, b].map(|w| &self.wall_lines[w.line]);
+        let to = |p: &Point| Point::new(line.along(other.point(p.x.0)), p.y.0);
+        let b = Upright { outline: b.outline.iter().map(to).collect(), ..*b };
+        let [(a0, a1), (b0, b1)] = [a, &b].map(|w| range(w.outline.iter().map(|p| p.x.0)));
+        let (low, high) = (a0.max(b0), a1.min(b1));
+        if high - low <= GAP || [low, high].iter().any(|s| other.distance(line.point(*s)).abs() >= GAP) {
+            return false;
+        }
+        let cuts = self.cuts(line, [low, high], &[a, &b], std::iter::empty());
+        cuts.iter().zip(cuts.iter().skip(1)).filter(|(from, to)| *to - *from > GAP).any(|(from, to)| {
+            let s = (from + to) / 2.0;
+            let meets =
+                |(a0, a1): &(f64, f64)| b.heights(s).iter().any(|(b0, b1)| a1.min(*b1) - a0.max(*b0) > GAP);
+            a.heights(s).iter().any(meets)
+        })
     }
 
     fn floor_of(&self, sheet: Option<usize>) -> Option<usize> {
@@ -1017,6 +1023,7 @@ impl Model {
             cuts.extend([low, high]);
             cuts.sort_by(f64::total_cmp);
             let mut outside = 0.0;
+            let mut rooms = vec![0.0; storeys.len()];
             for (from, to) in cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| b > a) {
                 // 升の境にある壁では、両側の升を見る
                 let at = line.point((from + to) / 2.0);
@@ -1028,13 +1035,21 @@ impl Model {
                     }
                     let Owner { storey, attic } = owner.unwrap_or_else(|| by_height(b, z));
                     let into = &mut storeys[storey];
-                    let into = if attic { &mut into.attic_partition } else { &mut into.partition };
-                    into.0 += area;
+                    if attic {
+                        into.attic_partition.0 += area;
+                    } else {
+                        into.partition.0 += area;
+                        rooms[storey] += area;
+                    }
                 });
             }
             // 縁が数 mm はみ出す分は、入力の端数として許す
             let around: f64 = edges(&w.outline).map(|(a, b)| (a.x.0 - b.x.0).hypot(a.y.0 - b.y.0)).sum();
-            if outside * 1e6 > around * GAP {
+            let is_more = |area: f64| area * 1e6 > around * GAP;
+            for (storey, area) in storeys.iter_mut().zip(rooms) {
+                storey.has_partition |= is_more(area);
+            }
+            if is_more(outside) {
                 found.push((b.surfaces[w.face].id.clone(), SquareMeter(outside)));
             }
         }

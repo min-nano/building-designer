@@ -494,7 +494,7 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
         v.push("間仕切壁の重さは、surfaces に役割を間仕切壁として書いた面だけから求め、外壁と同じ分け方で階に入れています。開口は除いていません。耐力壁(walls)の面材や筋かいの重さは、別には加えていないので、間仕切壁や外壁の重さの値に含めてください。外壁の室内側の仕上げは、外壁の重さに含めてください。".into());
         // 書き忘れと、間仕切壁のない階を区別できない
         let none: Vec<&str> =
-            found.storeys.iter().filter(|s| s.partition.0 < 1e-4).map(|s| s.name.as_str()).collect();
+            found.storeys.iter().filter(|s| !s.has_partition).map(|s| s.name.as_str()).collect();
         if !none.is_empty() {
             v.insert(0, format!("{} には間仕切壁が書かれていないので、その重さは 0 です。書き忘れなら、必要壁量が小さく出ています。surfaces に、役割が間仕切壁の面を書いてください。", none.join("、")));
         }

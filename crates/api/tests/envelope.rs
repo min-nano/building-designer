@@ -781,6 +781,23 @@ fn partitions_that_cannot_be_weighed_stop_with_a_reason() {
         );
         assert_eq!(h.judge().overlaps, [["P", "Q"].map(String::from)]);
     }
+    // 端数の丸めで向きがわずかに違う、短い斜めの壁
+    let at = |x: f64, y: f64| (1. + x / 910., 1. + y / 910.);
+    let short = |(c, d): (f64, f64)| {
+        let (a, b) = at(500., 500.);
+        upright([a, b, c, d], full, (SECOND, 0.))
+    };
+    let h = plain().gable().face("P", PARTITION, &short(at(1000., 1366.)));
+    let h = h.face("Q", PARTITION, &short(at(1002., 1365.)));
+    assert_eq!(h.judge().overlaps, [["P", "Q"].map(String::from)]);
+    // 角で接するだけの壁と、上下に続く壁は重なりではない
+    let h = plain()
+        .gable()
+        .face("P", PARTITION, &upright([1., 3., 3., 3.], full, (SECOND, 0.)))
+        .face("Q", PARTITION, &upright([3., 3., 5., 3.], full, (SECOND, 0.)))
+        .face("S", PARTITION, &upright([3., 3., 3., 4.], full, (SECOND, 0.)))
+        .face("T", PARTITION, &upright([1., 3., 5., 3.], (SECOND, 0.), (ROOF, 0.)));
+    assert!(h.judge().overlaps.is_empty());
     // 傾いた間仕切壁
     let lean = [(1., 3., FIRST, 0.), (5., 3., FIRST, 0.), (5., 4., SECOND, 0.), (1., 4., SECOND, 0.)];
     let a = analyze(&plain().gable().face("P", PARTITION, &lean).files());
@@ -810,6 +827,10 @@ fn partitions_are_weighed_by_their_area_only_in_the_actual_method() {
     // 書き忘れに気付けるように、間仕切壁のない階を書く
     let (_, missing) = weights(&plain().gable(), "actual");
     assert!(missing.unwrap().starts_with("1F、2F には"));
+    // 1階の間仕切壁の上端が2階の床から 5 mm 出ていても、2階にあるとはみなさない
+    let first = upright([1., 3., 5., 3.], (FIRST, 0.), (SECOND, 5.));
+    let (_, missing) = weights(&plain().gable().face("P", PARTITION, &first), "actual");
+    assert!(missing.unwrap().starts_with("2F には"));
     assert_eq!(weights(&divided(), "rectangle"), weights(&plain().gable(), "rectangle"));
 }
 
