@@ -250,7 +250,7 @@ try {
   await shot(page, 'partition');
   await page.fill('#text', `${bare}${outer}`);
   await page.waitForFunction(() => /屋上 13\.25/.test(document.getElementById('result').textContent));
-  assert.match(await page.textContent('#result'), /面 RF の 13\.25 m² は、上に屋根がないので、屋上とみなしています/);
+  assert.match(await page.textContent('#result'), /面 RF の 13\.25 m² は、上が屋外なので、屋上とみなしています/);
   await page.fill('#text', bare);
   await page.waitForFunction(() => !/外皮による/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#problems'), /外皮がありません/);

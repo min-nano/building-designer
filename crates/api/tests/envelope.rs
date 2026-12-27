@@ -953,8 +953,10 @@ fn an_outdoor_floor_under_an_upper_face_stops() {
 fn faces_across_storeys_and_rooms_are_divided() {
     let weights = |h: &House| {
         let mut f = h.files();
-        let t = f.get_mut("floor-2.toml").unwrap();
-        *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
+        for name in ["floor-1.toml", "floor-2.toml"] {
+            let t = f.get_mut(name).unwrap();
+            *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
+        }
         let a = analyze(&f);
         let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?}", a.stops));
         ["weight-1", "weight-2"].map(|id| w.steps.iter().find(|s| s.id == id).unwrap().value)
@@ -978,4 +980,26 @@ fn faces_across_storeys_and_rooms_are_divided() {
     h.floors[1].2 = FULL;
     h.floors.remove(2);
     assert_near(&weights(&h), &[62.3870491345, 17.4527071530]);
+    // 2階の床と、上に何もないバルコニー。バルコニーを分けて書いた建物から、荷重を 1.70 でなく 1.21 にした値
+    let west = [1., 1., 3., 5.];
+    h.floors[0].2 = west;
+    h.faces = h.faces.lines().filter(|l| !l.starts_with(['L', 'A'])).map(|l| format!("{l}\n")).collect();
+    let balcony = 1.82 * 3.64 * (1.70 - 1.21);
+    assert_near(&weights(&h.walls("A", west, FIRST, SECOND)), &[56.8509751530 - balcony, 17.4527071530]);
+}
+
+/// 屋根はあるのに妻壁がない小屋裏は、屋上とみなさずに、入れる所を示して止める
+#[test]
+fn a_missing_gable_is_not_taken_as_a_terrace() {
+    let stops = |h: &House| h.analyze().stops;
+    assert!(stops(&plain().gable()).is_empty());
+    let s = stops(&without(plain().gable(), &["G1"]));
+    assert_eq!((s.len(), s[0].item.as_str()), (1, "surfaces.RF"), "{s:?}");
+    assert!(s[0].message.contains("外壁の書き忘れなら") && s[0].message.contains("で屋外とつながっています"));
+    // 下屋の横の壁
+    let s = stops(&without(lean_to(), &["L1"]));
+    assert!(
+        s.iter().any(|s| s.item == "surfaces.LF" && s.message.contains("上が屋外の所が 6.63 m²")),
+        "{s:?}"
+    );
 }

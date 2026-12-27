@@ -330,11 +330,11 @@ fn stops_outside_the_supported_range() {
         r#"["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]]"#,
         r#"{ at = ["X5", "Y5", "2F梁"], offset = [0, 910, 0] }, { at = ["X1", "Y5", "2F梁"], offset = [0, 910, 0] }]"#,
     );
-    // 実荷重では、2階の床と1枚で書いたバルコニーとして重さに入れ、床面積には入れない
-    let w = ok(&overhang);
-    near(value(&w, "area-2"), 3.64 * 3.64);
-    near(value(&w, "weight-1") - value(&ok(&sample()), "weight-1"), 3.64 * 0.91 * 1.21);
-    assert!(w.assumptions.iter().any(|a| a.starts_with("面 F2 の 3.31 m²") && a.contains("バルコニー")));
+    // 軒が上にかかるので、2階の床と1枚で書いた面では、バルコニーか外壁の位置の間違いか分からない
+    let a = analyze(&overhang);
+    assert!(a.wall_quantity.is_none());
+    assert_eq!((a.stops.len(), a.stops[0].item.as_str()), (1, "surfaces.F2"));
+    assert!(a.stops[0].message.contains("部屋の床とは面を分け"), "{}", a.stops[0].message);
     let overhang = overhang.into_iter().map(|(n, t)| (n, t.replace(ACTUAL, RECTANGLE))).collect();
     let a = analyze(&overhang);
     assert!(a.wall_quantity.is_none());

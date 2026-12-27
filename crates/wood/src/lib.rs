@@ -700,11 +700,20 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         // 部屋の外壁の書き忘れと、上に床のあるバルコニーを区別できない
         let is_under_face = some(f.outside_under_face);
         // 実荷重の屋上は、積載を見込まない設計もあるので、積載がなくても止めない。バルコニーでは積載を書いてもらう
-        if !is_outside || (actual && (live || outdoor.is_none()) && !is_under_face) {
+        // 上に屋根などがあるのに屋外とつながっていれば、妻壁などの書き忘れと区別できない。部屋の床を含まない面に
+        // 積載が書かれているときだけ、屋上やバルコニーのつもりとみなす
+        let is_meant = if f.opening.is_some() {
+            live && !some(f.wide_area(FloorUse::Floor))
+        } else {
+            live || outdoor.is_none()
+        };
+        if !is_outside || (actual && is_meant && !is_under_face) {
             continue;
         }
         let how = if is_under_face {
             "上に上の層の面(床か小屋梁面)がある屋外の床には、まだ対応していません"
+        } else if actual && f.opening.is_some() {
+            "上に屋根などがある屋上やバルコニーなら、部屋の床とは面を分け、live_load に積載を選んでください。見込まない場合も、0 の積載を作って選びます"
         } else if actual {
             "バルコニーなら、live_load に積載を選んでください。見込まない場合も、0 の積載を作って選びます"
         } else {
