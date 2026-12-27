@@ -79,21 +79,32 @@ pub(crate) fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
     over.map(|g| g.size[1].0).fold(0.0, f64::max)
 }
 
-/// 壁の上に載る横架材のせい。壁に沿う横架材があればそれだけを見て、
-/// 端の柱に直交して載るだけのものは数えない。沿うものがなければ、端の柱の上のもの
-fn beam_depth_over_wall(b: &Building, w: &Wall) -> f64 {
+/// 壁の上に載る横架材のせい。`halves` は両端の柱の、壁に沿う方向の寸法の半分。
+///
+/// 壁に沿う横架材が端から端まで架かっていれば、端の柱に直交して載る横架材は、
+/// 柱より幅が広く、壁の側へはみ出すものだけを数える。架かっていなければ、どれも数える
+fn beam_depth_over_wall(b: &Building, w: &Wall, halves: [f64; 2]) -> f64 {
     // [壁に沿う位置, 壁に直交する位置]
     let flat = |p: Point| if w.direction == Direction::X { [p.x.0, p.y.0] } else { [p.y.0, p.x.0] };
     let ([a0, n], [a1, _]) = (flat(w.from), flat(w.to));
-    let along = beams_at(b, w.top.z).filter(|m| {
+    let (low, high) = (a0.min(a1), a0.max(a1));
+    let span = |m: &Member| {
         let ([s, p], [t, q]) = (flat(m.from.at), flat(m.to.at));
         let on_line = (p - n).abs() < EPS_MM && (q - n).abs() < EPS_MM;
-        on_line && s.max(t).min(a0.max(a1)) - s.min(t).max(a0.min(a1)) > EPS_MM
+        let [s, t] = [s.min(t), s.max(t)];
+        (on_line && t.min(high) - s.max(low) > EPS_MM).then_some((s, t, m.size[1].0))
+    };
+    let mut along: Vec<_> = beams_at(b, w.top.z).filter_map(span).collect();
+    along.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let reach = along.iter().fold(low, |x, (s, t, _)| if *s < x + EPS_MM { x.max(*t) } else { x });
+    let covered = reach > high - EPS_MM;
+    let ends = [w.from, w.to].into_iter().zip(halves).flat_map(|(p, half)| {
+        beams_at(b, w.top.z)
+            .filter(move |m| on_segment(p, m.from.at, m.to.at))
+            .filter(move |m| !covered || (span(m).is_none() && m.size[0].0 / 2.0 > half + EPS_MM))
+            .map(|m| m.size[1].0)
     });
-    along.map(|g| g.size[1].0).reduce(f64::max).unwrap_or_else(|| {
-        let over = |p| beam_depth_over(b, w.top.z, p);
-        over(w.from).max(over(w.to))
-    })
+    along.iter().map(|(_, _, depth)| *depth).chain(ends).fold(0.0, f64::max)
 }
 
 /// 壁1枚分の枠
@@ -133,7 +144,7 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
     let outward = if inside { normal.map(|v| -v) } else { normal };
     WallFrame {
         inner: [c0[a] / 2.0, w.length().0 - c1[a] / 2.0],
-        z: [w.bottom.z.0, w.top.z.0 - beam_depth_over_wall(b, w)],
+        z: [w.bottom.z.0, w.top.z.0 - beam_depth_over_wall(b, w, [c0[a] / 2.0, c1[a] / 2.0])],
         along,
         outward,
         column_width: c0[n].max(c1[n]),

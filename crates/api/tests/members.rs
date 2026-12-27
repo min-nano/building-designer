@@ -193,16 +193,32 @@ fn a_wall_needs_height_below_the_beam() {
         assert!(messages(&f).is_empty(), "{spec} {:?}", messages(&f));
         assert!(!ifc(&f, Timestamp { unix_seconds: 0 }).unwrap().contains("(NaN"));
     }
-    // 壁に沿うせい 120 の梁があれば、端の柱に直交する G5 のせいは関係しない
-    let mut f = low("N", 250.0);
-    let t = f.get_mut("floor-1.toml").unwrap();
-    *t = t.replace(
-        "[members]\n",
-        "[members]\nG9 = { role = \"床小梁\", from = [\"X3\", \"Y3\", \"2F梁\"], to = [\"X1\", \"Y3\", \"2F梁\"], alignment = \"top\", size = [120, 120] }\n",
-    );
-    let a = analyze(&f);
-    let panel = a.bars.iter().find(|b| b.item == "walls.Q1").unwrap_or_else(|| panic!("{:?}", a.diagnostics));
-    assert_eq!(panel.depth, 250.0 - 120.0);
+    // 壁に沿うせい 120 の梁が端から端まで架かれば、端の柱に直交する G5 のせいは関係しない。
+    // 途中までのときと、G5 の幅が柱の面からはみ出すときは、G5 の下に納まる高さが要る
+    let beam = |id: &str, from: &str, to: &str| {
+        format!(
+            r#"{id} = {{ role = "床小梁", from = {from}, to = {to}, alignment = "top", size = [120, 120] }}"#
+        )
+    };
+    let (x1, x2, x3) = (r#"["X1", "Y3", "2F梁"]"#, r#"["X2", "Y3", "2F梁"]"#, r#"["X3", "Y3", "2F梁"]"#);
+    let half = r#"{ at = ["X2", "Y3", "2F梁"], offset = [300, 0, 0] }"#;
+    let jointed = format!("{}\n{}", beam("G8", x3, half), beam("G9", x2, half));
+    for (beams, width, fits) in [
+        (beam("G9", x3, x1), 120, true),
+        (jointed, 120, true),
+        (beam("G9", x2, half), 120, false),
+        (beam("G9", x3, x1), 180, false),
+    ] {
+        let mut f = low("N", 250.0);
+        let t = f.get_mut("floor-1.toml").unwrap();
+        *t = t.replace("[members]\n", &format!("[members]\n{beams}\n"));
+        let t = f.get_mut("floor-2.toml").unwrap();
+        assert_eq!(t.matches("size = [120, 270]").count(), 1);
+        *t = t.replace("size = [120, 270]", &format!("size = [{width}, 270]"));
+        let a = analyze(&f);
+        let depth = a.bars.iter().find(|b| b.item == "walls.Q1").map(|b| b.depth);
+        assert_eq!(depth, fits.then_some(250.0 - 120.0), "{beams} {width} {:?}", a.diagnostics);
+    }
     // 上に横架材が載らない腰壁
     let f = low("K", 200.0);
     let wainscot = f["floor-1.toml"].replace(
