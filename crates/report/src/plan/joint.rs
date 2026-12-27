@@ -8,6 +8,37 @@ const GAP: f64 = 0.3;
 /// 文字を柱からずらしてよい幅の、文字と柱が並ぶ幅からのゆとり mm
 const ROOM: f64 = 2.0;
 
+/// 引き出し線なしで、柱のそばの文字とみなす間 mm
+const NEAR: f64 = 0.8;
+/// 文字の枠の中の、左右と上下の余白 mm。引き出し線は、枠でなく見える文字まで引く
+const MARGIN: [f64; 2] = [0.4, 0.3];
+/// ほかの柱との間が、自分の柱との間よりこれだけ広くなければ、どちらの文字か分かりにくいとみなす mm
+const CLEAR: f64 = 0.5;
+
+/// 四角 `rect` の中で、`p` に一番近い点
+fn nearest(rect: Rect, (x, y): At) -> At {
+    let Rect([left, top, right, bottom]) = rect;
+    (x.clamp(left, right), y.clamp(top, bottom))
+}
+
+/// 柱と文字の引き出し線の両端。文字が柱のそばにあり、ほかの柱と紛れなければ None
+fn leader(own: Rect, others: &[Rect], label: Rect) -> Option<[At; 2]> {
+    let gap = |r: &Rect| {
+        let (a, b) = (r.0, label.0);
+        let apart = |i: usize| (a[i].max(b[i]) - a[i + 2].min(b[i + 2])).max(0.0);
+        apart(0).hypot(apart(1))
+    };
+    let distance = gap(&own);
+    let other = others.iter().filter(|r| **r != own).map(gap).fold(f64::INFINITY, f64::min);
+    if distance <= NEAR && other >= distance + CLEAR {
+        return None;
+    }
+    let Rect([left, top, right, bottom]) = own;
+    // 柱の角でなく中心へ向けて引き、柱の縁で止める
+    let end = nearest(label, ((left + right) / 2.0, (top + bottom) / 2.0));
+    Some([nearest(own, end), end])
+}
+
 /// 縮尺 1/`scale` の平面図。柱のそばに、柱頭と柱脚の接合方法の符号を書く
 pub fn joint_plan(b: &Building, w: &WallQuantity, storey: usize, scale: u32) -> String {
     let mut s = String::new();
@@ -50,7 +81,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, scale: u3
         if low == edge { -1.0 } else { 1.0 }
     };
     let walls: Vec<&Wall> = b.storey_walls(storey).collect();
-    let mut fixed: Vec<Rect> = columns.iter().map(|(p, size)| Rect::around(at(*p), *size)).collect();
+    let posts: Vec<Rect> = columns.iter().map(|(p, size)| Rect::around(at(*p), *size)).collect();
+    let mut fixed = posts.clone();
     for wall in &walls {
         let ends = [at(wall.from), at(wall.to)];
         fixed.extend(wall_rects(b, &paper, wall, ends, side(wall.direction, ends[0])));
@@ -90,8 +122,35 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, scale: u3
         let ends = [at(wall.from), at(wall.to)];
         wall_shape(&mut c, b, &paper, wall, ends, side(wall.direction, ends[0]))?;
     }
+    for ((center, size, _), r) in labels.iter().zip(&requests) {
+        let own = posts.iter().find(|p| p.overlap(&Rect::around(r.middle, [0.1; 2])) > 0.0);
+        let line = own.and_then(|own| {
+            leader(*own, &posts, Rect::around(*center, [0, 1].map(|i| size[i] - 2.0 * MARGIN[i])))
+        });
+        if let Some([from, to]) = line {
+            c.line(from, to, COLUMN)?;
+        }
+    }
     for (center, size, t) in labels {
         c.cell(center, size, "center", false, &t)?;
     }
     write!(c.s, "}})")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaders_are_drawn_only_when_a_label_may_be_misread() {
+        let post = |x: f64, y: f64| Rect::around((x, y), [1.0; 2]);
+        let label = |x: f64, y: f64| Rect::around((x, y), [2.0; 2]);
+        let own = post(10.0, 10.0);
+        // 柱のすぐ上にあり、ほかの柱は遠い
+        assert_eq!(leader(own, &[own, post(20.0, 10.0)], label(10.0, 8.0)), None);
+        // 柱から離れた。柱の縁から、文字の一番近い角まで引く
+        assert_eq!(leader(own, &[own], label(7.0, 7.0)), Some([(9.5, 9.5), (8.0, 8.0)]));
+        // 自分の柱のそばでも、ほかの柱にも同じくらい近い
+        assert!(leader(own, &[own, post(8.0, 10.0)], label(9.0, 8.0)).is_some());
+    }
 }
