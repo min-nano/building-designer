@@ -75,7 +75,6 @@ export class Viewer {
   private running = false;
   private fly: { a: Camera; b: Camera; t0?: number } | null = null;
   private glide: { v: [number, number]; f: (x: number, y: number) => void; t: number } | null = null;
-  private pivot: Vec3 | null = null;
 
   constructor(private canvas: HTMLCanvasElement, private overlay: HTMLElement) {
     const gl = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' });
@@ -350,16 +349,13 @@ export class Viewer {
     this.cam.d = d1;
     this.cam.t = mix(mix(this.cam.t, r, ((nx * this.W) / this.H) * k), q, ny * k);
   }
-  /** 指やカーソルの下の部材を中心に回す */
+  /** 画面の中心(見ている点)を軸に回す。押した位置では軸を変えない */
   private turn = (dx: number, dy: number) => {
-    const P = this.pivot ?? this.cam.t, a = this.axes(), w = mix(P, this.cam.t, -1), c = [dot(a.r, w), dot(a.q, w), dot(a.d, w)] as const;
     this.cam.y -= dx * 0.006;
     this.cam.p = Math.min(1.5707, Math.max(-0.3, this.cam.p + dy * 0.006));
-    const n = this.axes();
-    this.cam.t = mix(mix(mix(P, n.r, -c[0]), n.q, -c[1]), n.d, -c[2]);
   };
 
-  private pick([nx, ny]: [number, number]): { bar: Bar; point: Vec3 } | null {
+  private pick([nx, ny]: [number, number]): Bar | null {
     const { d, r, q, e } = this.axes(), v = mix(mix(mix([0, 0, 0], d, -1), r, (nx * this.T * this.W) / this.H), q, ny * this.T);
     let best = Infinity, hit: Bar | null = null;
     this.bars.forEach((bar, i) => {
@@ -375,7 +371,7 @@ export class Viewer {
       });
       if (lo <= hi && lo < best) { best = lo; hit = bar; }
     });
-    return hit && { bar: hit, point: mix(e, v, best) };
+    return hit;
   }
 
   private listen() {
@@ -394,7 +390,7 @@ export class Viewer {
       stop();
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button });
       vel = [0, 0]; vt = e.timeStamp;
-      if (touches.size === 1) { moved = gliding ? 99 : 0; wasTwo = false; this.pivot = this.pick(this.at(e))?.point ?? null; } else { moved = 99; wasTwo = true; }
+      if (touches.size === 1) { moved = gliding ? 99 : 0; wasTwo = false; } else { moved = 99; wasTwo = true; }
     });
     cv.addEventListener('pointermove', (e) => {
       const o = touches.get(e.pointerId);
@@ -424,7 +420,7 @@ export class Viewer {
       touches.delete(e.pointerId);
       if (e.type !== 'pointerup') return;
       if (!touches.size && moved <= 6 && !o.button) {
-        const bar = this.pick(this.at(e))?.bar ?? null;
+        const bar = this.pick(this.at(e));
         if (e.timeStamp - tapT < 320 && Math.hypot(e.clientX - tapP[0]!, e.clientY - tapP[1]!) < 30) { tapT = 0; this.focus(bar); }
         else { tapT = e.timeStamp; tapP = [e.clientX, e.clientY]; }
         this.select(bar);
@@ -459,7 +455,7 @@ export class Viewer {
       if (e.ctrlKey) { this.zoom(Math.exp(limit(e.deltaY * k, 40) * 0.012), this.at(e)); this.draw(); return; }
       const g = this.wheelDevice === 'auto' ? guess(e) : this.wheelDevice;
       wheelT = e.timeStamp; seen = g;
-      if (g === 'pad' && e.altKey) { this.pivot = null; this.turn(-e.deltaX, -e.deltaY); }
+      if (g === 'pad' && e.altKey) this.turn(-e.deltaX, -e.deltaY);
       else if (g === 'pad') this.pan(-e.deltaX * k, -e.deltaY * k);
       else this.zoom(Math.exp(limit((e.deltaY || e.deltaX) * k, 120) * 0.0022), this.at(e));
       this.draw();
@@ -480,7 +476,7 @@ export class Viewer {
     gesture('gestureend', () => { last = null; });
     cv.addEventListener('keydown', (e) => {
       const step = ({ ArrowLeft: [-13, 0], ArrowRight: [13, 0], ArrowUp: [0, 10], ArrowDown: [0, -10] } as Record<string, [number, number]>)[e.key];
-      if (step) { e.preventDefault(); this.pivot = null; this.turn(...step); }
+      if (step) { e.preventDefault(); this.turn(...step); }
       else if (e.key === '+' || e.key === '-') this.zoom(e.key === '+' ? 0.88 : 1.14, [0, 0]);
       else if (e.key === 'Escape') { this.select(null); this.onSelect(null); }
       this.draw();
