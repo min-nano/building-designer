@@ -5,10 +5,10 @@ use bd_model::Rectangle;
 use bd_wood::{FloorArea, meters};
 
 /// 算定範囲の縁と、長方形の境
-const EDGE: Pen = Pen(LineWidth::Thick, "#000000", false);
-const DIVISION: Pen = Pen(LineWidth::Fine, "#000000", false);
-/// 床のない所の縁と対角線
-const VOID: Pen = Pen(LineWidth::ExtraFine, "#555555", false);
+const EDGE: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
+const DIVISION: Pen = Pen(LineWidth::Fine, "#000000", Dash::Solid);
+/// 床のない所の縁と対角線。二点鎖線
+const VOID: Pen = Pen(LineWidth::ExtraFine, "#555555", Dash::DoubleChain);
 /// 長方形の符号の文字の大きさ pt。小さい長方形では下限まで縮める
 const MARK: f64 = 10.0;
 /// 図と表の間 mm

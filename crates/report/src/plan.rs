@@ -74,21 +74,31 @@ const TOTAL_GAP: f64 = 1.67;
 /// 壁の記号の文字。中心、枠の大きさ、本文
 type Label = (At, [f64; 2], String);
 
-/// 線の太さ、色、一点鎖線かどうか
+/// 線の種類
 #[derive(Clone, Copy)]
-struct Pen(LineWidth, &'static str, bool);
+enum Dash {
+    Solid,
+    /// 一点鎖線
+    Chain,
+    /// 二点鎖線
+    DoubleChain,
+}
+
+/// 線の太さ、色、種類
+#[derive(Clone, Copy)]
+struct Pen(LineWidth, &'static str, Dash);
 
 /// 寸法線
-const DIMENSION_PEN: Pen = Pen(LineWidth::Fine, "#999999", false);
+const DIMENSION_PEN: Pen = Pen(LineWidth::Fine, "#999999", Dash::Solid);
 /// 基準線と寸法補助線
-const GRID: Pen = Pen(LineWidth::Fine, "#999999", true);
-const LEADER: Pen = Pen(LineWidth::Fine, "#777777", false);
+const GRID: Pen = Pen(LineWidth::Fine, "#999999", Dash::Chain);
+const LEADER: Pen = Pen(LineWidth::Fine, "#777777", Dash::Solid);
 /// 柱の輪郭。対角線がつぶれるほど小さい柱では、輪郭も極細線にする
-const COLUMN: Pen = Pen(LineWidth::Fine, "#000000", false);
-const SMALL_COLUMN: Pen = Pen(LineWidth::ExtraFine, "#000000", false);
+const COLUMN: Pen = Pen(LineWidth::Fine, "#000000", Dash::Solid);
+const SMALL_COLUMN: Pen = Pen(LineWidth::ExtraFine, "#000000", Dash::Solid);
 /// 小さい柱とみなす幅 mm(紙の上)
 const SMALL: f64 = 1.5;
-const DIAGONAL: Pen = Pen(LineWidth::ExtraFine, "#000000", false);
+const DIAGONAL: Pen = Pen(LineWidth::ExtraFine, "#000000", Dash::Solid);
 /// 床の色
 const FLOOR: &str = "#f8f2e9";
 /// 壁の形の色
@@ -329,8 +339,12 @@ struct Canvas<'s> {
 }
 
 impl Canvas<'_> {
-    fn stroke(&self, Pen(width, color, chain): Pen) -> String {
-        let dash = if chain { "(array: (4mm, 0.7mm, 0.5mm, 0.7mm), phase: 0mm)" } else { "none" };
+    fn stroke(&self, Pen(width, color, dash): Pen) -> String {
+        let dash = match dash {
+            Dash::Solid => "none",
+            Dash::Chain => "(array: (4mm, 0.7mm, 0.5mm, 0.7mm), phase: 0mm)",
+            Dash::DoubleChain => "(array: (4mm, 0.7mm, 0.5mm, 0.7mm, 0.5mm, 0.7mm), phase: 0mm)",
+        };
         format!("(thickness: {:.3}mm, paint: rgb(\"{color}\"), dash: {dash})", width.mm() / self.fit)
     }
 
@@ -451,11 +465,11 @@ fn draw_shapes(c: &mut Canvas, shapes: &[Shape], from: At, to: At, across: At) -
     let path = |points: &[[f64; 2]]| points.iter().map(|p| at(*p)).collect::<Vec<At>>();
     for shape in shapes {
         match shape {
-            Shape::Polygon(width, p) => c.polygon(&path(p), "none", Pen(*width, WALL, false))?,
+            Shape::Polygon(width, p) => c.polygon(&path(p), "none", Pen(*width, WALL, Dash::Solid))?,
             Shape::Fill(p) => c.fill(&path(p), WALL)?,
-            Shape::Line(width, p) => c.path(&path(p), Pen(*width, WALL, false))?,
+            Shape::Line(width, p) => c.path(&path(p), Pen(*width, WALL, Dash::Solid))?,
             Shape::Circle(width, center, r) => {
-                let stroke = c.stroke(Pen(*width, WALL, false));
+                let stroke = c.stroke(Pen(*width, WALL, Dash::Solid));
                 let (x, y) = at(*center);
                 writeln!(
                     c.s,
