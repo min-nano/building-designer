@@ -13,13 +13,12 @@
   <p id="name"></p>
   <div class="actions">
     <button id="open">開く</button>
-    <button id="open-folder" aria-label="フォルダを開く">フォルダ<span>を開く</span></button>
+    <button id="save">保存</button>
     <button id="undo" disabled>元に戻す</button>
     <button id="ifc">IFC</button>
     <button id="pdf" class="main">計算書PDF</button>
   </div>
-  <input id="files" type="file" multiple accept=".toml" hidden>
-  <input id="folder" type="file" webkitdirectory hidden>
+  <input id="files" type="file" multiple accept=".toml,.zip" hidden>
 </header>
 <nav id="views" aria-label="表示の切り替え">
   <button data-to="input">入力</button><button data-to="model">3D</button><button data-to="result">結果</button>

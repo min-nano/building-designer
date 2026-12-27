@@ -2,11 +2,11 @@
 // 使い方: npm run build のあと node test/e2e.mjs [画像の保存先]
 // 環境変数 COVERAGE を付けて両方を動かすと、カバレッジを web/coverage/lcov.info に書く。
 import assert from 'node:assert/strict';
-import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import { extname } from 'node:path';
+import { strToU8, zipSync } from 'fflate';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const dist = `${import.meta.dirname}/../dist`;
@@ -29,7 +29,7 @@ const report = CoverageReport && new CoverageReport({
   outputDir: `${import.meta.dirname}/../coverage`,
   reports: ['lcovonly', 'console-details'],
   entryFilter: (e) => e.url.endsWith('/main.js'),
-  sourceFilter: (path) => !path.includes('/gen/'),
+  sourceFilter: (path) => !path.includes('/gen/') && !path.includes('node_modules/'),
   sourcePath: (path) => `web/${path.slice(path.indexOf('src/'))}`,
 });
 const startCoverage = async (page) => { if (report) await page.coverage.startJSCoverage(); };
@@ -421,44 +421,83 @@ try {
   assert.match(await page.evaluate(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart, t.selectionEnd); }), /^W2 = .*X9.*\}$/);
   await page.click('#undo');
 
-  // フォルダごと開くと、サブフォルダのファイルもパスを保って読み込む。濁点の分かれた名前でも import と合う。project.toml のないフォルダでは何も変えない
-  const folder = mkdtempSync(`${tmpdir()}/bd-e2e-`);
-  try {
-    cpSync(parts, folder, { recursive: true });
-    mkdirSync(`${folder}/${'パーツ'.normalize('NFD')}`);
-    renameSync(`${folder}/floor-1.toml`, `${folder}/${'パーツ'.normalize('NFD')}/floor-1.toml`);
-    for (const n of readdirSync(folder).filter((n) => n.endsWith('.toml'))) {
-      writeFileSync(`${folder}/${n}`, readFileSync(`${folder}/${n}`, 'utf8').replaceAll('"floor-1.toml"', '"パーツ/floor-1.toml"'));
+  // ZIP を開くと、サブフォルダのファイルもパスを保って読み込む
+  const raw = Object.fromEntries(readdirSync(parts).map((n) => [n, readFileSync(`${parts}/${n}`, 'utf8')]));
+  const nfd = 'パーツ'.normalize('NFD');
+  /** 1階をサブフォルダ `dir` に移した物件。import には `written` と書く */
+  const nested = (dir, written = dir) => {
+    const { 'floor-1.toml': floor, ...rest } = raw;
+    return { ...rest, 'project.toml': raw['project.toml'].replace('"floor-1.toml"', `"${written}/floor-1.toml"`), [`${dir}/floor-1.toml`]: floor };
+  };
+  const under = (dir, tree) => Object.fromEntries(Object.entries(tree).map(([n, t]) => [`${dir}/${n}`, t]));
+  const zip = (tree) => Buffer.from(zipSync(Object.fromEntries(Object.entries(tree).map(([n, t]) => [n, typeof t === 'string' ? strToU8(t) : t]))));
+  /** UTF-8 の印を外し、名前のバイトを `rename` で置き換える(長さは同じにする) */
+  const unflag = (buffer, rename = (b) => b) => {
+    const b = Buffer.from(buffer);
+    for (let i = 0; i < b.length - 4; i++) {
+      const [flag, length, at] = { 0x04034b50: [6, 26, 30], 0x02014b50: [8, 28, 46] }[b.readUInt32LE(i)] ?? [];
+      if (!flag) continue;
+      b.writeUInt16LE(b.readUInt16LE(i + flag) & ~2048, i + flag);
+      const name = b.subarray(i + at, i + at + b.readUInt16LE(i + length));
+      rename(Buffer.from(name)).copy(name);
     }
-    writeFileSync(`${folder}/memo.txt`, 'メモ');
-    writeFileSync(`${folder}/._roof.toml`, '');
-    await page.setInputFiles('#folder', folder);
-    await page.waitForFunction(() => 'パーツ/floor-1.toml' in window.app.files());
-    assert.equal(await page.evaluate(() => Object.keys(window.app.files()).length), 6);
+    return b;
+  };
+  const choose = (...list) => page.setInputFiles('#files', list.map(([name, buffer]) => ({ name, mimeType: 'application/octet-stream', buffer })));
+  const keys = () => page.evaluate(() => Object.keys(window.app.files()).sort());
+  const opens = async (buffer, floor) => {
+    await page.fill('#text', '');
+    await choose(['物件.zip', buffer]);
+    await page.waitForFunction((name) => window.app.analysis().files.includes(name), floor);
+    assert.equal((await keys()).length, 6);
     assert.equal(await page.textContent('#result table'), before);
     assert.equal(await page.textContent('#tabs [aria-selected=true]'), 'project');
-    // import も濁点の分かれた形で書かれていれば、その名前のまま読み込む
-    const entry = readFileSync(`${folder}/project.toml`, 'utf8');
-    writeFileSync(`${folder}/project.toml`, entry.replace('パーツ', 'パーツ'.normalize('NFD')));
-    await page.setInputFiles('#folder', folder);
-    await page.waitForFunction((name) => window.app.analysis().files.includes(name), `${'パーツ'.normalize('NFD')}/floor-1.toml`);
-    assert.equal(await page.textContent('#result table'), before);
-    // 前に開いていた物件の書き方には左右されない
-    writeFileSync(`${folder}/project.toml`, entry);
-    await page.setInputFiles('#folder', folder);
-    await page.waitForFunction(() => window.app.analysis().files.includes('パーツ/floor-1.toml'));
-    await page.setInputFiles('#folder', `${folder}/${'パーツ'.normalize('NFD')}`);
-    await page.waitForFunction(() => /直下に project\.toml がありません/.test(document.getElementById('toast').textContent));
-    assert.equal(await page.evaluate(() => Object.keys(window.app.files()).length), 6);
-    // 読めないファイルがあれば知らせ、何も変えない
-    await page.evaluate(() => { File.prototype.text = () => Promise.reject(new Error('読めない')); });
-    await page.setInputFiles('#folder', folder);
-    await page.waitForFunction(() => /ファイルを読めませんでした: 読めない/.test(document.getElementById('toast').textContent));
-    await page.evaluate(() => { delete File.prototype.text; });
-    await page.evaluate(() => document.getElementById('folder').dispatchEvent(new Event('change')));
-    assert.equal(await page.evaluate(() => Object.keys(window.app.files()).length), 6);
-  } finally {
-    rmSync(folder, { recursive: true });
+  };
+  await opens(zip(nested('パーツ')), 'パーツ/floor-1.toml');
+  // 1段下に入っていて、macOS の加えるファイルや、関係のないファイルがあってもよい
+  const extras = { '__MACOSX/物件/._project.toml': 'x', '物件/._roof.toml': 'x', '物件/図.png': 'x', '物件/../out.toml': 'x', 'other/walls.toml': 'x' };
+  await opens(zip({ ...under('物件', nested('パーツ')), ...extras }), 'パーツ/floor-1.toml');
+  // macOS の、印のない UTF-8 で濁点の分かれた名前。import も分かれた形なら、そのまま使う
+  await opens(unflag(zip(nested(nfd, 'パーツ'))), 'パーツ/floor-1.toml');
+  await opens(unflag(zip(nested(nfd))), `${nfd}/floor-1.toml`);
+  await opens(zip(nested(nfd, 'パーツ')), 'パーツ/floor-1.toml'); // 前に開いていた物件の書き方には左右されない
+  // Windows の、Shift_JIS の名前と \ の区切り。「表」は2バイト目が \ と同じ
+  const sjis = (b) => Buffer.from(b.toString('latin1').replace('ZZ/', '\x95\x5c\\'), 'latin1');
+  await opens(unflag(zip(nested('ZZ', '表')), sjis), '表/floor-1.toml');
+
+  // 保存すると ZIP になり、開き直すと同じ入力に戻る。1つのファイルなら project.toml のまま保存する
+  const saveInput = async () => {
+    const [d] = await Promise.all([page.waitForEvent('download'), page.click('#save')]);
+    return [d.suggestedFilename(), readFileSync(await d.path())];
+  };
+  const inputs = await page.evaluate(() => window.app.files());
+  const archive = await saveInput();
+  assert.match(archive[0], /^見本.*\.zip$/);
+  await choose(['project.toml', Buffer.from(good)]);
+  await page.waitForFunction(() => Object.keys(window.app.files()).length === 1);
+  const [single, body] = await saveInput();
+  assert.deepEqual([single, body.toString()], ['project.toml', good]);
+  await choose(archive);
+  await page.waitForFunction(() => Object.keys(window.app.files()).length === 6);
+  assert.deepEqual(await page.evaluate(() => window.app.files()), inputs);
+
+  // 開けない ZIP は理由を示し、今の入力を変えない
+  const locked = zip({ 'project.toml': good });
+  locked.fill(0xff, 42, 60); // 圧縮した中身を壊す
+  for (const [list, reason] of [
+    [[['a.zip', Buffer.from('ZIP ではない')]], /ZIP として読めません/],
+    [[['a.zip', zip({ 'a/walls.toml': 'a = 1' })]], /project\.toml がありません/],
+    [[['a.zip', zip({ ...under('A', raw), ...under('B', raw) })]], /2つ以上あります/],
+    [[['a.zip', zip({ ...raw, 'big.toml': new Uint8Array(10_000_001) })]], /大きすぎます/],
+    [[['a.zip', locked]], /取り出せません/],
+    [[['a.zip', zip({ 'project.toml': Uint8Array.of(0x95, 0x5c) })]], /project\.toml は UTF-8/],
+    [[['a.zip', zip(raw)], ['b.toml', Buffer.from('')]], /1つだけ/],
+  ]) {
+    await page.evaluate(() => { document.getElementById('toast').textContent = ''; });
+    await choose(...list);
+    await page.waitForFunction(() => document.getElementById('toast').textContent);
+    assert.match(await page.textContent('#toast'), reason);
+    assert.deepEqual(await page.evaluate(() => window.app.files()), inputs);
   }
 
   // ファイルを選ばずに閉じたときは、何も変えない

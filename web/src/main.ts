@@ -1,3 +1,4 @@
+import { pack, unpack } from './archive';
 import * as engine from './engine';
 import type { Aggregation, Analysis, Bar, Files } from './types';
 import { LAYERS, Viewer } from './viewer';
@@ -293,8 +294,9 @@ declare global {
   }
 }
 
-async function save(data: BlobPart, type: string, extension: string) {
-  const name = `${(analysis.building?.name ?? 'building').replace(/[\\/:*?"<>|\s]+/g, '_')}.${extension}`;
+const named = (extension: string) => `${(analysis.building?.name ?? 'building').replace(/[\\/:*?"<>|\s]+/g, '_')}.${extension}`;
+
+async function save(data: BlobPart, type: string, name: string) {
   const blob = new Blob([data], { type });
   if (window.hostSave) {
     await window.hostSave(name, blob);
@@ -306,14 +308,22 @@ async function save(data: BlobPart, type: string, extension: string) {
   toast(`${name} を書き出しました`);
 }
 
+// 入力に誤りがあっても保存できる。ファイルが1つなら、そのまま開き直せる名前で、分かれていれば ZIP にまとめる
+$('save').onclick = async () => {
+  const only = Object.keys(files).length === 1 ? files[ENTRY] : undefined;
+  try {
+    if (only !== undefined) await save(only, 'application/toml', ENTRY);
+    else await save(pack(files), 'application/zip', named('zip'));
+  } catch (e) { toast(`保存できませんでした: ${(e as Error).message}`); }
+};
 $('ifc').onclick = async () => {
-  try { await save(engine.ifc(files), 'application/x-step', 'ifc'); } catch (e) { toast(`IFCを書き出せませんでした: ${e}`); }
+  try { await save(engine.ifc(files), 'application/x-step', named('ifc')); } catch (e) { toast(`IFCを書き出せませんでした: ${e}`); }
 };
 $('pdf').onclick = async () => {
   const b = $<HTMLButtonElement>('pdf');
   b.disabled = true;
   toast('計算書を作っています。初回はフォントを読むため時間がかかります', true);
-  try { await save(await engine.pdf(files), 'application/pdf', 'pdf'); } catch (e) { toast(`計算書を作れませんでした: ${(e as Error).message}`); }
+  try { await save(await engine.pdf(files), 'application/pdf', named('pdf')); } catch (e) { toast(`計算書を作れませんでした: ${(e as Error).message}`); }
   b.disabled = !analysis.wall_quantity;
 };
 
@@ -328,41 +338,32 @@ text.oninput = () => change({ ...files, [current]: text.value }, true);
 text.onscroll = () => { $('lines').scrollTop = text.scrollTop; };
 $('undo').onclick = () => { const u = undo.pop(); if (u) { files = u.files; recalc(); } };
 $('open').onclick = () => $('files').click();
-/** 選んだファイルを読む。1つでも読めなければ知らせて null を返す */
-async function read(input: HTMLInputElement): Promise<Files | null> {
-  // フォルダで選んだときは、選んだフォルダの中での位置を名前にし、入力でないファイルと、macOS が付け足す「._」のファイルを除く
-  const inside = (f: File) => f.webkitRelativePath.split('/').slice(1);
-  const list = [...(input.files ?? [])].filter((f) => !input.webkitdirectory || (f.name.endsWith('.toml') && !f.name.startsWith('._')));
-  try {
-    const read = await Promise.all(list.map(async (f) => [inside(f).join('/') || f.name, await f.text()] as const));
-    // macOS では濁点などが分かれた名前になることがある。その形で import に書かれていなければ、ふつうに打つ文字の形にそろえる
-    // project.toml を含むときは今の物件と入れ替わるので、今の物件の書き方は見ない
-    const texts = [...read.map(([, body]) => body), ...(read.some(([name]) => name === ENTRY) ? [] : Object.values(files))];
-    return Object.fromEntries(read.map(([name, body]) => [texts.some((t) => t.includes(name)) ? name : name.normalize('NFC'), body]));
-  } catch (e) {
-    toast(`ファイルを読めませんでした: ${(e as Error).message}`);
-    return null;
-  } finally { input.value = ''; }
+/** 選んだファイルを読む。ZIP は、ほかと混ぜずに1つだけ選ぶ */
+async function read(list: File[]): Promise<Files> {
+  const zip = list.find((f) => /\.zip$/i.test(f.name));
+  if (zip && list.length > 1) throw new Error('ZIP は1つだけを選んでください');
+  const opened = Object.entries(zip
+    ? unpack(new Uint8Array(await zip.arrayBuffer()), ENTRY)
+    : Object.fromEntries(await Promise.all(list.map(async (f) => [f.name, await f.text()] as const))));
+  // macOS では濁点などが分かれた名前になることがある。その形で import に書かれていなければ、ふつうに打つ文字の形にそろえる。
+  // project.toml を含むときは今の物件と入れ替わるので、今の物件の書き方は見ない
+  const texts = [...opened.map(([, body]) => body), ...(opened.some(([name]) => name === ENTRY) ? [] : Object.values(files))];
+  return Object.fromEntries(opened.map(([name, body]) => [texts.some((t) => t.includes(name)) ? name : name.normalize('NFC'), body]));
 }
 
 $<HTMLInputElement>('files').onchange = async (e) => {
-  const next = await read(e.target as HTMLInputElement), first = Object.keys(next ?? {})[0];
-  if (!next || !first) return;
+  const input = e.target as HTMLInputElement, list = [...(input.files ?? [])];
+  if (!list.length) return;
+  let next: Files;
+  try {
+    next = await read(list);
+  } catch (e) {
+    toast(`開けませんでした: ${(e as Error).message}`);
+    return;
+  } finally { input.value = ''; }
   // project.toml を含まないときは、今の物件に加えるモジュールとして扱う
   change(ENTRY in next ? next : { ...files, ...next });
-  openFile(ENTRY in next ? ENTRY : first);
-};
-// フォルダを選べないブラウザでは出さない
-$('open-folder').hidden = !('webkitdirectory' in HTMLInputElement.prototype);
-$('open-folder').onclick = () => $('folder').click();
-$<HTMLInputElement>('folder').onchange = async (e) => {
-  const input = e.target as HTMLInputElement;
-  if (!input.files?.length) return;
-  const next = await read(input);
-  if (!next) return;
-  if (!(ENTRY in next)) { toast(`選んだフォルダの直下に ${ENTRY} がありません`); return; }
-  change(next);
-  openFile(ENTRY);
+  openFile(ENTRY in next ? ENTRY : Object.keys(next)[0]!);
 };
 
 function layers() {
