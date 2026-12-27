@@ -1303,7 +1303,10 @@ fn an_attic_over_the_outside_needs_a_soffit() {
         .walls("A", west, FIRST, SECOND)
         .walls("B", west, SECOND, ROOF)
         .gable();
-    for (h, is_terrace) in [(over_terrace, true), (over_ground, false)] {
+    // 真下の下屋の小屋梁面は、下屋の屋根に覆われている
+    let mut over_lean_to = without(lean_to(), &["R", "R1", "R2", "R3"]).gable();
+    over_lean_to.floors[3].2 = FULL;
+    for (h, is_terrace) in [(over_terrace, true), (over_ground, false), (over_lean_to, false)] {
         let files = |h: &House| if is_terrace { outdoor(h.files(), "天井断熱", "") } else { h.files() };
         let s = stops(&files(&h));
         assert!(

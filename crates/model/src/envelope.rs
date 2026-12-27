@@ -375,7 +375,7 @@ pub struct FloorSpace {
     #[serde(skip)]
     pub thin: Vec<(FloorUse, SquareMeter)>,
     /// 上が屋内か、面が屋外床なのに、真下が屋外の面積。軒天(下向きの外壁)か、下の階の床の書き忘れ。
-    /// 真下に下の階の床があるときは、外壁の書き忘れとして、その床で数えるので入れない
+    /// 真下の床の上も屋外のときは、外壁の書き忘れとして、その床で数えるので入れない
     pub open_below: SquareMeter,
     /// 屋根などが上にあるのに、上の空間が屋外とつながっているときの、入れる所の位置
     pub opening: Option<Vec3>,
@@ -859,12 +859,13 @@ impl Model {
             }
             let part = &mut floors[f];
             let is_indoor = matches!(is, FloorUse::Floor | FloorUse::UnderAttic);
-            let has_floor_below = (self.of_cell[space.cell].start..=under)
+            // 真下に、同じ屋外に面する床があるか。あいだに下屋の屋根などがあれば、その床では知らせない
+            let is_told_below = (self.of_cell[space.cell].start..=under)
                 .rev()
-                .find_map(|i| self.floor_of(self.spaces[i].below))
-                .is_some_and(|f| b.floors[f].role == FloorRole::Floor);
+                .find_map(|i| Some((i, self.floor_of(self.spaces[i].below)?)))
+                .is_some_and(|(i, f)| b.floors[f].role == FloorRole::Floor && outside[i].is_some());
             let needs_back = is_indoor || b.floors[f].role == FloorRole::Outdoor;
-            if needs_back && outside[under].is_some() && !has_floor_below && !cell.is_thin() {
+            if needs_back && outside[under].is_some() && !is_told_below && !cell.is_thin() {
                 part.open_below.0 += area;
             }
             add(&mut part.parts, is, area);
