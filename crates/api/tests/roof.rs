@@ -307,3 +307,35 @@ fn a_wall_must_reach_the_roof_beams_at_its_place() {
     // 東の壁は、低い軒桁より高い所まで書いてある
     assert_eq!(ok(&f).uncounted, ["W22", "W24", "W27", "W28"]);
 }
+
+/// 厚み 100 mm の外壁と陸屋根の箱の見付面積。下屋の屋根に載る2階の外壁も、外へ 100 mm 出る。期待値は手計算による
+#[test]
+fn the_wind_area_of_boxes_follows_the_finished_faces() {
+    let areas = |f: &Files| -> Vec<f64> {
+        analyze(f)
+            .wall_quantity
+            .unwrap_or_else(|| panic!("{:?}", analyze(f).stops))
+            .projections
+            .iter()
+            .flat_map(|p| p.areas.iter().map(|a| a.0))
+            .collect()
+    };
+    let near = |found: Vec<f64>, expected: [f64; 4]| {
+        assert!(found.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-6), "{found:?} と {expected:?}");
+    };
+    // 屋根の仕上げ面は 6.122 m。数えるのは 1.9 m と 4.7 m より上
+    let whole = [3.84 * 4.222, 3.84 * 1.422];
+    near(areas(&faces(&[WHOLE], &[WHOLE], &[WHOLE])), [whole[0], whole[1], whole[0], whole[1]]);
+    // 東の半分は平屋で、下屋の屋根の仕上げ面は 3.422 m
+    let mut f = faces(&[WHOLE], &[WHOLE], &[WEST]);
+    let t = f.get_mut("floor-2.toml").unwrap();
+    let outdoor = ["W22 ", "W24 ", "W27 ", "W28 "];
+    *t = t.lines().filter(|l| !outdoor.iter().any(|w| l.starts_with(w))).collect::<Vec<_>>().join("\n");
+    near(areas(&f), [whole[0], whole[1], 3.84 * 1.522 + 2.02 * 2.7, 2.02 * 1.422]);
+    // 2階が東へ張り出す建物では、裏の面も下へ 100 mm 出る
+    let mut f = faces(&[WEST], &[WHOLE], &[WHOLE]);
+    let t = f.get_mut("floor-1.toml").unwrap();
+    let outdoor = ["W2 ", "W4 ", "W7 ", "W8 "];
+    *t = t.lines().filter(|l| !outdoor.iter().any(|w| l.starts_with(w))).collect::<Vec<_>>().join("\n");
+    near(areas(&f), [whole[0], whole[1], 3.84 * 2.9 + 2.02 * 1.322, whole[1]]);
+}

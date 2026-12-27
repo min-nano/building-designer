@@ -97,7 +97,11 @@ print(
 print("以下は、間仕切壁がなく、屋根を小屋梁面の高さの陸屋根とする")
 print("見本の平面", actual((S, S), (E * 2.8, E * 2.7), (0, S), (0, S)))
 print("1階 10×8、2階 6×8", actual((80, 48), (36 * 2.8, 28 * 2.7), (32, 48), (32, 48)))
-print("2階を東へ 0.91 m 張り出す", actual((S, 4.55 * 3.64), (E * 2.8, 16.38 * 2.7), (0, 4.55 * 3.64), (0, 4.55 * 3.64)))
+SOFFIT = 0.91 * 3.64
+print(
+    "2階を東へ 0.91 m 張り出し、軒天を外壁の重さで書く",
+    actual((S, 4.55 * 3.64), (E * 2.8, 16.38 * 2.7), (0, 4.55 * 3.64), (0, 4.55 * 3.64), gable=(SOFFIT, 0)),
+)
 print(
     "半分を 1400 mm 上げるスキップフロア。1階は、床下に面する段差の壁も入る",
     actual((S, S), (E * 2.8 + 3.64 * 1.4, E * 4.078 - E / 2 * 1.4), (0, S), (0, S), h=8.6),
@@ -132,3 +136,23 @@ SIDE = 4.55 * 2.275 * STEEP  # 見本の屋根の片面
 print("見本の屋根の片面に、固定荷重 0.15 を重ねる", actual(**SAMPLE, extra=(0, SIDE * 0.15)))
 print("見本の屋根の片面に、積載 0.60 をかける", actual(**SAMPLE, extra=(0, SIDE * 0.60)))
 print("下屋の建物の屋上で、積載を見込まない", actual(**HALF, wall=(E * 2.8, 10.92 * 2.7), extra=(W * 1.10, 0)))
+
+
+def projected(z0: float, wall: float = 0.103, roof: float = 0.130) -> tuple[float, float]:
+    """見本を X方向と Y方向から見た、高さ z0 m(設計GLから)より上の見付面積 m²。
+
+    wall と roof は、通り芯と垂木の下端から仕上げ面までの厚み。外壁の上端は屋根の下の面までで、屋根の軒先と
+    けらばは屋根面に直角に切る。棟では2枚の屋根の仕上げ面を、交わる所まで延ばす
+    """
+    eaves, width, slope = 6.022, 3.64 + 2 * wall, 0.4
+    # 妻側。屋根の下の五角形と、屋根2枚の断面。断面は、棟まで延ばした分だけ三角形が付く
+    below = width * (eaves - slope * wall - z0) + width**2 * slope / 4
+    band = 2 * (2.275 * STEEP * roof + roof**2 * slope / 2)
+    # 桁側。軒先から棟までの長方形と、その下の外壁
+    ridge, low = eaves + 0.728 + roof * STEEP, eaves - 0.182
+    return below + band, 4.55 * (ridge - low) + width * (low - z0)
+
+
+print("見本の見付面積 1階 (X, Y)", projected(0.55 + 1.35))
+print("見本の見付面積 2階 (X, Y)", projected(3.35 + 1.35))
+print("厚みを 0 としたとき 1階、2階", projected(0.55 + 1.35, 0, 0), projected(3.35 + 1.35, 0, 0))

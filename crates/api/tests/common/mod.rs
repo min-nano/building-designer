@@ -26,9 +26,37 @@ pub fn at_level(outline: &str, level: &str) -> String {
     outline.replace("\"]", &format!("\", \"{level}\"]"))
 }
 
+/// 表と裏が逆の面の、角の順を逆にする。向きは屋内の判定に影響しないので、判定の結果で直せる。
+/// 向きの誤りは、別のテストで確かめる
+#[allow(dead_code)]
+pub fn oriented(mut f: Files) -> Files {
+    let enclosure = bd_api::analyze(&f).building.and_then(|b| b.enclosure);
+    for id in enclosure.map(|e| e.reversed).unwrap_or_default() {
+        let text = f.get_mut("surfaces.toml").unwrap();
+        *text = turned(text, &id);
+    }
+    f
+}
+
+/// 面 `id` の、角の順を逆にした入力。1面を1行で書いたものに限る
+#[allow(dead_code)]
+pub fn turned(text: &str, id: &str) -> String {
+    let row = text.lines().find(|l| l.starts_with(&format!("{id} = "))).unwrap();
+    let (head, corners) = row.split_once("outline = [").unwrap();
+    let corners = corners.strip_suffix("] }").unwrap();
+    let mut depth = 0;
+    let split = |c: char| {
+        depth += i32::from("[{".contains(c)) - i32::from("]}".contains(c));
+        c == ',' && depth == 0
+    };
+    let mut corners: Vec<&str> = corners.split(split).map(str::trim).collect();
+    corners.reverse();
+    text.replace(row, &format!("{head}outline = [{}] }}", corners.join(", ")))
+}
+
 /// 床と小屋梁面に合わせて、鉛直な外壁と陸屋根の外皮を書き直す。
 /// 平面を床の角で区切った升ごとに、いちばん下の床からいちばん上の面までを屋内とし、その境に面を置く。
-/// 上に面のない1階の床は、屋外になる
+/// 上に面のない1階の床は、屋外になる。1階の床の上にない張り出しの裏には、下向きの外壁を置く
 #[allow(dead_code)]
 pub fn enclosed(mut f: Files) -> Files {
     use bd_model::Region;
@@ -56,6 +84,9 @@ pub fn enclosed(mut f: Files) -> Files {
         })
         .unwrap_or_default()
     };
+    let first = b.storeys[0].lower_layer;
+    let is_grounded =
+        |z: f64| b.floors.iter().any(|f| f.height.z.0 == z && b.layer_of(f.height) == Some(first));
     let level = &b.levels[b.floors[0].height.level];
     let (grid_x, grid_y) = (&b.grid_x[0], &b.grid_y[0]);
     let mut faces = String::from("[surfaces]\n");
@@ -72,7 +103,7 @@ pub fn enclosed(mut f: Files) -> Files {
         let load = if role == "屋根" { "瓦屋根" } else { role };
         writeln!(
             faces,
-            "E{count} = {{ role = \"{role}\", dead_load = \"{load}\", outline = [{}] }}",
+            "E{count} = {{ role = \"{role}\", dead_load = \"{load}\", thickness = 100, outline = [{}] }}",
             corners.map(corner).join(", ")
         )
         .unwrap();
@@ -82,7 +113,11 @@ pub fn enclosed(mut f: Files) -> Files {
             let here = range(i, j);
             if here[1] > here[0] {
                 let ([x0, x1], [y0, y1], z) = ([xs[i - 1], xs[i]], [ys[j - 1], ys[j]], here[1]);
-                face("屋根", [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]);
+                let level = |z: f64| [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]];
+                face("屋根", level(z));
+                if !is_grounded(here[0]) {
+                    face("外壁", level(here[0]));
+                }
             }
             // 東と北の升との間で、片方だけが屋内の高さに外壁を置く
             for (next, ends) in [
@@ -117,5 +152,5 @@ pub fn enclosed(mut f: Files) -> Files {
         }
     }
     f.insert("surfaces.toml".into(), faces);
-    f
+    oriented(f)
 }

@@ -160,7 +160,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     // 各階の床面積の図を、なるべく同じページに並べる
     writeln!(s, "\n#pagebreak(weak: true)\n= 必要壁量\n")?;
     s.push_str(
-        "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁と屋根)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
+        "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁、屋根、屋外床)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
          太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は屋内で床のない所で、床面積に入れていません。\n\n",
     );
     for i in 0..2 {
@@ -170,9 +170,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     }
     let (wind, seismic): (Vec<&Step>, Vec<&Step>) = w.steps.iter().partition(|x| x.id.starts_with("wind-"));
     seismic_table(s, &seismic)?;
-    for x in wind {
-        step(s, x)?;
-    }
+    wind_quantity(s, b, w, &wind)?;
 
     writeln!(s, "#pagebreak(weak: true)\n= 存在壁量\n")?;
     writeln!(
@@ -316,6 +314,47 @@ fn floor_area(
     )
 }
 
+/// 風圧力に対する必要壁量。見付面積の図と、階と方向ごとの値の表。
+/// 入力した値を使うときも、確かめられるように、面の形から求めた値を並べる
+fn wind_quantity(s: &mut String, b: &Building, w: &WallQuantity, steps: &[&Step]) -> std::fmt::Result {
+    let (figure, scale) = plan::projection_plan(b, &w.projections);
+    writeln!(
+        s,
+        "#block(breakable: false, width: 100%, above: 1.6em, below: 1.6em)[*風圧力に対する必要壁量* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n",
+        text(bd_wood::PROJECTED.title)
+    )?;
+    writeln!(
+        s,
+        "必要壁量 = 見付面積 × 見付面積に乗じる値 {} [cm/m²]。見付面積は、外側の面(外壁、屋根、屋外床)の仕上げ面までの形を鉛直な面に投影し、重なる所を1度だけ数えます。\
+         青い範囲が1階、そのうち濃い所が2階の見付面積で、灰色は入れていない所です。図の縮尺は S=1/{scale}({}) です。\n\n{figure}\n",
+        b.wind_wall_quantity_per_area, b.report.paper.name
+    )?;
+    writeln!(
+        s,
+        "#table(columns: (auto, auto, 1.5fr, 1fr, 1fr, 1fr), align: (x, y) => if x < 2 {{ center + horizon }} else {{ right + horizon }}, table.header([階], [方向], [数える範囲の下端 \\ (設計GLから) \\[mm\\]], [形から求めた \\ 見付面積 \\[m²\\]], [計算に使う \\ 見付面積 \\[m²\\]], [必要壁量 \\ \\[cm\\]]),"
+    )?;
+    for (i, storey) in b.storeys.iter().enumerate().rev() {
+        for p in &w.projections {
+            let found = bd_wood::ceil_text(p.areas[i].0, 3);
+            let used = match (storey.wind_area, p.direction) {
+                (None, _) => found.clone(),
+                (Some(a), Direction::X) => format!("{}(入力値)", a.x.0),
+                (Some(a), Direction::Y) => format!("{}(入力値)", a.y.0),
+            };
+            let name = direction(p.direction);
+            let id = format!("wind-{}{}", i + 1, name.to_lowercase());
+            let quantity = steps.iter().find(|x| x.id == id).map_or("—", |x| split_unit(&x.result).0);
+            writeln!(
+                s,
+                "[{}階], [{name}], [{}], [{found}], [{used}], [*{quantity}*],",
+                i + 1,
+                bd_wood::number(p.bottoms[i].0)
+            )?;
+        }
+    }
+    writeln!(s, ")]\n")
+}
+
 /// 結果を、値と、かっこ付きの単位に分ける
 fn split_unit(result: &str) -> (&str, &str) {
     result.split_once(' ').unwrap_or((result, ""))
@@ -395,18 +434,6 @@ fn storey_table(s: &mut String, items: &[&Vec<&Step>]) -> std::fmt::Result {
         writeln!(s)?;
     }
     writeln!(s, ")\n")
-}
-
-fn step(s: &mut String, x: &Step) -> std::fmt::Result {
-    writeln!(
-        s,
-        "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}] \\\n#text(fill: sub)[#{}] \\\n#{} \\\n*#{}*]\n",
-        math(&x.title),
-        text(x.source.title),
-        math(&x.formula),
-        math(&format!("= {}", x.substitution)),
-        text(&format!("= {}", x.result))
-    )
 }
 
 fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt::Result {
@@ -726,7 +753,9 @@ mod tests {
         for (count, is_below) in [(3, false), (35, true)] {
             let mut f = grooved(count);
             let t = f.get_mut("project.toml").unwrap();
-            *t = t.replace("paper = \"A4\"", "paper = \"A4横\"").replace("\"auto\"", "\"1/100\"");
+            *t = t
+                .replace("paper = \"A4\"", "paper = \"A4横\"")
+                .replace("scale = \"auto\"", "scale = \"1/100\"");
             let s = body(&f);
             let below = |l: &str| l.starts_with("#table(") && l.contains("rows: 5.2mm");
             assert_eq!(s.lines().any(below), is_below, "{count}");

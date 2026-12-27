@@ -69,10 +69,10 @@ RFL = { height = 6022 }                   # 小屋の横架材(軒桁、小屋�
 "小屋" = { beam_level = "RFL" }
 
 # 階。下の層と上の層の間。低い順に書く。
-# wind_area は見付面積 m²(床から1.35 m以下を除き、上の階を含む)
+# wind_area は見付面積。auto は外側の面の形から求める。{ x = 17.6, y = 17.6 } のように m² で入力もできる
 [storeys]
-1F = { lower_layer = "1F床", upper_layer = "2F床", wind_area = { x = 17.6, y = 17.6 } }
-2F = { lower_layer = "2F床", upper_layer = "小屋", wind_area = { x = 7.6, y = 7.6 } }
+1F = { lower_layer = "1F床", upper_layer = "2F床", wind_area = "auto" }
+2F = { lower_layer = "2F床", upper_layer = "小屋", wind_area = "auto" }
 
 # 位置は、通りとレベルの名前を並べて指す。名前から外れるときは、offset にずれを mm で書く。
 #   部材全体をずらす: offset = [X, Y, 高さ] を足す
@@ -136,26 +136,27 @@ W27 = { spec = "A", from = ["X5", "Y1"], to = ["X5", "Y2"], bottom = "2F梁", to
 W28 = { spec = "A", from = ["X5", "Y4"], to = ["X5", "Y5"], bottom = "2F梁", top = "RFL", side = "+X" }
 
 # 面。外壁、屋根、間仕切壁を、角の位置を順に並べて書く。外壁と屋根(外皮)で建物をすべて囲み、囲まれた所が屋内になる
+# 角は、表(外壁と屋根では屋外)から見て左回りに並べる。thickness は、角を書いた線から表の仕上げ面までの距離 mm
 [surfaces]
 # 床と小屋梁面。どちらも役割は床と書く。角には横架材の天端のレベルを書く。外皮で囲まれた階の部屋の中は床、小屋裏の下は小屋梁面とみなす
 F1 = { role = "床", dead_load = "合板24", outline = [["X1", "Y1", "1F土台"], ["X5", "Y1", "1F土台"], ["X5", "Y5", "1F土台"], ["X1", "Y5", "1F土台"]] }
 F2 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }
 RF = { role = "床", dead_load = "天井断熱", outline = [["X1", "Y1", "RFL"], ["X5", "Y1", "RFL"], ["X5", "Y5", "RFL"], ["X1", "Y5", "RFL"]] }  # 小屋梁面
 # 外壁、屋根、間仕切壁
-A1 = { role = "外壁", dead_load = "外壁", outline = [["X1", "Y1", "1F土台"], ["X5", "Y1", "1F土台"], ["X5", "Y1", "2F梁"], ["X1", "Y1", "2F梁"]] }
-A2 = { role = "外壁", dead_load = "外壁", outline = [["X5", "Y1", "1F土台"], ["X5", "Y5", "1F土台"], ["X5", "Y5", "2F梁"], ["X5", "Y1", "2F梁"]] }
-A3 = { role = "外壁", dead_load = "外壁", outline = [["X5", "Y5", "1F土台"], ["X1", "Y5", "1F土台"], ["X1", "Y5", "2F梁"], ["X5", "Y5", "2F梁"]] }
-A4 = { role = "外壁", dead_load = "外壁", outline = [["X1", "Y5", "1F土台"], ["X1", "Y1", "1F土台"], ["X1", "Y1", "2F梁"], ["X1", "Y5", "2F梁"]] }
-B1 = { role = "外壁", dead_load = "外壁", outline = [["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y1", "RFL"], ["X1", "Y1", "RFL"]] }
-B2 = { role = "外壁", dead_load = "外壁", outline = [["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X5", "Y5", "RFL"], ["X5", "Y1", "RFL"]] }
-B3 = { role = "外壁", dead_load = "外壁", outline = [["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"], ["X1", "Y5", "RFL"], ["X5", "Y5", "RFL"]] }
-B4 = { role = "外壁", dead_load = "外壁", outline = [["X1", "Y5", "2F梁"], ["X1", "Y1", "2F梁"], ["X1", "Y1", "RFL"], ["X1", "Y5", "RFL"]] }
+A1 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X1", "Y1", "1F土台"], ["X5", "Y1", "1F土台"], ["X5", "Y1", "2F梁"], ["X1", "Y1", "2F梁"]] }
+A2 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X5", "Y1", "1F土台"], ["X5", "Y5", "1F土台"], ["X5", "Y5", "2F梁"], ["X5", "Y1", "2F梁"]] }
+A3 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X5", "Y5", "1F土台"], ["X1", "Y5", "1F土台"], ["X1", "Y5", "2F梁"], ["X5", "Y5", "2F梁"]] }
+A4 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X1", "Y5", "1F土台"], ["X1", "Y1", "1F土台"], ["X1", "Y1", "2F梁"], ["X1", "Y5", "2F梁"]] }
+B1 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y1", "RFL"], ["X1", "Y1", "RFL"]] }
+B2 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X5", "Y5", "RFL"], ["X5", "Y1", "RFL"]] }
+B3 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"], ["X1", "Y5", "RFL"], ["X5", "Y5", "RFL"]] }
+B4 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X1", "Y5", "2F梁"], ["X1", "Y1", "2F梁"], ["X1", "Y1", "RFL"], ["X1", "Y5", "RFL"]] }
 # 勾配 4 寸の切妻屋根。軒とけらばを 455 mm 出す
-R1 = { role = "屋根", dead_load = "瓦屋根", outline = [{ at = ["X1", "Y1", "RFL"], offset = [-455, -455, -182] }, { at = ["X5", "Y1", "RFL"], offset = [455, -455, -182] }, { at = ["X5", "Y3", "RFL"], offset = [455, 0, 728] }, { at = ["X1", "Y3", "RFL"], offset = [-455, 0, 728] }] }
-R2 = { role = "屋根", dead_load = "瓦屋根", outline = [{ at = ["X1", "Y5", "RFL"], offset = [-455, 455, -182] }, { at = ["X5", "Y5", "RFL"], offset = [455, 455, -182] }, { at = ["X5", "Y3", "RFL"], offset = [455, 0, 728] }, { at = ["X1", "Y3", "RFL"], offset = [-455, 0, 728] }] }
+R1 = { role = "屋根", dead_load = "瓦屋根", thickness = 130, outline = [{ at = ["X1", "Y1", "RFL"], offset = [-455, -455, -182] }, { at = ["X5", "Y1", "RFL"], offset = [455, -455, -182] }, { at = ["X5", "Y3", "RFL"], offset = [455, 0, 728] }, { at = ["X1", "Y3", "RFL"], offset = [-455, 0, 728] }] }
+R2 = { role = "屋根", dead_load = "瓦屋根", thickness = 130, outline = [{ at = ["X1", "Y3", "RFL"], offset = [-455, 0, 728] }, { at = ["X5", "Y3", "RFL"], offset = [455, 0, 728] }, { at = ["X5", "Y5", "RFL"], offset = [455, 455, -182] }, { at = ["X1", "Y5", "RFL"], offset = [-455, 455, -182] }] }
 # 妻壁
-G1 = { role = "外壁", dead_load = "外壁", outline = [["X1", "Y1", "RFL"], ["X1", "Y5", "RFL"], { at = ["X1", "Y3", "RFL"], offset = [0, 0, 728] }] }
-G2 = { role = "外壁", dead_load = "外壁", outline = [["X5", "Y1", "RFL"], ["X5", "Y5", "RFL"], { at = ["X5", "Y3", "RFL"], offset = [0, 0, 728] }] }
+G1 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [{ at = ["X1", "Y3", "RFL"], offset = [0, 0, 728] }, ["X1", "Y5", "RFL"], ["X1", "Y1", "RFL"]] }
+G2 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X5", "Y1", "RFL"], ["X5", "Y5", "RFL"], { at = ["X5", "Y3", "RFL"], offset = [0, 0, 728] }] }
 # 間仕切壁。同じ書き方で、屋内の壁を書く。囲む必要はなく、actual の重さにだけ使う
 P1 = { role = "間仕切壁", dead_load = "間仕切壁", outline = [["X1", "Y3", "1F土台"], ["X5", "Y3", "1F土台"], ["X5", "Y3", "2F梁"], ["X1", "Y3", "2F梁"]] }
 P2 = { role = "間仕切壁", dead_load = "間仕切壁", outline = [["X3", "Y1", "2F梁"], ["X3", "Y5", "2F梁"], ["X3", "Y5", "RFL"], ["X3", "Y1", "RFL"]] }
