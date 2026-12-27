@@ -131,24 +131,36 @@ pub(crate) fn text(s: &str) -> String {
     out
 }
 
-/// 計算の式や見出しの文字。床面積 Af1、Af2、Afi の、A より後を下付きにする。ほかの文字は [`text`] と同じに扱う
+/// 計算の記号の、添え字の前の文字。単位(cm、kN など)を記号とみなさないように、使うものだけを並べる
+const SYMBOLS: &str = "ACDGLPSWαgrw";
+
+/// 計算の式や見出しの文字。Afi、Σw1、G4 のような記号の、添え字を下付きにする。ほかの文字は [`text`] と同じに扱う
 pub(crate) fn math(s: &str) -> String {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == 'α';
+    let is_index = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     let mut parts = Vec::new();
-    let mut rest = s;
-    while let Some(i) = ["Af1", "Af2", "Afi"].iter().filter_map(|name| rest.find(name)).min() {
-        let (before, name) = (&rest[..i + 1], &rest[i + 1..i + 3]);
-        // 本文で同じ名前の色を定めているので、std を付けて呼ぶ。大きさは文字の下限にし、f と i をつなげない
-        parts.push(format!(
-            "{} + std.sub(typographic: false, size: {MIN_SIZE}pt, text(ligatures: false, {}))",
-            text(before),
-            text(name)
-        ));
-        rest = &rest[i + 3..];
+    // まだ書いていない所の始まりと、次に調べる語の始まり
+    let (mut start, mut at) = (0, 0);
+    while let Some(word) = s[at..].find(is_word).map(|i| at + i) {
+        let end = s[word..].find(|c| !is_word(c)).map_or(s.len(), |i| word + i);
+        let mut rest = s[word..end].chars();
+        let is_symbol = rest.next().is_some_and(|c| SYMBOLS.contains(c));
+        let index = rest.as_str();
+        if is_symbol && (1..=2).contains(&index.len()) && index.chars().all(is_index) {
+            // 本文で同じ名前の色を定めているので、std を付けて呼ぶ。大きさは文字の下限にし、f と i をつなげない
+            parts.push(format!(
+                "{} + std.sub(typographic: false, size: {MIN_SIZE}pt, text(ligatures: false, {}))",
+                text(&s[start..end - index.len()]),
+                text(index)
+            ));
+            start = end;
+        }
+        at = end;
     }
     if parts.is_empty() {
         return text(s);
     }
-    parts.push(text(rest));
+    parts.push(text(&s[start..]));
     format!("({})", parts.join(" + "))
 }
 
@@ -156,15 +168,29 @@ pub(crate) fn math(s: &str) -> String {
 mod tests {
     use super::*;
 
+    /// 下付きにした所を _{} で表す
+    fn lowered(s: &str) -> String {
+        let (open, close) =
+            ("\" + std.sub(typographic: false, size: 6pt, text(ligatures: false, \"", "\")) + \"");
+        let out = math(s).replace(open, "_{").replace(close, "}");
+        out.trim_matches(['(', ')']).trim_matches('"').to_string()
+    }
+
     #[test]
-    fn the_index_of_a_floor_area_is_lowered() {
-        let lowered =
-            |v: &str| format!("std.sub(typographic: false, size: 6pt, text(ligatures: false, \"{v}\"))");
-        assert_eq!(math("Lw·Afi"), format!("(\"Lw·A\" + {} + \"\")", lowered("fi")));
-        assert_eq!(
-            math("Af1 と Af2"),
-            format!("(\"A\" + {} + \" と A\" + {} + \"\")", lowered("f1"), lowered("f2"))
-        );
-        assert_eq!(math("\"Wf2\""), text("\"Wf2\""));
+    fn indices_of_symbols_are_lowered() {
+        for (from, to) in [
+            ("Lw = Ai·Co·Σwi/(0.0196·Afi) を", "L_{w} = A_{i}·C_{o}·Σw_{i}/(0.0196·A_{fi}) を"),
+            ("(1/√αi − αi)·2T/(1+3T)", "(1/√α_{i} − α_{i})·2T/(1+3T)"),
+            ("Σ(床 G4 + 積載 P1)·面積", "Σ(床 G_{4} + 積載 P_{1})·面積"),
+            ("gr·(Af1 と Af2 の大きい方) + g2", "g_{r}·(A_{f1} と A_{f2} の大きい方) + g_{2}"),
+            ("gw·Sw2 + Wf2", "g_{w}·S_{w2} + W_{f2}"),
+        ] {
+            assert_eq!(lowered(from), to);
+        }
+        // 単位、数、添え字のない記号、ほかの語
+        for plain in ["0.0196 [kN/m²] cm mm", "w、w = 開口の比 0.09", "X方向 6 m × 16.5 m", "Width Gross A"]
+        {
+            assert_eq!(math(plain), text(plain));
+        }
     }
 }

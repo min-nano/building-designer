@@ -134,7 +134,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         }
         writeln!(s, "#table(columns: (1fr, auto), align: (left, right), [項目], [値],")?;
         for (k, v) in half {
-            writeln!(s, "[#{}], [#{}],", text(k), text(v))?;
+            writeln!(s, "[#{}], [#{}],", math(k), text(v))?;
         }
         writeln!(s, ")")?;
     }
@@ -228,7 +228,9 @@ fn floor_loads(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
     )?;
     writeln!(
         s,
-        "table.header([2階の床], [仕様], [床 G4 \\[kN/m²\\]], [積載], [地震用 P1 \\[kN/m²\\]], [面積 \\[m²\\]]),"
+        "table.header([2階の床], [仕様], [#{}], [積載], [#{}], [面積 \\[m²\\]]),",
+        math("床 G4 [kN/m²]"),
+        math("地震用 P1 [kN/m²]")
     )?;
     for x in &w.floor_loads {
         let ids: Vec<&str> = x.floors.iter().map(|f| f.id.as_str()).collect();
