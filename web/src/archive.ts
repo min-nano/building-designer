@@ -1,9 +1,22 @@
 // 物件のフォルダをまとめた ZIP を読み書きする。中身はメモリの上だけで扱い、ファイルには展開しない。
-import { strToU8, unzipSync, zipSync } from 'fflate';
+import { inflateSync, strToU8, zipSync } from 'fflate';
 import type { Files } from './types';
 
 /** 展開したあとの入力ファイルの、合計の上限。わざと大きく膨らむように作られた ZIP で止まらないようにする */
 const MAX_BYTES = 10_000_000;
+
+interface Entry {
+  /** フォルダの並びと、最後にファイル名 */
+  path: string[];
+  encrypted: boolean;
+  /** 0 は無圧縮、8 は deflate */
+  method: number;
+  crc: number;
+  /** ZIP の中での大きさと、展開したあとの大きさ */
+  packed: number;
+  size: number;
+  offset: number;
+}
 
 /** UTF-8 の印がない名前を読む。macOS は印を付けずに UTF-8 で、Windows は Shift_JIS で書くことがある */
 function decodeName(bytes: Uint8Array): string {
@@ -14,46 +27,89 @@ function decodeName(bytes: Uint8Array): string {
   }
 }
 
-/** ZIP の中の .toml を、`entry` のあるフォルダから見た位置を名前にして読む */
-export function unpack(data: Uint8Array, entry: string): Files {
-  // 名前と大きさだけを先に見る。[ZIP に書かれた名前, フォルダの並び, 展開したあとの大きさ]
-  const found: [string, string[], number][] = [];
-  try {
-    unzipSync(data, { filenameDecoder: decodeName, filter: ({ name, originalSize }) => {
+/** ZIP の末尾にある目次を読む */
+function entries(data: Uint8Array): Entry[] {
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let end = data.length - 22;
+  while (v.getUint32(end, true) !== 0x06054b50) end--; // 見つからなければ、範囲の外を読んで例外になる
+  let at = v.getUint32(end + 16, true);
+  return Array.from({ length: v.getUint16(end + 10, true) }, () => {
+    if (v.getUint32(at, true) !== 0x02014b50) throw new Error('目次が壊れています');
+    const length = v.getUint16(at + 28, true), flags = v.getUint16(at + 8, true);
+    const bytes = data.subarray(at + 46, at + 46 + length);
+    const name = flags & 0x800 ? new TextDecoder().decode(bytes) : decodeName(bytes);
+    const entry = {
       // Windows の古い道具は、フォルダを \ で区切ることがある
-      const path = name.replaceAll('\\', '/').split('/');
-      // macOS が加える __MACOSX/ と ._ のファイル、フォルダの外を指す名前を除く
-      const extra = path.some((s) => ['', '.', '..', '__MACOSX'].includes(s)) || path.at(-1)!.startsWith('._');
-      if (name.endsWith('.toml') && !extra) found.push([name, path, originalSize]);
-      return false;
-    } });
+      path: name.split(/[\\/]/).filter((s) => s !== '.'),
+      encrypted: (flags & 1) === 1,
+      method: v.getUint16(at + 10, true),
+      crc: v.getUint32(at + 16, true),
+      packed: v.getUint32(at + 20, true),
+      size: v.getUint32(at + 24, true),
+      offset: v.getUint32(at + 42, true),
+    };
+    at += 46 + length + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+    return entry;
+  });
+}
+
+function crc32(data: Uint8Array): number {
+  let c = ~0;
+  for (const b of data) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+  }
+  return ~c >>> 0;
+}
+
+/** 1つを取り出す。壊れて数字の変わった入力で計算しないように、大きさと CRC を照合する */
+function extract(data: Uint8Array, e: Entry): Uint8Array {
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const start = e.offset + 30 + v.getUint16(e.offset + 26, true) + v.getUint16(e.offset + 28, true);
+  const packed = data.subarray(start, start + e.packed);
+  if (e.method !== 0 && e.method !== 8) throw new Error('対応していない圧縮の方法です');
+  const body = e.method === 0 ? packed : inflateSync(packed, { out: new Uint8Array(e.size) });
+  if (body.length !== e.size || crc32(body) !== e.crc) throw new Error('中身が壊れています');
+  return body;
+}
+
+/** ZIP の中の .toml を、`entry` のあるフォルダから見た位置を名前にして読む。[名前, 本文] の並び */
+export function unpack(data: Uint8Array, entry: string): [string, string][] {
+  let all: Entry[];
+  try {
+    all = entries(data);
   } catch {
     throw new Error('ZIP として読めません');
   }
+  // macOS が加える __MACOSX/ と ._ のファイル、フォルダの外を指す名前を除く
+  const found = all.filter(({ path }) => /\.toml$/i.test(path.at(-1) ?? '')
+    && !path.some((s) => ['', '..', '__MACOSX'].includes(s)) && !path.at(-1)!.startsWith('._'));
   // フォルダごと圧縮すると、中身は1段下に入る。いちばん浅い所の entry を物件とする
-  const roots = found.map(([, path]) => path).filter((path) => path.at(-1) === entry);
+  const roots = found.map(({ path }) => path).filter((path) => path.at(-1) === entry);
   const depth = Math.min(...roots.map((path) => path.length));
   const [root, other] = roots.filter((path) => path.length === depth);
   if (!root) throw new Error(`ZIP の中に ${entry} がありません`);
   if (other) throw new Error(`ZIP の中に ${entry} が2つ以上あります(${root.join('/')}、${other.join('/')})。物件ごとに分けてください`);
   const base = root.slice(0, -1);
-  const names = new Map(found.filter(([, path]) => base.every((s, i) => s === path[i])).map(([name, path]) => [name, path.slice(base.length).join('/')]));
-  if (found.reduce((sum, [name, , size]) => sum + (names.has(name) ? size : 0), 0) > MAX_BYTES) {
+  const used = found.filter(({ path }) => base.every((s, i) => s === path[i]));
+  if (used.reduce((sum, e) => sum + e.size, 0) > MAX_BYTES) {
     throw new Error(`ZIP の中の入力ファイルが大きすぎます(合計 ${MAX_BYTES / 1_000_000} MB まで)`);
   }
-  let bodies: Record<string, Uint8Array>;
-  try {
-    bodies = unzipSync(data, { filenameDecoder: decodeName, filter: ({ name }) => names.has(name) });
-  } catch {
-    throw new Error('ZIP の中身を取り出せません。壊れているか、パスワードが付いています');
-  }
-  return Object.fromEntries(Object.entries(bodies).map(([name, body]) => {
+  return used.map((e) => {
+    const name = e.path.slice(base.length).join('/');
+    if (e.encrypted) throw new Error('パスワードの付いた ZIP は開けません');
+    let body: Uint8Array;
     try {
-      return [names.get(name)!, new TextDecoder('utf-8', { fatal: true }).decode(body)];
+      body = extract(data, e);
     } catch {
-      throw new Error(`${names.get(name)} は UTF-8 の文字のファイルではありません`);
+      throw new Error(`ZIP の中の ${name} を取り出せません。壊れているか、対応していない形式です`);
     }
-  }));
+    try {
+      return [name, new TextDecoder('utf-8', { fatal: true }).decode(body)];
+    } catch {
+      throw new Error(`${name} は UTF-8 の文字のファイルではありません`);
+    }
+  });
 }
 
 export const pack = (files: Files) =>

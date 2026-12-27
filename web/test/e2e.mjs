@@ -457,6 +457,8 @@ try {
   // 1段下に入っていて、macOS の加えるファイルや、関係のないファイルがあってもよい
   const extras = { '__MACOSX/物件/._project.toml': 'x', '物件/._roof.toml': 'x', '物件/図.png': 'x', '物件/../out.toml': 'x', 'other/walls.toml': 'x' };
   await opens(zip({ ...under('物件', nested('パーツ')), ...extras }), 'パーツ/floor-1.toml');
+  // 名前が ./ で始まる ZIP
+  await opens(zip(under('.', nested('パーツ'))), 'パーツ/floor-1.toml');
   // macOS の、印のない UTF-8 で濁点の分かれた名前。import も分かれた形なら、そのまま使う
   await opens(unflag(zip(nested(nfd, 'パーツ'))), 'パーツ/floor-1.toml');
   await opens(unflag(zip(nested(nfd))), `${nfd}/floor-1.toml`);
@@ -470,6 +472,8 @@ try {
     const [d] = await Promise.all([page.waitForEvent('download'), page.click('#save')]);
     return [d.suggestedFilename(), readFileSync(await d.path())];
   };
+  await choose(['WALLS.TOML', Buffer.from('a = 1\n')]); // 計算に使わないファイルも失わない
+  await page.waitForFunction(() => 'WALLS.TOML' in window.app.files());
   const inputs = await page.evaluate(() => window.app.files());
   const archive = await saveInput();
   assert.match(archive[0], /^見本.*\.zip$/);
@@ -478,18 +482,28 @@ try {
   const [single, body] = await saveInput();
   assert.deepEqual([single, body.toString()], ['project.toml', good]);
   await choose(archive);
-  await page.waitForFunction(() => Object.keys(window.app.files()).length === 6);
+  await page.waitForFunction(() => Object.keys(window.app.files()).length === 7);
   assert.deepEqual(await page.evaluate(() => window.app.files()), inputs);
 
   // 開けない ZIP は理由を示し、今の入力を変えない
-  const locked = zip({ 'project.toml': good });
-  locked.fill(0xff, 42, 60); // 圧縮した中身を壊す
+  /** 1つだけ入った ZIP の、目次の1か所を書き換える */
+  const patched = (at, write) => {
+    const b = zip({ 'project.toml': good });
+    write(b, b.indexOf(Buffer.from([0x50, 0x4b, 1, 2])) + at);
+    return b;
+  };
+  const stored = Buffer.from(zipSync({ 'project.toml': strToU8(good) }, { level: 0 }));
+  stored[stored.indexOf('"sample') + 1] ^= 1; // 文字としては読めるまま、1ビットだけ変わった入力
   for (const [list, reason] of [
     [[['a.zip', Buffer.from('ZIP ではない')]], /ZIP として読めません/],
     [[['a.zip', zip({ 'a/walls.toml': 'a = 1' })]], /project\.toml がありません/],
     [[['a.zip', zip({ ...under('A', raw), ...under('B', raw) })]], /2つ以上あります/],
     [[['a.zip', zip({ ...raw, 'big.toml': new Uint8Array(10_000_001) })]], /大きすぎます/],
-    [[['a.zip', locked]], /取り出せません/],
+    [[['a.zip', stored]], /project\.toml を取り出せません/],
+    [[['a.zip', patched(10, (b, i) => b.writeUInt16LE(12, i))]], /取り出せません/],
+    [[['a.zip', patched(8, (b, i) => b.writeUInt16LE(1, i))]], /パスワード/],
+    [[['a.zip', patched(0, (b, i) => b.writeUInt16LE(0, i))]], /ZIP として読めません/],
+    [[['a.zip', zip({ ...raw, 'a/b.toml': '', 'a\\b.toml': '' })]], /同じ名前のファイル a\/b\.toml/],
     [[['a.zip', zip({ 'project.toml': Uint8Array.of(0x95, 0x5c) })]], /project\.toml は UTF-8/],
     [[['a.zip', zip(raw)], ['b.toml', Buffer.from('')]], /1つだけ/],
   ]) {

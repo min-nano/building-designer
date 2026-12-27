@@ -342,13 +342,19 @@ $('open').onclick = () => $('files').click();
 async function read(list: File[]): Promise<Files> {
   const zip = list.find((f) => /\.zip$/i.test(f.name));
   if (zip && list.length > 1) throw new Error('ZIP は1つだけを選んでください');
-  const opened = Object.entries(zip
+  const opened = zip
     ? unpack(new Uint8Array(await zip.arrayBuffer()), ENTRY)
-    : Object.fromEntries(await Promise.all(list.map(async (f) => [f.name, await f.text()] as const))));
+    : await Promise.all(list.map(async (f): Promise<[string, string]> => [f.name, await f.text()]));
   // macOS では濁点などが分かれた名前になることがある。その形で import に書かれていなければ、ふつうに打つ文字の形にそろえる。
   // project.toml を含むときは今の物件と入れ替わるので、今の物件の書き方は見ない
   const texts = [...opened.map(([, body]) => body), ...(opened.some(([name]) => name === ENTRY) ? [] : Object.values(files))];
-  return Object.fromEntries(opened.map(([name, body]) => [texts.some((t) => t.includes(name)) ? name : name.normalize('NFC'), body]));
+  const next: Files = {};
+  for (const [name, body] of opened) {
+    const key = texts.some((t) => t.includes(name)) ? name : name.normalize('NFC');
+    if (key in next) throw new Error(`同じ名前のファイル ${key} が2つあります`);
+    next[key] = body;
+  }
+  return next;
 }
 
 $<HTMLInputElement>('files').onchange = async (e) => {
