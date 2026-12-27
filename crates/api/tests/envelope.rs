@@ -77,6 +77,7 @@ impl House {
         for (file, id, level) in
             [("floor-1.toml", "F1", FIRST), ("floor-2.toml", "F2", SECOND), ("roof.toml", "RF", ROOF)]
         {
+            let loads = if level == SECOND { "spec = \"合板24\", live_load = \"居室\", " } else { "" };
             let mut rows = String::new();
             for (id, _, [x0, y0, x1, y1]) in self.floors.iter().filter(|(_, l, _)| *l == level) {
                 let corner = |(x, y): (f64, f64)| {
@@ -84,9 +85,9 @@ impl House {
                     format!("{{ at = [\"X1\", \"Y1\"], offset = [{dx}, {dy}] }}")
                 };
                 let outline = [(*x0, *y0), (*x1, *y0), (*x1, *y1), (*x0, *y1)].map(corner).join(", ");
-                writeln!(rows, "{id} = {{ level = \"{level}\", outline = [{outline}] }}").unwrap();
+                writeln!(rows, "{id} = {{ level = \"{level}\", {loads}outline = [{outline}] }}").unwrap();
             }
-            let old = format!("{id} = {{ level = \"{level}\", outline = {whole} }}");
+            let old = format!("{id} = {{ level = \"{level}\", {loads}outline = {whole} }}");
             let text = f.get_mut(file).unwrap();
             assert!(text.contains(&old));
             *text = text.replace(&old, &rows);

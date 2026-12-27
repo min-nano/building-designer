@@ -7,6 +7,7 @@ pub use bd_wood::{Stop, WallQuantity, ceil_text, floor_text};
 
 use bd_model::shape::{Bar, Panel};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -23,11 +24,20 @@ pub struct Analysis {
     pub report_place: Option<bd_model::Place>,
     /// 重さの集計の仕方が書かれた場所。画面からの編集に使う
     pub aggregation_place: Option<bd_model::Place>,
+    /// 床の id と、仕様と積載を選んだ場所。画面からの編集に使う
+    pub floor_places: BTreeMap<String, FloorPlaces>,
     pub building: Option<Building>,
     pub bars: Vec<Bar>,
     /// 外皮の面
     pub panels: Vec<Panel>,
     pub wall_quantity: Option<WallQuantity>,
+}
+
+/// 床の仕様と積載が書かれた場所。書かれていなければ None
+#[derive(Debug, Serialize)]
+pub struct FloorPlaces {
+    pub spec: Option<bd_model::Place>,
+    pub live_load: Option<bd_model::Place>,
 }
 
 pub fn analyze(files: &Files) -> Analysis {
@@ -39,6 +49,7 @@ pub fn analyze(files: &Files) -> Analysis {
         stops: Vec::new(),
         report_place: None,
         aggregation_place: None,
+        floor_places: BTreeMap::new(),
         building: None,
         bars: Vec::new(),
         panels: Vec::new(),
@@ -49,6 +60,11 @@ pub fn analyze(files: &Files) -> Analysis {
         Ok(b) => {
             out.report_place = b.report.place.clone();
             out.aggregation_place = Some(b.loads.aggregation_place.clone());
+            let place = |c: &Option<bd_model::Choice>| c.as_ref().map(|c| c.place.clone());
+            let places = |f: &bd_model::Floor| {
+                (f.id.clone(), FloorPlaces { spec: place(&f.spec), live_load: place(&f.live_load) })
+            };
+            out.floor_places = b.floors.iter().map(places).collect();
             match bd_wood::wall_quantity(&b) {
                 Ok(w) => out.wall_quantity = Some(w),
                 Err(s) => out.stops = s,

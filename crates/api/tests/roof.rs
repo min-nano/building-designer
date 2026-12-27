@@ -25,17 +25,18 @@ const RING: [&str; 4] = [
 /// 1階の床、2階の床の層、小屋の層の面を差し替え、それに合わせて外皮を書いた見本
 fn faces(first: &[&str], second: &[&str], roof: &[&str]) -> Files {
     let mut f = sample();
-    for (file, id, level, outlines) in [
-        ("floor-1.toml", "F1", "1F土台", first),
-        ("floor-2.toml", "F2", "2F梁", second),
-        ("roof.toml", "RF", "RFL", roof),
+    let loads = r#"spec = "合板24", live_load = "居室", "#;
+    for (file, id, level, loads, outlines) in [
+        ("floor-1.toml", "F1", "1F土台", "", first),
+        ("floor-2.toml", "F2", "2F梁", loads, second),
+        ("roof.toml", "RF", "RFL", "", roof),
     ] {
         let row = |(i, outline): (usize, &&str)| {
             let id = if i == 0 { id.to_string() } else { format!("{id}{i}") };
-            format!("{id} = {{ level = \"{level}\", outline = {outline} }}")
+            format!("{id} = {{ level = \"{level}\", {loads}outline = {outline} }}")
         };
         let rows: Vec<String> = outlines.iter().enumerate().map(row).collect();
-        let old = format!("{id} = {{ level = \"{level}\", outline = {WHOLE} }}");
+        let old = format!("{id} = {{ level = \"{level}\", {loads}outline = {WHOLE} }}");
         let text = f.get_mut(file).unwrap();
         assert!(text.contains(&old));
         *text = text.replace(&old, &rows.join("\n"));
@@ -45,7 +46,7 @@ fn faces(first: &[&str], second: &[&str], roof: &[&str]) -> Files {
 
 fn rectangle(mut f: Files) -> Files {
     let t = f.get_mut("project.toml").unwrap();
-    *t = t.replace(r#"aggregation = "outline""#, r#"aggregation = "rectangle""#);
+    *t = t.replace(r#"aggregation = "actual""#, r#"aggregation = "rectangle""#);
     f
 }
 

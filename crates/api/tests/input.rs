@@ -21,7 +21,12 @@ fn one(files: &bd_api::Files, file: &str, line_has: &str, message_has: &str) {
 #[test]
 fn points_at_the_wrong_line() {
     for (file, from, to, message) in [
-        ("project.toml", "\nroof = 0.74", "\nrooof = 0.74", ""),
+        (
+            "project.toml",
+            "[loads.actual]\nopening_ratio = 0.09       # 外壁の面積に対する開口の比\nroof = 0.74",
+            "[loads.actual]\nopening_ratio = 0.09\nrooof = 0.74",
+            "",
+        ),
         ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = 2.0 ", "範囲外"),
         ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = nan ", "数値"),
         ("project.toml", "height = 7.2", "height = 5.0", "いちばん高い層 小屋"),
@@ -151,8 +156,8 @@ fn points_at_the_wrong_line() {
             // つづりの間違いは「知らない項目」と「足りない項目」の2件になる
             let a = analyze(&f);
             let m: Vec<_> = a.diagnostics.iter().map(|d| d.message.as_str()).collect();
-            assert!(m.iter().any(|m| m.contains("loads.roof がありません")), "{m:?}");
-            assert!(m.iter().any(|m| m.contains("loads.rooof") && m.contains("知らない")), "{m:?}");
+            assert!(m.iter().any(|m| m.contains("loads.actual.roof がありません")), "{m:?}");
+            assert!(m.iter().any(|m| m.contains("loads.actual.rooof") && m.contains("知らない")), "{m:?}");
         } else {
             let key = to.split([' ', '=']).next().unwrap();
             one(
@@ -301,13 +306,18 @@ fn wrong_wall_specs() {
 #[test]
 fn wrong_loads() {
     for (from, to, line, message) in [
-        (r#"aggregation = "outline""#, r#"aggregation = "actual""#, "aggregation", "rectangle"),
+        (r#"aggregation = "actual""#, r#"aggregation = "outline""#, "aggregation", "rectangle"),
         ("roof_area_ratio = 1.3", "roof_area_ratio = 0.9", "roof_area_ratio", "範囲外"),
         ("opening_ratio = 0.09", "opening_ratio = 9", "opening_ratio", "範囲外"),
         // N/m² で書いた間違い
         ("outer_wall = 0.60", "outer_wall = 600", "outer_wall", "範囲外"),
     ] {
-        one(&edited("project.toml", from, to), "project.toml", line, message);
+        // 重さは集計の仕方ごとの表にあるので、先に書いた表の1か所だけを書き換える
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        assert!(t.contains(from));
+        *t = t.replacen(from, to, 1);
+        one(&f, "project.toml", line, message);
     }
 }
 

@@ -171,13 +171,43 @@ try {
   await page.fill('#text', start);
 
   // 重さの集計の仕方を選ぶと、入力の1項目だけが変わり、計算し直す
-  assert.equal(await page.inputValue('#aggregation'), 'outline');
+  assert.equal(await page.inputValue('#aggregation'), 'actual');
   await page.selectOption('#aggregation', 'rectangle');
-  assert.equal(await page.inputValue('#text'), start.replace('aggregation = "outline"', 'aggregation = "rectangle"'));
+  assert.equal(await page.inputValue('#text'), start.replace('aggregation = "actual"', 'aggregation = "rectangle"'));
   assert.match(await page.textContent('#step-lw-1 summary'), /床面積あたりの必要壁量 Lw1\d+ \[cm\/m²\]/);
   await shot(page, 'rectangle');
-  await page.selectOption('#aggregation', 'outline');
+  assert.equal(await page.locator('#spec-F2').count(), 0); // 床ごとの仕様と積載は使わない
+  await page.selectOption('#aggregation', 'actual');
   assert.equal(await page.inputValue('#text'), start);
+
+  // 重さの表がない集計の仕方は選べず、足りない表を示す
+  await page.fill('#text', start.replace(/\[loads\.rectangle\][^[]*/, ''));
+  assert.ok(await page.locator('#aggregation option[value=rectangle]').evaluate((o) => o.disabled));
+  assert.match(await page.textContent('#aggregation'), /\[loads\.rectangle\] に重さがありません/);
+  await page.fill('#text', start);
+
+  // 切り替えた先で計算が止まっても、元の集計の仕方に戻せる
+  const unchosen = start.replace('spec = "合板24", live_load = "居室", ', '').replace('aggregation = "actual"', 'aggregation = "rectangle"');
+  await page.fill('#text', unchosen);
+  assert.match(await page.textContent('#result h2'), /壁量は足りています/);
+  await page.selectOption('#aggregation', 'actual');
+  assert.match(await page.textContent('#result h2'), /計算していません/);
+  await page.selectOption('#aggregation', 'rectangle');
+  assert.equal(await page.inputValue('#text'), unchosen);
+  await page.fill('#text', start);
+
+  // 床の仕様と積載を選び直すと、その床の行だけが変わり、計算し直す
+  const stock = start.replace('[floor_specs]\n', '[floor_specs]\n"モルタル" = { weight = 1.10 }\n').replace('[live_loads]\n', '[live_loads]\n"書庫" = { seismic = 2.10 }\n');
+  await page.fill('#text', stock);
+  assert.equal(await page.inputValue('#spec-F2'), '合板24');
+  await page.selectOption('#spec-F2', 'モルタル');
+  await page.selectOption('#live_load-F2', '書庫');
+  assert.equal(await page.inputValue('#text'), stock.replace('spec = "合板24", live_load = "居室"', 'spec = "モルタル", live_load = "書庫"'));
+  assert.match(await page.textContent('#step-floor-2 summary'), /42\.40 \[kN\]/); // (1.10+2.10)×13.2496
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'live_load-F2');
+  assert.equal(await page.locator('.shared').count(), 0);
+  await shot(page, 'floor-loads');
+  await page.fill('#text', start);
 
   // 図の縮尺が用紙に収まらないと、計算書を作れない理由を示し、ほかの操作は続けられる
   await page.fill('#text', start.replace('scale = "auto"', 'scale = "1/20"'));
@@ -400,6 +430,16 @@ try {
   await page.waitForFunction(() => window.saved);
   const saved = await page.evaluate(() => window.saved);
   assert.ok(saved[0] === ifc.name && saved[1] > 10_000, String(saved));
+
+  // 仕様と積載を同じファイルから取り込む床があれば、一緒に変わることを示す
+  const whole = '[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]', row = stock.match(/^F2 = .*$/m)[0];
+  const half = (id, a, b) => row.replace('F2 =', `${id} =`).replace('spec = "合板24", live_load = "居室"', 'import = "loads.toml"').replace(whole, whole.replaceAll('X1', a).replaceAll('X5', b));
+  const shared = { 'project.toml': stock.replace(row, `${half('F2', 'X1', 'X3')}\n${half('F3', 'X3', 'X5')}`), 'loads.toml': 'spec = "合板24"\nlive_load = "居室"\n' };
+  await page.setInputFiles('#files', Object.entries(shared).map(([name, text]) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) })));
+  await page.waitForSelector('.shared');
+  assert.match((await page.locator('.shared').allTextContents()).join(), /F2、F3 の仕様.*F2、F3 の積載/);
+  await page.selectOption('#live_load-F2', '書庫');
+  assert.equal(await page.inputValue('#live_load-F3'), '書庫');
   assert.deepEqual(errors, []);
   await collectCoverage(page);
 

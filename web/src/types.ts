@@ -19,6 +19,10 @@ export interface Step {
 }
 /** 使った壁の仕様 */
 export interface WallSpec { symbol: string; spec: string; multiplier: number; source: Source }
+/** 仕様と積載の組が同じ、2階の床 */
+export interface FloorLoad {
+  spec: string; live_load: string; weight: number; seismic: number; floors: { id: string; area: number }[];
+}
 export interface WallRow {
   id: string; symbol: string; direction: 'x' | 'y'; length_mm: number; multiplier: number; reduction: { symbol: string; factor: number; reason: string } | null;
 }
@@ -36,7 +40,7 @@ export interface Judgement {
   sufficiency: number | null; sufficiency_text: string; ok: boolean;
 }
 export interface WallQuantity {
-  steps: Step[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
+  steps: Step[]; floor_loads: FloorLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
   sources: Source[]; uncounted: string[]; assumptions: string[]; ok: boolean;
 }
 /** 外皮の面。triangles は corners の番号の組 */
@@ -55,10 +59,13 @@ export interface Building {
   /** 入力した壁の仕様。壁の spec はこの id を指す */
   wall_specs: { id: string; multiplier: number; name: string; type: string; layer: 'face' | 'brace' | 'frame'; needs_foot: boolean }[];
   walls: { id: string; spec: string }[];
+  /** 床の仕様(自重)と、積載(地震用)。どちらも kN/m² */
+  floor_specs: { id: string; weight: number }[];
+  live_loads: { id: string; seismic: number }[];
   /** 計算書の用紙と縮尺の分母(null は自動) */
   report: { paper: string; scale: number | null };
   /** 重さの集計の仕方 */
-  loads: { aggregation: 'outline' | 'rectangle' };
+  loads: { aggregation: Aggregation; /** 重さの表が書かれている集計の仕方 */ written: Aggregation[] };
   /** 外皮が書かれていなければ null */
   enclosure: Enclosure | null;
 }
@@ -68,5 +75,9 @@ export interface Analysis {
   report_place: { file: string; path: string[] } | null;
   /** 重さの集計の仕方が書かれた場所 */
   aggregation_place: { file: string; path: string[] } | null;
+  /** 床の id と、仕様と積載が書かれた場所 */
+  floor_places: Record<string, Record<'spec' | 'live_load', { file: string; path: string[] } | null>>;
   building: Building | null; bars: Bar[]; panels: Panel[]; wall_quantity: WallQuantity | null;
 }
+
+export type Aggregation = 'actual' | 'rectangle';

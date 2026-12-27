@@ -41,13 +41,13 @@ fn sample_matches_hand_calculation() {
     near(w.judgements[0].required.0, 880.0);
 }
 
-const OUTLINE: &str = "aggregation = \"outline\"";
+const ACTUAL: &str = "aggregation = \"actual\"";
 const RECTANGLE: &str = "aggregation = \"rectangle\"";
 
 /// 期待値は、実物の表計算ツールに見本の値(屋根はツールの割増済みの 1000 N/m²)を入れた結果と床面積の積
 #[test]
 fn sample_matches_the_published_tool() {
-    let mut f = edited("project.toml", OUTLINE, RECTANGLE);
+    let mut f = edited("project.toml", ACTUAL, RECTANGLE);
     let t = f.get_mut("project.toml").unwrap();
     *t = t.replace("roof_area_ratio = 1.3", "roof_area_ratio = 1.0").replace("roof = 0.74", "roof = 1.00");
     let w = ok(&f);
@@ -82,7 +82,7 @@ fn an_overhang_is_added_to_the_first_storey() {
     near(value(&w, "seismic-1"), 818.2636428571428);
     near(value(&w, "seismic-2"), 405.0874850982739);
     let t = f.get_mut("project.toml").unwrap();
-    *t = t.replace(OUTLINE, RECTANGLE);
+    *t = t.replace(ACTUAL, RECTANGLE);
     let w = ok(&f);
     near(value(&w, "area-2"), 4.55 * 3.64);
     assert!(w.assumptions.iter().any(|a| a.contains("張り出しとみなして")));
@@ -333,7 +333,7 @@ fn stops_outside_the_supported_range() {
 fn split_floor(parts: &str) -> bd_api::Files {
     edited(
         "floor-2.toml",
-        r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }"#,
+        r#"F2 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }"#,
         &format!("{parts}\n"),
     )
 }
@@ -343,8 +343,8 @@ fn floors_of_a_storey_are_added() {
     // 分けて書いても、面積、外周、必要壁量は1枚のときと同じ
     let one = ok(&sample());
     let two = split_floor(
-        r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }
-F3 = { level = "2F梁", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]] }"#,
+        r#"F2 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }
+F3 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X3", "Y5"]] }"#,
     );
     let w = ok(&two);
     for id in ["area-2", "wall-area-2", "seismic-1", "seismic-2"] {
@@ -352,7 +352,7 @@ F3 = { level = "2F梁", outline = [["X3", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X
     }
     // 1枚を減らすと、その範囲は吹抜けになる
     let half = split_floor(
-        r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }"#,
+        r#"F2 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]] }"#,
     );
     let w = ok(&half);
     near(value(&w, "area-2"), 3.64 * 1.82);
@@ -364,8 +364,8 @@ fn stops_where_a_floor_cannot_be_counted() {
     for (parts, item, message) in [
         ("", "storeys.2F", "2F の床がありません。層 2F床 のレベルで"),
         (
-            r#"F2 = { level = "2F梁", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
-F3 = { level = "2F梁", offset = [0, 0, 1200], outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y3"], ["X1", "Y3"]] }"#,
+            r#"F2 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
+F3 = { level = "2F梁", offset = [0, 0, 1200], spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X3", "Y1"], ["X3", "Y3"], ["X1", "Y3"]] }"#,
             "floors.F3",
             "段差のある床や下屋",
         ),

@@ -2,13 +2,14 @@
 
 ## 計算
 
-[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs) の期待値にしています。
+[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs) の期待値にしています。
 
 外壁と屋根の面積は、寸法から手で起こした式で求め、Rust の分け方は使いません。
 
 | 建物 | 1階 地震力 cm | 2階 地震力 cm |
 |---|---|---|
 | 見本(1階・2階とも 3.64 m × 3.64 m、4寸勾配の切妻、軒とけらばの出 0.455 m) | 795.857 | 440.130 |
+| 見本の2階の東半分だけ、床の自重を 1.10、積載を 2.10 kN/m² にする | 930.381 | 456.802 |
 | 東の半分が平屋で、片流れの下屋が付く建物。2階も片流れ | 615.280 | 253.732 |
 | 見本の2階の南の壁が、内側へ 0.91 m 傾く建物。陸屋根に高さ 0.4 m の立ち上がり。傾いた壁は外壁とする | 706.033 | 345.548 |
 | 同じ建物で、傾いた壁を屋根とする | 716.012 | 391.016 |

@@ -7,7 +7,7 @@ use crate::doc::{Docs, Table};
 use crate::envelope::{Face, FaceRole};
 use crate::geometry::{edges, on_segment};
 use crate::position::Frame;
-use crate::units::{Meter, Mm};
+use crate::units::{KnPerM2, Meter, Mm};
 use crate::wall::{Layer, SpecInput, WallType};
 use crate::*;
 use std::ops::RangeInclusive;
@@ -34,6 +34,11 @@ impl<'a> Table<'a> {
                 None
             }
         }
+    }
+
+    /// 面積あたりの重さ kN/m²。N/m² で書いた間違いは範囲外になる
+    pub fn weight(&self, key: &str) -> Option<KnPerM2> {
+        self.number(key, 0.0..=20.0).map(KnPerM2)
     }
 
     /// 寸法 [a, b]
@@ -107,6 +112,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let tables = ["floors", "envelope", "members", "walls"].map(|key| root.optional_table(key));
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
+    let [floor_specs, live_loads] = ["floor_specs", "live_loads"].map(|key| root.optional_table(key));
     let report = match root.optional_table("report") {
         Some(t) => report::ReportSetup::read(&t),
         None => Some(report::ReportSetup::default()),
@@ -121,8 +127,18 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let specs = specs.map_or_else(Specs::missing, |t| Specs::read(&t, types, &mut places));
     let wall_combinations =
         combinations.map_or_else(Vec::new, |t| t.rows(&mut places, |id, c| read_combination(id, c, &specs)));
+    let spec_names = Names::new("floor_specs", floor_specs.as_ref(), root.is_broken());
+    let live_names = Names::new("live_loads", live_loads.as_ref(), root.is_broken());
+    let floor_specs = floor_specs.map_or_else(Vec::new, |t| {
+        t.rows(&mut places, |id, s| Some(FloorSpec { id: id.to_string(), weight: s.weight("weight")? }))
+    });
+    let live_loads = live_loads.map_or_else(Vec::new, |t| {
+        t.rows(&mut places, |id, l| Some(LiveLoad { id: id.to_string(), seismic: l.weight("seismic")? }))
+    });
     let [floors, envelope, members, walls] = tables;
-    let floors = floors.map_or_else(Vec::new, |t| t.rows(&mut places, |id, f| read_floor(id, f, &frame)));
+    let floors = floors.map_or_else(Vec::new, |t| {
+        t.rows(&mut places, |id, f| read_floor(id, f, &frame, &spec_names, &live_names))
+    });
     let envelope = envelope.map_or_else(Vec::new, |t| t.rows(&mut places, |id, f| read_face(id, f, &frame)));
     let members = members.map_or_else(Vec::new, |t| t.rows(&mut places, |id, m| read_member(id, m, &frame)));
     let walls =
@@ -154,6 +170,8 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         wall_specs: specs.list.into_iter().filter_map(|(_, s)| s).collect(),
         wall_combinations,
         floors,
+        floor_specs,
+        live_loads,
         envelope,
         enclosure: None,
         members,
@@ -189,7 +207,35 @@ fn read_project(t: &Table) -> Option<Project> {
     Some((id?, name?, co?, wind?, height?, loads?))
 }
 
-fn read_floor(id: &str, f: &Table, frame: &Frame) -> Option<Floor> {
+/// 床から選ぶ表の id。誤りのある行の id も入れて、使った床の側で重ねて知らせない
+struct Names<'a> {
+    table: &'static str,
+    ids: Vec<&'a str>,
+    /// 読めなかった部分があり、ない id を誤りと言えない
+    incomplete: bool,
+}
+
+impl<'a> Names<'a> {
+    fn new(name: &'static str, table: Option<&Table<'a>>, root_is_broken: bool) -> Self {
+        Self {
+            table: name,
+            ids: table.map_or_else(Vec::new, Table::keys),
+            incomplete: root_is_broken || table.is_some_and(Table::is_broken),
+        }
+    }
+
+    /// 項目 `key` で選んだ id
+    fn chosen(&self, t: &Table, key: &str) -> Option<Choice> {
+        let id = t.optional_string(key)?;
+        if !self.incomplete && !self.ids.contains(&id) {
+            t.error(key, format!("\"{id}\" が {} にありません", self.table));
+        }
+        Some(Choice { id: id.to_string(), place: t.place_of(key) })
+    }
+}
+
+fn read_floor(id: &str, f: &Table, frame: &Frame, specs: &Names, live_loads: &Names) -> Option<Floor> {
+    let (spec, live_load) = (specs.chosen(f, "spec"), live_loads.chosen(f, "live_load"));
     let shift = f.shift("offset");
     let (height, outline) = (
         f.level("level", frame).and_then(|level| Some(Height { level, z: frame.z(level)? })),
@@ -197,7 +243,7 @@ fn read_floor(id: &str, f: &Table, frame: &Frame) -> Option<Floor> {
     );
     let (shift, height, outline) = (shift?, height?, outline?);
     let outline = outline.into_iter().map(|p| shift.point(p)).collect();
-    Some(Floor { id: id.to_string(), height: shift.height(height), outline })
+    Some(Floor { id: id.to_string(), height: shift.height(height), outline, spec, live_load })
 }
 
 fn read_face(id: &str, f: &Table, frame: &Frame) -> Option<Face> {
