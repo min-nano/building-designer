@@ -890,6 +890,7 @@ fn terraces_and_balconies_are_weighed_when_a_live_load_is_chosen() {
         (balcony, FloorUse::Outdoor, "バルコニーなどの屋外の床とみなして", 56.8509751530),
     ] {
         assert_eq!(uses(&house.judge(), "LF"), [(use_, 8.)]);
+        assert!(name.contains(use_.label()));
         let mut f = house.files();
         for name in ["floor-1.toml", "floor-2.toml"] {
             let t = f.get_mut(name).unwrap();

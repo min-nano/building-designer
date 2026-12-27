@@ -251,6 +251,10 @@ try {
   await page.fill('#text', `${bare}${outer}`);
   await page.waitForFunction(() => /屋上 13\.25/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#result'), /面 RF の 13\.25 m² は、上が屋外なので、屋上とみなしています/);
+  // 屋根を1枚だけ書き忘れたときは、屋上とみなさずに、開いている所を示して止める
+  await page.fill('#text', `${bare}${outer}${hipped.replace(/^R00 .*\n/m, '')}`);
+  await page.waitForFunction(() => /RF[^R]*13\.25開いている/.test(document.getElementById('result').textContent));
+  assert.match(await page.textContent('#problems'), /surfaces\.RF.*屋外とつながっています/);
   await page.fill('#text', bare);
   await page.waitForFunction(() => !/外皮による/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#problems'), /外皮がありません/);

@@ -254,11 +254,11 @@ fn weights_by_surfaces(loads: &[SurfaceLoad], steps: &mut Vec<Step>) -> [f64; 2]
         value
     };
     let mut sum = |id, i: usize, title, formula, area: fn(&SurfaceLoad) -> &[SquareMeter; 2]| {
-        let parts: Vec<(f64, f64)> =
-            loads.iter().map(|l| (l.weight.0, area(l)[i].0)).filter(|(_, a)| *a > 0.0).collect();
-        let text: Vec<String> = parts.iter().map(|(w, a)| format!("{}×{a:.3}", number(*w))).collect();
+        let parts: Vec<(KnPerM2, SquareMeter)> =
+            loads.iter().map(|l| (l.weight, area(l)[i])).filter(|(_, a)| a.0 > 0.0).collect();
+        let text: Vec<String> = parts.iter().map(|(w, a)| format!("{}×{:.3}", number(w.0), a.0)).collect();
         let text = if text.is_empty() { "0".into() } else { text.join(" + ") };
-        weight(id, i + 1, title, formula, text, parts.iter().map(|(w, a)| w * a).sum())
+        weight(id, i + 1, title, formula, text, parts.iter().map(|&(w, a)| (w * a).0).sum())
     };
     let [top1, top2] = [0, 1].map(|i| {
         let formula = "Σ g·(「階の上」の面積)。屋根、小屋裏の壁、上の階の床、小屋梁面など";
