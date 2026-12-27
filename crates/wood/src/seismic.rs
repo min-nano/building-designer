@@ -23,6 +23,12 @@ const HALF_ROOF_HEIGHT: f64 = 0.9;
 /// 長方形と仮定するときに、壁の重さを切り上げる単位 kN/m²
 const WALL_UNIT: f64 = 0.01;
 
+/// 床面積。告示の後の改正([`bd_model::LATER_AMENDMENT`] と同じ文)と、天井の低い部分の扱いを確かめていない
+const FLOOR_AREA: Source = Source {
+    unverified: "令和6年告示第447号までの条文で確認。令和7年告示第976号による改正の内容は未確認。また、傾いた外壁の下など、天井の低い部分を床面積に入れる扱いは、法令や取扱基準で確かめていない",
+    ..LW
+};
+
 /// 外皮の面積による集計について、根拠の資料で確かめられていない点
 const FACES: &str = "外皮の面の面積を階に分ける方法は、この資料に記載が見つからず、独自の解釈";
 
@@ -270,7 +276,7 @@ fn calculate(l: &Loads, co: f64, storeys: [Storey; 2], height: f64) -> (Vec<Step
             format!("{n}階の床と外皮による"),
             s.area,
             format!("{:.2} [m²]", s.area),
-            LW,
+            FLOOR_AREA,
         ));
     }
     let [w1, w2] = if rectangle {
@@ -477,6 +483,12 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 60);
+    }
+
+    #[test]
+    fn the_floor_area_says_what_is_not_confirmed() {
+        assert!(FLOOR_AREA.unverified.starts_with(bd_model::LATER_AMENDMENT));
+        assert!(FLOOR_AREA.unverified.contains("天井の低い部分"));
     }
 
     #[test]
