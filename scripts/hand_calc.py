@@ -30,17 +30,19 @@ def actual(
     attic: tuple[float, float] = (0, 0),
     h: float = 7.2,
     floor2: float | None = None,
+    extra: tuple[float, float] = (0, 0),
 ) -> dict[str, float]:
     """実荷重の集計。それぞれ (1階, 2階) の順。
 
     floor は床面積、wall は階の部屋を囲む外壁、roof は階(と上の小屋裏)を覆う屋根の勾配なりの面積、
     ceiling は上に部屋のない天井、gable は階の上の小屋裏を囲む外壁、partition は階の間仕切壁、attic は階の上の小屋裏の間仕切壁の面積 m²。
     h は建築物の高さ m。
-    floor2 は2階の床と積載の重さの合計 kN で、床ごとに仕様と積載が違うときに与える
+    floor2 は2階の床と積載の重さの合計 kN で、床ごとに固定荷重と積載が違うときに与える。
+    extra は、ほかに階の上の層に入る重さ kN
     """
     walls = [shell(wall[i]) + PARTITION * partition[i] for i in (0, 1)]
     tops = [
-        roof[i] * (ROOF + SOLAR) + ceiling[i] * CEILING + shell(gable[i]) + PARTITION * attic[i] for i in (0, 1)
+        roof[i] * (ROOF + SOLAR) + ceiling[i] * CEILING + shell(gable[i]) + PARTITION * attic[i] + extra[i] for i in (0, 1)
     ]
     w2 = tops[1] + walls[1] / 2
     if floor2 is None:
@@ -83,7 +85,7 @@ SAMPLE = dict(
 )
 print("見本", actual(**SAMPLE))
 # 西半分は自重 0.61、積載 0.60。東半分は自重 1.10、積載 2.10
-print("見本の2階の東半分だけ、床の仕様と積載を変える", actual(**SAMPLE, floor2=S / 2 * 0.61 + S / 2 * 0.60 + S / 2 * 1.10 + S / 2 * 2.10))
+print("見本の2階の東半分だけ、床の固定荷重と積載を変える", actual(**SAMPLE, floor2=S / 2 * 0.61 + S / 2 * 0.60 + S / 2 * 1.10 + S / 2 * 2.10))
 print("見本から間仕切壁を除く", actual(**{**SAMPLE, "partition": (0, 0)}))
 print(
     "5寸勾配の切妻。棟の下に1階の床から屋根までの間仕切壁と、1階に斜め 45° の間仕切壁",
@@ -115,5 +117,12 @@ print(
 )
 LEAN, REST = 3.64 * sqrt(0.91**2 + 2.7**2), (3.64 + 2.73) * 2.7 + 3.64 * 2.7
 PARAPET = 2 * (3.64 + 2.73) * 0.4
-print("2階の南の壁が内側へ 0.91 m 傾く。外壁とする", actual((S, S), (E * 2.8, REST + LEAN), (0, 3.64 * 2.73), (0, S), (0, PARAPET)))
-print("同じ壁を屋根とする", actual((S, S), (E * 2.8, REST), (0, 3.64 * 2.73 + LEAN), (0, S), (0, PARAPET)))
+print("2階の南の壁が内側へ 0.91 m 傾く。外壁とする", actual((S, S), (E * 2.8, REST + LEAN), (0, 3.64 * 2.73), (0, 3.64 * 2.73), (0, PARAPET)))
+print("同じ壁を屋根とする", actual((S, S), (E * 2.8, REST), (0, 3.64 * 2.73 + LEAN), (0, 3.64 * 2.73), (0, PARAPET)))
+HALF = dict(floor=(S, W), roof=(0, 3.64 * sqrt(1.82**2 + 0.5**2)), ceiling=(0, W), gable=(0, 1.82 * 0.5 + 3.64 * 0.5))
+TERRACE = (W * (1.10 + 0.60), 0)
+print("同じ平面の下屋を、固定荷重 1.10、積載 0.60 の屋上にする", actual(**HALF, wall=(E * 2.8, 10.92 * 2.7), extra=TERRACE))
+print("同じ所の1階をなくし、2階の外のバルコニーにする", actual(**{**HALF, "floor": (W, W)}, wall=(10.92 * 2.8, 10.92 * 2.7), extra=TERRACE))
+SIDE = 4.55 * 2.275 * STEEP  # 見本の屋根の片面
+print("見本の屋根の片面に、固定荷重 0.15 を重ねる", actual(**SAMPLE, extra=(0, SIDE * 0.15)))
+print("見本の屋根の片面に、積載 0.60 をかける", actual(**SAMPLE, extra=(0, SIDE * 0.60)))

@@ -26,11 +26,10 @@ const RING: [&str; 4] = [
 /// 1階の床、2階の床の層、小屋の層の面を差し替え、それに合わせて外皮を書いた見本
 fn faces(first: &[&str], second: &[&str], roof: &[&str]) -> Files {
     let mut f = sample();
-    let loads = r#"spec = "合板24", live_load = "居室", "#;
     for (file, id, level, loads, outlines) in [
-        ("floor-1.toml", "F1", "1F土台", "", first),
-        ("floor-2.toml", "F2", "2F梁", loads, second),
-        ("roof.toml", "RF", "RFL", "", roof),
+        ("floor-1.toml", "F1", "1F土台", r#"dead_load = "合板24", "#, first),
+        ("floor-2.toml", "F2", "2F梁", r#"dead_load = "合板24", live_load = "居室", "#, second),
+        ("roof.toml", "RF", "RFL", r#"dead_load = "天井断熱", "#, roof),
     ] {
         let row = |(i, outline): (usize, &&str)| {
             let id = if i == 0 { id.to_string() } else { format!("{id}{i}") };
@@ -89,9 +88,8 @@ fn a_void_keeps_its_roof_and_outer_walls() {
             &w,
             &[
                 ("area-2", 3.64 * 3.64 - 1.82 * 1.82),
-                ("ceiling-2", 3.64 * 3.64),
-                ("roof-area-2", 3.64 * 3.64),
-                ("wall-area-2", 4.0 * 3.64 * 2.7),
+                ("top-2", 3.64 * 3.64 * (0.74 + 0.10)),
+                ("walls-2", 4.0 * 3.64 * 2.7 * 0.6457),
                 ("weight-1", 61.6993832),
                 ("weight-2", 23.8215432),
                 ("seismic-1", 629.585542857),
@@ -120,7 +118,7 @@ fn a_building_without_a_void_has_no_note_about_it() {
     let w = ok(&sample());
     assert!(interpreted(&w).is_empty() && interpreted(&ok(&rectangle(sample()))).is_empty());
     assert!(!w.assumptions.iter().any(|a| a.contains("吹抜け)が") || a.contains("下屋")));
-    assert!(w.assumptions.iter().any(|a| a.contains("層 小屋 の面は小屋梁面")));
+    assert!(w.assumptions.iter().any(|a| a.contains("層 小屋 の面のうち、屋根の下にある所は小屋梁面")));
 }
 
 /// 1階から空まで抜ける中庭。中庭に面する外壁の重さも入る
@@ -212,7 +210,7 @@ fn the_floor_area_is_shown_as_rectangles() {
     }
 
     // 2階の床の層の面のうち、2階の部屋の外は下屋
-    let mut f = faces(&[WHOLE], &[WHOLE], &[WEST]);
+    let mut f = rectangle(faces(&[WHOLE], &[WHOLE], &[WEST]));
     let t = f.get_mut("floor-2.toml").unwrap();
     let outdoor = ["W22 ", "W24 ", "W27 ", "W28 "];
     *t = t.lines().filter(|l| !outdoor.iter().any(|w| l.starts_with(w))).collect::<Vec<_>>().join("\n");
@@ -228,7 +226,7 @@ fn slabs_are_written_only_for_floors() {
     let guid = |l: &String| l.split('\'').nth(1).unwrap().to_string();
     let whole = slabs(&sample());
     assert_eq!(whole.len(), 2);
-    let mut lean_to = faces(&[WHOLE], &[WHOLE], &[WEST]);
+    let mut lean_to = rectangle(faces(&[WHOLE], &[WHOLE], &[WEST]));
     // 下屋の上に2階の壁が残っていれば、数えずに止める
     let outdoor = ["walls.W22", "walls.W24", "walls.W27", "walls.W28"];
     let s = stops(&lean_to);
@@ -250,11 +248,11 @@ fn slabs_are_written_only_for_floors() {
         r#"[["X1", "Y1"], ["X2", "Y1"], ["X2", "Y5"], ["X1", "Y5"]]"#,
         r#"[["X4", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X4", "Y5"]]"#,
     ];
-    let apart = slabs(&faces(&[WHOLE], &[WHOLE], &ends));
+    let apart = slabs(&rectangle(faces(&[WHOLE], &[WHOLE], &ends)));
     assert_eq!(apart.len(), 3);
     assert_eq!(guid(&apart[1]), guid(&whole[1]));
     // 分けた床の番号は、似た名前の床があっても重ならない
-    let mut f = faces(&[WHOLE], &[WHOLE], &ends);
+    let mut f = rectangle(faces(&[WHOLE], &[WHOLE], &ends));
     *f.get_mut("floor-2.toml").unwrap() = f["floor-2.toml"].replace("F2 = {", "\"F2/2\" = {");
     let named = slabs(&f);
     assert!(apart[1..].iter().all(|a| named[1..].iter().all(|b| guid(a) != guid(b))));
@@ -296,11 +294,12 @@ fn a_wall_must_reach_the_roof_beams_at_its_place() {
     let t = f.get_mut("frame.toml").unwrap();
     *t = t.replace("[layers]\n", "\"低い軒\" = { base = \"RFL\", offset = -400 }\n[layers]\n");
     let t = f.get_mut("roof.toml").unwrap();
-    let old = format!("RF = {{ role = \"床\", outline = {} }}", at_level(WHOLE, "RFL"));
+    let old =
+        format!("RF = {{ role = \"床\", dead_load = \"天井断熱\", outline = {} }}", at_level(WHOLE, "RFL"));
     *t = t.replace(
         &old,
         &format!(
-            "RF = {{ role = \"床\", outline = {} }}\nRG = {{ role = \"床\", outline = {} }}",
+            "RF = {{ role = \"床\", dead_load = \"天井断熱\", outline = {} }}\nRG = {{ role = \"床\", dead_load = \"天井断熱\", outline = {} }}",
             at_level(WEST, "RFL"),
             at_level(EAST, "低い軒")
         ),

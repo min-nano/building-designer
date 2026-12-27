@@ -22,13 +22,13 @@ fn move_floor(f: &mut Files, file: &str, id: &str, [from, to]: [&str; 2]) {
 }
 
 /// 2階の床の仕様と積載。1階の床と小屋梁面には書かない
-const LOADS: &str = r#"spec = "合板24", live_load = "居室", "#;
-const F2: &str = r#"F2 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }"#;
+const LOADS: &str = r#"dead_load = "合板24", live_load = "居室", "#;
+const F2: &str = r#"F2 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }"#;
 
 /// 2階の床の X3〜X5 と、その範囲の壁を、別の高さのレベルにする。`layer` は2階の床の層に並べるレベル
 fn split_second_floor(level: &str, layer: &str) -> Files {
-    let parts = r#"F2 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X3", "Y1", "2F梁"], ["X3", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }
-F3 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
+    let parts = r#"F2 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X3", "Y1", "2F梁"], ["X3", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }
+F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
     let mut f = edited("floor-2.toml", F2, parts);
     replace(&mut f, "frame.toml", "[layers]\n", &format!("\"2F段差\" = {level}\n[layers]\n"));
     replace(&mut f, "frame.toml", r#"beam_level = "2F梁""#, layer);
@@ -52,10 +52,10 @@ fn split_level() -> Files {
         r#"{ base = "2F梁", offset = 1400 }"#,
         r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#,
     );
-    let f1 = F2.replace(LOADS, "").replace("F2", "F1").replace("2F梁", "1F土台");
+    let f1 = F2.replace(r#"live_load = "居室", "#, "").replace("F2", "F1").replace("2F梁", "1F土台");
     let half = |id: &str, level: &str, a: &str, b: &str| {
         format!(
-            r#"{id} = {{ role = "床", outline = [["{a}", "Y1", "{level}"], ["{b}", "Y1", "{level}"], ["{b}", "Y5", "{level}"], ["{a}", "Y5", "{level}"]] }}"#
+            r#"{id} = {{ role = "床", dead_load = "合板24", outline = [["{a}", "Y1", "{level}"], ["{b}", "Y1", "{level}"], ["{b}", "Y5", "{level}"], ["{a}", "Y5", "{level}"]] }}"#
         )
     };
     let parts = half("F1", "1F土台", "X1", "X3") + "\n" + &half("F4", "1F段差", "X3", "X5");
@@ -144,7 +144,7 @@ fn storeys_may_overlap_in_height() {
 #[test]
 fn the_representative_levels_set_the_storey_height() {
     let raised = r#"beam_level = "2F段差", other_beam_levels = ["2F梁"]"#;
-    let lower = r#"F3 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
+    let lower = r#"F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
     let steps = r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#;
     for (layer, [first, second]) in [(steps, [2.8, 2.7]), (raised, [2.5, 3.0])] {
         for floor in [lower, ""] {
@@ -152,7 +152,7 @@ fn the_representative_levels_set_the_storey_height() {
             replace(&mut f, "floor-2.toml", lower, floor);
             let w = ok(&f);
             // 外壁の面積は、代表の高さによらず、書いた面による。東の半分は2階の床の層が 0.3 m 低い
-            near(&w, "wall-area-1", 4.0 * 3.64 * 2.8 - 7.28 * 0.3);
+            near(&w, "walls-1", (4.0 * 3.64 * 2.8 - 7.28 * 0.3) * 0.6457);
             assert!(w.assumptions.iter().any(|a| a.contains("層の代表の高さ")));
             let w = ok(&rectangle(f));
             near(&w, "wall-area-1", 45.0 * first / 99.0);
@@ -179,7 +179,7 @@ fn the_representative_levels_set_the_storey_height() {
 fn counts_a_wall_that_reaches_a_lower_level() {
     let lowered = |layer: &str| {
         let mut f = split_second_floor(LOWERED, layer);
-        let lower = r#"F3 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
+        let lower = r#"F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
         replace(&mut f, "floor-2.toml", lower, "");
         ok(&rectangle(f))
     };
@@ -240,7 +240,7 @@ fn heights_between_overlapping_floors_are_checked() {
     expect(&f, "が -200 mm で、1F の階高");
     // 上げた1階の床から、下屋の低い横架材までの壁
     let mut f = boundary(r#"Z1 = { spec = "B", bottom = "1F段差", top = "2F梁", foot = "to""#);
-    let raised = r#"F3 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
+    let raised = r#"F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
     replace(&mut f, "floor-2.toml", raised, "");
     let (item, message) = stop(&rectangle(f));
     assert_eq!(item, "walls.Z1");
@@ -348,7 +348,7 @@ fn walls_between_a_floor_and_a_lean_to_are_counted() {
         let mut f =
             boundary(&format!(r#"Z1 = {{ spec = "A", side = "+X", bottom = "1F段差", top = "{top}""#));
         // 上げた側(X3〜X5)の2階の床をなくす
-        let raised = r#"F3 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
+        let raised = r#"F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
         replace(&mut f, "floor-2.toml", raised, "");
         ok(&rectangle(f))
     };
@@ -362,7 +362,7 @@ fn walls_between_a_floor_and_a_lean_to_are_counted() {
 fn upper_walls_stand_on_their_floor_beside_a_lean_to() {
     let build = |bottom: &str| {
         let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
-        let floor = r#"F3 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
+        let floor = r#"F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
         replace(&mut f, "floor-2.toml", floor, &floor.replace("X5", "X4"));
         let wall = format!(
             "[walls]\nZ1 = {{ spec = \"A\", side = \"+X\", bottom = \"{bottom}\", top = \"RFL\", from = [\"X4\", \"Y1\"], to = [\"X4\", \"Y5\"] }}\n"
@@ -378,12 +378,17 @@ fn upper_walls_stand_on_their_floor_beside_a_lean_to() {
 #[test]
 fn upper_walls_do_not_stand_on_the_roof_beams_of_a_lean_to() {
     let build = |bottom: &str| {
-        let f3 = r#"F3 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
+        let f3 = r#"F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
         let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
         // X4〜X5 を、床より高い桁の下屋にする
-        let lean_to = f3.replace(LOADS, "").replace("F3", "F4").replace("2F段差", "2F梁").replace("X3", "X4");
+        let lean_to = f3
+            .replace(LOADS, r#"dead_load = "天井断熱", "#)
+            .replace("F3", "F4")
+            .replace("2F段差", "2F梁")
+            .replace("X3", "X4");
         replace(&mut f, "floor-2.toml", f3, &format!("{}\n{lean_to}", f3.replace("X5", "X4")));
-        let roof = F2.replace(LOADS, "").replace("F2", "RF").replace("2F梁", "RFL");
+        let roof =
+            F2.replace(LOADS, r#"dead_load = "天井断熱", "#).replace("F2", "RF").replace("2F梁", "RFL");
         replace(&mut f, "roof.toml", &roof, &roof.replace("X5", "X4"));
         let outside = ["W22 ", "W24 ", "W27 ", "W28 "];
         let text = f.get_mut("floor-2.toml").unwrap();
@@ -629,7 +634,7 @@ fn a_storey_apart_from_the_one_below_is_named() {
 #[test]
 fn a_leaning_column_under_a_lean_to_stays_in_its_storey() {
     let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
-    let floor = r#"F3 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
+    let floor = r#"F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
     replace(&mut f, "floor-2.toml", floor, "");
     let count = |f: &Files| {
         let b = analyze(f).building.unwrap();

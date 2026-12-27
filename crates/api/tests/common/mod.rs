@@ -69,8 +69,13 @@ pub fn enclosed(mut f: Files) -> Files {
             )
         };
         count += 1;
-        writeln!(faces, "E{count} = {{ role = \"{role}\", outline = [{}] }}", corners.map(corner).join(", "))
-            .unwrap();
+        let load = if role == "屋根" { "瓦屋根" } else { role };
+        writeln!(
+            faces,
+            "E{count} = {{ role = \"{role}\", dead_load = \"{load}\", outline = [{}] }}",
+            corners.map(corner).join(", ")
+        )
+        .unwrap();
     };
     for i in 0..=xs.len() {
         for j in 0..=ys.len() {

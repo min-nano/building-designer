@@ -153,12 +153,16 @@ fn smaller_second_floor() {
         // 下屋とみなした面と面積を書く
         assert!(w.assumptions.iter().any(|a| a.contains("2階の部屋とつながっていない 32.00 m² は、下屋")));
     };
-    // 下屋の小屋梁面は、2階の床と1枚で書いても、分けて書いても同じ
+    // 2階の床と下屋の小屋梁面を1枚で書くと、どちらの重さか分からない
     let mut one = f.clone();
     set(&mut one, "floor-2.toml", "2F梁", r#"[["X1", "Y1"], ["X7", "Y1"], ["X7", "Y6"], ["X1", "Y6"]]"#);
-    expect(&one);
+    let one = enclosed(one);
+    let stops = analyze(&one).stops;
+    assert_eq!((stops.len(), stops[0].item.as_str()), (1, "surfaces.F2"), "{stops:?}");
+    let parts = "2階の部屋の床(48.00 m²) と 上が小屋裏の小屋梁面(32.00 m²) があります";
+    assert!(stops[0].message.contains(parts), "{}", stops[0].message);
     let floor = r#"[["X1", "Y1"], ["X6", "Y1"], ["X6", "Y6"], ["X1", "Y6"]] }
-F3 = { role = "床", outline = [["X6", "Y1"], ["X7", "Y1"], ["X7", "Y6"], ["X6", "Y6"]]"#;
+F3 = { role = "床", dead_load = "天井断熱", outline = [["X6", "Y1"], ["X7", "Y1"], ["X7", "Y6"], ["X6", "Y6"]]"#;
     set(&mut f, "floor-2.toml", "2F梁", floor);
     expect(&f);
 }
@@ -333,7 +337,7 @@ fn stops_outside_the_supported_range() {
 fn split_floor(parts: &str) -> bd_api::Files {
     edited(
         "floor-2.toml",
-        r#"F2 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }"#,
+        r#"F2 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }"#,
         &format!("{parts}\n"),
     )
 }
@@ -343,20 +347,20 @@ fn floors_of_a_storey_are_added() {
     // 分けて書いても、面積、外周、必要壁量は1枚のときと同じ
     let one = ok(&sample());
     let two = split_floor(
-        r#"F2 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X3", "Y1", "2F梁"], ["X3", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }
-F3 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X3", "Y5", "2F梁"]] }"#,
+        r#"F2 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X3", "Y1", "2F梁"], ["X3", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }
+F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X3", "Y5", "2F梁"]] }"#,
     );
     let w = ok(&two);
-    for id in ["area-2", "wall-area-2", "seismic-1", "seismic-2"] {
+    for id in ["area-2", "walls-2", "seismic-1", "seismic-2"] {
         near(value(&w, id), value(&one, id));
     }
     // 1枚を減らすと、その範囲は吹抜けになる
     let half = split_floor(
-        r#"F2 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X3", "Y1", "2F梁"], ["X3", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }"#,
+        r#"F2 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X3", "Y1", "2F梁"], ["X3", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }"#,
     );
     let w = ok(&half);
     near(value(&w, "area-2"), 3.64 * 1.82);
-    near(value(&w, "ceiling-2"), 3.64 * 3.64);
+    near(value(&w, "top-2"), value(&one, "top-2"));
 }
 
 #[test]
@@ -364,8 +368,8 @@ fn stops_where_a_floor_cannot_be_counted() {
     for (parts, item, message) in [
         ("", "storeys.2F", "2F の床がありません。層 2F床 のレベルで"),
         (
-            r#"F2 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }
-F3 = { role = "床", offset = [0, 0, 1200], spec = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X3", "Y1", "2F梁"], ["X3", "Y3", "2F梁"], ["X1", "Y3", "2F梁"]] }"#,
+            r#"F2 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }
+F3 = { role = "床", offset = [0, 0, 1200], dead_load = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X3", "Y1", "2F梁"], ["X3", "Y3", "2F梁"], ["X1", "Y3", "2F梁"]] }"#,
             "surfaces.F3",
             "段差のある床や下屋",
         ),

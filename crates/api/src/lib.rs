@@ -24,8 +24,8 @@ pub struct Analysis {
     pub report_place: Option<bd_model::Place>,
     /// 重さの集計の仕方が書かれた場所。画面からの編集に使う
     pub aggregation_place: Option<bd_model::Place>,
-    /// 床の id と、仕様と積載を選んだ場所。画面からの編集に使う
-    pub floor_places: BTreeMap<String, FloorPlaces>,
+    /// 面の id と、荷重を選んだ場所。画面からの編集に使う
+    pub load_places: BTreeMap<String, LoadPlaces>,
     pub building: Option<Building>,
     pub bars: Vec<Bar>,
     /// 外壁、屋根、間仕切壁の面
@@ -33,11 +33,13 @@ pub struct Analysis {
     pub wall_quantity: Option<WallQuantity>,
 }
 
-/// 床の仕様と積載が書かれた場所。書かれていなければ None
+/// 面の荷重が書かれた場所
 #[derive(Debug, Serialize)]
-pub struct FloorPlaces {
-    pub spec: Option<bd_model::Place>,
-    pub live_load: Option<bd_model::Place>,
+pub struct LoadPlaces {
+    /// 固定荷重。書かれた順
+    pub dead: Vec<bd_model::Place>,
+    /// 積載。書かれていなければ None
+    pub live: Option<bd_model::Place>,
 }
 
 pub fn analyze(files: &Files) -> Analysis {
@@ -49,7 +51,7 @@ pub fn analyze(files: &Files) -> Analysis {
         stops: Vec::new(),
         report_place: None,
         aggregation_place: None,
-        floor_places: BTreeMap::new(),
+        load_places: BTreeMap::new(),
         building: None,
         bars: Vec::new(),
         panels: Vec::new(),
@@ -60,11 +62,13 @@ pub fn analyze(files: &Files) -> Analysis {
         Ok(b) => {
             out.report_place = b.report.place.clone();
             out.aggregation_place = Some(b.loads.aggregation_place.clone());
-            let place = |c: &Option<bd_model::Choice>| c.as_ref().map(|c| c.place.clone());
-            let places = |f: &bd_model::Floor| {
-                (f.id.clone(), FloorPlaces { spec: place(&f.spec), live_load: place(&f.live_load) })
+            let places = |id: &String, of: &bd_model::SurfaceLoads| {
+                let dead = of.dead.iter().map(|c| c.place.clone()).collect();
+                (id.clone(), LoadPlaces { dead, live: of.live.as_ref().map(|c| c.place.clone()) })
             };
-            out.floor_places = b.floors.iter().map(places).collect();
+            out.load_places = (b.floors.iter().map(|f| places(&f.id, &f.loads)))
+                .chain(b.surfaces.iter().map(|f| places(&f.id, &f.loads)))
+                .collect();
             match bd_wood::wall_quantity(&b) {
                 Ok(w) => out.wall_quantity = Some(w),
                 Err(s) => out.stops = s,

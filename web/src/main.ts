@@ -1,6 +1,6 @@
 import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Bar, Files } from './types';
+import type { Aggregation, Analysis, Bar, Files, Place } from './types';
 import { LAYERS, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -163,38 +163,45 @@ function loadAggregation(): HTMLElement {
   return el('div', { className: 'size' }, el('label', {}, '重さの集計', select));
 }
 
-// ---- 2階の床の仕様と積載 ----
-function floorRows(): (string | Node)[][] {
-  const { floor_specs, live_loads } = analysis.building!;
-  const pick = (floor: string, key: 'spec' | 'live_load', label: string, now: string, options: [string, number][]) => {
-    const id = `${key}-${floor}`, place = analysis.floor_places[floor]![key]!;
-    const select = el('select', { id, ariaLabel: `${floor} の${label}` }, ...options.map(([value, weight]) =>
-      el('option', { value, selected: value === now }, `${value}(${weight} kN/m²)`))) as HTMLSelectElement;
+// ---- 面ごとの荷重 ----
+function loadRows(): (string | Node)[][] {
+  const { floors, surfaces, loads: { weights } } = analysis.building!;
+  if (!('dead' in weights)) return [];
+  const pick = (id: string, label: string, place: Place, now: string, options: [string, number][]) => {
+    const select = el('select', { id, ariaLabel: label }, ...options.map(([value, weight]) =>
+      el('option', { value, selected: value === now }, `${value}(${Number(weight.toFixed(4))} kN/m²)`))) as HTMLSelectElement;
     select.onchange = () => {
       change({ ...files, [place.file]: engine.setValue(files[place.file]!, place.path, JSON.stringify(select.value)) });
       document.getElementById(id)?.focus();
     };
     return select;
   };
-  return analysis.wall_quantity!.floor_loads.flatMap((l) => l.floors.map((f): (string | Node)[] => [
-    f.id,
-    pick(f.id, 'spec', '仕様', l.spec, floor_specs.map((s) => [s.id, s.weight])),
-    pick(f.id, 'live_load', '積載', l.live_load, live_loads.map((x) => [x.id, x.seismic])),
-    f.area.toFixed(2),
-  ]));
+  const dead = weights.dead.map((d): [string, number] => [d.id, d.average]), live = weights.live.map((l): [string, number] => [l.id, l.seismic]);
+  const total = new Map(analysis.wall_quantity!.surface_loads.flatMap((l) => l.ids.map((id) => [id, l.weight])));
+  return [...floors.map((f) => ({ ...f, role: '床' })), ...surfaces].map(({ id, role, loads }) => {
+    const places = analysis.load_places[id]!, weight = total.get(id);
+    return [
+      `${role} ${id}`,
+      el('div', { className: 'picks' }, ...loads.dead.map((d, i) => pick(`dead_load-${id}${i ? `-${i}` : ''}`, `${id} の固定荷重`, places.dead[i]!, d, dead))),
+      loads.live ? pick(`live_load-${id}`, `${id} の積載`, places.live!, loads.live, live) : '—',
+      weight === undefined ? '入れない' : String(Number(weight.toFixed(4))),
+    ];
+  });
 }
 
-/** import で同じ行を使う床。1つを選び直すとほかも変わるので、名前を示す */
+/** import で同じ行を使う面。1つを選び直すとほかも変わるので、名前を示す */
 function sharedChoices(): HTMLElement[] {
-  return ([['spec', '仕様'], ['live_load', '積載']] as const).flatMap(([key, label]) => {
+  return ([['dead', '固定荷重'], ['live', '積載']] as const).flatMap(([key, label]) => {
     const users = new Map<string, string[]>();
-    for (const [floor, places] of Object.entries(analysis.floor_places)) {
-      if (!places[key]) continue;
-      const line = JSON.stringify(places[key]);
-      users.set(line, [...(users.get(line) ?? []), floor]);
+    for (const [face, places] of Object.entries(analysis.load_places)) {
+      for (const place of [places[key]].flat()) {
+        if (!place) continue;
+        const line = JSON.stringify(place);
+        users.set(line, [...(users.get(line) ?? []), face]);
+      }
     }
-    return [...users.values()].filter((floors) => floors.length > 1).map((floors) =>
-      el('p', { className: 'shared' }, `${floors.join('、')} の${label}は入力の同じ行で決めているので、1つを選び直すと一緒に変わります。`));
+    return [...users.values()].filter((faces) => faces.length > 1).map((faces) =>
+      el('p', { className: 'shared' }, `${faces.join('、')} の${label}は入力の同じ行で決めているので、1つを選び直すと一緒に変わります。`));
   });
 }
 
@@ -266,9 +273,9 @@ function drawResult() {
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
       `${j.storey}階 ${j.direction.toUpperCase()}`, up(j.required), down(j.existing), j.sufficiency_text,
       el('span', { className: j.ok ? 'ok' : 'ng' }, j.ok ? 'OK' : 'NG')])),
-    // 長方形と仮定する集計では、床ごとの仕様と積載を使わない
-    ...(w.floor_loads.length ? [el('h3', {}, '2階の床の重さ'),
-      table(['床', '仕様(自重)', '積載(地震用)', '面積 [m²]'], floorRows()), ...sharedChoices()] : []),
+    // 長方形と仮定する集計では、面ごとの荷重を使わない
+    ...(w.surface_loads.length ? [el('details', { id: 'surface-loads', open: open.has('surface-loads') },
+      el('summary', {}, '面ごとの荷重'), table(['面', '固定荷重', '積載(地震用)', '地震力に入れる重さ [kN/m²]'], loadRows()), ...sharedChoices())] : []),
     el('h3', {}, '必要壁量の計算過程'),
     ...w.steps.map((s) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
       el('summary', {}, s.storey ? `${s.storey}階 ${s.title}` : s.title, el('b', {}, s.result)),

@@ -10,7 +10,7 @@
 use crate::geometry::{edges, inside};
 use crate::shape::{Vec3, cross, length, sub};
 use crate::units::{Mm, SquareMeter};
-use crate::{Area, Building, Choice, End, Floor, Point, Rectangle, area};
+use crate::{Area, Building, End, Floor, Point, Rectangle, Region, SurfaceLoads, area};
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -54,8 +54,7 @@ pub struct Face {
     pub role: FaceRole,
     /// 角の位置(閉じる点は書かない)
     pub outline: Vec<End>,
-    /// 面に載せる積載。まだ集計しないので、実荷重の壁量計算は止める
-    pub live_load: Option<Choice>,
+    pub loads: SurfaceLoads,
 }
 
 impl Face {
@@ -329,7 +328,7 @@ pub enum FloorUse {
     Floor,
     /// 上は外皮で囲まれているが、階の部屋とはつながっていない。小屋梁面
     UnderAttic,
-    /// 上が屋外で、下が屋内。屋上か、屋根の書き忘れ
+    /// 上が屋外で、下が屋内。屋上か、屋根や外壁の書き忘れ
     Terrace,
     /// 上も下も屋外。バルコニー、ポーチの屋根など
     Outdoor,
@@ -358,6 +357,11 @@ pub struct FloorSpace {
     pub id: String,
     /// 使われ方ごとの面積
     pub parts: Vec<(FloorUse, SquareMeter)>,
+    /// `parts` のうち、外壁とのずれなどでできた、すき間とみなす細い所の面積
+    #[serde(skip)]
+    pub thin: Vec<(FloorUse, SquareMeter)>,
+    /// 屋上か屋外の部分のうち、上の層の面(床か小屋梁面)の下にある面積。部屋の外壁の書き忘れと区別できない
+    pub outside_under_face: SquareMeter,
     /// 小屋裏の下の面のうち、真下が屋外の面積。その下の床の書き忘れか、屋外の上の小屋裏
     pub open_below: SquareMeter,
     /// 屋根などが上にあるのに、上の空間が屋外とつながっているときの、入れる所の位置
@@ -366,8 +370,32 @@ pub struct FloorSpace {
 
 impl FloorSpace {
     pub fn area(&self, of: FloorUse) -> SquareMeter {
-        SquareMeter(self.parts.iter().filter(|(u, _)| *u == of).map(|(_, a)| a.0).sum())
+        sum(&self.parts, of)
     }
+    /// すき間とみなす細い所を除いた面積
+    pub fn wide_area(&self, of: FloorUse) -> SquareMeter {
+        SquareMeter(self.area(of).0 - sum(&self.thin, of).0)
+    }
+}
+
+fn sum(parts: &[(FloorUse, SquareMeter)], of: FloorUse) -> SquareMeter {
+    SquareMeter(parts.iter().filter(|(u, _)| *u == of).map(|(_, a)| a.0).sum())
+}
+
+fn add(parts: &mut Vec<(FloorUse, SquareMeter)>, to: FloorUse, area: f64) {
+    match parts.iter_mut().find(|(u, _)| *u == to) {
+        Some((_, sum)) => sum.0 += area,
+        None => parts.push((to, SquareMeter(area))),
+    }
+}
+
+/// 外壁、屋根、間仕切壁の面1枚の面積を、重さが入る階に分けたもの。[`Building::storeys`] の順
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct FaceSpace {
+    /// 階の部屋を囲む外壁か、部屋の中の間仕切壁。重さは、階の上下の層に半分ずつ入る
+    pub rooms: Vec<SquareMeter>,
+    /// 屋根、妻壁、小屋裏の間仕切壁など。重さは、階の上の層に全部入る
+    pub tops: Vec<SquareMeter>,
 }
 
 /// 階の屋内の判定と、重さを求めるための外皮の面積
@@ -409,6 +437,9 @@ pub struct Enclosure {
     pub storeys: Vec<StoreySpace>,
     /// 面ごと。[`Building::floors`] の順
     pub floors: Vec<FloorSpace>,
+    /// 面ごと。[`Building::surfaces`] の順
+    #[serde(skip)]
+    pub faces: Vec<FaceSpace>,
     /// 同じ所に重ねて書かれた面の id の組。重さを二重に数えてしまう
     pub overlaps: Vec<[String; 2]>,
     /// 間仕切壁のうち、屋内にない部分のあるものの id と、その面積
@@ -733,12 +764,15 @@ impl Model {
             .map(|f| FloorSpace {
                 id: f.id.clone(),
                 parts: Vec::new(),
+                thin: Vec::new(),
+                outside_under_face: SquareMeter(0.0),
                 open_below: SquareMeter(0.0),
                 opening: None,
             })
             .collect();
         let mut storeys: Vec<StoreySpace> =
             b.storeys.iter().map(|s| StoreySpace { name: s.name.clone(), ..Default::default() }).collect();
+        let covers: Vec<Region> = layers.iter().map(|l| l.map(|l| b.under(l)).unwrap_or_default()).collect();
         // 階の床の高さで屋内になる升
         let mut indoor: Vec<Vec<usize>> = vec![Vec::new(); b.storeys.len()];
         for (i, space) in self.spaces.iter().enumerate() {
@@ -771,9 +805,13 @@ impl Model {
             if is == FloorUse::UnderAttic && outside[under].is_some() && !cell.is_thin() {
                 part.open_below.0 += area;
             }
-            match part.parts.iter_mut().find(|(u, _)| *u == is) {
-                Some((_, sum)) => sum.0 += area,
-                None => part.parts.push((is, SquareMeter(area))),
+            add(&mut part.parts, is, area);
+            if cell.is_thin() {
+                add(&mut part.thin, is, area);
+            }
+            let [x, y] = cell.center();
+            if matches!(is, FloorUse::Terrace | FloorUse::Outdoor) && covers[f].contains_point(x, y) {
+                part.outside_under_face.0 += area;
             }
             if outside[i].is_some() && part.opening.is_none() {
                 let on = &b.floors[f].outline;
@@ -818,11 +856,13 @@ impl Model {
             storeys[s].indoor = merged.outlines();
         }
         let owners = self.owners(b, &rooms, &outside, &layers);
-        self.weigh(b, &owners, &mut storeys);
-        let partitions_outside = self.weigh_partitions(b, &owners, &mut storeys);
+        let none = vec![SquareMeter(0.0); b.storeys.len()];
+        let mut faces = vec![FaceSpace { rooms: none.clone(), tops: none }; b.surfaces.len()];
+        self.weigh(b, &owners, &mut storeys, &mut faces);
+        let partitions_outside = self.weigh_partitions(b, &owners, &mut storeys, &mut faces);
         let overlaps =
             self.overlaps().into_iter().map(|pair| pair.map(|i| b.surfaces[i].id.clone())).collect();
-        Enclosure { storeys, floors, overlaps, partitions_outside }
+        Enclosure { storeys, floors, faces, overlaps, partitions_outside }
     }
 
     /// 同じ所に重なる面の番号の組。数 mm の重なりは、入力の端数として許す
@@ -980,7 +1020,13 @@ impl Model {
     }
 
     /// 外壁と屋根の面積を、重さが入る階に分ける
-    fn weigh(&self, b: &Building, owners: &[Option<Owner>], storeys: &mut [StoreySpace]) {
+    fn weigh(
+        &self,
+        b: &Building,
+        owners: &[Option<Owner>],
+        storeys: &mut [StoreySpace],
+        faces: &mut [FaceSpace],
+    ) {
         let mut parts: Vec<Vec<(Option<Owner>, f64, f64)>> = vec![Vec::new(); b.surfaces.len()];
         for (i, space) in self.spaces.iter().enumerate() {
             let Some(sheet) = space.above.map(|s| &self.sheets[s]) else { continue };
@@ -1000,7 +1046,7 @@ impl Model {
                 self.upright_parts(&walls, span, &pair, owners, |w, part| parts[w.face].push(part));
             }
         }
-        for (face, parts) in b.surfaces.iter().zip(parts) {
+        for ((face, parts), found) in b.surfaces.iter().zip(parts).zip(faces) {
             // 軒の出は、同じ屋根の面の、屋内に接している部分と同じ階に入れる
             let whole = parts
                 .iter()
@@ -1009,6 +1055,9 @@ impl Model {
                 .max_by_key(|o| (o.storey, o.attic));
             for (owner, z, area) in parts {
                 let Owner { storey, attic } = owner.or(whole).unwrap_or_else(|| by_height(b, z));
+                let is_room = face.role == FaceRole::Wall && !attic;
+                let part = if is_room { &mut found.rooms } else { &mut found.tops };
+                part[storey].0 += area;
                 let into = &mut storeys[storey];
                 match (face.role, attic) {
                     (FaceRole::Roof, _) => into.roof.0 += area,
@@ -1027,6 +1076,7 @@ impl Model {
         b: &Building,
         owners: &[Option<Owner>],
         storeys: &mut [StoreySpace],
+        faces: &mut [FaceSpace],
     ) -> Vec<(String, SquareMeter)> {
         let mut found = Vec::new();
         for w in &self.partitions {
@@ -1051,8 +1101,10 @@ impl Model {
                     let into = &mut storeys[storey];
                     if attic {
                         into.attic_partition.0 += area;
+                        faces[w.face].tops[storey].0 += area;
                     } else {
                         into.partition.0 += area;
+                        faces[w.face].rooms[storey].0 += area;
                         rooms[storey] += area;
                     }
                 });

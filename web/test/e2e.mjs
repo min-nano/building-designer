@@ -177,7 +177,7 @@ try {
   assert.equal(await page.inputValue('#text'), start.replace('aggregation = "actual"', 'aggregation = "rectangle"'));
   assert.match(await page.textContent('#step-lw-1 summary'), /1階 床面積あたりの必要壁量 Lwi\d+ \[cm\/m²\]/);
   await shot(page, 'rectangle');
-  assert.equal(await page.locator('#spec-F2').count(), 0); // 床ごとの仕様と積載は使わない
+  assert.equal(await page.locator('#surface-loads').count(), 0); // 面ごとの荷重は使わない
   await page.selectOption('#aggregation', 'actual');
   assert.equal(await page.inputValue('#text'), start);
 
@@ -188,7 +188,7 @@ try {
   await page.fill('#text', start);
 
   // 切り替えた先で計算が止まっても、元の集計の仕方に戻せる
-  const unchosen = start.replace('spec = "合板24", live_load = "居室", ', '').replace('aggregation = "actual"', 'aggregation = "rectangle"');
+  const unchosen = start.replace('dead_load = "合板24", live_load = "居室", ', '').replace('aggregation = "actual"', 'aggregation = "rectangle"');
   await page.fill('#text', unchosen);
   assert.match(await page.textContent('#result h2'), /壁量は足りています/);
   await page.selectOption('#aggregation', 'actual');
@@ -197,17 +197,21 @@ try {
   assert.equal(await page.inputValue('#text'), unchosen);
   await page.fill('#text', start);
 
-  // 床の仕様と積載を選び直すと、その床の行だけが変わり、計算し直す
-  const stock = start.replace('[floor_specs]\n', '[floor_specs]\n"モルタル" = { weight = 1.10 }\n').replace('[live_loads]\n', '[live_loads]\n"書庫" = { seismic = 2.10 }\n');
+  // 面の荷重を選び直すと、その面の行だけが変わり、計算し直す
+  const stock = start.replace('"瓦屋根" =', '"太陽光" = 0.15\n"モルタル" = 1.10\n"瓦屋根" =').replace('"居室" =', '"書庫" = { seismic = 2.10 }\n"居室" =')
+    .replace(/(R1 = \{ role = "屋根", dead_load = )"瓦屋根"/, '$1["瓦屋根", "モルタル"]');
   await page.fill('#text', stock);
-  assert.equal(await page.inputValue('#spec-F2'), '合板24');
-  await page.selectOption('#spec-F2', 'モルタル');
+  await page.click('#surface-loads summary');
+  assert.equal(await page.inputValue('#dead_load-F2'), '合板24');
+  await page.selectOption('#dead_load-F2', 'モルタル');
   await page.selectOption('#live_load-F2', '書庫');
-  assert.equal(await page.inputValue('#text'), stock.replace('spec = "合板24", live_load = "居室"', 'spec = "モルタル", live_load = "書庫"'));
-  assert.match(await page.textContent('#step-floor-2 summary'), /42\.40 \[kN\]/); // (1.10+2.10)×13.2496
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'live_load-F2');
+  await page.selectOption('#dead_load-R1-1', '太陽光'); // 並べて重ねた2つめ
+  assert.equal(await page.inputValue('#text'), stock.replace('dead_load = "合板24", live_load = "居室"', 'dead_load = "モルタル", live_load = "書庫"').replace('["瓦屋根", "モルタル"]', '["瓦屋根", "太陽光"]'));
+  assert.match(await page.textContent('#step-top-1 summary'), /42\.40 \[kN\]/); // (1.10+2.10)×13.2496
+  assert.match(await page.textContent('#surface-loads'), /屋根 R1.*0\.89外壁|屋根 R1.*0\.89屋根/);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'dead_load-R1-1');
   assert.equal(await page.locator('.shared').count(), 0);
-  await shot(page, 'floor-loads');
+  await shot(page, 'surface-loads');
   await page.fill('#text', start);
 
   // 図の縮尺が用紙に収まらないと、計算書を作れない理由を示し、ほかの操作は続けられる
@@ -224,10 +228,10 @@ try {
 
   // 外壁と屋根の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上は屋上とみなして止め、外皮がなければ書くように知らせる
   const bare = start.slice(0, start.indexOf('# 外壁、屋根、間仕切壁\n'));
-  const wall = (id, [a, b], [c, d], [low, high]) => `${id} = { role = "外壁", outline = [["${a}", "${b}", "${low}"], ["${c}", "${d}", "${low}"], ["${c}", "${d}", "${high}"], ["${a}", "${b}", "${high}"]] }\n`;
+  const wall = (id, [a, b], [c, d], [low, high]) => `${id} = { role = "外壁", dead_load = "外壁", outline = [["${a}", "${b}", "${low}"], ["${c}", "${d}", "${low}"], ["${c}", "${d}", "${high}"], ["${a}", "${b}", "${high}"]] }\n`;
   const round = [['X1', 'Y1'], ['X5', 'Y1'], ['X5', 'Y5'], ['X1', 'Y5']];
   const outer = [['1F土台', '2F梁'], ['2F梁', 'RFL']].flatMap((z, i) => round.map((p, k) => wall(`E${i}${k}`, p, round[(k + 1) % 4], z))).join('');
-  const hipped = round.map(([x, y], k) => `R${k}0 = { role = "屋根", outline = [["${x}", "${y}", "RFL"], ["${round[(k + 1) % 4].join('", "')}", "RFL"], { at = ["X3", "Y3", "RFL"], offset = [0, 0, 728] }] }\n`).join('');
+  const hipped = round.map(([x, y], k) => `R${k}0 = { role = "屋根", dead_load = "瓦屋根", outline = [["${x}", "${y}", "RFL"], ["${round[(k + 1) % 4].join('", "')}", "RFL"], { at = ["X3", "Y3", "RFL"], offset = [0, 0, 728] }] }\n`).join('');
   await page.fill('#text', `${bare}${outer}${hipped}`);
   await page.waitForFunction(() => /小屋裏の下 13\.25/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#result h2'), /足りています/);
@@ -238,7 +242,7 @@ try {
   const weight = async () => Number((await page.textContent('#step-weight-1 summary')).match(/([\d.]+) \[kN\]/)[1]);
   const unloaded = await weight();
   assert.match(await page.textContent('#result'), /1F、2F には間仕切壁が書かれていない/);
-  await page.fill('#text', `${bare}${outer}${hipped}${wall('P1', ['X1', 'Y3'], ['X5', 'Y3'], ['1F土台', 'RFL']).replace('外壁', '間仕切壁')}`);
+  await page.fill('#text', `${bare}${outer}${hipped}${wall('P1', ['X1', 'Y3'], ['X5', 'Y3'], ['1F土台', 'RFL']).replaceAll('外壁', '間仕切壁')}`);
   await page.waitForFunction(() => /1F13\.250\.0010\.19/.test(document.getElementById('result').textContent));
   assert.ok(Math.abs(await weight() - unloaded - 0.3 * 3.64 * (2.7 + 2.8 / 2)) < 0.011); // 1階の下半分は入らない
   assert.equal(await page.evaluate(() => window.app.analysis().panels.filter((p) => p.role === '間仕切壁').length), 1);
@@ -571,13 +575,13 @@ try {
   const saved = await page.evaluate(() => window.saved);
   assert.ok(saved[0] === ifc.name && saved[1] > 10_000, String(saved));
 
-  // 仕様と積載を同じファイルから取り込む床があれば、一緒に変わることを示す
+  // 荷重を同じファイルから取り込む面があれば、一緒に変わることを示す
   const row = stock.match(/^F2 = .*$/m)[0];
-  const half = (id, a, b) => row.replace('F2 =', `${id} =`).replace('spec = "合板24", live_load = "居室"', 'import = "loads.toml"').replace(/outline.*/, (outline) => outline.replace(/X1|X5/g, (x) => (x === 'X1' ? a : b)));
-  const shared = { 'project.toml': stock.replace(row, `${half('F2', 'X1', 'X3')}\n${half('F3', 'X3', 'X5')}`), 'loads.toml': 'spec = "合板24"\nlive_load = "居室"\n' };
+  const half = (id, a, b) => row.replace('F2 =', `${id} =`).replace('dead_load = "合板24", live_load = "居室"', 'import = "loads.toml"').replace(/outline.*/, (outline) => outline.replace(/X1|X5/g, (x) => (x === 'X1' ? a : b)));
+  const shared = { 'project.toml': stock.replace(row, `${half('F2', 'X1', 'X3')}\n${half('F3', 'X3', 'X5')}`), 'loads.toml': 'dead_load = "モルタル"\nlive_load = "居室"\n' };
   await page.setInputFiles('#files', Object.entries(shared).map(([name, text]) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) })));
   await page.waitForSelector('.shared');
-  assert.match((await page.locator('.shared').allTextContents()).join(), /F2、F3 の仕様.*F2、F3 の積載/);
+  assert.match((await page.locator('.shared').allTextContents()).join(), /F2、F3 の固定荷重.*F2、F3 の積載/);
   await page.selectOption('#live_load-F2', '書庫');
   assert.equal(await page.inputValue('#live_load-F3'), '書庫');
   assert.deepEqual(errors, []);

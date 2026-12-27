@@ -6,7 +6,8 @@ mod typeset;
 
 pub use typeset::Error;
 
-use bd_model::seismic::Weights;
+use bd_model::seismic::{ActualLoads, Weights};
+use bd_model::units::KnPerM2;
 use bd_model::wall::Reduction;
 use bd_model::{Building, Direction, LineWidth, input_hash};
 use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
@@ -138,13 +139,13 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         }
         writeln!(s, ")")?;
     }
-    let inner = match &b.loads.weights {
-        Weights::Actual(_) => "間仕切壁は、両面を合わせた、片側から見た面積あたりの値です。",
-        Weights::Rectangle(_) => "内壁は階高 2.8 m のときの値で、階高に比例させます。",
-    };
-    writeln!(s, "]\n重さは、かっこの中の面積 1 m² あたりの入力値です。{inner}\n")?;
-    if !w.floor_loads.is_empty() {
-        floor_loads(s, w)?;
+    writeln!(s, "]\n")?;
+    match &b.loads.weights {
+        Weights::Actual(loads) => surface_loads(s, w, loads)?,
+        Weights::Rectangle(_) => writeln!(
+            s,
+            "重さは、かっこの中の面積 1 m² あたりの入力値です。内壁は階高 2.8 m のときの値で、階高に比例させます。\n"
+        )?,
     }
 
     writeln!(s, "= 前提と、この版で確かめていないこと\n")?;
@@ -194,61 +195,85 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     writeln!(s, "- 入力ファイルの SHA-256: #{}", text(&spaced(meta.input_hash)))
 }
 
-/// 重さと、その集計の条件
+/// 重さの集計の仕方と、長方形と仮定するときの重さ
 fn load_rows(loads: &Weights) -> Vec<(&'static str, String)> {
-    let (aggregation, l, whole) = match loads {
-        Weights::Actual(a) => ("実荷重", &a.parts, None),
-        Weights::Rectangle(r) => ("長方形と仮定", &r.parts, Some(r)),
+    let l = match loads {
+        Weights::Actual(_) => return vec![("重さの集計", "実荷重".into())],
+        Weights::Rectangle(l) => l,
     };
-    let mut rows = vec![("重さの集計", aggregation.to_string())];
-    rows.extend(whole.map(|r| ("屋根面の面積の比", r.roof_area_ratio.to_string())));
-    rows.push(("開口の比", l.opening_ratio.to_string()));
-    let mut weights = vec![
+    let mut rows = vec![
+        ("重さの集計", "長方形と仮定".to_string()),
+        ("屋根面の面積の比", l.roof_area_ratio.to_string()),
+        ("開口の比", l.opening_ratio.to_string()),
+    ];
+    let weights = [
         ("屋根 G1(屋根面)", l.roof),
         ("太陽光発電設備等 D2(屋根面)", l.solar),
         ("天井断熱材 D1(床面積)", l.ceiling_insulation),
         ("外壁 G2(壁面)", l.outer_wall),
         ("外壁断熱材 D3(壁面)", l.wall_insulation),
         ("窓 D4(開口面)", l.window),
+        ("内壁 G3(床面積)", l.inner_wall),
+        ("床 G4(床面積)", l.floor),
+        ("積載 P1(床面積)", l.live),
     ];
-    match loads {
-        Weights::Actual(a) => weights.push(("間仕切壁 gp(壁面)", a.partition_wall)),
-        Weights::Rectangle(r) => weights.extend([
-            ("内壁 G3(床面積)", r.inner_wall),
-            ("床 G4(床面積)", r.floor),
-            ("積載 P1(床面積)", r.live),
-        ]),
-    }
-    rows.extend(weights.into_iter().map(|(name, v)| (name, format!("{} [kN/m²]", v.0))));
+    rows.extend(weights.map(|(name, v)| (name, format!("{} [kN/m²]", v.0))));
     rows
 }
 
-/// 2階の床の仕様と積載。同じ組の床は1行にまとめる
-fn floor_loads(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
+/// 使った固定荷重と積載の値と、それを選んだ面。役割と荷重の組が同じ面は1行にまとめる
+fn surface_loads(s: &mut String, w: &WallQuantity, loads: &ActualLoads) -> std::fmt::Result {
+    let kn = |v: KnPerM2| bd_wood::number(v.0);
     writeln!(
         s,
-        "#table(columns: (1fr, 1fr, auto, 1fr, auto, auto), align: (left, left, right, left, right, right),"
+        "面ごとに選んだ荷重です。重さは面積 1 m² あたりの値で、傾いた面では勾配なりの面積に掛けます。間仕切壁は、両面を合わせた、片側から見た面積あたりの値です。\n"
     )?;
-    writeln!(
-        s,
-        "table.header([2階の床], [仕様], [#{}], [積載], [#{}], [面積 \\[m²\\]]),",
-        math("床 G4 [kN/m²]"),
-        math("地震用 P1 [kN/m²]")
-    )?;
-    for x in &w.floor_loads {
-        let ids: Vec<&str> = x.floors.iter().map(|f| f.id.as_str()).collect();
-        writeln!(
-            s,
-            "[#{}], [#{}], [{}], [#{}], [{}], [{:.2}],",
-            text(&ids.join("、")),
-            text(&x.spec),
-            x.weight.0,
-            text(&x.live_load),
-            x.seismic.0,
-            x.area().0
-        )?;
+    let is_used = |id: &str| w.surface_loads.iter().any(|l| l.dead.iter().any(|d| d == id));
+    let used: Vec<_> = loads.dead.iter().filter(|d| is_used(&d.id)).collect();
+    writeln!(s, "#grid(columns: (1.9fr, 1fr), gutter: 6mm, [")?;
+    writeln!(s, "#table(columns: (1fr, auto, auto, auto, auto), align: (left, right, right, right, right),")?;
+    writeln!(s, "table.header([固定荷重 \\[kN/m²\\]], [開口のほか], [開口], [開口の比], [面の全体]),")?;
+    for d in used {
+        // 開口がなければ、面の全体の重さと同じ値を繰り返さない
+        let [rest, opening, ratio] = d
+            .opening
+            .map_or(["—"; 3].map(String::from), |o| [kn(d.weight), kn(o.weight), o.ratio.to_string()]);
+        writeln!(s, "[#{}], [{}], [{}], [{}], [{}],", text(&d.id), rest, opening, ratio, kn(d.average))?;
     }
-    writeln!(s, ")\n\n1階の床と積載の重さは、地震力に入れていません。\n")
+    writeln!(s, ")], [")?;
+    writeln!(s, "#table(columns: (1fr, auto), align: (left, right),")?;
+    writeln!(s, "table.header([積載 \\[kN/m²\\]], [地震用]),")?;
+    for l in loads.live.iter().filter(|l| w.surface_loads.iter().any(|x| x.live.as_ref() == Some(&l.id))) {
+        writeln!(s, "[#{}], [{}],", text(&l.id), kn(l.seismic))?;
+    }
+    writeln!(s, ")])\n")?;
+    writeln!(
+        s,
+        "#table(columns: (auto, 1fr, 1fr, auto, auto, auto, auto, auto, auto), align: (x, y) => if x < 4 {{ left }} else {{ right }},"
+    )?;
+    writeln!(
+        s,
+        "table.header(table.cell(rowspan: 2)[役割], table.cell(rowspan: 2)[面], table.cell(rowspan: 2)[固定荷重], table.cell(rowspan: 2)[積載], table.cell(rowspan: 2)[重さ g \\ \\[kN/m²\\]], table.cell(colspan: 2, align: center)[階の上 \\[m²\\]], table.cell(colspan: 2, align: center)[階の壁 \\[m²\\]], [1階], [2階], [1階], [2階]),"
+    )?;
+    for l in &w.surface_loads {
+        write!(
+            s,
+            "[{}], [#{}], [#{}], [#{}], [{}], ",
+            l.role,
+            text(&l.ids.join("、")),
+            text(&l.dead.join(" + ")),
+            text(l.live.as_deref().unwrap_or("—")),
+            kn(l.weight)
+        )?;
+        for a in l.tops.iter().chain(&l.rooms) {
+            write!(s, "[{}], ", if a.0 > 0.0 { format!("{:.2}", a.0) } else { "—".into() })?;
+        }
+        writeln!(s)?;
+    }
+    writeln!(
+        s,
+        ")\n\n「階の上」は、重さが階の上の層に全部入る面積、「階の壁」は、階の上下の層に半分ずつ入る面積です。1階の床の重さは、地震力に入れていません。\n"
+    )
 }
 
 /// 長い番号を折り返せるように区切る
@@ -309,12 +334,14 @@ fn seismic_table(s: &mut String, steps: &[&Step]) -> std::fmt::Result {
             None => rows.push(vec![x]),
         }
     }
+    let by_surfaces = steps.iter().any(|x| x.id.starts_with("top-"));
+    let inputs = if by_surfaces { " g、Co と面の面積" } else { " G1、D1、Co など" };
     writeln!(
         s,
         "#block(breakable: false, width: 100%, above: 1.6em, below: 1.6em)[*地震力に対する必要壁量*\n\n#{}\n",
-        math(
-            "記号の添え字 i は階です。式の G1、D1、Co などは「建物の概要と入力値」の値で、計算には、表示のために丸める前の値を使います。"
-        )
+        math(&format!(
+            "記号の添え字 i は階です。式の{inputs}は「建物の概要と入力値」の値で、計算には、表示のために丸める前の値を使います。"
+        ))
     )?;
     writeln!(
         s,
@@ -620,7 +647,7 @@ mod tests {
             let at =
                 |y: &str, x: usize| format!("{{ at = [\"X1\", \"{y}\", \"2F梁\"], offset = [{x}, 0, 0] }}");
             format!(
-                "F2-{i} = {{ role = \"床\", spec = \"合板24\", live_load = \"居室\", outline = [{}, {}, {}, {}] }}",
+                "F2-{i} = {{ role = \"床\", dead_load = \"合板24\", live_load = \"居室\", outline = [{}, {}, {}, {}] }}",
                 at("Y1", low),
                 at("Y1", high),
                 at("Y5", high),
@@ -659,8 +686,8 @@ mod tests {
         check(
             &body(&f),
             &[
-                ("(\"外壁の面積あたりの重さ", "colspan: 2, align: center + horizon)[#\"0.6457\"]"),
-                ("(\"床と積載の重さ", "[#\"—\"], [#\"16.04\"]"),
+                // (0.61+0.60)×13.2496、0.74×22.2976… + 0.10×13.2496 + 0.6457×2.64992
+                ("(\"階の上の層に入る重さ", "[#\"16.04\"], [#\"19.54\"]"),
                 ("(\"地震時に負担する重さ", "[#\"78.60\"], [#\"33.71\"]"),
                 ("(\"層せん断力分布係数", "[#\"1.000\"], [#\"1.288\"]"),
                 ("\"地震力に対する必要壁量", "[*#\"802.0\"*], [*#\"443.0\"*]"),

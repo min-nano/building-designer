@@ -23,12 +23,7 @@ fn one(files: &bd_api::Files, file: &str, line_has: &str, message_has: &str) {
 #[test]
 fn points_at_the_wrong_line() {
     for (file, from, to, message) in [
-        (
-            "project.toml",
-            "[loads.actual]\nopening_ratio = 0.09       # 外壁の面積に対する開口の比\nroof = 0.74",
-            "[loads.actual]\nopening_ratio = 0.09\nrooof = 0.74",
-            "",
-        ),
+        ("project.toml", "roof = 0.74 ", "rooof = 0.74 ", ""),
         ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = 2.0 ", "範囲外"),
         ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = nan ", "数値"),
         ("project.toml", "height = 7.2", "height = 5.0", "いちばん高い層 小屋"),
@@ -158,8 +153,8 @@ fn points_at_the_wrong_line() {
             // つづりの間違いは「知らない項目」と「足りない項目」の2件になる
             let a = analyze(&f);
             let m: Vec<_> = a.diagnostics.iter().map(|d| d.message.as_str()).collect();
-            assert!(m.iter().any(|m| m.contains("loads.actual.roof がありません")), "{m:?}");
-            assert!(m.iter().any(|m| m.contains("loads.actual.rooof") && m.contains("知らない")), "{m:?}");
+            assert!(m.iter().any(|m| m.contains("loads.rectangle.roof がありません")), "{m:?}");
+            assert!(m.iter().any(|m| m.contains("loads.rectangle.rooof") && m.contains("知らない")), "{m:?}");
         } else {
             let key = to.split([' ', '=']).next().unwrap();
             one(
@@ -310,9 +305,14 @@ fn wrong_loads() {
     for (from, to, line, message) in [
         (r#"aggregation = "actual""#, r#"aggregation = "outline""#, "aggregation", "rectangle"),
         ("roof_area_ratio = 1.3", "roof_area_ratio = 0.9", "roof_area_ratio", "範囲外"),
-        ("opening_ratio = 0.09", "opening_ratio = 9", "opening_ratio", "範囲外"),
+        ("opening_ratio = 0.09,", "opening_ratio = 9,", "外壁", "範囲外"),
+        ("opening_ratio = 0.09, ", "", "外壁", "opening_ratio"),
+        ("\nopening_ratio = 0.09", "\nopening_ratio = 9", "opening_ratio", "範囲外"),
         // N/m² で書いた間違い
         ("outer_wall = 0.60", "outer_wall = 600", "outer_wall", "範囲外"),
+        ("\"瓦屋根\" = 0.74", "\"瓦屋根\" = 740", "瓦屋根", "範囲外"),
+        ("weight = 0.67", "weight = 670", "外壁", "範囲外"),
+        ("\"瓦屋根\" = 0.74", "\"瓦屋根\" = \"0.74\"", "瓦屋根", "数値"),
     ] {
         // 重さは集計の仕方ごとの表にあるので、先に書いた表の1か所だけを書き換える
         let mut f = sample();
