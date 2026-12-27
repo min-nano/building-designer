@@ -69,14 +69,13 @@ impl Side {
     fn has_inside(&self, p: Vec3) -> bool {
         let n = self.base.n;
         let mut winding = 0.0_f64;
+        let mut is_apart = true;
         for i in 0..self.corners.len() {
             let [a, b] = self.edge(i).map(|c| sub(c, p));
-            if gap(p, self.edge(i)) <= NEAR {
-                return false;
-            }
+            is_apart &= gap(p, self.edge(i)) > NEAR;
             winding += dot(cross(a, b), n).atan2(dot(a, b));
         }
-        self.base.distance(p).abs() <= NEAR && winding.abs() > std::f64::consts::PI
+        is_apart && self.base.distance(p).abs() <= NEAR && winding.abs() > std::f64::consts::PI
     }
 }
 

@@ -417,9 +417,8 @@ impl FaceSpace {
     /// 表の側と裏の側が屋内かどうかから、向きの誤りを数える。両側が屋内か、両側が屋外なら、どちらを向いてもよい
     fn face_to(&mut self, role: FaceRole, [front, back]: [bool; 2], area: f64) {
         let is_wrong = match role {
-            FaceRole::Wall | FaceRole::Roof => front && !back,
             FaceRole::Inner => back && !front,
-            FaceRole::Partition => false,
+            _ => role.is_envelope() && front && !back,
         };
         if is_wrong {
             self.reversed.0 += area;

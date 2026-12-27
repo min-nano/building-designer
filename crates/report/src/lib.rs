@@ -320,14 +320,12 @@ fn wind_quantity(s: &mut String, b: &Building, w: &WallQuantity, steps: &[&Step]
     let (figure, scale) = plan::projection_plan(b, &w.projections);
     writeln!(
         s,
-        "#block(breakable: false, width: 100%, above: 1.6em, below: 1.6em)[*風圧力に対する必要壁量* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n",
-        text(bd_wood::PROJECTED.title)
-    )?;
-    writeln!(
-        s,
-        "必要壁量 = 見付面積 × 見付面積に乗じる値 {} [cm/m²]。見付面積は、外側の面(外壁、屋根、屋外床)の仕上げ面までの形を鉛直な面に投影し、重なる所を1度だけ数えます。\
+        "#block(breakable: false, width: 100%, above: 1.6em, below: 1.6em)[*風圧力に対する必要壁量* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n\n\
+         必要壁量 = 見付面積 × 見付面積に乗じる値 {} [cm/m²]。見付面積は、外側の面(外壁、屋根、屋外床)の仕上げ面までの形を鉛直な面に投影し、重なる所を1度だけ数えます。\
          青い範囲が1階、そのうち濃い所が2階の見付面積で、灰色は入れていない所です。図の縮尺は S=1/{scale}({}) です。\n\n{figure}\n",
-        b.wind_wall_quantity_per_area, b.report.paper.name
+        text(bd_wood::PROJECTED.title),
+        b.wind_wall_quantity_per_area,
+        b.report.paper.name
     )?;
     writeln!(
         s,
@@ -796,6 +794,27 @@ mod tests {
         // 低減も上限もない見本には、どちらの表も出さない
         let plain = body(&sample());
         assert!(!plain.contains("低減後の倍率") && !plain.contains("上限の出所"));
+    }
+
+    /// 見付面積を入力したときも、形から求めた値を並べる
+    #[test]
+    fn a_given_wind_area_is_shown_beside_the_found_one() {
+        let mut f = sample();
+        assert!(!body(&f).contains("(入力値)"));
+        let t = f.get_mut("project.toml").unwrap();
+        let from = r#"upper_layer = "小屋", wind_area = "auto""#;
+        assert_eq!(t.matches(from).count(), 1);
+        *t = t.replace(from, r#"upper_layer = "小屋", wind_area = { x = 7.6, y = 10 }"#);
+        let s = body(&f);
+        for row in [
+            "[2階], [X], [4700], [7.049], [7.6(入力値)], [*380.0*],",
+            "[2階], [Y], [4700], [9.163], [10(入力値)], [*500.0*],",
+            "[1階], [X], [1900], [17.818], [17.818], [*890.9*],",
+        ] {
+            assert!(s.contains(row), "{row}\n{s}");
+        }
+        let (_, warnings) = typeset::typeset(s).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     /// 階が並ぶ表は、1階を下に書く

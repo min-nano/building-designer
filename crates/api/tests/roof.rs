@@ -339,3 +339,32 @@ fn the_wind_area_of_boxes_follows_the_finished_faces() {
     *t = t.lines().filter(|l| !outdoor.iter().any(|w| l.starts_with(w))).collect::<Vec<_>>().join("\n");
     near(areas(&f), [whole[0], whole[1], 3.84 * 2.9 + 2.02 * 1.322, whole[1]]);
 }
+
+/// 屋外床はいつも上が表なので、角をどちら回りに書いても、仕上げ面は上へずれる
+#[test]
+fn an_outdoor_floor_faces_up_in_either_order() {
+    let clockwise = r#"[["X1", "Y1"], ["X1", "Y5"], ["X5", "Y5"], ["X5", "Y1"]]"#;
+    for outline in [WHOLE, clockwise] {
+        let mut f = faces(&[WHOLE], &[WHOLE], &[WHOLE]);
+        let t = f.get_mut("surfaces.toml").unwrap();
+        *t = t.lines().filter(|l| !l.contains("role = \"屋根\"")).collect::<Vec<_>>().join("\n");
+        let t = f.get_mut("roof.toml").unwrap();
+        let old = at_level(WHOLE, "RFL");
+        assert!(t.contains("RF = { role = \"床\", ") && t.contains(&old));
+        *t = t
+            .replace("RF = { role = \"床\", ", "RF = { role = \"屋外床\", thickness = 100, ")
+            .replace(&old, &at_level(outline, "RFL"));
+        let w = ok(&f);
+        // 外壁の仕上げ面との境まで広がり、陸屋根の箱と同じ形になる
+        assert!((w.projections[0].areas[0].0 - 3.84 * 4.222).abs() < 1e-6, "{:?}", w.projections[0].areas);
+        let a = analyze(&f);
+        let panel = a.panels.iter().find(|p| p.id == "RF").unwrap();
+        assert!(panel.has_sides && panel.corners.iter().all(|c| (c[2] - 6122.0).abs() < 1e-9));
+        for t in &panel.triangles {
+            let [p, q, r] = t.map(|i| panel.corners[i]);
+            assert!((q[0] - p[0]) * (r[1] - p[1]) > (q[1] - p[1]) * (r[0] - p[0]), "{panel:?}");
+        }
+        let json = serde_json::to_value(&a).unwrap();
+        assert_eq!(json["building"]["enclosure"]["floors"][2]["parts"][0][0], "屋外(下は屋内)");
+    }
+}
