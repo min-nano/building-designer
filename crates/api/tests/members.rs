@@ -175,11 +175,11 @@ fn a_wall_needs_height_below_the_beam() {
         );
         f
     };
-    // 真壁の面材、片側とたすき掛けの筋かいは、梁の下に高さが残ればよい。ダンパーは箱の高さ 300 も要る
+    // 真壁の面材は、梁の下に高さが残ればよい。筋かいは断面のせい 90、ダンパーは箱の高さ 300 も要る
     for (spec, short, enough) in [
         ("N", [200.0, 270.0], 300.0),
-        ("B", [200.0, 270.0], 300.0),
-        ("C", [200.0, 270.0], 300.0),
+        ("B", [270.0, 350.0], 370.0),
+        ("C", [270.0, 350.0], 370.0),
         ("K", [400.0, 570.0], 600.0),
     ] {
         for height in short {
@@ -193,6 +193,16 @@ fn a_wall_needs_height_below_the_beam() {
         assert!(messages(&f).is_empty(), "{spec} {:?}", messages(&f));
         assert!(!ifc(&f, Timestamp { unix_seconds: 0 }).unwrap().contains("(NaN"));
     }
+    // 壁に沿うせい 120 の梁があれば、端の柱に直交する G5 のせいは関係しない
+    let mut f = low("N", 250.0);
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t.replace(
+        "[members]\n",
+        "[members]\nG9 = { role = \"床小梁\", from = [\"X3\", \"Y3\", \"2F梁\"], to = [\"X1\", \"Y3\", \"2F梁\"], alignment = \"top\", size = [120, 120] }\n",
+    );
+    let a = analyze(&f);
+    let panel = a.bars.iter().find(|b| b.item == "walls.Q1").unwrap_or_else(|| panic!("{:?}", a.diagnostics));
+    assert_eq!(panel.depth, 250.0 - 120.0);
     // 上に横架材が載らない腰壁
     let f = low("K", 200.0);
     let wainscot = f["floor-1.toml"].replace(

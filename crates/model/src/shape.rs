@@ -64,16 +64,36 @@ pub fn unit(a: Vec3) -> Vec3 {
 
 const Z: Vec3 = [0.0, 0.0, 1.0];
 
-/// 高さ `z` に天端をそろえて、柱や壁の上に載る横架材のせい。なければ 0。
-pub(crate) fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
+/// 高さ `z` に天端をそろえた横架材
+fn beams_at(b: &Building, z: Mm) -> impl Iterator<Item = &Member> {
     let top = |m: &Member| match m.alignment {
         Alignment::Top => m.from.height.z,
         Alignment::Center => m.from.height.z + Mm(m.size[1].0 / 2.0),
     };
-    let over = b.members.iter().filter(|m| {
-        m.is_horizontal() && (top(m).0 - z.0).abs() < EPS_MM && on_segment(p, m.from.at, m.to.at)
-    });
+    b.members.iter().filter(move |m| m.is_horizontal() && (top(m).0 - z.0).abs() < EPS_MM)
+}
+
+/// 高さ `z` に天端をそろえて、柱の上に載る横架材のせい。なければ 0。
+pub(crate) fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
+    let over = beams_at(b, z).filter(|m| on_segment(p, m.from.at, m.to.at));
     over.map(|g| g.size[1].0).fold(0.0, f64::max)
+}
+
+/// 壁の上に載る横架材のせい。壁に沿う横架材があればそれだけを見て、
+/// 端の柱に直交して載るだけのものは数えない。沿うものがなければ、端の柱の上のもの
+fn beam_depth_over_wall(b: &Building, w: &Wall) -> f64 {
+    // [壁に沿う位置, 壁に直交する位置]
+    let flat = |p: Point| if w.direction == Direction::X { [p.x.0, p.y.0] } else { [p.y.0, p.x.0] };
+    let ([a0, n], [a1, _]) = (flat(w.from), flat(w.to));
+    let along = beams_at(b, w.top.z).filter(|m| {
+        let ([s, p], [t, q]) = (flat(m.from.at), flat(m.to.at));
+        let on_line = (p - n).abs() < EPS_MM && (q - n).abs() < EPS_MM;
+        on_line && s.max(t).min(a0.max(a1)) - s.min(t).max(a0.min(a1)) > EPS_MM
+    });
+    along.map(|g| g.size[1].0).reduce(f64::max).unwrap_or_else(|| {
+        let over = |p| beam_depth_over(b, w.top.z, p);
+        over(w.from).max(over(w.to))
+    })
 }
 
 /// 壁1枚分の枠
@@ -111,10 +131,9 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
         _ => sides(&b.region_at_or_below(w.bottom))[0],
     };
     let outward = if inside { normal.map(|v| -v) } else { normal };
-    let over = |p| beam_depth_over(b, w.top.z, p);
     WallFrame {
         inner: [c0[a] / 2.0, w.length().0 - c1[a] / 2.0],
-        z: [w.bottom.z.0, w.top.z.0 - over(w.from).max(over(w.to))],
+        z: [w.bottom.z.0, w.top.z.0 - beam_depth_over_wall(b, w)],
         along,
         outward,
         column_width: c0[n].max(c1[n]),
@@ -156,7 +175,8 @@ pub(crate) fn is_too_low(spec: &WallSpec, at: &Placement) -> bool {
         let [along, rise] = [0, 1].map(|i| s.to[i] - s.from[i]);
         s.depth < EPS_MM
             || along.hypot(rise) < EPS_MM
-            || (s.role == Role::Brace && rise < EPS_MM)
+            // 筋かいは傾くので、少なくとも断面のせいだけの高さが要る
+            || (s.role == Role::Brace && rise < s.depth)
             || !(inside(s.from[1]) && inside(s.to[1]))
     })
 }
