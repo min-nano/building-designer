@@ -105,10 +105,6 @@ impl Region<'_> {
     pub fn contains_point(&self, x: f64, y: f64) -> bool {
         self.0.iter().any(|p| inside(x, y, p))
     }
-    /// 面積の合計。多角形どうしは重ならないものとする
-    pub fn area(&self) -> SquareMeter {
-        SquareMeter(self.0.iter().map(|p| area(p).0).sum())
-    }
     /// `inner` がこの範囲からはみ出さないか
     pub fn contains(&self, inner: &Region) -> bool {
         let cells = Cells::new(self.0.iter().chain(&inner.0).copied());

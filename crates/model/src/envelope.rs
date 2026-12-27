@@ -470,9 +470,6 @@ pub(crate) fn enclosure(b: &Building) -> Option<Enclosure> {
 /// 平面の片側だけにある、面と床の面積。建物の一部が負担する重さを求めるのに使う。
 /// 片側に限るのは `floors` の `parts` と `thin`、`faces` だけで、階の判定は建物全体で行う
 pub fn enclosures_within(b: &Building, sides: &[Half]) -> Vec<Enclosure> {
-    if sides.is_empty() || b.enclosure.is_none() {
-        return Vec::new();
-    }
     let model = Model::new(b);
     sides.iter().map(|side| model.judge(b, Some(side))).collect()
 }
