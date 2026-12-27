@@ -46,10 +46,10 @@ fn value(w: &WallQuantity, id: &str) -> f64 {
 fn each_floor_has_its_own_weight() {
     let w = ok(&halves(LOADS, HEAVY));
     for (id, expected) in [
-        ("weight-1", 91.77427195811592),
-        ("weight-2", 33.702075958115906),
-        ("seismic-1", 936.4721628379176),
-        ("seismic-2", 459.5548529808492),
+        ("weight-1", 93.2892778141),
+        ("weight-2", 34.2441098141),
+        ("seismic-1", 951.9314062664889),
+        ("seismic-2", 466.9915765327076),
     ] {
         near(value(&w, id), expected);
     }
@@ -98,14 +98,14 @@ fn a_load_may_be_written_on_any_surface() {
     }
     // 固定荷重は、並べて重ねられる。0 の荷重も選べる
     let w = added("R1", "屋根", "瓦屋根", "dead_load = [\"瓦屋根\", \"太陽光\"]");
-    near(value(&w, "weight-1"), 80.2632155744);
-    near(value(&w, "weight-2"), 35.3743715744);
+    near(value(&w, "weight-1"), 81.7782214304);
+    near(value(&w, "weight-2"), 35.9164054304);
     let row = w.surface_loads.iter().find(|l| l.ids == ["R1"]).unwrap();
     assert_eq!((row.dead.join("+"), row.role), ("瓦屋根+太陽光".into(), "屋根"));
     let w = added("R1", "屋根", "瓦屋根", "dead_load = \"なし\"");
     near(value(&plain, "weight-1") - value(&w, "weight-1"), roof * 0.74);
     let w = added("R1", "屋根", "瓦屋根", &live("瓦屋根"));
-    near(value(&w, "weight-1"), 85.2801024233);
+    near(value(&w, "weight-1"), 86.7951082793);
 }
 
 #[test]

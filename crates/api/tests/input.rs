@@ -305,13 +305,11 @@ fn wrong_loads() {
     for (from, to, line, message) in [
         (r#"aggregation = "actual""#, r#"aggregation = "outline""#, "aggregation", "rectangle"),
         ("roof_area_ratio = 1.3", "roof_area_ratio = 0.9", "roof_area_ratio", "範囲外"),
-        ("opening_ratio = 0.09,", "opening_ratio = 9,", "外壁", "範囲外"),
-        ("opening_ratio = 0.09, ", "", "外壁", "opening_ratio"),
         ("\nopening_ratio = 0.09", "\nopening_ratio = 9", "opening_ratio", "範囲外"),
         // N/m² で書いた間違い
         ("outer_wall = 0.60", "outer_wall = 600", "outer_wall", "範囲外"),
         ("\"瓦屋根\" = 0.74", "\"瓦屋根\" = 740", "瓦屋根", "範囲外"),
-        ("weight = 0.67", "weight = 670", "外壁", "範囲外"),
+        ("\"外壁\" = 0.67", "\"外壁\" = { weight = 0.67 }", "外壁", "数値"),
         ("\"瓦屋根\" = 0.74", "\"瓦屋根\" = \"0.74\"", "瓦屋根", "数値"),
     ] {
         // 重さは集計の仕方ごとの表にあるので、先に書いた表の1か所だけを書き換える

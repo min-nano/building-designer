@@ -110,7 +110,7 @@ fn a_stepped_floor_belongs_to_its_storey() {
     let f = split_second_floor(LOWERED, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
     let w = ok(&f);
     near(&w, "area-2", 3.64 * 3.64);
-    for (id, expected) in [("seismic-1", 677.678485714), ("seismic-2", 333.998802656)] {
+    for (id, expected) in [("seismic-1", 692.751428571), ("seismic-2", 340.996304105)] {
         near(&w, id, expected);
     }
     assert_eq!(existing(&w), existing(&ok(&sample())));
@@ -125,10 +125,10 @@ fn storeys_may_overlap_in_height() {
     let f = split_level();
     let w = ok(&f);
     for (id, expected) in [
-        ("weight-1", 73.726774576),
-        ("weight-2", 27.008615088),
-        ("seismic-1", 752.314026286),
-        ("seismic-2", 378.676257774),
+        ("weight-1", 75.479185600),
+        ("weight-2", 27.606196800),
+        ("seismic-1", 770.195771429),
+        ("seismic-2", 387.211664259),
     ] {
         near(&w, id, expected);
     }
@@ -152,7 +152,7 @@ fn the_representative_levels_set_the_storey_height() {
             replace(&mut f, "floor-2.toml", lower, floor);
             let w = ok(&f);
             // 外壁の面積は、代表の高さによらず、書いた面による。東の半分は2階の床の層が 0.3 m 低い
-            near(&w, "walls-1", (4.0 * 3.64 * 2.8 - 7.28 * 0.3) * 0.6457);
+            near(&w, "walls-1", (4.0 * 3.64 * 2.8 - 7.28 * 0.3) * 0.67);
             assert!(w.assumptions.iter().any(|a| a.contains("層の代表の高さ")));
             let w = ok(&rectangle(f));
             near(&w, "wall-area-1", 45.0 * first / 99.0);
@@ -719,8 +719,8 @@ fn the_representative_height_may_be_away_from_the_levels() {
     let b = analyze(&f).building.unwrap();
     assert_eq!([0, 1].map(|i| b.storey_height(i).0), [2650.0, 2850.0]);
     // 実荷重では、壁の重さを書いた面から求めるので、代表の高さで変わらない
-    near(&w, "seismic-1", 677.678485714);
-    near(&w, "seismic-2", 333.998802656);
+    near(&w, "seismic-1", 692.751428571);
+    near(&w, "seismic-2", 340.996304105);
     assert!(w.assumptions.iter().any(|a| a.contains("層の代表の高さ")));
     // 壁と床の階は、実際の横架材のレベルから決まる
     assert!(w.uncounted.is_empty());

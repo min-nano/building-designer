@@ -226,23 +226,19 @@ fn surface_loads(s: &mut String, w: &WallQuantity, loads: &ActualLoads) -> std::
     let kn = |v: KnPerM2| bd_wood::number(v.0);
     writeln!(
         s,
-        "面ごとに選んだ荷重です。重さは面積 1 m² あたりの値で、傾いた面では勾配なりの面積に掛けます。間仕切壁は、両面を合わせた、片側から見た面積あたりの値です。\n"
+        "面ごとに選んだ荷重です。重さは面積 1 m² あたりの値で、傾いた面では勾配なりの面積に、開口を除かずに掛けます。間仕切壁は、両面を合わせた、片側から見た面積あたりの値です。\n"
     )?;
     let is_used = |id: &str| w.surface_loads.iter().any(|l| l.dead.iter().any(|d| d == id));
     let used: Vec<_> = loads.dead.iter().filter(|d| is_used(&d.id)).collect();
-    writeln!(s, "#grid(columns: (1.9fr, 1fr), gutter: 6mm, [")?;
-    writeln!(s, "#table(columns: (1fr, auto, auto, auto, auto), align: (left, right, right, right, right),")?;
-    writeln!(s, "table.header([固定荷重 \\[kN/m²\\]], [開口のほか], [開口], [開口の比], [面の全体]),")?;
+    writeln!(s, "#grid(columns: (1fr, 1fr), gutter: 6mm, [")?;
+    writeln!(s, "#table(columns: (1fr, auto), align: (left, right),")?;
+    writeln!(s, "table.header([固定荷重], [重さ \\[kN/m²\\]]),")?;
     for d in used {
-        // 開口がなければ、面の全体の重さと同じ値を繰り返さない
-        let [rest, opening, ratio] = d
-            .opening
-            .map_or(["—"; 3].map(String::from), |o| [kn(d.weight), kn(o.weight), o.ratio.to_string()]);
-        writeln!(s, "[#{}], [{}], [{}], [{}], [{}],", text(&d.id), rest, opening, ratio, kn(d.average))?;
+        writeln!(s, "[#{}], [{}],", text(&d.id), kn(d.weight))?;
     }
     writeln!(s, ")], [")?;
     writeln!(s, "#table(columns: (1fr, auto), align: (left, right),")?;
-    writeln!(s, "table.header([積載 \\[kN/m²\\]], [地震用]),")?;
+    writeln!(s, "table.header([積載], [地震用 \\[kN/m²\\]]),")?;
     for l in loads.live.iter().filter(|l| w.surface_loads.iter().any(|x| x.live.as_ref() == Some(&l.id))) {
         writeln!(s, "[#{}], [{}],", text(&l.id), kn(l.seismic))?;
     }
@@ -682,8 +678,8 @@ mod tests {
         check(
             &body(&f),
             &[
-                // (0.61+0.60)×13.2496、0.74×22.2976… + 0.10×13.2496 + 0.6457×2.64992
-                ("(\"階の上の層に入る重さ", "[#\"16.04\"], [#\"19.54\"]"),
+                // (0.61+0.60)×13.2496、0.74×22.2976… + 0.10×13.2496 + 0.67×2.64992
+                ("(\"階の上の層に入る重さ", "[#\"16.04\"], [#\"19.61\"]"),
                 ("(\"地震時に負担する重さ", "[#\"78.60\"], [#\"33.71\"]"),
                 ("(\"層せん断力分布係数", "[#\"1.000\"], [#\"1.288\"]"),
                 ("\"地震力に対する必要壁量", "[*#\"802.0\"*], [*#\"443.0\"*]"),

@@ -96,7 +96,18 @@ pub(crate) fn surface_loads(b: &Building) -> Vec<SurfaceLoad> {
         let here = [0, 1].map(|i| b.layer_of(f.height) == Some(b.storeys[i].upper_layer));
         if here.contains(&true) {
             let area = Region::from_iter([f.outline.as_slice()]).area().0;
-            add(FLOOR, &f.id, &f.loads, here.map(|here| if here { area } else { 0.0 }), [0.0; 2]);
+            // 小屋裏の下の部分は、部屋の床と1枚で書いてあっても小屋梁面なので、積載を除く
+            let attic = found
+                .floors
+                .iter()
+                .find(|s| s.id == f.id)
+                .map_or(0.0, |s| s.wide_area(FloorUse::UnderAttic).0);
+            let attic = if f.loads.live.is_some() { attic } else { 0.0 };
+            let tops = |area: f64| here.map(|here| if here { area } else { 0.0 });
+            add(FLOOR, &f.id, &f.loads, tops(area - attic), [0.0; 2]);
+            if attic > 0.0 {
+                add(FLOOR, &f.id, &SurfaceLoads { live: None, ..f.loads.clone() }, tops(attic), [0.0; 2]);
+            }
         }
     }
     out
@@ -104,7 +115,7 @@ pub(crate) fn surface_loads(b: &Building) -> Vec<SurfaceLoad> {
 
 /// 面積あたりの重さ。名前は入力の検査で確かめてある
 fn weight(loads: &ActualLoads, of: &SurfaceLoads) -> KnPerM2 {
-    let dead = of.dead.iter().filter_map(|c| loads.dead.iter().find(|d| d.id == c.id)).map(|d| d.average);
+    let dead = of.dead.iter().filter_map(|c| loads.dead.iter().find(|d| d.id == c.id)).map(|d| d.weight);
     let live = of.live.iter().filter_map(|c| loads.live.iter().find(|l| l.id == c.id)).map(|l| l.seismic);
     dead.chain(live).sum()
 }
@@ -446,14 +457,14 @@ pub(crate) fn required(
 /// 重さと集計の前提
 pub(crate) fn assumptions(b: &Building) -> Vec<String> {
     let mut v =
-        vec!["荷重と開口の比は入力値です。仕様や形に合う値かどうかは設計者が確かめてください。".to_string()];
+        vec!["荷重の値は入力値です。仕様や形に合う値かどうかは設計者が確かめてください。".to_string()];
     v.push(match b.loads.aggregation {
         Aggregation::Actual => {
-            "重さは、surfaces に書いた面ごとに、選んだ固定荷重と地震用の積載の合計に、勾配なりの面積を掛けて求めています。開口の比は、荷重ごとに入力した値です。階の部屋を囲む外壁の重さは上下の階に半分ずつ、妻壁など小屋梁面の高さより上の外壁の重さは、その小屋裏を支える階にすべて入れています。1階の床の重さは入れていません。役割が屋根の面は、部屋を囲んでいても、すべて上の層に入れています。".into()
+            "重さは、surfaces に書いた面ごとに、選んだ固定荷重と地震用の積載の合計に、勾配なりの面積を掛けて求めています。開口は除かず、面の全体に掛けています。階の部屋を囲む外壁の重さは上下の階に半分ずつ、妻壁など小屋梁面の高さより上の外壁の重さは、その小屋裏を支える階にすべて入れています。1階の床の重さは入れていません。役割が屋根の面は、部屋を囲んでいても、すべて上の層に入れています。".into()
         }
         Aggregation::Rectangle => {
             let [x, y] = PLAN;
-            format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールの方法で重さを集計しています。重さは建物全体で部位ごとに1つの値を使い、面ごとに選んだ固定荷重と積載は使っていません。外皮から使うのは床面積だけで、外壁、屋根、間仕切壁の面の面積と、建築物の高さの入力値は使っていません。屋根面の面積の比(roof_area_ratio)が形に合う値かどうかは、設計者が確かめてください。固有周期に使う高さは、屋根の勾配によらず、屋根部分の高さの半分を {HALF_ROOF_HEIGHT} m と仮定しています。")
+            format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールの方法で重さを集計しています。重さは建物全体で部位ごとに1つの値を使い、面ごとに選んだ固定荷重と積載は使っていません。外皮から使うのは床面積だけで、外壁、屋根、間仕切壁の面の面積と、建築物の高さの入力値は使っていません。屋根面の面積の比(roof_area_ratio)と開口の比(opening_ratio)が形に合う値かどうかは、設計者が確かめてください。固有周期に使う高さは、屋根の勾配によらず、屋根部分の高さの半分を {HALF_ROOF_HEIGHT} m と仮定しています。")
         }
     });
     let top = &b.layers[b.storeys[1].upper_layer].name;
@@ -494,7 +505,9 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
     };
     if let Some((ids, area)) = parts(b.storeys[1].lower_layer, FloorUse::UnderAttic) {
         let weight = match b.loads.aggregation {
-            Aggregation::Actual => "2階の床面積に入れず、面に選んだ固定荷重だけを加えています。",
+            Aggregation::Actual => {
+                "2階の床面積に入れず、面に選んだ固定荷重だけを加えています。2階の床と1枚で書いた面でも、この部分には積載を加えていません。"
+            }
             Aggregation::Rectangle => "2階の床面積に入れず、床と積載の重さも加えていません。",
         };
         v.push(format!("2階の床の層の面 {ids} のうち、2階の部屋とつながっていない {area:.2} m² は、下屋の小屋梁面とみなしています。{weight}"));
@@ -504,7 +517,21 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
         for (of, name) in [(FloorUse::Terrace, "屋上"), (FloorUse::Outdoor, "バルコニーなどの屋外の床")]
         {
             if let Some((ids, area)) = parts(layer, of) {
-                v.insert(0, format!("面 {ids} の {area:.2} m² は、上に屋根がなく、積載が書かれているので、{name}とみなしています。屋根の書き忘れなら、必要壁量が小さく出ています。床面積には入れず、固定荷重と積載を {n}階の上の層の重さに加えています。支える部材は確かめていません。図の床の範囲と IFC の床には入れていません。"));
+                let bare: Vec<&str> = (found.floors.iter().zip(&b.floors))
+                    .filter(|(s, f)| {
+                        b.layer_of(f.height) == Some(layer) && s.area(of).0 > 1e-4 && f.loads.live.is_none()
+                    })
+                    .map(|(_, f)| f.id.as_str())
+                    .collect();
+                let live = if bare.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "面 {} には積載が書かれていないので、固定荷重だけを見込んでいます。",
+                        bare.join("、")
+                    )
+                };
+                v.insert(0, format!("面 {ids} の {area:.2} m² は、上に屋根がないので、{name}とみなしています。屋根の書き忘れなら、必要壁量が小さく出ています。床面積には入れず、面に選んだ荷重を {n}階の上の層の重さに加えています。{live}支える部材は確かめていません。図の床の範囲と IFC の床には入れていません。"));
             }
         }
     }

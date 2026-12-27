@@ -49,19 +49,7 @@ pub struct ActualLoads {
 #[derive(Debug, Clone, Serialize)]
 pub struct DeadLoad {
     pub id: String,
-    /// 開口を除いた部分の重さ
-    pub weight: KnPerM2,
-    /// 面に、重さの違う開口があるとき
-    pub opening: Option<Opening>,
-    /// 開口をならした、面の全体の面積あたりの重さ
-    pub average: KnPerM2,
-}
-
-#[derive(Debug, Clone, Copy, Serialize)]
-pub struct Opening {
-    /// 面の面積に対する開口の面積の比
-    pub ratio: f64,
-    /// 開口面の重さ
+    /// 面の面積(開口を除かない)あたりの重さ
     pub weight: KnPerM2,
 }
 
@@ -169,33 +157,11 @@ impl ActualLoads {
             })
         });
         t.finish();
-        let dead = dead.map(|t| t.keys().into_iter().filter_map(|id| DeadLoad::read(&t, id)).collect());
+        let dead = dead.map(|t| {
+            let read = |id: &str| Some(DeadLoad { id: id.to_string(), weight: t.weight(id)? });
+            t.keys().into_iter().filter_map(read).collect()
+        });
         (dead.map(|dead| Self { dead, live }), names)
-    }
-}
-
-impl DeadLoad {
-    /// 重さだけなら数、開口があるときは表で書く
-    fn read(t: &Table, id: &str) -> Option<Self> {
-        let id_text = id.to_string();
-        if t.optional(id)?.as_table_like().is_none() {
-            let weight = t.weight(id)?;
-            return Some(Self { id: id_text, weight, opening: None, average: weight });
-        }
-        let row = t.optional_table(id)?;
-        let weight = row.weight("weight");
-        // 片方だけなら、もう片方がないことを知らせる
-        let has_opening = row.has("opening_ratio") || row.has("opening_weight");
-        let opening =
-            has_opening.then(|| (row.number("opening_ratio", 0.0..=1.0), row.weight("opening_weight")));
-        row.finish();
-        let weight = weight?;
-        let Some((ratio, opening)) = opening else {
-            return Some(Self { id: id_text, weight, opening: None, average: weight });
-        };
-        let opening = Opening { ratio: ratio?, weight: opening? };
-        let average = KnPerM2(weight.0 * (1.0 - opening.ratio) + opening.weight.0 * opening.ratio);
-        Some(Self { id: id_text, weight, opening: Some(opening), average })
     }
 }
 

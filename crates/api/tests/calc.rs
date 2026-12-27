@@ -25,12 +25,12 @@ fn value(w: &WallQuantity, id: &str) -> f64 {
 #[test]
 fn sample_matches_hand_calculation() {
     let w = ok(&sample());
-    near(value(&w, "weight-1"), 78.5909199581159);
-    near(value(&w, "weight-2"), 33.702075958115906);
+    near(value(&w, "weight-1"), 80.1059258141159);
+    near(value(&w, "weight-2"), 34.2441098141);
     near(value(&w, "ai-1"), 1.0);
-    near(value(&w, "ai-2"), 1.2878873823471007);
-    near(value(&w, "seismic-1"), 801.9481628379175);
-    near(value(&w, "seismic-2"), 442.9028406669495);
+    near(value(&w, "ai-2"), 1.2888683024828818);
+    near(value(&w, "seismic-1"), 817.4074062664889);
+    near(value(&w, "seismic-2"), 450.3688539403772);
     let existing: Vec<f64> = w.judgements.iter().map(|j| j.existing.0).collect();
     // 1階X: 91×2.5×3 + 91×(2.5+2)、1階Y: 182×2.5×2 + 91×2.5 + 91×4
     for (a, b) in existing.iter().zip([1092.0, 1501.5, 910.0, 910.0]) {
@@ -77,10 +77,10 @@ fn an_overhang_is_added_to_the_first_storey() {
     }
     let mut f = enclosed(f);
     let w = ok(&f);
-    near(value(&w, "weight-1"), 75.670777);
-    near(value(&w, "weight-2"), 28.1904441);
-    near(value(&w, "seismic-1"), 772.1507857142858);
-    near(value(&w, "seismic-2"), 383.10827040316644);
+    near(value(&w, "weight-1"), 77.240800);
+    near(value(&w, "weight-2"), 28.7277900);
+    near(value(&w, "seismic-1"), 788.1714285714286);
+    near(value(&w, "seismic-2"), 390.562262537);
     let t = f.get_mut("project.toml").unwrap();
     *t = t.replace(ACTUAL, RECTANGLE);
     let w = ok(&f);
@@ -145,22 +145,24 @@ fn smaller_second_floor() {
     let expect = |f: &bd_api::Files| {
         let w = ok(&enclosed(f.clone()));
         near(value(&w, "area-2"), 48.0);
-        near(value(&w, "weight-1"), 206.63819999999998);
-        near(value(&w, "weight-2"), 64.72746);
-        near(value(&w, "seismic-1"), 2108.55306122449);
-        near(value(&w, "seismic-2"), 915.6008176022115);
+        near(value(&w, "weight-1"), 209.7);
+        near(value(&w, "weight-2"), 65.64600);
+        near(value(&w, "seismic-1"), 2139.79591836735);
+        near(value(&w, "seismic-2"), 928.7248111662642);
         assert!(!w.ok);
         // 下屋とみなした面と面積を書く
         assert!(w.assumptions.iter().any(|a| a.contains("2階の部屋とつながっていない 32.00 m² は、下屋")));
     };
-    // 2階の床と下屋の小屋梁面を1枚で書くと、どちらの重さか分からない
+    // 2階の床と下屋の小屋梁面を1枚で書いても、使われ方で区切り、下屋の部分には積載を加えない
     let mut one = f.clone();
     set(&mut one, "floor-2.toml", "2F梁", r#"[["X1", "Y1"], ["X7", "Y1"], ["X7", "Y6"], ["X1", "Y6"]]"#);
-    let one = enclosed(one);
-    let stops = analyze(&one).stops;
-    assert_eq!((stops.len(), stops[0].item.as_str()), (1, "surfaces.F2"), "{stops:?}");
-    let parts = "2階の部屋の床(48.00 m²) と 上が小屋裏の小屋梁面(32.00 m²) があります";
-    assert!(stops[0].message.contains(parts), "{}", stops[0].message);
+    let w = ok(&enclosed(one));
+    near(value(&w, "area-2"), 48.0);
+    // 下屋の 32 m² の固定荷重だけが、天井断熱 0.10 でなく合板24 の 0.61 になる
+    near(value(&w, "weight-1"), 209.7000599999999 + 32.0 * 0.51);
+    let rows: Vec<_> = w.surface_loads.iter().filter(|l| l.ids == ["F2"]).collect();
+    let rows: Vec<_> = rows.iter().map(|l| (l.live.as_deref(), l.tops[0].0.round())).collect();
+    assert_eq!(rows, [(Some("居室"), 48.0), (None, 32.0)]);
     let floor = r#"[["X1", "Y1"], ["X6", "Y1"], ["X6", "Y6"], ["X1", "Y6"]] }
 F3 = { role = "床", dead_load = "天井断熱", outline = [["X6", "Y1"], ["X7", "Y1"], ["X7", "Y6"], ["X6", "Y6"]]"#;
     set(&mut f, "floor-2.toml", "2F梁", floor);
@@ -328,6 +330,12 @@ fn stops_outside_the_supported_range() {
         r#"["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]]"#,
         r#"{ at = ["X5", "Y5", "2F梁"], offset = [0, 910, 0] }, { at = ["X1", "Y5", "2F梁"], offset = [0, 910, 0] }]"#,
     );
+    // 実荷重では、2階の床と1枚で書いたバルコニーとして重さに入れ、床面積には入れない
+    let w = ok(&overhang);
+    near(value(&w, "area-2"), 3.64 * 3.64);
+    near(value(&w, "weight-1") - value(&ok(&sample()), "weight-1"), 3.64 * 0.91 * 1.21);
+    assert!(w.assumptions.iter().any(|a| a.starts_with("面 F2 の 3.31 m²") && a.contains("バルコニー")));
+    let overhang = overhang.into_iter().map(|(n, t)| (n, t.replace(ACTUAL, RECTANGLE))).collect();
     let a = analyze(&overhang);
     assert!(a.wall_quantity.is_none());
     assert_eq!(a.stops[0].item, "surfaces.F2");

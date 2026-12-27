@@ -226,7 +226,7 @@ try {
     .replace('[members]\n', '[members]\nZ3 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], size = [120, 120] }\n'));
   assert.match(await page.textContent('#result'), /7\.00\(上限\)/);
 
-  // 外壁と屋根の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上は屋上とみなして止め、外皮がなければ書くように知らせる
+  // 外壁と屋根の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上は屋上とみなして前提に書き、外皮がなければ書くように知らせる
   const bare = start.slice(0, start.indexOf('# 外壁、屋根、間仕切壁\n'));
   const wall = (id, [a, b], [c, d], [low, high]) => `${id} = { role = "外壁", dead_load = "外壁", outline = [["${a}", "${b}", "${low}"], ["${c}", "${d}", "${low}"], ["${c}", "${d}", "${high}"], ["${a}", "${b}", "${high}"]] }\n`;
   const round = [['X1', 'Y1'], ['X5', 'Y1'], ['X5', 'Y5'], ['X1', 'Y5']];
@@ -250,7 +250,7 @@ try {
   await shot(page, 'partition');
   await page.fill('#text', `${bare}${outer}`);
   await page.waitForFunction(() => /屋上 13\.25/.test(document.getElementById('result').textContent));
-  assert.match(await page.textContent('#problems'), /surfaces\.RF.*上が屋外の所が 13\.25 m²/);
+  assert.match(await page.textContent('#result'), /面 RF の 13\.25 m² は、上に屋根がないので、屋上とみなしています/);
   await page.fill('#text', bare);
   await page.waitForFunction(() => !/外皮による/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#problems'), /外皮がありません/);

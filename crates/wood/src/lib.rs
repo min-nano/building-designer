@@ -688,7 +688,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         let is_outside = terrace.or(outdoor).is_some();
         let live = floor.loads.live.is_some();
         if actual {
-            stops.extend(check_use(f, live).into_iter().map(|message| (on(&f.id), message)));
+            stops.extend(check_live(f, live).into_iter().map(|message| (on(&f.id), message)));
         }
         if some(f.open_below) {
             let message = format!(
@@ -699,14 +699,14 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         }
         // 部屋の外壁の書き忘れと、上に床のあるバルコニーを区別できない
         let is_under_face = some(f.outside_under_face);
-        // 実荷重では、積載を選んだ面を、屋上やバルコニーのつもりとみなす
-        if !is_outside || (actual && live && !is_under_face) {
+        // 実荷重の屋上は、積載を見込まない設計もあるので、積載がなくても止めない。バルコニーでは積載を書いてもらう
+        if !is_outside || (actual && (live || outdoor.is_none()) && !is_under_face) {
             continue;
         }
         let how = if is_under_face {
             "上に上の層の面(床か小屋梁面)がある屋外の床には、まだ対応していません"
         } else if actual {
-            "屋上やバルコニーなら、live_load に積載を選んでください。見込まない場合も、0 の積載を作って選びます"
+            "バルコニーなら、live_load に積載を選んでください。見込まない場合も、0 の積載を作って選びます"
         } else {
             "屋上やバルコニーの重さは、長方形と仮定する集計では、まだ計算できません"
         };
@@ -735,30 +735,16 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     stops
 }
 
-/// 実荷重を拾うときに、1階の床より上の面 `f` の荷重を、面の全体に掛けられない理由。`live` は積載を選んでいるか
-fn check_use(f: &FloorSpace, live: bool) -> Option<String> {
-    let part = |of| Some(f.wide_area(of).0).filter(|a| *a > 1e-4);
-    let uses = [
-        ("2階の部屋の床", part(FloorUse::Floor)),
-        ("上が小屋裏の小屋梁面", part(FloorUse::UnderAttic)),
-        ("屋外(屋上、バルコニーなど)", part(FloorUse::Terrace).or(part(FloorUse::Outdoor))),
-    ];
-    let found: Vec<_> = uses.iter().filter_map(|(name, area)| Some((*name, (*area)?))).collect();
-    let size = |area: f64| format!("{} m²", ceil_text(area, 2));
-    if found.len() > 1 {
-        let parts: Vec<String> =
-            found.iter().map(|(name, area)| format!("{name}({})", size(*area))).collect();
-        return Some(format!(
-            "1枚の面に、{} があります。荷重は面の全体に掛けるので、使われ方ごとに面を分けて書いてください。意図と違うなら、外壁か屋根の書き忘れです",
-            parts.join(" と ")
-        ));
-    }
-    match (uses[0].1, uses[1].1) {
+/// 実荷重を拾うときに、1階の床より上の面 `f` の積載を決められない理由。`live` は積載を選んでいるか。
+/// 部屋の床と小屋梁面にまたがる面は、使われ方で区切って集計する
+fn check_live(f: &FloorSpace, live: bool) -> Option<String> {
+    let has = |of| Some(f.wide_area(of).0).filter(|a| *a > 1e-4);
+    match (has(FloorUse::Floor), has(FloorUse::UnderAttic)) {
         (Some(area), _) if !live => Some(format!(
-            "2階の床の積載 live_load がありません。2階の部屋の床になる所が {} あるので、loads.actual.live の名前を選んで書いてください。下屋の小屋梁面のつもりなら、2階の外壁の位置までにしてください",
-            size(area)
+            "2階の床の積載 live_load がありません。2階の部屋の床になる所が {} m² あるので、loads.actual.live の名前を選んで書いてください。下屋の小屋梁面のつもりなら、2階の外壁の位置までにしてください",
+            ceil_text(area, 2)
         )),
-        (_, Some(_)) if live => Some(
+        (None, Some(_)) if live && has(FloorUse::Terrace).or(has(FloorUse::Outdoor)).is_none() => Some(
             "上が小屋裏なので、小屋梁面とみなします。小屋裏収納などの積載には、まだ対応していないので、live_load は書けません".into(),
         ),
         _ => None,

@@ -248,11 +248,14 @@ fn a_terrace_and_a_missing_roof_look_alike() {
     let e = h.judge();
     check(&e, [16., 8.], 0.);
     assert_eq!(uses(&e, "LF"), [(FloorUse::Terrace, 8.)]);
-    let stops = h.analyze().stops;
-    assert!(
-        stops.iter().any(|s| s.item == "surfaces.LF" && s.message.contains("上が屋外の所が 6.63 m²")),
-        "{stops:?}"
-    );
+    // 積載を見込まない屋上もあるので止めず、屋根の書き忘れに気付けるように前提に書く
+    let mut f = h.files();
+    let t = f.get_mut("floor-2.toml").unwrap();
+    *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
+    let a = analyze(&f);
+    let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?}", a.stops));
+    let note = w.assumptions.iter().find(|a| a.starts_with("面 LF の 6.62 m²")).unwrap();
+    assert!(note.contains("屋根の書き忘れなら") && note.contains("固定荷重だけ"), "{note}");
 }
 
 #[test]
@@ -530,9 +533,9 @@ fn every_part_of_the_envelope_is_counted_once() {
 #[test]
 fn the_weights_follow_the_faces() {
     for (house, first, second) in [
-        (lean_to(), 57.6948889345, 17.0281375530),
-        (leaning("外壁"), 64.9797111505, 23.7117407753),
-        (leaning("屋根"), 65.9577143482, 28.0380825982),
+        (lean_to(), 59.0084011345, 17.4527071530),
+        (leaning("外壁"), 66.5076511625, 24.2899615813),
+        (leaning("屋根"), 67.2336344482, 28.4902934482),
     ] {
         // 2階の部屋の外になる耐力壁を除く
         let mut f = house.files();
@@ -857,7 +860,7 @@ fn partitions_are_weighed_by_their_area_only_in_the_actual_method() {
         ([value("weight-1"), value("weight-2")], missing)
     };
     let (found, missing) = weights(&divided(), "actual");
-    assert_near(&found, &[81.1810453061, 35.7516888826]);
+    assert_near(&found, &[82.7121494261, 36.3098210026]);
     assert_eq!(missing, None);
     // 書き忘れに気付けるように、間仕切壁のない階を書く
     let (_, missing) = weights(&plain().gable(), "actual");
@@ -869,7 +872,7 @@ fn partitions_are_weighed_by_their_area_only_in_the_actual_method() {
     assert_eq!(weights(&divided(), "rectangle"), weights(&plain().gable(), "rectangle"));
 }
 
-/// 積載を選んだ屋外の面は、屋上やバルコニーとして重さを加える。期待値は scripts/hand_calc.py による
+/// 屋上とバルコニーの重さを加える。積載は、屋上では省ける。期待値は scripts/hand_calc.py による
 #[test]
 fn terraces_and_balconies_are_weighed_when_a_live_load_is_chosen() {
     let west = [1., 1., 3., 5.];
@@ -883,8 +886,8 @@ fn terraces_and_balconies_are_weighed_when_a_live_load_is_chosen() {
     balcony.faces = balcony.faces.lines().filter(keep).map(|l| format!("{l}\n")).collect();
     let balcony = balcony.walls("A", west, FIRST, SECOND);
     for (house, use_, name, expected) in [
-        (terrace, FloorUse::Terrace, "屋上とみなして", 58.9871637530),
-        (balcony, FloorUse::Outdoor, "バルコニーなどの屋外の床とみなして", 55.6966765530),
+        (terrace, FloorUse::Terrace, "屋上とみなして", 60.2652951530),
+        (balcony, FloorUse::Outdoor, "バルコニーなどの屋外の床とみなして", 56.8509751530),
     ] {
         assert_eq!(uses(&house.judge(), "LF"), [(use_, 8.)]);
         let mut f = house.files();
@@ -893,7 +896,9 @@ fn terraces_and_balconies_are_weighed_when_a_live_load_is_chosen() {
             *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
         }
         let a = analyze(&f);
-        assert!(a.stops.iter().any(|s| s.item == "surfaces.LF" && s.message.contains("0 の積載")), "{a:?}");
+        let is_terrace = use_ == FloorUse::Terrace;
+        let stopped = a.stops.iter().any(|s| s.item == "surfaces.LF" && s.message.contains("0 の積載"));
+        assert_eq!(stopped, !is_terrace, "{:?}", a.stops);
         let t = f.get_mut("floor-2.toml").unwrap();
         let from = "LF = { role = \"床\", dead_load = \"天井断熱\", ";
         assert!(t.contains(from));
@@ -903,9 +908,20 @@ fn terraces_and_balconies_are_weighed_when_a_live_load_is_chosen() {
         let a = analyze(&f);
         let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?} {:?}", a.stops, a.diagnostics));
         let value = |id: &str| w.steps.iter().find(|s| s.id == id).unwrap().value;
-        assert_near(&[value("weight-1"), value("weight-2")], &[expected, 17.0281375530]);
+        assert_near(&[value("weight-1"), value("weight-2")], &[expected, 17.4527071530]);
         assert_near(&[value("area-2")], &[1.82 * 3.64]);
         assert!(w.assumptions.iter().any(|a| a.contains(name)), "{:?}", w.assumptions);
+        if is_terrace {
+            let mut f = f.clone();
+            let t = f.get_mut("floor-2.toml").unwrap();
+            *t = t.replace(
+                "dead_load = \"防水モルタル\", live_load = \"居室\"",
+                "dead_load = \"防水モルタル\"",
+            );
+            let w = analyze(&f).wall_quantity.unwrap();
+            let v = w.steps.iter().find(|s| s.id == "weight-1").unwrap().value;
+            assert_near(&[v], &[56.2904151530]);
+        }
         // 長方形と仮定する集計では、扱いが決まるまで止める
         let t = f.get_mut("project.toml").unwrap();
         *t = t.replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
@@ -930,4 +946,36 @@ fn an_outdoor_floor_under_an_upper_face_stops() {
     let a = analyze(&f);
     let stop = a.stops.iter().find(|s| s.item == "surfaces.LF").unwrap();
     assert!(stop.message.contains("がある屋外の床には、まだ対応していません"), "{}", stop.message);
+}
+
+/// 階や部屋をまたいで1枚で書いた面は、床の位置と使われ方で区切って集計する。期待値は scripts/hand_calc.py による
+#[test]
+fn faces_across_storeys_and_rooms_are_divided() {
+    let weights = |h: &House| {
+        let mut f = h.files();
+        let t = f.get_mut("floor-2.toml").unwrap();
+        *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
+        let a = analyze(&f);
+        let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?}", a.stops));
+        ["weight-1", "weight-2"].map(|id| w.steps.iter().find(|s| s.id == id).unwrap().value)
+    };
+    // 1階の床から小屋までの外壁と間仕切壁
+    let (low, middle, high) = ((FIRST, 0.), (SECOND, 0.), (ROOF, 0.));
+    let line = [1., 3., 5., 3.];
+    let one = House::new(&plain().floors).walls("A", FULL, FIRST, ROOF).gable().face(
+        "P",
+        PARTITION,
+        &upright(line, low, high),
+    );
+    let two = plain().gable().face("P", PARTITION, &upright(line, low, middle)).face(
+        "Q",
+        PARTITION,
+        &upright(line, middle, high),
+    );
+    assert_near(&weights(&one), &weights(&two));
+    // 2階の床と下屋の小屋梁面。下屋の部分に積載は加えない
+    let mut h = lean_to();
+    h.floors[1].2 = FULL;
+    h.floors.remove(2);
+    assert_near(&weights(&h), &[62.3870491345, 17.4527071530]);
 }

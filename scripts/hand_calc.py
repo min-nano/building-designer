@@ -11,13 +11,13 @@ OUTER, INSULATION, WINDOW = 0.60, 0.07, 0.40
 PARTITION = 0.30  # 間仕切壁。壁面あたり。実荷重だけに使う
 INNER = 0.20  # 内壁。床面積あたり。長方形と仮定するときだけに使う
 FLOOR, LIVE = 0.61, 0.60
-SLOPE, OPENING = 1.3, 0.09  # SLOPE(屋根面の面積の比)は、長方形と仮定するときだけに使う
+SLOPE, OPENING = 1.3, 0.09  # 屋根面の面積の比と開口の比は、長方形と仮定するときだけに使う
 CO = 0.2
 
 
 def shell(area: float) -> float:
-    """外壁の重さ kN。面積は開口を除かない"""
-    return area * ((1 - OPENING) * (OUTER + INSULATION) + OPENING * WINDOW)
+    """実荷重の外壁の重さ kN。面積は開口を除かない"""
+    return area * (OUTER + INSULATION)
 
 
 def actual(
@@ -119,6 +119,11 @@ LEAN, REST = 3.64 * sqrt(0.91**2 + 2.7**2), (3.64 + 2.73) * 2.7 + 3.64 * 2.7
 PARAPET = 2 * (3.64 + 2.73) * 0.4
 print("2階の南の壁が内側へ 0.91 m 傾く。外壁とする", actual((S, S), (E * 2.8, REST + LEAN), (0, 3.64 * 2.73), (0, 3.64 * 2.73), (0, PARAPET)))
 print("同じ壁を屋根とする", actual((S, S), (E * 2.8, REST), (0, 3.64 * 2.73 + LEAN), (0, 3.64 * 2.73), (0, PARAPET)))
+LEAN_TO = dict(
+    floor=(S, W), wall=(E * 2.8, 10.92 * 2.7), roof=(4.55 * sqrt(2.275**2 + 1), 3.64 * sqrt(1.82**2 + 0.5**2)),
+    ceiling=(0, W), gable=(1.82 * 0.8, 1.82 * 0.5 + 3.64 * 0.5),
+)
+print("下屋の建物で、2階の床と下屋の小屋梁面を、固定荷重 0.61 の1枚の面で書く", actual(**LEAN_TO, extra=(W * 0.61, 0)))
 HALF = dict(floor=(S, W), roof=(0, 3.64 * sqrt(1.82**2 + 0.5**2)), ceiling=(0, W), gable=(0, 1.82 * 0.5 + 3.64 * 0.5))
 TERRACE = (W * (1.10 + 0.60), 0)
 print("同じ平面の下屋を、固定荷重 1.10、積載 0.60 の屋上にする", actual(**HALF, wall=(E * 2.8, 10.92 * 2.7), extra=TERRACE))
@@ -126,3 +131,4 @@ print("同じ所の1階をなくし、2階の外のバルコニーにする", ac
 SIDE = 4.55 * 2.275 * STEEP  # 見本の屋根の片面
 print("見本の屋根の片面に、固定荷重 0.15 を重ねる", actual(**SAMPLE, extra=(0, SIDE * 0.15)))
 print("見本の屋根の片面に、積載 0.60 をかける", actual(**SAMPLE, extra=(0, SIDE * 0.60)))
+print("下屋の建物の屋上で、積載を見込まない", actual(**HALF, wall=(E * 2.8, 10.92 * 2.7), extra=(W * 1.10, 0)))

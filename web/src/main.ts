@@ -176,15 +176,17 @@ function loadRows(): (string | Node)[][] {
     };
     return select;
   };
-  const dead = weights.dead.map((d): [string, number] => [d.id, d.average]), live = weights.live.map((l): [string, number] => [l.id, l.seismic]);
-  const total = new Map(analysis.wall_quantity!.surface_loads.flatMap((l) => l.ids.map((id) => [id, l.weight])));
+  const dead = weights.dead.map((d): [string, number] => [d.id, d.weight]), live = weights.live.map((l): [string, number] => [l.id, l.seismic]);
+  const total = new Map<string, number[]>();
+  // 使われ方で区切った面は、2つの重さを持つ
+  for (const l of analysis.wall_quantity!.surface_loads) for (const id of l.ids) total.set(id, [...(total.get(id) ?? []), l.weight]);
   return [...floors.map((f) => ({ ...f, role: '床' })), ...surfaces].map(({ id, role, loads }) => {
     const places = analysis.load_places[id]!, weight = total.get(id);
     return [
       `${role} ${id}`,
       el('div', { className: 'picks' }, ...loads.dead.map((d, i) => pick(`dead_load-${id}${i ? `-${i}` : ''}`, `${id} の固定荷重`, places.dead[i]!, d, dead))),
       loads.live ? pick(`live_load-${id}`, `${id} の積載`, places.live!, loads.live, live) : '—',
-      weight === undefined ? '入れない' : String(Number(weight.toFixed(4))),
+      weight?.map((w) => Number(w.toFixed(4))).join('、') ?? '入れない',
     ];
   });
 }
