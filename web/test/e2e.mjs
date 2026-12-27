@@ -505,6 +505,8 @@ try {
     [[['a.zip', patched(0, (b, i) => b.writeUInt16LE(0, i))]], /ZIP として読めません/],
     [[['a.zip', zip({ ...raw, 'a/b.toml': '', 'a\\b.toml': '' })]], /同じ名前のファイル a\/b\.toml/],
     [[['a.zip', zip({ 'project.toml': Uint8Array.of(0x95, 0x5c) })]], /project\.toml は UTF-8/],
+    [[['project.toml', Buffer.from([0x95, 0x5c])]], /project\.toml は UTF-8/],
+    [[['memo.txt', Buffer.from('')]], /memo\.txt は \.toml でも/],
     [[['a.zip', zip(raw)], ['b.toml', Buffer.from('')]], /1つだけ/],
   ]) {
     await page.evaluate(() => { document.getElementById('toast').textContent = ''; });

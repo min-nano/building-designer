@@ -27,6 +27,15 @@ function decodeName(bytes: Uint8Array): string {
   }
 }
 
+/** 入力の本文を読む。ほかの文字コードを文字化けしたまま開くと、保存したときに元の文字が失われるので止める */
+export function decodeBody(name: string, bytes: BufferSource): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(`${name} は UTF-8 の文字のファイルではありません`);
+  }
+}
+
 /** ZIP の末尾にある目次を読む */
 function entries(data: Uint8Array): Entry[] {
   const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -63,7 +72,7 @@ function crc32(data: Uint8Array): number {
 }
 
 /** 1つを取り出す。壊れて数字の変わった入力で計算しないように、大きさと CRC を照合する */
-function extract(data: Uint8Array, e: Entry): Uint8Array {
+function extract(data: Uint8Array<ArrayBuffer>, e: Entry): Uint8Array<ArrayBuffer> {
   const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const start = e.offset + 30 + v.getUint16(e.offset + 26, true) + v.getUint16(e.offset + 28, true);
   const packed = data.subarray(start, start + e.packed);
@@ -74,7 +83,7 @@ function extract(data: Uint8Array, e: Entry): Uint8Array {
 }
 
 /** ZIP の中の .toml を、`entry` のあるフォルダから見た位置を名前にして読む。[名前, 本文] の並び */
-export function unpack(data: Uint8Array, entry: string): [string, string][] {
+export function unpack(data: Uint8Array<ArrayBuffer>, entry: string): [string, string][] {
   let all: Entry[];
   try {
     all = entries(data);
@@ -98,17 +107,13 @@ export function unpack(data: Uint8Array, entry: string): [string, string][] {
   return used.map((e) => {
     const name = e.path.slice(base.length).join('/');
     if (e.encrypted) throw new Error('パスワードの付いた ZIP は開けません');
-    let body: Uint8Array;
+    let body: Uint8Array<ArrayBuffer>;
     try {
       body = extract(data, e);
     } catch {
       throw new Error(`ZIP の中の ${name} を取り出せません。壊れているか、対応していない形式です`);
     }
-    try {
-      return [name, new TextDecoder('utf-8', { fatal: true }).decode(body)];
-    } catch {
-      throw new Error(`${name} は UTF-8 の文字のファイルではありません`);
-    }
+    return [name, decodeBody(name, body)];
   });
 }
 

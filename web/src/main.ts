@@ -1,4 +1,4 @@
-import { pack, unpack } from './archive';
+import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
 import type { Aggregation, Analysis, Bar, Files } from './types';
 import { LAYERS, Viewer } from './viewer';
@@ -342,9 +342,11 @@ $('open').onclick = () => $('files').click();
 async function read(list: File[]): Promise<Files> {
   const zip = list.find((f) => /\.zip$/i.test(f.name));
   if (zip && list.length > 1) throw new Error('ZIP は1つだけを選んでください');
+  const strange = list.find((f) => !/\.(toml|zip)$/i.test(f.name));
+  if (strange) throw new Error(`${strange.name} は .toml でも .zip でもありません`);
   const opened = zip
     ? unpack(new Uint8Array(await zip.arrayBuffer()), ENTRY)
-    : await Promise.all(list.map(async (f): Promise<[string, string]> => [f.name, await f.text()]));
+    : await Promise.all(list.map(async (f): Promise<[string, string]> => [f.name, decodeBody(f.name, await f.arrayBuffer())]));
   // macOS では濁点などが分かれた名前になることがある。その形で import に書かれていなければ、ふつうに打つ文字の形にそろえる。
   // project.toml を含むときは今の物件と入れ替わるので、今の物件の書き方は見ない
   const texts = [...opened.map(([, body]) => body), ...(opened.some(([name]) => name === ENTRY) ? [] : Object.values(files))];
