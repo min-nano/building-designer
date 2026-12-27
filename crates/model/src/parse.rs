@@ -108,12 +108,11 @@ pub fn parse(files: &Files, types: &[WallType]) -> Result<Building, Vec<Diagnost
 
 fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let root = docs.root()?;
-    let project = read_project(&root);
+    let (project, load_names) = read_project(&root);
     let [grid, levels, layers, storeys] = ["grid", "levels", "layers", "storeys"].map(|key| root.table(key));
     let tables = ["surfaces", "members", "walls"].map(|key| root.optional_table(key));
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
-    let [floor_specs, live_loads] = ["floor_specs", "live_loads"].map(|key| root.optional_table(key));
     let report = match root.optional_table("report") {
         Some(t) => report::ReportSetup::read(&t),
         None => Some(report::ReportSetup::default()),
@@ -128,19 +127,11 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let specs = specs.map_or_else(Specs::missing, |t| Specs::read(&t, types, &mut places));
     let wall_combinations =
         combinations.map_or_else(Vec::new, |t| t.rows(&mut places, |id, c| read_combination(id, c, &specs)));
-    let spec_names = Names::new("floor_specs", floor_specs.as_ref(), root.is_broken());
-    let live_names = Names::new("live_loads", live_loads.as_ref(), root.is_broken());
-    let floor_specs = floor_specs.map_or_else(Vec::new, |t| {
-        t.rows(&mut places, |id, s| Some(FloorSpec { id: id.to_string(), weight: s.weight("weight")? }))
-    });
-    let live_loads = live_loads.map_or_else(Vec::new, |t| {
-        t.rows(&mut places, |id, l| Some(LiveLoad { id: id.to_string(), seismic: l.weight("seismic")? }))
-    });
     let [surfaces, members, walls] = tables;
     let (mut floors, mut faces) = (Vec::new(), Vec::new());
-    for surface in surfaces.map_or_else(Vec::new, |t| {
-        t.rows(&mut places, |id, s| read_surface(id, s, &frame, &spec_names, &live_names))
-    }) {
+    for surface in surfaces
+        .map_or_else(Vec::new, |t| t.rows(&mut places, |id, s| read_surface(id, s, &frame, &load_names)))
+    {
         match surface {
             Surface::Floor(f) => floors.push(f),
             Surface::Face(f) => faces.push(f),
@@ -176,8 +167,6 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         wall_specs: specs.list.into_iter().filter_map(|(_, s)| s).collect(),
         wall_combinations,
         floors,
-        floor_specs,
-        live_loads,
         surfaces: faces,
         enclosure: None,
         members,
@@ -197,7 +186,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
 
 type Project = (String, String, f64, f64, Meter, seismic::Loads);
 
-fn read_project(t: &Table) -> Option<Project> {
+fn read_project<'a>(t: &Table<'a>) -> (Option<Project>, seismic::LoadNames<'a>) {
     if let Some(item) = t.required("format") {
         match item.as_integer() {
             Some(FORMAT) => {}
@@ -209,12 +198,13 @@ fn read_project(t: &Table) -> Option<Project> {
     let co = t.number("standard_shear_coefficient", 0.2..=0.3);
     let wind = t.number("wind_wall_quantity_per_area", 50.0..=75.0);
     let height = t.number("height", 1.0..=16.0).map(Meter);
-    let loads = t.table("loads").and_then(|l| seismic::Loads::read(&l));
-    Some((id?, name?, co?, wind?, height?, loads?))
+    let (loads, names) = t.table("loads").map_or_else(Default::default, |l| seismic::Loads::read(&l));
+    let project = || Some((id?, name?, co?, wind?, height?, loads?));
+    (project(), names)
 }
 
-/// 床から選ぶ表の id。誤りのある行の id も入れて、使った床の側で重ねて知らせない
-struct Names<'a> {
+/// 面から選ぶ表の id。誤りのある行の id も入れて、使った面の側で重ねて知らせない
+pub(crate) struct Names<'a> {
     table: &'static str,
     ids: Vec<&'a str>,
     /// 読めなかった部分があり、ない id を誤りと言えない
@@ -222,26 +212,59 @@ struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    fn new(name: &'static str, table: Option<&Table<'a>>, root_is_broken: bool) -> Self {
+    pub fn new(name: &'static str, table: Option<&Table<'a>>, incomplete: bool) -> Self {
         Self {
             table: name,
             ids: table.map_or_else(Vec::new, Table::keys),
-            incomplete: root_is_broken || table.is_some_and(Table::is_broken),
+            incomplete: incomplete || table.is_some_and(Table::is_broken),
+        }
+    }
+
+    pub fn unknown(name: &'static str) -> Self {
+        Self::new(name, None, true)
+    }
+
+    fn check(&self, t: &Table, key: &str, id: &str) {
+        if !self.incomplete && !self.ids.contains(&id) {
+            t.error(key, format!("\"{id}\" が {} にありません", self.table));
         }
     }
 
     /// 項目 `key` で選んだ id
     fn chosen(&self, t: &Table, key: &str) -> Option<Choice> {
         let id = t.optional_string(key)?;
-        if !self.incomplete && !self.ids.contains(&id) {
-            t.error(key, format!("\"{id}\" が {} にありません", self.table));
-        }
+        self.check(t, key, id);
         Some(Choice { id: id.to_string(), place: t.place_of(key) })
+    }
+
+    /// 項目 `key` に、1つか、並べて選んだ id。書かれていなければ空
+    fn chosen_list(&self, t: &Table, key: &str) -> Vec<Choice> {
+        let Some(array) = t.optional(key).map(|item| item.as_array()) else { return Vec::new() };
+        let Some(array) = array else { return self.chosen(t, key).into_iter().collect() };
+        let ids: Option<Vec<&str>> =
+            array.iter().map(|v| v.as_str().filter(|s| !s.trim().is_empty())).collect();
+        let Some(ids) = ids.filter(|ids| !ids.is_empty()) else {
+            t.error(
+                key,
+                format!(
+                    "{} の名前を、\"屋根\" か [\"屋根\", \"太陽光\"] のように書いてください。重さを見込まない面では、0 の荷重を作って選びます",
+                    self.table
+                ),
+            );
+            return Vec::new();
+        };
+        let choice = |(i, id): (usize, &str)| {
+            self.check(t, key, id);
+            let mut place = t.place_of(key);
+            place.path.push(i.to_string());
+            Choice { id: id.to_string(), place }
+        };
+        ids.into_iter().enumerate().map(choice).collect()
     }
 }
 
 /// 床の面の役割の名前。床か小屋梁面かは、書かずに外皮と層から決める
-const FLOOR: &str = "床";
+pub const FLOOR: &str = "床";
 
 /// 面1枚。床は層をつくり、ほかの面とは違う検査と計算をするので、読み取った後は分けて持つ
 enum Surface {
@@ -249,18 +272,20 @@ enum Surface {
     Face(Face),
 }
 
-fn read_surface(id: &str, t: &Table, frame: &Frame, specs: &Names, live_loads: &Names) -> Option<Surface> {
+fn read_surface(id: &str, t: &Table, frame: &Frame, names: &seismic::LoadNames) -> Option<Surface> {
     let name = t.string("role");
     let (shift, outline) = (t.shift("offset"), t.ends("outline", frame));
     let role = FaceRole::ALL.into_iter().find(|r| Some(r.label()) == name);
-    let live_load = live_loads.chosen(t, "live_load");
+    let loads = SurfaceLoads {
+        dead: names.dead.chosen_list(t, "dead_load"),
+        live: names.live.chosen(t, "live_load"),
+    };
     if name == Some(FLOOR) {
-        let spec = specs.chosen(t, "spec");
         let (shift, corners) = (shift?, outline?);
         let (height, outline) = floor_outline(t, frame, &corners)?;
         let outline = outline.into_iter().map(|p| shift.point(p)).collect();
         let height = shift.height(height);
-        return Some(Surface::Floor(Floor { id: id.to_string(), height, outline, spec, live_load }));
+        return Some(Surface::Floor(Floor { id: id.to_string(), height, outline, loads }));
     }
     let Some(role) = role else {
         if name.is_some() {
@@ -270,13 +295,10 @@ fn read_surface(id: &str, t: &Table, frame: &Frame, specs: &Names, live_loads: &
         t.ignore_rest();
         return None;
     };
-    if t.optional("spec").is_some() {
-        t.error("spec", format!("役割が{FLOOR}の面だけに書きます"));
-    }
     let (shift, outline) = (shift?, outline?);
     let moved = |e: End| End { at: shift.point(e.at), height: shift.height(e.height) };
     let outline = outline.into_iter().map(moved).collect();
-    let face = Face { id: id.to_string(), role, outline, live_load };
+    let face = Face { id: id.to_string(), role, outline, loads };
     if let Some(message) = face.mistake() {
         t.error("outline", message);
         return None;

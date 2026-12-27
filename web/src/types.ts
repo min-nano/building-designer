@@ -22,9 +22,8 @@ export interface Step {
 /** 使った壁の仕様 */
 export interface WallSpec { symbol: string; spec: string; multiplier: number; source: Source }
 /** 仕様と積載の組が同じ、2階の床 */
-export interface FloorLoad {
-  spec: string; live_load: string; weight: number; seismic: number; floors: { id: string; area: number }[];
-}
+/** 役割と荷重が同じ面の集まり。weight は固定荷重と地震用の積載を合わせた kN/m² */
+export interface SurfaceLoad { role: string; dead: string[]; live: string | null; weight: number; ids: string[] }
 export interface WallRow {
   id: string; symbol: string; direction: 'x' | 'y'; length_mm: number; multiplier: number; reduction: { symbol: string; factor: number; reason: string } | null;
 }
@@ -42,7 +41,7 @@ export interface Judgement {
   sufficiency: number | null; sufficiency_text: string; ok: boolean;
 }
 export interface WallQuantity {
-  steps: Step[]; floor_loads: FloorLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
+  steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
   sources: Source[]; uncounted: string[]; assumptions: string[]; ok: boolean;
 }
 /** 外壁、屋根、間仕切壁の面。triangles は corners の番号の組 */
@@ -56,19 +55,27 @@ export interface Enclosure {
   storeys: { name: string; floor: number; void: number; partition: number; attic_partition: number }[];
   floors: { id: string; parts: ['床' | '小屋裏の下' | '屋上' | '屋外', number][]; opening: Vec3 | null }[];
 }
+/** 面に選んだ荷重の名前。固定荷重は書いた順 */
+export interface SurfaceLoads { dead: string[]; live: string | null }
+export interface Place { file: string; path: string[] }
 export interface GridLine { label: string; position: number }
 export interface Building {
   name: string; grid_x: GridLine[]; grid_y: GridLine[];
   /** 入力した壁の仕様。壁の spec はこの id を指す */
   wall_specs: { id: string; multiplier: number; name: string; type: string; layer: 'face' | 'brace' | 'frame'; needs_foot: boolean }[];
   walls: { id: string; spec: string }[];
-  /** 床の仕様(自重)と、積載(地震用)。どちらも kN/m² */
-  floor_specs: { id: string; weight: number }[];
-  live_loads: { id: string; seismic: number }[];
+  /** 床と小屋梁面 */
+  floors: { id: string; loads: SurfaceLoads }[];
+  /** 外壁、屋根、間仕切壁 */
+  surfaces: { id: string; role: string; loads: SurfaceLoads }[];
   /** 計算書の用紙と縮尺の分母(null は自動) */
   report: { paper: string; scale: number | null };
   /** 重さの集計の仕方 */
-  loads: { aggregation: Aggregation; /** 重さの表が書かれている集計の仕方 */ written: Aggregation[] };
+  loads: {
+    aggregation: Aggregation; /** 重さの表が書かれている集計の仕方 */ written: Aggregation[];
+    /** 実荷重のときは、名前の付いた固定荷重と積載(地震用) kN/m² */
+    weights: { dead: { id: string; weight: number }[]; live: { id: string; seismic: number }[] } | { roof_area_ratio: number };
+  };
   /** 外皮が書かれていなければ null */
   enclosure: Enclosure | null;
 }
@@ -78,8 +85,8 @@ export interface Analysis {
   report_place: { file: string; path: string[] } | null;
   /** 重さの集計の仕方が書かれた場所 */
   aggregation_place: { file: string; path: string[] } | null;
-  /** 床の id と、仕様と積載が書かれた場所 */
-  floor_places: Record<string, Record<'spec' | 'live_load', { file: string; path: string[] } | null>>;
+  /** 面の id と、荷重が書かれた場所 */
+  load_places: Record<string, { dead: Place[]; live: Place | null }>;
   building: Building | null; bars: Bar[]; panels: Panel[]; wall_quantity: WallQuantity | null;
 }
 

@@ -7,9 +7,9 @@ mod floor_area;
 mod seismic;
 
 pub use floor_area::{FloorArea, meters};
-pub use seismic::{FloorLoad, FloorPart};
+pub use seismic::{SurfaceLoad, number};
 
-use bd_model::envelope::FloorUse;
+use bd_model::envelope::{FloorSpace, FloorUse};
 use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
@@ -164,8 +164,8 @@ pub struct WallQuantity {
     pub steps: Vec<Step>,
     /// 1階、2階の床面積に入れた範囲
     pub floor_areas: [FloorArea; 2],
-    /// 2階の床の仕様と積載
-    pub floor_loads: Vec<FloorLoad>,
+    /// 実荷重を拾うときの、面の荷重と面積
+    pub surface_loads: Vec<SurfaceLoad>,
     /// 1階、2階に配置した要素。上下端がその場所の階の床と天井にそろうもの
     pub walls: [Vec<WallRow>; 2],
     /// 階の途中で終わるか階をまたぐので、存在壁量に算入していない壁の id
@@ -319,9 +319,9 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         used.push(COMBINATION);
     }
 
-    let floor_loads = seismic::floor_loads(b);
+    let surface_loads = seismic::surface_loads(b);
     let floor_areas = floor_area::floor_areas(b);
-    let (mut steps, seismic) = seismic::required(b, &floor_areas, &floor_loads);
+    let (mut steps, seismic) = seismic::required(b, &floor_areas, &surface_loads);
     let mut judgements = Vec::new();
     for (storey, area) in b.storeys.iter().map(|s| s.wind_area).enumerate() {
         for direction in [Direction::X, Direction::Y] {
@@ -369,7 +369,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     Ok(WallQuantity {
         steps,
         floor_areas,
-        floor_loads,
+        surface_loads,
         walls,
         uncounted,
         segments,
@@ -634,14 +634,14 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         );
         stops.push((format!("surfaces.{a}"), message));
     }
-    // 書かれた積載を、加えないまま計算を進めない。長方形と仮定する集計では、床の積載も使わない
     let actual = b.loads.aggregation == Aggregation::Actual;
-    for f in b.surfaces.iter().filter(|f| actual && f.live_load.is_some()) {
-        let message = format!(
-            "{}の面に live_load があります。床のほかの面の積載は、重さの集計にまだ対応していないので、計算に入れられません。壁量を計算するときは、除いてください",
-            f.role.label()
-        );
-        stops.push((on(&f.id), message));
+    let floors = b.floors.iter().map(|f| (&f.id, &f.loads));
+    for (id, _) in floors.chain(b.surfaces.iter().map(|f| (&f.id, &f.loads))).filter(|x| x.1.dead.is_empty())
+    {
+        if actual {
+            let message = "固定荷重 dead_load がありません。loads.actual.dead の名前を選んで書いてください。重さを見込まない面でも、0 の荷重を作って選びます";
+            stops.push((on(id), message.into()));
+        }
     }
     for (id, area) in &found.partitions_outside {
         let message = format!(
@@ -684,27 +684,11 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             }
             continue;
         }
-        // 重さを使わない1階の床と、長方形と仮定する集計では、書いてあってもなくてもよい
-        let room = part(FloorUse::Floor).filter(|_| layer == Some(b.storeys[1].lower_layer));
-        let is_floor = room.is_some();
-        let chosen = [("spec", &floor.spec), ("live_load", &floor.live_load)];
-        let keys: Vec<_> =
-            chosen.iter().filter(|(_, c)| c.is_some() != is_floor).map(|(key, _)| *key).collect();
-        // 屋外の床は、書いてあってもなくても、下で止める
-        let outdoor = part(FloorUse::Terrace).or(part(FloorUse::Outdoor)).is_some() || some(f.open_below);
-        if actual && !keys.is_empty() && (is_floor || !outdoor) {
-            let keys = keys.join(" と ");
-            let message = if let Some(area) = room {
-                format!(
-                    "2階の床の重さを決める {keys} がありません。2階の部屋の床になる所が {} あるので、floor_specs の床の仕様と、live_loads の積載から選んで書いてください。下屋の小屋梁面のつもりなら、2階の外壁の位置までにしてください",
-                    size(area)
-                )
-            } else {
-                format!(
-                    "上が小屋裏なので、小屋梁面とみなします。床と積載の重さは加えられないので、{keys} は書けません"
-                )
-            };
-            stops.push((on(&f.id), message));
+        let (terrace, outdoor) = (part(FloorUse::Terrace), part(FloorUse::Outdoor));
+        let is_outside = terrace.or(outdoor).is_some();
+        let live = floor.loads.live.is_some();
+        if actual {
+            stops.extend(check_live(f, live).into_iter().map(|message| (on(&f.id), message)));
         }
         if some(f.open_below) {
             let message = format!(
@@ -713,16 +697,38 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             );
             stops.push((on(&f.id), message));
         }
-        if let Some(area) = part(FloorUse::Terrace) {
+        // 部屋の外壁の書き忘れと、上に床のあるバルコニーを区別できない
+        let is_under_face = some(f.outside_under_face);
+        // 実荷重の屋上は、積載を見込まない設計もあるので、積載がなくても止めない。バルコニーでは積載を書いてもらう
+        // 上に屋根などがあるのに屋外とつながっていれば、妻壁などの書き忘れと区別できない。部屋の床を含まない面に
+        // 積載が書かれているときだけ、屋上やバルコニーのつもりとみなす
+        let is_meant = if f.opening.is_some() {
+            live && !some(f.wide_area(FloorUse::Floor))
+        } else {
+            live || outdoor.is_none()
+        };
+        if !is_outside || (actual && is_meant && !is_under_face) {
+            continue;
+        }
+        let how = if is_under_face {
+            "上に上の層の面(床か小屋梁面)がある屋外の床には、まだ対応していません"
+        } else if actual && f.opening.is_some() {
+            "上に屋根などがある屋上やバルコニーなら、部屋の床とは面を分け、live_load に積載を選んでください。見込まない場合も、0 の積載を作って選びます"
+        } else if actual {
+            "バルコニーなら、live_load に積載を選んでください。見込まない場合も、0 の積載を作って選びます"
+        } else {
+            "屋上やバルコニーの重さは、長方形と仮定する集計では、まだ計算できません"
+        };
+        if let Some(area) = terrace {
             let message = format!(
-                "下が屋内で、上が屋外の所が {} あります。屋根の書き忘れなら、surfaces に書いてください。屋上の重さの集計には、まだ対応していません{opening}",
+                "下が屋内で、上が屋外の所が {} あります。屋根か外壁の書き忘れなら、surfaces に書いてください。{how}{opening}",
                 size(area)
             );
             stops.push((on(&f.id), message));
         }
-        if let Some(area) = part(FloorUse::Outdoor) {
+        if let Some(area) = outdoor {
             let message = format!(
-                "上も下も屋外の所が {} あります。軒の出やポーチの屋根なら、床の面から除いて、屋根の面だけを書いてください。バルコニーなど屋外の床の重さの集計には、まだ対応していません",
+                "上も下も屋外の所が {} あります。軒の出やポーチの屋根なら、床の面から除いて、屋根の面だけを書いてください。{how}",
                 size(area)
             );
             stops.push((on(&f.id), message));
@@ -736,6 +742,22 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         stops.push((b.storey_floors(0).next().map_or(String::new(), |f| on(&f.id)), message));
     }
     stops
+}
+
+/// 実荷重を拾うときに、1階の床より上の面 `f` の積載を決められない理由。`live` は積載を選んでいるか。
+/// 部屋の床と小屋梁面にまたがる面は、使われ方で区切って集計する
+fn check_live(f: &FloorSpace, live: bool) -> Option<String> {
+    let has = |of| Some(f.wide_area(of).0).filter(|a| *a > 1e-4);
+    match (has(FloorUse::Floor), has(FloorUse::UnderAttic)) {
+        (Some(area), _) if !live => Some(format!(
+            "2階の床の積載 live_load がありません。2階の部屋の床になる所が {} m² あるので、loads.actual.live の名前を選んで書いてください。下屋の小屋梁面のつもりなら、2階の外壁の位置までにしてください",
+            ceil_text(area, 2)
+        )),
+        (None, Some(_)) if live && has(FloorUse::Terrace).or(has(FloorUse::Outdoor)).is_none() => Some(
+            "上が小屋裏なので、小屋梁面とみなします。小屋裏収納などの積載には、まだ対応していないので、live_load は書けません".into(),
+        ),
+        _ => None,
+    }
 }
 
 fn assumptions(

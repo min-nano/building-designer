@@ -24,7 +24,7 @@ pub use diag::Diagnostic;
 pub use doc::{ENTRY, load, used_files};
 pub use geometry::{Area, Point, Rectangle, Region, area, on_segment};
 pub use line::LineWidth;
-pub use parse::parse;
+pub use parse::{FLOOR, parse};
 pub use source::{LATER_AMENDMENT, Source};
 pub use storey::STOREY_HEIGHTS;
 
@@ -33,7 +33,7 @@ use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use units::{KnPerM2, Meter, Mm, SquareMeter};
+use units::{Meter, Mm, SquareMeter};
 use wall::WallElement;
 
 /// 長さの一致とみなす許容差 mm
@@ -90,10 +90,6 @@ pub struct Building {
     /// 階。低い順。棟に分かれていれば、棟ごとにある
     pub storeys: Vec<Storey>,
     pub floors: Vec<Floor>,
-    /// 床の仕様。書かれた順
-    pub floor_specs: Vec<FloorSpec>,
-    /// 積載。書かれた順
-    pub live_loads: Vec<LiveLoad>,
     /// 外壁、屋根、間仕切壁の面。書かれた順
     pub surfaces: Vec<envelope::Face>,
     /// 外皮から決めた屋内と屋外。外皮が書かれていなければ None
@@ -162,10 +158,16 @@ pub struct Floor {
     pub height: Height,
     /// 床の外形(閉じる点は書かない)
     pub outline: Vec<Point>,
-    /// [`FloorSpec`] の id。小屋梁面と、重さを使わない1階の床では、なくてもよい
-    pub spec: Option<Choice>,
-    /// [`LiveLoad`] の id。省ける条件は `spec` と同じ
-    pub live_load: Option<Choice>,
+    pub loads: SurfaceLoads,
+}
+
+/// 面に載せる荷重。どちらも面積(傾いた面では勾配なり)に掛ける
+#[derive(Debug, Clone, Serialize)]
+pub struct SurfaceLoads {
+    /// [`seismic::DeadLoad`] の id。足し合わせる。実荷重を拾うときは必須で、空なら書かれていない
+    pub dead: Vec<Choice>,
+    /// [`seismic::LiveLoad`] の id
+    pub live: Option<Choice>,
 }
 
 /// ほかの表の行を選ぶ id
@@ -173,25 +175,9 @@ pub struct Floor {
 #[serde(transparent)]
 pub struct Choice {
     pub id: String,
-    /// 選んだ項目が書かれた場所。床のほかの項目と違うファイルのこともある
+    /// 選んだ項目が書かれた場所。面のほかの項目と違うファイルのこともある
     #[serde(skip)]
     pub place: Place,
-}
-
-/// 床の構成ごとに決まる値
-#[derive(Debug, Clone, Serialize)]
-pub struct FloorSpec {
-    pub id: String,
-    /// G4 床の自重(床面積)
-    pub weight: KnPerM2,
-}
-
-/// 室の用途ごとに決まる積載。床用、架構用の値とは別に、地震用の値を持つ
-#[derive(Debug, Clone, Serialize)]
-pub struct LiveLoad {
-    pub id: String,
-    /// P1 地震用(床面積)
-    pub seismic: KnPerM2,
 }
 
 impl Floor {
@@ -430,12 +416,6 @@ impl Building {
     }
     pub fn wall_spec(&self, id: &str) -> Option<&WallSpec> {
         self.wall_specs.iter().find(|s| s.id == id)
-    }
-    pub fn floor_spec(&self, id: &str) -> Option<&FloorSpec> {
-        self.floor_specs.iter().find(|s| s.id == id)
-    }
-    pub fn live_load(&self, id: &str) -> Option<&LiveLoad> {
-        self.live_loads.iter().find(|l| l.id == id)
     }
     /// 層を代表する高さ(重複なし)。階の床の代表の高さに、上に階のない層の高さが続く。
     /// 名前は基準のレベルの名前。IFC の番号のもとになるので、代表の高さをずらしても変えない。

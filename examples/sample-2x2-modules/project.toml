@@ -17,16 +17,17 @@ scale = "auto"             # "1/100" のように選べる。auto は用紙に�
 [loads]
 aggregation = "actual"    # actual は実荷重(面と床の実際の面積から)、rectangle は長方形と仮定(表計算ツールの方法)
 
-# 実荷重を拾うときの重さ kN/m²。どの面積あたりかは項目ごとに違う。床と積載は、下の floor_specs と live_loads に書く
-[loads.actual]
-opening_ratio = 0.09       # 外壁の面積に対する開口の比
-roof = 0.74                # G1 屋根。屋根面あたり、小屋組と天井を含む
-solar = 0.0                # D2 太陽光発電設備等。屋根面あたり
-ceiling_insulation = 0.10  # D1 天井断熱材。床面積あたり
-outer_wall = 0.60          # G2 外壁。壁面あたり
-wall_insulation = 0.07     # D3 外壁断熱材。壁面あたり
-window = 0.40              # D4 窓。開口面あたり
-partition_wall = 0.30      # 間仕切壁。壁面あたり、両面の仕上げと下地を合わせた値
+# 実荷重で使う重さ kN/m²。名前を付けて並べ、surfaces の面ごとに dead_load と live_load で選ぶ。actual だけで使う。
+# どちらも面の面積(勾配なりの実面積)に掛ける。間仕切壁は、両面の仕上げと下地を合わせた値を書く
+[loads.actual.dead]        # 固定荷重。1階の床も含めて、すべての面で選ぶ
+"瓦屋根" = 0.74            # 小屋組と天井を含む
+"天井断熱" = 0.10
+"外壁" = 0.67              # 断熱材を含む。開口を除かず、面の全体に掛ける
+"間仕切壁" = 0.30
+"合板24" = 0.61            # 床の自重
+
+[loads.actual.live]        # 積載。2階の床で必ず選ぶ
+"居室" = { seismic = 0.60 }  # seismic は地震用
 
 # 長方形と仮定するときの重さ kN/m²。床と積載も、建物全体で1つずつ書く
 [loads.rectangle]
@@ -41,13 +42,6 @@ window = 0.40              # D4 窓。開口面あたり
 inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m のときの値
 floor = 0.61               # G4 床の自重。床面積あたり
 live = 0.60                # P1 積載(地震用)。床面積あたり
-
-# 床の仕様と積載。surfaces の床の spec と live_load で、床ごとに選ぶ。actual だけで使う。重さは床面積あたり
-[floor_specs]
-"合板24" = { weight = 0.61 }   # weight は床の自重 G4
-
-[live_loads]
-"居室" = { seismic = 0.60 }    # seismic は地震用の積載 P1
 
 # 壁の仕様。面材1面、筋かい1組ごとに分け、walls で重ねて配置する。A、B、… は図に書く符号
 [wall_specs]
