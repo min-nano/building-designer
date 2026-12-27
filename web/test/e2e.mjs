@@ -320,6 +320,13 @@ try {
   // 1ページ分の指定でも、1回で動く量には上限がある
   await pause();
   near((await wheel({ deltaY: 1, deltaMode: 2 })).d, moved.d * Math.exp(120 * 0.0022));
+  // マウスの横向きのホイールでも拡大する。機器の種類を決めておけば、小さい値でもマウスとして扱う
+  await pause();
+  const paged = await camera(page);
+  near((await wheel({ deltaX: 3, deltaMode: 1 })).d, paged.d * Math.exp(54 * 0.0022));
+  await page.evaluate(() => { window.app.viewer.wheelDevice = 'mouse'; });
+  near((await wheel(small)).d, paged.d * Math.exp(57 * 0.0022));
+  await page.evaluate(() => { window.app.viewer.wheelDevice = 'auto'; });
 
   // キーで回す・拡大する・選択を外す
   await page.focus('#canvas');
@@ -329,6 +336,8 @@ try {
   const keyed = await camera(page);
   near(keyed.y, unkeyed.y - 13 * 0.006);
   near(keyed.d, unkeyed.d * 0.88);
+  await page.keyboard.press('-');
+  near((await camera(page)).d, keyed.d * 1.14);
 
   // 部材のダブルクリックで近づき、何もない所のダブルクリックで全体に戻る。Esc で選択を外す
   await page.click('button[data-angle=top]');
