@@ -790,6 +790,18 @@ fn partitions_that_cannot_be_weighed_stop_with_a_reason() {
     let h = plain().gable().face("P", PARTITION, &short(at(1000., 1366.)));
     let h = h.face("Q", PARTITION, &short(at(1002., 1365.)));
     assert_eq!(h.judge().overlaps, [["P", "Q"].map(String::from)]);
+    // 直角からわずかにずれて交わるだけの壁は、重なりではない
+    for x in [15., -15., 12.] {
+        let (from, to) = (at(1820., 0.), at(1820. + x, 3640.));
+        for [p, q] in [["P", "Q"], ["Q", "P"]] {
+            let h = plain().gable().face(p, PARTITION, &upright([1., 3., 5., 3.], full, (SECOND, 0.))).face(
+                q,
+                PARTITION,
+                &upright([from.0, from.1, to.0, to.1], full, (SECOND, 0.)),
+            );
+            assert!(h.judge().overlaps.is_empty(), "{x}");
+        }
+    }
     // 角で接するだけの壁と、上下に続く壁は重なりではない
     let h = plain()
         .gable()

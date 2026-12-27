@@ -167,6 +167,10 @@ impl Line {
     fn point(&self, s: f64) -> [f64; 2] {
         [self.n[0] * self.d - self.n[1] * s, self.n[1] * self.d + self.n[0] * s]
     }
+    /// 向きが、直角より平行に近いか
+    fn is_along(&self, other: &Self) -> bool {
+        (self.n[0] * other.n[0] + self.n[1] * other.n[1]).abs() > std::f64::consts::FRAC_1_SQRT_2
+    }
     /// `other` と交わる所の、この線に沿う位置。平行なら None
     fn meets(&self, other: &Self) -> Option<f64> {
         let turn = self.n[0] * other.n[1] - self.n[1] * other.n[0];
@@ -844,6 +848,10 @@ impl Model {
     /// まとめた線が同じかでなく、2つの面がともにある範囲での離れで決める
     fn is_stacked(&self, a: &Upright, b: &Upright) -> bool {
         let [line, other] = [a, b].map(|w| &self.wall_lines[w.line]);
+        // 直角に近い角度で交わる壁は、相手の線に落とすと短くなり、下の離れだけでは重なりと区別できない
+        if !line.is_along(other) {
+            return false;
+        }
         let to = |p: &Point| Point::new(line.along(other.point(p.x.0)), p.y.0);
         let b = Upright { outline: b.outline.iter().map(to).collect(), ..*b };
         let [(a0, a1), (b0, b1)] = [a, &b].map(|w| range(w.outline.iter().map(|p| p.x.0)));
