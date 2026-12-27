@@ -107,7 +107,8 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         s,
         "table.header([階], [方向], [地震力 \\[cm\\]], [風圧力 \\[cm\\]], [必要壁量 \\[cm\\]], [存在壁量 \\[cm\\]], [壁量充足率], [判定]),"
     )?;
-    for j in &w.judgements {
+    // 階が並ぶ表は、建物と同じに、上の階を上に書く
+    for j in w.judgements.chunk_by(|a, b| a.storey == b.storey).rev().flatten() {
         judgement(s, j)?;
     }
     writeln!(s, ")\n")?;
@@ -450,6 +451,7 @@ fn corrections(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
             None => reduced.push((storey, row, reduction, vec![&row.id])),
         }
     }
+    reduced.sort_by_key(|(storey, ..)| std::cmp::Reverse(*storey));
     let mut reasons: Vec<&Reduction> = Vec::new();
     for (_, _, r, _) in &reduced {
         if !reasons.iter().any(|x| x.reason == r.reason) {
@@ -484,7 +486,7 @@ fn corrections(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
             "#table(columns: (auto, auto, 1fr, 1fr, auto, auto, 1.6fr), align: (center, center, left, left, right, right, left),"
         )?;
         writeln!(s, "table.header([階], [通り], [区間], [符号], [倍率の和], [上限], [上限の出所]),")?;
-        for (storey, segments) in w.segments.iter().enumerate() {
+        for (storey, segments) in w.segments.iter().enumerate().rev() {
             for x in segments.iter().filter(capped) {
                 writeln!(
                     s,
@@ -739,6 +741,31 @@ mod tests {
         // 低減も上限もない見本には、どちらの表も出さない
         let plain = body(&sample());
         assert!(!plain.contains("低減後の倍率") && !plain.contains("上限の出所"));
+    }
+
+    /// 階が並ぶ表は、1階を下に書く
+    #[test]
+    fn upper_storeys_come_first_in_tables() {
+        let mut f = sample();
+        let order = |s: &str, rows: &[&str]| {
+            let at: Vec<usize> =
+                rows.iter().map(|r| s.find(r).unwrap_or_else(|| panic!("{r}\n{s}"))).collect();
+            assert!(at.is_sorted(), "{rows:?} {at:?}");
+        };
+        order(&body(&f), &["[2階], [X]", "[2階], [Y]", "[1階], [X]", "[1階], [Y]"]);
+        // どちらの階も階高を 3200 mm より高くし、筋かいの倍率を低減させる
+        let t = f.get_mut("project.toml").unwrap();
+        for (from, to) in [
+            ("height = 7.2", "height = 8.8"),
+            ("2FL = { height = 3350 }", "2FL = { height = 3950 }"),
+            ("RFL = { height = 6022 }", "RFL = { height = 7522 }"),
+            ("W28 = { spec = \"A\"", "W28 = { spec = \"C\""),
+            ("top = \"RFL\", side = \"+X\" }\n\n", "top = \"RFL\" }\n\n"),
+        ] {
+            assert_eq!(t.matches(from).count(), 1, "{from}");
+            *t = t.replace(from, to);
+        }
+        order(&body(&f), &["低減後の倍率", "[2階], [*#", "[1階], [*#"]);
     }
 
     #[test]
