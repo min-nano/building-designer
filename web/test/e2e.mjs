@@ -175,7 +175,7 @@ try {
   assert.equal(await page.inputValue('#aggregation'), 'actual');
   await page.selectOption('#aggregation', 'rectangle');
   assert.equal(await page.inputValue('#text'), start.replace('aggregation = "actual"', 'aggregation = "rectangle"'));
-  assert.match(await page.textContent('#step-lw-1 summary'), /床面積あたりの必要壁量 Lw1\d+ \[cm\/m²\]/);
+  assert.match(await page.textContent('#step-lw-1 summary'), /1階 床面積あたりの必要壁量 Lwi\d+ \[cm\/m²\]/);
   await shot(page, 'rectangle');
   assert.equal(await page.locator('#spec-F2').count(), 0); // 床ごとの仕様と積載は使わない
   await page.selectOption('#aggregation', 'actual');

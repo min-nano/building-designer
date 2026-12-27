@@ -271,7 +271,7 @@ function drawResult() {
       table(['床', '仕様(自重)', '積載(地震用)', '面積 [m²]'], floorRows()), ...sharedChoices()] : []),
     el('h3', {}, '必要壁量の計算過程'),
     ...w.steps.map((s) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
-      el('summary', {}, s.title, el('b', {}, s.result)),
+      el('summary', {}, s.storey ? `${s.storey}階 ${s.title}` : s.title, el('b', {}, s.result)),
       el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
       el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`))),
     el('h3', {}, '存在壁量'),
