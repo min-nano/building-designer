@@ -5,7 +5,7 @@
 
 mod common;
 use bd_api::{Files, WallQuantity, analyze, set_value};
-use common::{edited, enclosed, sample};
+use common::{at_level, edited, enclosed, sample};
 
 const LOADS: &str = r#"spec = "合板24", live_load = "居室", "#;
 
@@ -18,9 +18,8 @@ fn halves(west: &str, east: &str) -> Files {
         .replace("[live_loads]\n", "[live_loads]\n\"書庫\" = { seismic = 2.10 }\n");
     let t = f.get_mut("floor-2.toml").unwrap();
     let row = |id: &str, loads: &str, a: &str, b: &str| {
-        format!(
-            r#"{id} = {{ level = "2F梁", {loads}outline = [["{a}", "Y1"], ["{b}", "Y1"], ["{b}", "Y5"], ["{a}", "Y5"]] }}"#
-        )
+        let outline = format!(r#"[["{a}", "Y1"], ["{b}", "Y1"], ["{b}", "Y5"], ["{a}", "Y5"]]"#);
+        format!(r#"{id} = {{ role = "床", {loads}outline = {} }}"#, at_level(&outline, "2F梁"))
     };
     let whole = row("F2", LOADS, "X1", "X5");
     assert!(t.contains(&whole));
@@ -76,7 +75,10 @@ fn floors_with_the_same_choice_are_put_together() {
 fn only_the_floor_part_of_a_face_is_weighed() {
     let mut f = sample();
     let t = f.get_mut("roof.toml").unwrap();
-    *t = t.replace(r#"["X5", "Y1"], ["X5", "Y5"]"#, r#"["X4", "Y1"], ["X4", "Y5"]"#);
+    *t = t.replace(
+        r#"["X5", "Y1", "RFL"], ["X5", "Y5", "RFL"]"#,
+        r#"["X4", "Y1", "RFL"], ["X4", "Y5", "RFL"]"#,
+    );
     let t = f.get_mut("floor-2.toml").unwrap();
     // 下屋の上になる2階の壁を除く
     let outside = ["W22 ", "W24 ", "W27 ", "W28 "];
@@ -93,13 +95,17 @@ fn stops_when_a_choice_is_missing_or_cannot_be_used() {
         assert_eq!((a.stops.len(), a.stops[0].item.as_str()), (1, item), "{:?}", a.stops);
         assert!(a.stops[0].message.contains(message), "{}", a.stops[0].message);
     };
-    stop(&halves(LOADS, ""), "floors.F3", "spec と live_load がありません。2階の部屋の床になる所が 6.63 m²");
-    stop(&halves(r#"spec = "合板24", "#, LOADS), "floors.F2", "決める live_load がありません");
+    stop(
+        &halves(LOADS, ""),
+        "surfaces.F3",
+        "spec と live_load がありません。2階の部屋の床になる所が 6.63 m²",
+    );
+    stop(&halves(r#"spec = "合板24", "#, LOADS), "surfaces.F2", "決める live_load がありません");
     // 屋上のつもりで小屋梁面に書いても、重さを加えずに計算を進めない
-    let rf = r#"RF = { level = "RFL", "#;
-    stop(&edited("roof.toml", rf, &format!("{rf}{LOADS}")), "floors.RF", "spec と live_load は書けません");
+    let rf = r#"RF = { role = "床", "#;
+    stop(&edited("roof.toml", rf, &format!("{rf}{LOADS}")), "surfaces.RF", "spec と live_load は書けません");
     // 1階の床では、書いても結果は変わらない
-    let f1 = r#"F1 = { level = "1F土台", "#;
+    let f1 = r#"F1 = { role = "床", "#;
     let w = ok(&edited("floor-1.toml", f1, &format!("{f1}{LOADS}")));
     assert_eq!(value(&w, "seismic-1"), value(&ok(&sample()), "seismic-1"));
 }
@@ -113,7 +119,7 @@ fn wrong_choices_are_pointed_out_once() {
     one(
         &edited("floor-2.toml", r#""合板24""#, r#""合板""#),
         "floor-2.toml",
-        "floors.F2.spec: \"合板\" が floor_specs に",
+        "surfaces.F2.spec: \"合板\" が floor_specs に",
     );
     one(&edited("floor-2.toml", r#""居室""#, r#""寝室""#), "floor-2.toml", "live_loads にありません");
     one(&edited("floor-2.toml", r#""居室""#, "0.6"), "floor-2.toml", "文字列");
@@ -189,4 +195,50 @@ fn a_table_is_needed_only_for_the_chosen_aggregation() {
     // 使わない方の表も、書き間違いは知らせる
     let d = analyze(&edited("project.toml", "\nfloor = 0.61", "\nflooor = 0.61")).diagnostics;
     assert!(d.iter().all(|d| d.message.contains("loads.rectangle.floo")) && d.len() == 2, "{d:?}");
+}
+
+/// 積載はどの役割の面にも書ける。集計しない面の積載を、黙って無視しない
+#[test]
+fn a_live_load_may_be_written_on_any_surface() {
+    for (id, role) in [("A1", "外壁"), ("R1", "屋根"), ("P1", "間仕切壁")] {
+        let from = format!("{id} = {{ role = \"{role}\", ");
+        let mut f = edited("surfaces.toml", &from, &format!("{from}live_load = \"居室\", "));
+        let a = analyze(&f);
+        assert!(a.diagnostics.is_empty() && a.wall_quantity.is_none(), "{:?}", a.diagnostics);
+        let faces = a.building.unwrap().surfaces;
+        assert_eq!(faces.iter().find(|s| s.id == id).unwrap().live_load.as_ref().unwrap().id, "居室");
+        assert_eq!((a.stops.len(), a.stops[0].item.clone()), (1, format!("surfaces.{id}")), "{:?}", a.stops);
+        assert!(a.stops[0].message.contains(&format!("{role}の面に live_load")), "{}", a.stops[0].message);
+        // 長方形と仮定する集計では、床の積載と同じく使わない
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace(r#"aggregation = "actual""#, r#"aggregation = "rectangle""#);
+        ok(&f);
+        // 名前は、床と同じように確かめる。床の仕様は床だけに書く
+        for (row, message) in [
+            ("live_load = \"寝室\", ", "live_loads にありません"),
+            ("spec = \"合板24\", ", "役割が床の面だけに"),
+        ] {
+            let d = analyze(&edited("surfaces.toml", &from, &format!("{from}{row}"))).diagnostics;
+            assert!(d.len() == 1 && d[0].message.contains(message), "{d:?}");
+        }
+    }
+}
+
+/// どの層の床かはレベルの名前で決まるので、角ごとに違うレベルや高さでは書けない
+#[test]
+fn the_corners_of_a_floor_have_one_level() {
+    let corner = r#"["X1", "Y5", "2F梁"]"#;
+    for (to, message) in [
+        // 2FL − 28 mm は 2F梁 と同じ高さだが、違うレベル
+        (r#"{ at = ["X1", "Y5", "2FL"], offset = [0, 0, -28] }"#, "2F梁(3322 mm) と 2FL(3322 mm)"),
+        (r#"{ at = ["X1", "Y5", "2F梁"], offset = [0, 0, 10] }"#, "2F梁(3322 mm) と 2F梁(3332 mm)"),
+    ] {
+        let mut f = sample();
+        let t = f.get_mut("floor-2.toml").unwrap();
+        let row = t.lines().find(|l| l.starts_with("F2 = ")).unwrap().to_string();
+        *t = t.replace(&row, &row.replace(corner, to));
+        let d = analyze(&f).diagnostics;
+        assert!(d.len() == 1 && d[0].message.starts_with("surfaces.F2.outline"), "{d:?}");
+        assert!(d[0].message.contains(message), "{}", d[0].message);
+    }
 }

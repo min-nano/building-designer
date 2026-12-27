@@ -176,10 +176,10 @@ fn wrong_offsets_are_reported() {
     }
     let f = edited(
         "floor-2.toml",
-        r#"outline = [["X1", "Y1"], "#,
-        r#"outline = [{ at = ["X1", "Y1"], offset = [0] }, "#,
+        r#"outline = [["X1", "Y1", "2F梁"], "#,
+        r#"outline = [{ at = ["X1", "Y1", "2F梁"], offset = [0] }, "#,
     );
     let a = analyze(&f);
     assert_eq!(a.diagnostics.len(), 1, "{:?}", a.diagnostics);
-    assert!(a.diagnostics[0].message.starts_with("floors.F2.outline[0].offset: "));
+    assert!(a.diagnostics[0].message.starts_with("surfaces.F2.outline[0].offset: "));
 }

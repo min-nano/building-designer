@@ -60,22 +60,20 @@ fn any_section_can_be_a_module() {
 
 #[test]
 fn one_module_can_be_used_twice_and_added_to() {
-    // 1階、2階、小屋で同じ外形を読み込み、それぞれの表に書き足す
-    let mut one = read("sample-2x2");
-    let text = one.get_mut("project.toml").unwrap();
-    *text = text.replace("  # 小屋梁面\n", "\n");
-    let outline = "outline = [[\"X1\", \"Y1\"], [\"X5\", \"Y1\"], [\"X5\", \"Y5\"], [\"X1\", \"Y5\"]]";
-    let mut rest = text.replace("[floors]\n", "");
-    let loads = ["spec = \"合板24\"", "live_load = \"居室\""];
-    for (id, beam, loads) in [("F1", "1F土台", &[][..]), ("F2", "2F梁", &loads), ("RF", "RFL", &[])] {
-        let level = format!("level = \"{beam}\"");
-        let row = [&[level.as_str()], loads].concat();
-        let line = format!("{id} = {{ {}, {outline} }}\n", row.join(", "));
-        assert!(rest.contains(&line));
-        rest = rest.replace(&line, "");
-        rest += &format!("\n[floors.{id}]\n{}\nimport = \"outline.toml\"\n", row.join("\n"));
-    }
-    let f = files(&[("project.toml", &rest), ("outline.toml", outline)]);
+    // どの柱も同じ役割と断面を読み込み、それぞれの表に位置を書く
+    let one = read("sample-2x2");
+    let (role, size) = ("role = \"柱\", ", ", size = [120, 120] }");
+    let rows = one["project.toml"].lines().map(|line| {
+        if line.contains(role) {
+            assert!(line.contains(size), "{line}");
+            line.replace(role, "import = \"column.toml\", ").replace(size, " }")
+        } else {
+            line.to_string()
+        }
+    });
+    let text = rows.collect::<Vec<_>>().join("\n");
+    assert!(text.matches("column.toml").count() > 1);
+    let f = files(&[("project.toml", &text), ("column.toml", "role = \"柱\"\nsize = [120, 120]\n")]);
     assert_eq!(result(&f), result(&one));
 }
 

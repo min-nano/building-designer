@@ -4,7 +4,9 @@
 
 mod common;
 use bd_api::analyze;
-use common::{edited, sample};
+use common::{at_level, edited, sample};
+
+const SQUARE: &str = r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#;
 
 /// 誤りが1件だけ出て、その行と文が合うこと
 fn one(files: &bd_api::Files, file: &str, line_has: &str, message_has: &str) {
@@ -112,11 +114,11 @@ fn points_at_the_wrong_line() {
         ),
         (
             "floor-2.toml",
-            r#"F2 = { level = "2F梁""#,
-            r#"F2 = { level = "3F梁""#,
+            r#"[["X1", "Y1", "2F梁"], "#,
+            r#"[["X1", "Y1", "3F梁"], "#,
             "levels に \"3F梁\" がありません",
         ),
-        ("floor-2.toml", r#"F2 = { level = "2F梁""#, r#"F2 = { level = "1F土台""#, "F1 と同じ高さで重なって"),
+        ("floor-2.toml", &at_level(SQUARE, "2F梁"), &at_level(SQUARE, "1F土台"), "F1 と同じ高さで重なって"),
         ("roof.toml", r#"R1 = { role = "軒桁""#, r#"R1 = { role = "けた""#, "どれか"),
         (
             "roof.toml",
@@ -364,14 +366,14 @@ fn wrong_shapes_of_values() {
     let w1 = r#"W1 = { spec = "A", from = ["X1", "Y1"], to = ["X2", "Y1"], bottom = "1F土台", top = "2F梁""#;
     let (c9_long, c9_text) = (format!("{c9}[120, 120, 120]"), format!("{c9}\"120\""));
     let c9 = format!("{c9}[120, 120]");
-    let f1 = r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#;
+    let f1 = at_level(SQUARE, "1F土台");
     for (file, from, to, line, message) in [
         ("floor-1.toml", c9.as_str(), c9_long.as_str(), "C9 =", "2つの数値"),
         ("floor-1.toml", &c9, &c9_text, "C9 =", "2つの数値"),
         ("floor-1.toml", w1, &w1.replace("\"A\"", "\" \""), "W1 =", "空でない文字列"),
         ("floor-1.toml", w1, &w1.replace("2F梁", "1F土台"), "W1 =", "上端は下端"),
         ("floor-1.toml", w1, &w1.replace("X2", "X1"), "W1 =", "from と同じ位置"),
-        ("floor-1.toml", f1, "\"X1\"", "F1 =", "位置を並べて"),
+        ("floor-1.toml", &f1, "\"X1\"", "F1 =", "位置を並べて"),
     ] {
         one(&edited(file, from, to), file, line, message);
     }
@@ -445,15 +447,15 @@ fn reports_every_mistake_at_once() {
 #[test]
 fn rejects_crossing_outline() {
     for outline in [
-        r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X2", "Y5"], ["X2", "Y1"], { at = ["X1", "Y1"], offset = [0, 1] }]"#,
+        r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X2", "Y5"], ["X2", "Y1"], { at = ["X1", "Y1"], offset = [0, 1, 0] }]"#,
         r#"[["X1", "Y1"], ["X5", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]]"#,
         r#"[["X1", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#,
+        "[]",
     ] {
-        let f =
-            edited("floor-2.toml", r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#, outline);
+        let f = edited("floor-2.toml", &at_level(SQUARE, "2F梁"), &at_level(outline, "2F梁"));
         let a = analyze(&f);
         assert!(
-            a.diagnostics.iter().any(|d| d.message.starts_with("floors.F2.outline")),
+            a.diagnostics.iter().any(|d| d.message.starts_with("surfaces.F2.outline")),
             "{outline} {:?}",
             a.diagnostics
         );
