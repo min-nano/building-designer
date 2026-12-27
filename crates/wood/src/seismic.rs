@@ -506,7 +506,7 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
     if let Some((ids, area)) = parts(b.storeys[1].lower_layer, FloorUse::UnderAttic) {
         let weight = match b.loads.aggregation {
             Aggregation::Actual => {
-                "2階の床面積に入れず、面に選んだ固定荷重だけを加えています。2階の床と1枚で書いた面でも、この部分には積載を加えていません。"
+                "2階の床面積に入れず、面に選んだ固定荷重だけを加えています。2階の床と1枚で書いた面でも、この部分には積載を加えていません。ここが勾配天井の2階の部屋なら、床面積と積載が抜けて必要壁量が小さく出ているので、上に小屋梁面を書いてください。"
             }
             Aggregation::Rectangle => "2階の床面積に入れず、床と積載の重さも加えていません。",
         };
