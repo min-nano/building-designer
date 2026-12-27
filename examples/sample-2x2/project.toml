@@ -14,8 +14,8 @@ scale = "auto"             # "1/100" のように選べる。auto は用紙に�
 
 # 重さ kN/m²。どの面積あたりかは項目ごとに違う
 [loads]
-aggregation = "outline"    # 集計の仕方。outline は建物の外形から、rectangle は長方形と仮定(表計算ツールの方法)
-roof_area_ratio = 1.3      # 床面積に対する屋根面の面積の比(勾配と軒の出による)
+aggregation = "outline"    # 集計の仕方。outline は建物の外形(外皮の面の面積)から、rectangle は長方形と仮定(表計算ツールの方法)
+roof_area_ratio = 1.3      # 床面積に対する屋根面の面積の比(勾配と軒の出による)。rectangle だけで使う
 opening_ratio = 0.09       # 外壁の面積に対する開口の比
 roof = 0.74                # G1 屋根。屋根面あたり、小屋組と天井を含む
 solar = 0.0                # D2 太陽光発電設備等。屋根面あたり
@@ -68,7 +68,7 @@ RFL = { height = 6022 }                   # 小屋の横架材(軒桁、小屋�
 #   部材全体をずらす: offset = [X, Y, 高さ] を足す
 #   片方の端だけずらす: from = { at = ["X3", "Y1", "2F梁"], offset = [455, 0, 0] }
 
-# 床と小屋梁面。level は横架材の天端。真上に上の層の面があれば床、なければ小屋梁面とみなす
+# 床と小屋梁面。level は横架材の天端。外皮で囲まれた階の部屋の中は床、小屋裏の下は小屋梁面とみなす
 [floors]
 F1 = { level = "1F土台", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
 F2 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
@@ -130,3 +130,20 @@ W24 = { spec = "A", from = ["X4", "Y5"], to = ["X5", "Y5"], bottom = "2F梁", to
 W25 = { spec = "A", from = ["X1", "Y1"], to = ["X1", "Y3"], bottom = "2F梁", top = "RFL", side = "-X" }
 W27 = { spec = "A", from = ["X5", "Y1"], to = ["X5", "Y2"], bottom = "2F梁", top = "RFL", side = "+X" }
 W28 = { spec = "A", from = ["X5", "Y4"], to = ["X5", "Y5"], bottom = "2F梁", top = "RFL", side = "+X" }
+
+# 外皮。外壁と屋根の面を、角の位置を順に並べて書く。すべての面で建物を囲み、囲まれた所が屋内になる
+[envelope]
+A1 = { role = "外壁", outline = [["X1", "Y1", "1F土台"], ["X5", "Y1", "1F土台"], ["X5", "Y1", "2F梁"], ["X1", "Y1", "2F梁"]] }
+A2 = { role = "外壁", outline = [["X5", "Y1", "1F土台"], ["X5", "Y5", "1F土台"], ["X5", "Y5", "2F梁"], ["X5", "Y1", "2F梁"]] }
+A3 = { role = "外壁", outline = [["X5", "Y5", "1F土台"], ["X1", "Y5", "1F土台"], ["X1", "Y5", "2F梁"], ["X5", "Y5", "2F梁"]] }
+A4 = { role = "外壁", outline = [["X1", "Y5", "1F土台"], ["X1", "Y1", "1F土台"], ["X1", "Y1", "2F梁"], ["X1", "Y5", "2F梁"]] }
+B1 = { role = "外壁", outline = [["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y1", "RFL"], ["X1", "Y1", "RFL"]] }
+B2 = { role = "外壁", outline = [["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X5", "Y5", "RFL"], ["X5", "Y1", "RFL"]] }
+B3 = { role = "外壁", outline = [["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"], ["X1", "Y5", "RFL"], ["X5", "Y5", "RFL"]] }
+B4 = { role = "外壁", outline = [["X1", "Y5", "2F梁"], ["X1", "Y1", "2F梁"], ["X1", "Y1", "RFL"], ["X1", "Y5", "RFL"]] }
+# 勾配 4 寸の切妻屋根。軒とけらばを 455 mm 出す
+R1 = { role = "屋根", outline = [{ at = ["X1", "Y1", "RFL"], offset = [-455, -455, -182] }, { at = ["X5", "Y1", "RFL"], offset = [455, -455, -182] }, { at = ["X5", "Y3", "RFL"], offset = [455, 0, 728] }, { at = ["X1", "Y3", "RFL"], offset = [-455, 0, 728] }] }
+R2 = { role = "屋根", outline = [{ at = ["X1", "Y5", "RFL"], offset = [-455, 455, -182] }, { at = ["X5", "Y5", "RFL"], offset = [455, 455, -182] }, { at = ["X5", "Y3", "RFL"], offset = [455, 0, 728] }, { at = ["X1", "Y3", "RFL"], offset = [-455, 0, 728] }] }
+# 妻壁
+G1 = { role = "外壁", outline = [["X1", "Y1", "RFL"], ["X1", "Y5", "RFL"], { at = ["X1", "Y3", "RFL"], offset = [0, 0, 728] }] }
+G2 = { role = "外壁", outline = [["X5", "Y1", "RFL"], ["X5", "Y5", "RFL"], { at = ["X5", "Y3", "RFL"], offset = [0, 0, 728] }] }

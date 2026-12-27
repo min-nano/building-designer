@@ -1,0 +1,1092 @@
+//! 外皮。屋内と屋外を分ける外壁と屋根を、3次元の平らな面で表し、面で囲まれた所を屋内と判定する。
+//!
+//! 役割(外壁、屋根)は判定に使わない。斜めの壁のように、どちらとも言える面があるため。
+//!
+//! 判定の仕方: 面と床の辺、面どうしの交線の平面への投影で、平面を凸多角形の升に分ける。1つの升の中では、
+//! 鉛直でない面の上下の順が変わらないので、面と面の間を1つの空間とみなせる。隣の升の空間とは、
+//! 境に立つ鉛直な面が塞いでいなければつながる。外側からたどり着ける空間が屋外になる。
+
+use crate::geometry::{edges, inside};
+use crate::shape::{Vec3, cross, length, sub};
+use crate::units::{Mm, SquareMeter};
+use crate::{Area, Building, End, Floor, Point, area};
+use serde::{Serialize, Serializer};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// 端数の丸めで生じる、面と面のすき間とみなす大きさ mm。これより狭い所は通り抜けられない
+pub const GAP: f64 = 10.0;
+
+/// 同じ平面とみなす離れ mm。斜めの面の角を、整数の mm に丸めて書けるようにする
+pub(crate) const FLAT: f64 = 1.0;
+
+/// 外皮の面の役割。設計者の判断を表す
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaceRole {
+    Wall,
+    Roof,
+}
+
+impl FaceRole {
+    pub const ALL: [Self; 2] = [Self::Wall, Self::Roof];
+    /// 入力に書く名前
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Wall => "外壁",
+            Self::Roof => "屋根",
+        }
+    }
+}
+
+impl Serialize for FaceRole {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.label())
+    }
+}
+
+/// 外皮の面1枚
+#[derive(Debug, Clone, Serialize)]
+pub struct Face {
+    pub id: String,
+    pub role: FaceRole,
+    /// 角の位置(閉じる点は書かない)
+    pub outline: Vec<End>,
+}
+
+impl Face {
+    pub fn corners(&self) -> Vec<Vec3> {
+        self.outline.iter().map(|e| [e.at.x.0, e.at.y.0, e.height.z.0]).collect()
+    }
+    /// 面にならない外形なら、その理由
+    pub(crate) fn mistake(&self) -> Option<String> {
+        let corners = self.corners();
+        let n = normal(&corners);
+        let size = length(n);
+        let far = |a: Vec3, b: Vec3| length(sub(a, b));
+        let count = corners.len();
+        let next = |i: usize| corners[(i + 1) % count];
+        if count < 3 || (0..count).any(|i| far(corners[i], next(i)) < FLAT) {
+            return Some("角は3つ以上、1 mm 以上離して、面を囲む順に書いてください(最初の角を最後にもう一度書く必要はありません)".into());
+        }
+        // 隣り合わない辺が交わるか触れていれば、囲む順が違うか、同じ所を2回通っている
+        let crossing = (0..count).any(|i| {
+            (i + 1..count).any(|j| {
+                let next_to = j == i + 1 || (i == 0 && j == count - 1);
+                !next_to && gap_between([corners[i], next(i)], [corners[j], next(j)]) < FLAT
+            })
+        });
+        // 隣り合う辺が折り返して重なっていれば、線になっているか、同じ所を2回通っている
+        let folded = (0..count).any(|i| {
+            let (a, b, c) = (corners[i], next(i), corners[(i + 2) % count]);
+            gap_between([a, b], [c, c]) < FLAT || gap_between([b, c], [a, a]) < FLAT
+        });
+        if folded {
+            return Some(
+                "外形の辺が折り返して重なっているので、面になりません。角の位置とずれを確かめてください"
+                    .into(),
+            );
+        }
+        if crossing {
+            return Some("外形の辺が交差しているか、触れています。角は面を囲む順に書いてください".into());
+        }
+        let mean: Vec3 = std::array::from_fn(|k| corners.iter().map(|c| c[k]).sum::<f64>() / count as f64);
+        let away = |c: &Vec3| (0..3).map(|k| (c[k] - mean[k]) * n[k]).sum::<f64>().abs() / size;
+        let worst = corners.iter().map(away).fold(0.0, f64::max);
+        if worst > FLAT {
+            return Some(format!(
+                "角が1つの平面にありません(平面から最大 {worst:.1} mm 外れています)。ねじれた面は、平らな面に分けてください"
+            ));
+        }
+        None
+    }
+    fn plan(&self) -> Vec<Point> {
+        self.outline.iter().map(|e| e.at).collect()
+    }
+}
+
+/// 多角形の面積ベクトル。向きは面に直交し、長さは面積の2倍
+pub(crate) fn normal(corners: &[Vec3]) -> Vec3 {
+    // 桁落ちを避けるため、最初の角を原点にする
+    let from = |i: usize| sub(corners[i], corners[0]);
+    (1..corners.len().saturating_sub(1)).fold([0.0; 3], |n, i| {
+        let c = cross(from(i), from(i + 1));
+        std::array::from_fn(|k| n[k] + c[k])
+    })
+}
+
+/// 2本の線分の間の、いちばん近い距離
+fn gap_between([a, b]: [Vec3; 2], [c, d]: [Vec3; 2]) -> f64 {
+    let dot = |p: Vec3, q: Vec3| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    let (u, v, w) = (sub(b, a), sub(d, c), sub(a, c));
+    let at = |p: Vec3, q: Vec3, t: f64| -> Vec3 { std::array::from_fn(|k| p[k] + q[k] * t) };
+    let to_segment = |p: Vec3, from: Vec3, along: Vec3| {
+        // 長さのない線分は点とみなす
+        let t = (dot(sub(p, from), along) / dot(along, along).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
+        length(sub(p, at(from, along, t)))
+    };
+    let ends = [to_segment(a, c, v), to_segment(b, c, v), to_segment(c, a, u), to_segment(d, a, u)];
+    let near = ends.into_iter().fold(f64::INFINITY, f64::min);
+    // 途中どうしが交わる場合
+    let (uu, uv, vv, uw, vw) = (dot(u, u), dot(u, v), dot(v, v), dot(u, w), dot(v, w));
+    let det = uu * vv - uv * uv;
+    let (s, t) = ((uv * vw - vv * uw) / det, (uu * vw - uv * uw) / det);
+    let inside = |v: f64| (0.0..=1.0).contains(&v);
+    if inside(s) && inside(t) { near.min(length(sub(at(a, u, s), at(c, v, t)))) } else { near }
+}
+
+/// 平面上の線。`n` は単位ベクトルで、n・p = d
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Line {
+    n: [f64; 2],
+    d: f64,
+}
+
+impl Line {
+    fn through(a: Point, b: Point) -> Option<Self> {
+        let (dx, dy) = (b.x.0 - a.x.0, b.y.0 - a.y.0);
+        let l = dx.hypot(dy);
+        let n = [-dy / l, dx / l];
+        (l > FLAT).then(|| Self { n, d: n[0] * a.x.0 + n[1] * a.y.0 })
+    }
+    fn distance(&self, [x, y]: [f64; 2]) -> f64 {
+        self.n[0] * x + self.n[1] * y - self.d
+    }
+    fn along(&self, [x, y]: [f64; 2]) -> f64 {
+        -self.n[1] * x + self.n[0] * y
+    }
+    fn point(&self, s: f64) -> [f64; 2] {
+        [self.n[0] * self.d - self.n[1] * s, self.n[1] * self.d + self.n[0] * s]
+    }
+    /// 線が、`size` 離れた所まで `other` と重なるか
+    fn is(&self, other: &Self, center: [f64; 2], size: f64) -> bool {
+        let s = self.along(center);
+        [s - size, s + size].iter().all(|s| other.distance(self.point(*s)).abs() < GAP)
+    }
+}
+
+/// 鉛直でない面。床と小屋梁面のほか、層の高さを表す、塞がない水平面にも使う
+struct Sheet {
+    /// [`Building::envelope`] の番号
+    face: Option<usize>,
+    /// 平面への投影。None は平面全体
+    plan: Option<Vec<Point>>,
+    /// z = a x + b y + c
+    z: [f64; 3],
+    /// [`Building::floors`] の番号
+    floor: Option<usize>,
+    /// 空間を塞ぐか
+    solid: bool,
+}
+
+impl Sheet {
+    fn level(z: Mm) -> Self {
+        Self { face: None, plan: None, z: [0.0, 0.0, z.0], floor: None, solid: false }
+    }
+    fn floor(index: usize, f: &Floor) -> Self {
+        let z = [0.0, 0.0, f.height.z.0];
+        Self { face: None, plan: Some(f.outline.clone()), z, floor: Some(index), solid: true }
+    }
+    fn at(&self, [x, y]: [f64; 2]) -> f64 {
+        self.z[0] * x + self.z[1] * y + self.z[2]
+    }
+    /// 平面の点が、投影の中か、`margin` までの近くにあるか
+    fn covers(&self, [x, y]: [f64; 2], margin: f64) -> bool {
+        let near = |p: &Vec<Point>| edges(p).any(|(a, b)| distance([x, y], a, b) <= margin);
+        self.plan.as_ref().is_none_or(|p| inside(x, y, p) || margin > 0.0 && near(p))
+    }
+    fn is_level(&self) -> bool {
+        self.z[0] == 0.0 && self.z[1] == 0.0
+    }
+    /// 上下の順が入れ替わる線。平面で重なる所になければ None
+    fn crossing(&self, other: &Self) -> Option<Line> {
+        let [a, b, c] = std::array::from_fn(|i| self.z[i] - other.z[i]);
+        let l = a.hypot(b);
+        if l < 1e-9 {
+            return None;
+        }
+        let line = Line { n: [a / l, b / l], d: -c / l };
+        // どちらかの投影のすべてが線の片側にあれば、その範囲では入れ替わらない
+        let crossed = |s: &Self| {
+            s.plan.as_ref().is_none_or(|p| {
+                let sides = p.iter().map(|p| line.distance([p.x.0, p.y.0]));
+                let (low, high) = range(sides);
+                low < -FLAT && FLAT < high
+            })
+        };
+        (crossed(self) && crossed(other)).then_some(line)
+    }
+}
+
+/// 平面の点から線分までの距離
+fn distance([x, y]: [f64; 2], a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b.x.0 - a.x.0, b.y.0 - a.y.0);
+    let t = ((x - a.x.0) * dx + (y - a.y.0) * dy) / (dx * dx + dy * dy);
+    let t = t.clamp(0.0, 1.0);
+    (x - a.x.0 - dx * t).hypot(y - a.y.0 - dy * t)
+}
+
+/// 鉛直な面。線に沿う位置と高さで表す
+struct Upright {
+    /// [`Building::envelope`] の番号
+    face: usize,
+    line: usize,
+    outline: Vec<Point>,
+}
+
+/// 平面の升。凸多角形で、`edges[i]` は角 i から次の角までの辺がある線
+#[derive(Clone)]
+struct Cell {
+    corners: Vec<[f64; 2]>,
+    edges: Vec<Option<usize>>,
+}
+
+impl Cell {
+    fn center(&self) -> [f64; 2] {
+        let n = self.corners.len() as f64;
+        [0, 1].map(|k| self.corners.iter().map(|p| p[k]).sum::<f64>() / n)
+    }
+    fn outline(&self) -> Vec<Point> {
+        self.corners.iter().map(|[x, y]| Point::new(*x, *y)).collect()
+    }
+    fn area(&self) -> f64 {
+        area(&self.outline()).0
+    }
+    /// 幅がすき間より狭いか
+    fn is_thin(&self) -> bool {
+        let around: f64 = edges(&self.outline()).map(|(a, b)| (a.x.0 - b.x.0).hypot(a.y.0 - b.y.0)).sum();
+        self.area() * 1e6 * 2.0 / around < GAP
+    }
+    /// 線の片側(`sign` の側)に残る部分
+    fn half(&self, line: &Line, index: usize, sign: f64) -> Option<Self> {
+        let side = |i: usize| {
+            let d = line.distance(self.corners[i]) * sign;
+            if d.abs() < 1e-6 { 0.0 } else { d }
+        };
+        let n = self.corners.len();
+        let (mut corners, mut edges) = (Vec::new(), Vec::new());
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (a, b) = (side(i), side(j));
+            if a >= 0.0 {
+                corners.push(self.corners[i]);
+                // ここで外に出るなら、次の辺は切った線の上になる
+                edges.push(if a == 0.0 && b < 0.0 { Some(index) } else { self.edges[i] });
+            }
+            if a * b < 0.0 {
+                let t = a / (a - b);
+                let [p, q] = [self.corners[i], self.corners[j]];
+                corners.push([0, 1].map(|k| p[k] + (q[k] - p[k]) * t));
+                edges.push(if a > 0.0 { Some(index) } else { self.edges[i] });
+            }
+        }
+        (corners.len() >= 3 && (0..n).any(|i| side(i) > 0.0)).then_some(Self { corners, edges })
+    }
+}
+
+/// 升の中の、上下の面の間の空間。面の番号の組で、None はどこまでも続く
+struct Space {
+    cell: usize,
+    below: Option<usize>,
+    above: Option<usize>,
+}
+
+/// 面の両側の空間から決まる、床や小屋梁面の使われ方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloorUse {
+    /// 階の床
+    Floor,
+    /// 上は外皮で囲まれているが、階の部屋とはつながっていない。小屋梁面
+    UnderAttic,
+    /// 上が屋外で、下が屋内。屋上か、屋根の書き忘れ
+    Terrace,
+    /// 上も下も屋外。バルコニー、ポーチの屋根など
+    Outdoor,
+}
+
+impl FloorUse {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Floor => "床",
+            Self::UnderAttic => "小屋裏の下",
+            Self::Terrace => "屋上",
+            Self::Outdoor => "屋外",
+        }
+    }
+}
+
+impl Serialize for FloorUse {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.label())
+    }
+}
+
+/// 1枚の床(か小屋梁面)の判定
+#[derive(Debug, Clone, Serialize)]
+pub struct FloorSpace {
+    pub id: String,
+    /// 使われ方ごとの面積
+    pub parts: Vec<(FloorUse, SquareMeter)>,
+    /// 小屋裏の下の面のうち、真下が屋外の面積。その下の床の書き忘れか、屋外の上の小屋裏
+    pub open_below: SquareMeter,
+    /// 屋根などが上にあるのに、上の空間が屋外とつながっているときの、入れる所の位置
+    pub opening: Option<Vec3>,
+}
+
+impl FloorSpace {
+    pub fn area(&self, of: FloorUse) -> SquareMeter {
+        SquareMeter(self.parts.iter().filter(|(u, _)| *u == of).map(|(_, a)| a.0).sum())
+    }
+}
+
+/// 階の屋内の判定と、重さを求めるための外皮の面積
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct StoreySpace {
+    pub name: String,
+    /// 床面積
+    pub floor: SquareMeter,
+    /// 吹抜けの面積
+    pub void: SquareMeter,
+    /// 階の床の高さでの屋内の範囲(床と吹抜け)を覆う多角形
+    #[serde(skip)]
+    pub indoor: Vec<Vec<Point>>,
+    /// 屋内の範囲の縁が、X方向にもY方向にも平行でない所があるか。あれば `indoor` は正しくない
+    pub has_slanted_edge: bool,
+    /// 階の部屋を囲む外壁の面積
+    pub wall: SquareMeter,
+    /// 階の上の層より高い所や、小屋裏を囲む外壁(妻壁など)の面積。上の階の下にある下屋の分は、下の階に入る
+    pub gable: SquareMeter,
+    /// 階の部屋か、その上の小屋裏を覆う屋根の面積。軒とけらばの出を含む
+    pub roof: SquareMeter,
+    /// 上下に面があるのに屋内がないときの、外から入れる所の位置
+    pub leak: Option<Vec3>,
+}
+
+/// 外皮から決めた屋内と屋外
+#[derive(Debug, Clone, Serialize)]
+pub struct Enclosure {
+    /// 階ごと。[`Building::storeys`] の順
+    pub storeys: Vec<StoreySpace>,
+    /// 面ごと。[`Building::floors`] の順
+    pub floors: Vec<FloorSpace>,
+    /// 同じ所に重ねて書かれた外皮の面の id の組。重さを二重に数えてしまう
+    pub overlaps: Vec<[String; 2]>,
+}
+
+/// 空間に接する外皮の重さが、どの階に入るか
+#[derive(Debug, Clone, Copy)]
+struct Owner {
+    storey: usize,
+    /// 部屋でなく、その上の小屋裏か。上の層より高い所
+    attic: bool,
+}
+
+fn range(values: impl Iterator<Item = f64>) -> (f64, f64) {
+    values.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), v| (low.min(v), high.max(v)))
+}
+
+/// 屋内か屋外かを調べる。外皮が書かれていなければ None
+pub(crate) fn enclosure(b: &Building) -> Option<Enclosure> {
+    if b.envelope.is_empty() {
+        return None;
+    }
+    let model = Model::new(b);
+    Some(model.judge(b))
+}
+
+struct Model {
+    sheets: Vec<Sheet>,
+    lines: Vec<Line>,
+    uprights: Vec<Upright>,
+    cells: Vec<Cell>,
+    /// 升の順、下から順
+    spaces: Vec<Space>,
+    /// 升にある空間の番号
+    of_cell: Vec<std::ops::Range<usize>>,
+    /// つながる空間と、その間の位置
+    links: Vec<Vec<(usize, Vec3)>>,
+}
+
+impl Model {
+    fn new(b: &Building) -> Self {
+        let mut sheets: Vec<Sheet> = b.floors.iter().enumerate().map(|(i, f)| Sheet::floor(i, f)).collect();
+        sheets.extend((0..b.layers.len()).map(|l| Sheet::level(b.layer_range(l)[0])));
+        // 段差のある層では、いちばん高い所でも、部屋とその上の小屋裏を分ける
+        let stepped = (0..b.layers.len()).filter(|&l| b.is_stepped(l));
+        sheets.extend(stepped.map(|l| Sheet::level(b.layer_range(l)[1])));
+        let plans = b.envelope.iter().map(Face::plan).chain(b.floors.iter().map(|f| f.outline.clone()));
+        let points: Vec<Point> = plans.flatten().collect();
+        let ((x0, x1), (y0, y1)) = (range(points.iter().map(|p| p.x.0)), range(points.iter().map(|p| p.y.0)));
+        let center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+        let size = (x1 - x0).hypot(y1 - y0);
+        let mut lines: Vec<Line> = Vec::new();
+        let mut add = |line: Line| {
+            let found = lines.iter().position(|l| l.is(&line, center, size));
+            found.unwrap_or_else(|| {
+                lines.push(line);
+                lines.len() - 1
+            })
+        };
+        for (p, q) in b.floors.iter().flat_map(|f| edges(&f.outline)) {
+            Line::through(p, q).map(&mut add);
+        }
+        let mut uprights = Vec::new();
+        for (index, face) in b.envelope.iter().enumerate() {
+            let (corners, plan) = (face.corners(), face.plan());
+            if let Some(line) = upright(&plan) {
+                let on_line = add(line);
+                let on = |c: &Vec3| Point::new(line.along([c[0], c[1]]), c[2]);
+                uprights.push((index, on_line, line, corners.iter().map(on).collect::<Vec<_>>()));
+                continue;
+            }
+            for (p, q) in edges(&plan) {
+                Line::through(p, q).map(&mut add);
+            }
+            let n = normal(&corners);
+            let mean = |k: usize| corners.iter().map(|c| c[k]).sum::<f64>() / corners.len() as f64;
+            let (a, c) = (-n[0] / n[2], -n[1] / n[2]);
+            let z = [a, c, mean(2) - a * mean(0) - c * mean(1)];
+            sheets.push(Sheet { face: Some(index), plan: Some(plan), z, floor: None, solid: true });
+        }
+        for (i, s) in sheets.iter().enumerate() {
+            for o in sheets[..i].iter().filter(|o| !(s.is_level() && o.is_level())) {
+                s.crossing(o).map(&mut add);
+            }
+        }
+        // 線をまとめたときに、線に沿う向きが変わることがある
+        let uprights = uprights.into_iter().map(|(face, index, line, outline)| {
+            let to = |p: Point| Point::new(lines[index].along(line.point(p.x.0)), p.y.0);
+            Upright { face, line: index, outline: outline.into_iter().map(to).collect() }
+        });
+        let uprights = uprights.collect();
+        let margin = 1_000.0;
+        let (x0, x1, y0, y1) = (x0 - margin, x1 + margin, y0 - margin, y1 + margin);
+        let whole = Cell { corners: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], edges: vec![None; 4] };
+        let cells = lines.iter().enumerate().fold(vec![whole], |cells, (i, line)| {
+            let split = |c: Cell| [1.0, -1.0].into_iter().filter_map(move |sign| c.half(line, i, sign));
+            cells.into_iter().flat_map(split).collect()
+        });
+        let mut model = Self {
+            sheets,
+            lines,
+            uprights,
+            cells,
+            spaces: Vec::new(),
+            of_cell: Vec::new(),
+            links: Vec::new(),
+        };
+        model.stack(b);
+        model.join();
+        model
+    }
+
+    /// 升ごとに、面と面の間の空間を下から順に作る。塞がない面を挟む空間はつなぐ
+    fn stack(&mut self, b: &Building) {
+        // 上に階の部屋がある床に接する外皮は床の裏側、ほかの床(小屋梁面など)に接する外皮は屋根とみなす
+        let covered: Vec<_> =
+            (b.floors.iter()).map(|f| b.layer_of(f.height).map(|l| b.under(l)).unwrap_or_default()).collect();
+        for (cell, c) in self.cells.iter().enumerate() {
+            let center = c.center();
+            // 面と面の間の細いすき間では、両側の面が続いているとみなす
+            let margin = if c.is_thin() { GAP } else { 0.0 };
+            let here: Vec<usize> =
+                (0..self.sheets.len()).filter(|&i| self.sheets[i].covers(center, margin)).collect();
+            let floors: Vec<(usize, f64)> =
+                here.iter().filter_map(|&i| Some((self.sheets[i].floor?, self.sheets[i].z[2]))).collect();
+            // 高さと、同じ高さの中での順。塞がない面は、階の空間に床の下のすき間を入れないように、床の下にする
+            let order = |i: usize| {
+                let (s, z) = (&self.sheets[i], self.sheets[i].at(center));
+                if !s.solid {
+                    return (z, 0);
+                }
+                if s.floor.is_some() {
+                    return (z, 2);
+                }
+                let touching = floors.iter().find(|(_, floor)| (floor - z).abs() <= GAP);
+                touching.map_or((z, 2), |&(f, floor)| {
+                    (floor, if covered[f].contains_point(center[0], center[1]) { 1 } else { 3 })
+                })
+            };
+            let mut found: Vec<((f64, u8), usize)> = here.iter().map(|&i| (order(i), i)).collect();
+            found.sort_by(|((a, i), _), ((b, j), _)| a.total_cmp(b).then(i.cmp(j)));
+            let start = self.spaces.len();
+            let mut below = None;
+            for above in found.into_iter().map(|(_, i)| Some(i)).chain([None]) {
+                self.spaces.push(Space { cell, below, above });
+                self.links.push(Vec::new());
+                if let Some(i) = below.filter(|&i: &usize| !self.sheets[i].solid) {
+                    let at = [center[0], center[1], self.sheets[i].at(center)];
+                    let n = self.spaces.len();
+                    self.links[n - 1].push((n - 2, at));
+                    self.links[n - 2].push((n - 1, at));
+                }
+                below = above;
+            }
+            self.of_cell.push(start..self.spaces.len());
+        }
+    }
+
+    /// 隣り合う升の空間を、境の鉛直な面が塞いでいなければつなぐ
+    fn join(&mut self) {
+        let mut found = Vec::new();
+        for (line, sides) in self.sides().into_iter().enumerate() {
+            for (pair, span) in sides {
+                self.openings(line, span, pair, &mut found);
+            }
+        }
+        for (a, b, at) in found {
+            self.links[a].push((b, at));
+            self.links[b].push((a, at));
+        }
+    }
+
+    /// 境の線の `span` の中で、面の高さの順が変わりうる位置。両端を含む
+    fn cuts(
+        &self,
+        line: &Line,
+        span: [f64; 2],
+        walls: &[&Upright],
+        spaces: impl Iterator<Item = usize>,
+    ) -> Vec<f64> {
+        let [low, high] = span;
+        // 高さが線に沿って変わるもの。両端の (位置, 高さ) で表す
+        let mut slopes: Vec<[(f64, f64); 2]> = Vec::new();
+        let mut cuts = vec![low, high];
+        for w in walls {
+            for (p, q) in edges(&w.outline) {
+                cuts.extend([p.x.0, q.x.0]);
+                slopes.push([(p.x.0, p.y.0), (q.x.0, q.y.0)]);
+            }
+        }
+        let mut used: Vec<usize> = spaces.filter_map(|i| self.spaces[i].above).collect();
+        used.sort_unstable();
+        used.dedup();
+        slopes.extend(used.iter().map(|&i| span.map(|s| (s, self.sheets[i].at(line.point(s))))));
+        for (i, a) in slopes.iter().enumerate() {
+            cuts.extend(slopes[..i].iter().filter_map(|b| meeting(a, b)));
+        }
+        cuts.retain(|s| (low..=high).contains(s));
+        cuts.sort_by(f64::total_cmp);
+        cuts
+    }
+
+    /// 境の線の `span` の間で、塞がれていない所のある空間の組
+    fn openings(&self, line: usize, span: [f64; 2], pair: [usize; 2], found: &mut Vec<(usize, usize, Vec3)>) {
+        let l = &self.lines[line];
+        let walls: Vec<&Upright> = self.uprights.iter().filter(|w| w.line == line).collect();
+        let sides = pair.map(|c| self.of_cell[c].clone());
+        let cuts = self.cuts(l, span, &walls, sides.clone().into_iter().flatten());
+        // 開いている所が、途中の区切りをまたいで続いている長さ
+        let mut wide: Vec<((usize, usize), f64)> = Vec::new();
+        for (from, to) in cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| b > a) {
+            let s = (from + to) / 2.0;
+            let at = l.point(s);
+            let mut blocked: Vec<(f64, f64)> = walls.iter().flat_map(|w| w.heights(s)).collect();
+            blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let bounds = |i: usize| {
+                let Space { below, above, .. } = self.spaces[i];
+                let z = |sheet: Option<usize>, none: f64| sheet.map_or(none, |i| self.sheets[i].at(at));
+                (z(below, f64::NEG_INFINITY), z(above, f64::INFINITY))
+            };
+            for a in sides[0].clone() {
+                for b in sides[1].clone() {
+                    let k = wide.iter().position(|(pair, _)| *pair == (a, b));
+                    let (p, q) = (bounds(a), bounds(b));
+                    let Some(z) = open_height(p.0.max(q.0), p.1.min(q.1), &blocked) else {
+                        if let Some(k) = k {
+                            wide.swap_remove(k);
+                        }
+                        continue;
+                    };
+                    let before = k.map_or(0.0, |k| wide[k].1);
+                    let now = before + to - from;
+                    match k {
+                        Some(k) => wide[k].1 = now,
+                        None => wide.push(((a, b), now)),
+                    }
+                    if before <= GAP && now > GAP {
+                        found.push((a, b, [at[0], at[1], z]));
+                    }
+                }
+            }
+        }
+    }
+
+    /// `starts` からたどり着ける空間。先にたどった空間と、その間の位置を持つ
+    fn reach(
+        &self,
+        starts: impl Iterator<Item = usize>,
+        allowed: impl Fn(usize) -> bool,
+    ) -> Vec<Option<Option<(usize, Vec3)>>> {
+        let mut reached = vec![None; self.spaces.len()];
+        let mut open: VecDeque<usize> = starts.collect();
+        for &i in &open {
+            reached[i] = Some(None);
+        }
+        while let Some(i) = open.pop_front() {
+            for &(next, at) in &self.links[i] {
+                if reached[next].is_none() && allowed(next) {
+                    reached[next] = Some(Some((i, at)));
+                    open.push_back(next);
+                }
+            }
+        }
+        reached
+    }
+
+    fn judge(&self, b: &Building) -> Enclosure {
+        // 上に面のない空間は、どれも空につながる
+        let sky = (0..self.spaces.len()).filter(|&i| self.spaces[i].above.is_none());
+        let outside = self.reach(sky, |_| true);
+        let layers: Vec<Option<usize>> = b.floors.iter().map(|f| b.layer_of(f.height)).collect();
+        // 階の空間。上の層の面のすぐ下から、階の床の高さより上だけをたどる
+        let rooms: Vec<Vec<bool>> = (b.storeys.iter())
+            .map(|s| {
+                let low = b.layer_range(s.lower_layer)[0].0;
+                let within = |i: usize| {
+                    let below = self.spaces[i].below;
+                    let z = |sheet: usize| self.sheets[sheet].at(self.cells[self.spaces[i].cell].center());
+                    outside[i].is_none() && below.is_some_and(|sheet| z(sheet) > low - GAP)
+                };
+                let over = |i: &usize| {
+                    let layer = self.floor_of(self.spaces[*i].above).and_then(|f| layers[f]);
+                    within(*i) && layer.is_some_and(|l| l != s.lower_layer && b.leads(s.lower_layer, l))
+                };
+                // 張り出した床の裏のすき間のように、階の床の高さまで届かない所は、部屋ではない
+                let is_low = |i: usize| {
+                    let below = self.spaces[i].below;
+                    below == Some(b.floors.len() + s.lower_layer)
+                        || self.floor_of(below).is_some_and(|f| layers[f] == Some(s.lower_layer))
+                };
+                let mut room = vec![false; self.spaces.len()];
+                for part in self.parts((0..self.spaces.len()).filter(over), within) {
+                    let is_room = part.iter().any(|&i| is_low(i));
+                    part.into_iter().for_each(|i| room[i] = is_room);
+                }
+                room
+            })
+            .collect();
+        let mut floors: Vec<FloorSpace> = (b.floors.iter())
+            .map(|f| FloorSpace {
+                id: f.id.clone(),
+                parts: Vec::new(),
+                open_below: SquareMeter(0.0),
+                opening: None,
+            })
+            .collect();
+        let mut storeys: Vec<StoreySpace> =
+            b.storeys.iter().map(|s| StoreySpace { name: s.name.clone(), ..Default::default() }).collect();
+        // 階の床の高さで屋内になる升
+        let mut indoor: Vec<Vec<usize>> = vec![Vec::new(); b.storeys.len()];
+        for (i, space) in self.spaces.iter().enumerate() {
+            let Some(f) = self.floor_of(space.below) else { continue };
+            let cell = &self.cells[space.cell];
+            // 細いすき間に続いているとみなした床は、面積に数えない
+            if !self.sheets[f].covers(cell.center(), 0.0) {
+                continue;
+            }
+            let area = cell.area();
+            // 面のすぐ下の空間は、1つ前にある
+            let under = i - 1;
+            let mut here = (0..b.storeys.len()).filter(|&s| Some(b.storeys[s].lower_layer) == layers[f]);
+            let room = here.find(|&s| rooms[s][i]);
+            let is = match (room, outside[i].is_some(), outside[under].is_some()) {
+                (Some(_), ..) => FloorUse::Floor,
+                (None, false, _) => FloorUse::UnderAttic,
+                (None, true, false) => FloorUse::Terrace,
+                (None, true, true) => FloorUse::Outdoor,
+            };
+            if let Some(s) = room {
+                storeys[s].floor.0 += area;
+                indoor[s].push(space.cell);
+            }
+            // 床の縁と外壁の、数 mm のずれの分は、床でなければ数えない
+            if matches!(is, FloorUse::Terrace | FloorUse::Outdoor) && cell.is_thin() {
+                continue;
+            }
+            let part = &mut floors[f];
+            if is == FloorUse::UnderAttic && outside[under].is_some() && !cell.is_thin() {
+                part.open_below.0 += area;
+            }
+            match part.parts.iter_mut().find(|(u, _)| *u == is) {
+                Some((_, sum)) => sum.0 += area,
+                None => part.parts.push((is, SquareMeter(area))),
+            }
+            if outside[i].is_some() && part.opening.is_none() {
+                let on = &b.floors[f].outline;
+                part.opening = self.entrance(&outside, i, |cell| {
+                    let [x, y] = self.cells[cell].center();
+                    inside(x, y, on)
+                });
+            }
+        }
+        let level = |layer: usize| b.floors.len() + layer;
+        let under: Vec<_> = b.storeys.iter().map(|s| b.under(s.lower_layer)).collect();
+        for (s, storey) in b.storeys.iter().enumerate() {
+            let faces = b.layer_region(storey.lower_layer);
+            let at_level =
+                |i: &usize| rooms[s][*i] && self.spaces[*i].below == Some(level(storey.lower_layer));
+            for i in (0..self.spaces.len()).filter(at_level) {
+                let cell = self.spaces[i].cell;
+                let [x, y] = self.cells[cell].center();
+                if !faces.contains_point(x, y) {
+                    storeys[s].void.0 += self.cells[cell].area();
+                    indoor[s].push(cell);
+                }
+            }
+            // 面が上下にあるのに床が1つもなければ、外皮のどこかが開いている
+            if indoor[s].is_empty() {
+                let covered = |cell: usize| {
+                    let [x, y] = self.cells[cell].center();
+                    under[s].contains_point(x, y)
+                };
+                let above_floor = |i: &usize| {
+                    let floor = self.floor_of(self.spaces[*i].below).and_then(|f| layers[f]);
+                    floor == Some(storey.lower_layer) && covered(self.spaces[*i].cell)
+                };
+                storeys[s].leak = (0..self.spaces.len())
+                    .filter(above_floor)
+                    .filter(|&i| outside[i].is_some() && !self.cells[self.spaces[i].cell].is_thin())
+                    .find_map(|i| self.entrance(&outside, i, covered));
+            }
+            let (merged, is_slanted) = self.merged(&indoor[s]);
+            storeys[s].has_slanted_edge = is_slanted;
+            storeys[s].indoor = merged.outlines();
+        }
+        self.weigh(b, &self.owners(b, &rooms, &outside, &layers), &mut storeys);
+        let overlaps =
+            self.overlaps().into_iter().map(|pair| pair.map(|i| b.envelope[i].id.clone())).collect();
+        Enclosure { storeys, floors, overlaps }
+    }
+
+    /// 同じ所に重なる外皮の面の番号の組。数 mm の重なりは、入力の端数として許す
+    fn overlaps(&self) -> BTreeSet<[usize; 2]> {
+        let mut found = BTreeSet::new();
+        let mut add = |a: usize, b: usize| found.insert([a.min(b), a.max(b)]);
+        for (i, c) in self.cells.iter().enumerate().filter(|(_, c)| !c.is_thin()) {
+            let center = c.center();
+            let on = self.of_cell[i].clone().filter_map(|i| self.spaces[i].above);
+            let on = on.filter(|&s| self.sheets[s].covers(center, 0.0));
+            let faces: Vec<(usize, f64)> =
+                on.filter_map(|s| Some((self.sheets[s].face?, self.sheets[s].at(center)))).collect();
+            for (k, (a, z)) in faces.iter().enumerate() {
+                faces[..k].iter().filter(|(_, other)| (z - other).abs() < GAP).for_each(|(b, _)| {
+                    add(*a, *b);
+                });
+            }
+        }
+        for (line, l) in self.lines.iter().enumerate() {
+            let walls: Vec<&Upright> = self.uprights.iter().filter(|w| w.line == line).collect();
+            if walls.len() < 2 {
+                continue;
+            }
+            let (low, high) = range(walls.iter().flat_map(|w| &w.outline).map(|p| p.x.0));
+            let cuts = self.cuts(l, [low, high], &walls, std::iter::empty());
+            for (a, b) in cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > GAP) {
+                let s = (a + b) / 2.0;
+                for (k, w) in walls.iter().enumerate() {
+                    for other in &walls[..k] {
+                        let meets = |(a0, a1): &(f64, f64)| {
+                            other.heights(s).iter().any(|(b0, b1)| a1.min(*b1) - a0.max(*b0) > GAP)
+                        };
+                        if w.heights(s).iter().any(meets) {
+                            add(w.face, other.face);
+                        }
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    fn floor_of(&self, sheet: Option<usize>) -> Option<usize> {
+        sheet.and_then(|i| self.sheets[i].floor)
+    }
+
+    /// `from` のうち `within` の空間を含む、`within` の空間だけでつながる組
+    fn parts(&self, from: impl Iterator<Item = usize>, within: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+        let mut seen = vec![false; self.spaces.len()];
+        let mut out = Vec::new();
+        for start in from.filter(|&i| within(i)) {
+            if seen[start] {
+                continue;
+            }
+            seen[start] = true;
+            let mut part = vec![start];
+            let mut at = 0;
+            while let Some(&i) = part.get(at) {
+                at += 1;
+                for &(next, _) in &self.links[i] {
+                    if within(next) && !seen[next] {
+                        seen[next] = true;
+                        part.push(next);
+                    }
+                }
+            }
+            out.push(part);
+        }
+        out
+    }
+
+    /// 升を合わせた範囲を、軸に平行な線だけで区切り直す。斜めの縁で区切り直せない所があれば、後の値が true
+    fn merged(&self, inside: &[usize]) -> (Area, bool) {
+        let cuts = |k: usize| {
+            let on = self.lines.iter().filter(|l| l.n[1 - k].abs() < 1e-9);
+            let mut v: Vec<f64> = on.map(|l| l.d / l.n[k] + 0.0).collect();
+            v.sort_by(f64::total_cmp);
+            v.dedup();
+            v
+        };
+        let [xs, ys] = [cuts(0), cuts(1)];
+        // どの升も軸に平行な線で切ってあるので、1つの区画に入る
+        let tile = |cell: &Cell| {
+            let [x, y] = cell.center();
+            let [i, j] = [(&xs, x), (&ys, y)].map(|(v, at)| v.partition_point(|v| *v < at));
+            ((1..xs.len()).contains(&i) && (1..ys.len()).contains(&j)).then(|| [i - 1, j - 1])
+        };
+        let mut is_inside = vec![false; self.cells.len()];
+        inside.iter().for_each(|&i| is_inside[i] = true);
+        // 区画ごとの、範囲に入る面積から入らない面積を引いた値
+        let mut tiles: BTreeMap<[usize; 2], f64> = BTreeMap::new();
+        for (cell, is_inside) in self.cells.iter().zip(&is_inside) {
+            if let Some(t) = tile(cell) {
+                *tiles.entry(t).or_default() += if *is_inside { cell.area() } else { -cell.area() };
+            }
+        }
+        let is_filled = |t: &[usize; 2]| tiles.get(t).is_some_and(|v| *v > 0.0);
+        // 区画と違う側にあってよいのは、面どうしのすき間とみなす細い升だけ
+        let is_slanted = (self.cells.iter().zip(&is_inside)).any(|(cell, is_inside)| {
+            !cell.is_thin() && tile(cell).is_some_and(|t| is_filled(&t)) != *is_inside
+        });
+        let filled = tiles.keys().copied().filter(is_filled).collect();
+        (Area::tiles(xs, ys, filled), is_slanted)
+    }
+
+    /// 空間に接する外皮の重さが入る階。屋外なら None
+    fn owners(
+        &self,
+        b: &Building,
+        rooms: &[Vec<bool>],
+        outside: &[Option<Option<(usize, Vec3)>>],
+        layers: &[Option<usize>],
+    ) -> Vec<Option<Owner>> {
+        let n = self.spaces.len();
+        // 段差のある床では、2階の部屋が、高い方の床の下にある1階の部屋の上部とつながる。真上の床を下の層とする階は除く
+        let ceiling = |i: usize| {
+            let mut above = (i..self.of_cell[self.spaces[i].cell].end).filter_map(|i| self.spaces[i].above);
+            self.floor_of(above.find(|&s| self.sheets[s].solid)).and_then(|f| layers[f])
+        };
+        let room = |i: usize| {
+            let above = ceiling(i);
+            (0..rooms.len()).rev().find(|&s| rooms[s][i] && above != Some(b.storeys[s].lower_layer))
+        };
+        // 勾配天井のように小屋梁面がなく、部屋が小屋裏まで続いていても、上の層より高い所は小屋裏と同じに扱う
+        let is_above = |i: usize, storey: usize| {
+            let top = b.layer_range(b.storeys[storey].upper_layer)[1].0;
+            let center = self.cells[self.spaces[i].cell].center();
+            self.spaces[i].below.is_some_and(|s| self.sheets[s].at(center) > top - GAP)
+        };
+        let mut out: Vec<Option<Owner>> =
+            (0..n).map(|i| room(i).map(|storey| Owner { storey, attic: is_above(i, storey) })).collect();
+        let is_attic = |i: usize| outside[i].is_none() && room(i).is_none();
+        for part in self.parts(0..n, is_attic) {
+            // 小屋裏の下にある面の層を、上の層とする階のうち、いちばん高いもの。
+            // 張り出した床の裏のように下に面がなければ、上の面の層で決める
+            let of = |sheet: fn(&Space) -> Option<usize>| {
+                let floors = part.iter().filter_map(|&i| self.floor_of(sheet(&self.spaces[i])));
+                floors.filter_map(|f| b.storeys.iter().rposition(|s| Some(s.upper_layer) == layers[f])).max()
+            };
+            let storey = of(|s| s.below).or_else(|| of(|s| s.above));
+            for i in part {
+                out[i] = storey.map(|storey| Owner { storey, attic: true });
+            }
+        }
+        out
+    }
+
+    /// 外壁と屋根の面積を、重さが入る階に分ける
+    fn weigh(&self, b: &Building, owners: &[Option<Owner>], storeys: &mut [StoreySpace]) {
+        let mut parts: Vec<Vec<(Option<Owner>, f64, f64)>> = vec![Vec::new(); b.envelope.len()];
+        for (i, space) in self.spaces.iter().enumerate() {
+            let Some(sheet) = space.above.map(|s| &self.sheets[s]) else { continue };
+            let (Some(face), center) = (sheet.face, self.cells[space.cell].center()) else { continue };
+            // 細いすき間に続いているとみなした面は、面積に数えない
+            if !sheet.covers(center, 0.0) {
+                continue;
+            }
+            let slope = (1.0 + sheet.z[0].powi(2) + sheet.z[1].powi(2)).sqrt();
+            // 外へ傾いた壁のように、面の上が屋内のこともある
+            let owner = [i, i + 1].into_iter().filter_map(|i| owners[i]).max_by_key(prefer);
+            parts[face].push((owner, sheet.at(center), self.cells[space.cell].area() * slope));
+        }
+        for (sides, line) in self.sides().iter().zip(0..) {
+            for (pair, span) in sides {
+                self.upright_parts(line, *span, *pair, owners, &mut parts);
+            }
+        }
+        for (face, parts) in b.envelope.iter().zip(parts) {
+            // 軒の出は、同じ屋根の面の、屋内に接している部分と同じ階に入れる
+            let whole = parts
+                .iter()
+                .filter(|_| face.role == FaceRole::Roof)
+                .filter_map(|p| p.0)
+                .max_by_key(|o| (o.storey, o.attic));
+            for (owner, z, area) in parts {
+                let Owner { storey, attic } = owner.or(whole).unwrap_or_else(|| by_height(b, z));
+                let into = &mut storeys[storey];
+                match (face.role, attic) {
+                    (FaceRole::Roof, _) => into.roof.0 += area,
+                    (FaceRole::Wall, true) => into.gable.0 += area,
+                    (FaceRole::Wall, false) => into.wall.0 += area,
+                }
+            }
+        }
+    }
+
+    /// 線ごとに、両側の升の組と、共有する範囲
+    fn sides(&self) -> Vec<Vec<([usize; 2], [f64; 2])>> {
+        let mut on_line: Vec<Vec<(usize, f64, f64)>> = vec![Vec::new(); self.lines.len()];
+        for (i, c) in self.cells.iter().enumerate() {
+            for (k, line) in c.edges.iter().enumerate() {
+                let Some(line) = *line else { continue };
+                let ends = [k, (k + 1) % c.corners.len()].map(|k| self.lines[line].along(c.corners[k]));
+                on_line[line].push((i, ends[0].min(ends[1]), ends[0].max(ends[1])));
+            }
+        }
+        let pairs = |(line, sides): (usize, Vec<(usize, f64, f64)>)| {
+            let (left, right): (Vec<_>, Vec<_>) =
+                sides.into_iter().partition(|s| self.lines[line].distance(self.cells[s.0].center()) > 0.0);
+            let shared = |&(a, a0, a1): &(usize, f64, f64)| {
+                let of = move |&(c, c0, c1): &(usize, f64, f64)| ([a, c], [a0.max(c0), a1.min(c1)]);
+                right.iter().map(of).filter(|(_, [low, high])| high > low).collect::<Vec<_>>()
+            };
+            left.iter().flat_map(shared).collect()
+        };
+        on_line.into_iter().enumerate().map(pairs).collect()
+    }
+
+    /// 鉛直な面のうち、升の境 `span` にある部分を、両側の空間ごとに分けた面積。mm² を m² に直す
+    fn upright_parts(
+        &self,
+        line: usize,
+        span: [f64; 2],
+        pair: [usize; 2],
+        owners: &[Option<Owner>],
+        parts: &mut [Vec<(Option<Owner>, f64, f64)>],
+    ) {
+        let walls: Vec<&Upright> = self.uprights.iter().filter(|w| w.line == line).collect();
+        if walls.is_empty() {
+            return;
+        }
+        let l = &self.lines[line];
+        let cells = pair.map(|c| self.of_cell[c].clone());
+        let cuts = self.cuts(l, span, &walls, cells.clone().into_iter().flatten());
+        for (from, to) in cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| b > a) {
+            let s = (from + to) / 2.0;
+            let at = l.point(s);
+            // 高さは区切りの間でまっすぐ変わるので、中央の高さで面積が正しく求まる
+            let z = |i: usize| self.sheets[i].at(at);
+            for w in &walls {
+                for (low, high) in w.heights(s) {
+                    let bounds =
+                        cells.clone().into_iter().flatten().filter_map(|i| self.spaces[i].above).map(z);
+                    let mut steps: Vec<f64> = bounds.filter(|v| low < *v && *v < high).collect();
+                    steps.extend([low, high]);
+                    steps.sort_by(f64::total_cmp);
+                    for (a, c) in steps.iter().zip(steps.iter().skip(1)).filter(|(a, c)| c > a) {
+                        let middle = (a + c) / 2.0;
+                        let space = |cell: &std::ops::Range<usize>| {
+                            let over = |i: &usize| self.spaces[*i].above.is_none_or(|s| z(s) > middle);
+                            cell.clone().find(over).and_then(|i| owners[i])
+                        };
+                        // 下屋の小屋裏と2階の部屋の間のように、両側が屋内なら、部屋の外壁とみなす
+                        let owner = cells.iter().filter_map(space).max_by_key(prefer);
+                        parts[w.face].push((owner, middle, (c - a) * (to - from) / 1e6));
+                    }
+                }
+            }
+        }
+    }
+
+    /// 真上に、空間を塞ぐ面がないか
+    fn is_open_above(&self, space: usize) -> bool {
+        self.spaces[space].above.is_none_or(|s| !self.sheets[s].solid && self.is_open_above(space + 1))
+    }
+
+    /// 屋外から空間 `to` までの道で、`indoor` の升の、真上に面のある所へ最後に入る所。`to` の真上に面がなければ None
+    fn entrance(
+        &self,
+        outside: &[Option<Option<(usize, Vec3)>>],
+        to: usize,
+        indoor: impl Fn(usize) -> bool,
+    ) -> Option<Vec3> {
+        if self.is_open_above(to) {
+            return None;
+        }
+        let mut at = to;
+        while let Some(Some((from, place))) = outside[at] {
+            if !indoor(self.spaces[from].cell) || self.is_open_above(from) {
+                return Some(place);
+            }
+            at = from;
+        }
+        None
+    }
+}
+
+/// 両側が屋内の面では、小屋裏より部屋を、下の階より上の階を選ぶ
+fn prefer(owner: &Owner) -> (bool, usize) {
+    (!owner.attic, owner.storey)
+}
+
+/// 屋内のどこにも接しない面(袖壁、ポーチの屋根など)の重さが入る階を、高さで決める
+fn by_height(b: &Building, z: f64) -> Owner {
+    let top = |s: usize| b.layers[b.storeys[s].upper_layer].beam_level.z.0;
+    let storey = (0..b.storeys.len()).find(|&s| z <= top(s) + GAP);
+    Owner { storey: storey.unwrap_or(b.storeys.len() - 1), attic: storey.is_none() }
+}
+
+/// 投影が1本の線になれば、鉛直な面のある線。線をまとめると幅がなくなるので、すき間より細い投影も線とみなす
+pub(crate) fn upright(plan: &[Point]) -> Option<Line> {
+    let far = |a: Point, b: Point| (a.x.0 - b.x.0).hypot(a.y.0 - b.y.0);
+    // いちばん離れた2つの角を結ぶ
+    let pairs = plan.iter().enumerate().flat_map(|(i, a)| plan[..i].iter().map(move |b| (*a, *b)));
+    let (a, b) = pairs.max_by(|p, q| far(p.0, p.1).total_cmp(&far(q.0, q.1)))?;
+    let line = Line::through(a, b)?;
+    plan.iter().all(|p| line.distance([p.x.0, p.y.0]).abs() < GAP).then_some(line)
+}
+
+impl Upright {
+    /// 線に沿う位置 `s` で、面が占める高さの範囲
+    fn heights(&self, s: f64) -> Vec<(f64, f64)> {
+        let crossing = edges(&self.outline).filter(|(a, b)| (a.x.0 > s) != (b.x.0 > s));
+        let mut z: Vec<f64> =
+            crossing.map(|(a, b)| a.y.0 + (s - a.x.0) / (b.x.0 - a.x.0) * (b.y.0 - a.y.0)).collect();
+        z.sort_by(f64::total_cmp);
+        z.chunks_exact(2).map(|c| (c[0], c[1])).collect()
+    }
+}
+
+/// 高さの線どうしが交わる位置
+fn meeting(a: &[(f64, f64); 2], b: &[(f64, f64); 2]) -> Option<f64> {
+    let slope = |l: &[(f64, f64); 2]| (l[1].1 - l[0].1) / (l[1].0 - l[0].0);
+    let (p, q) = (slope(a), slope(b));
+    let s = (b[0].1 - q * b[0].0 - a[0].1 + p * a[0].0) / (p - q);
+    s.is_finite().then_some(s)
+}
+
+/// 下から順に並べた塞がれた範囲を除いて、`low` から `high` までに残る、すき間より広い所の高さ
+fn open_height(low: f64, high: f64, blocked: &[(f64, f64)]) -> Option<f64> {
+    let mut at = low;
+    for &(from, to) in blocked.iter().chain([&(high, high)]) {
+        let end = from.min(high);
+        if end - at > GAP {
+            return Some(match (at.is_finite(), end.is_finite()) {
+                (true, true) => (at + end) / 2.0,
+                (true, false) => at,
+                (false, true) => end,
+                (false, false) => 0.0,
+            });
+        }
+        at = at.max(to);
+    }
+    None
+}

@@ -335,6 +335,34 @@ impl<'a> Table<'a> {
         Some(End { at: at?, height: height? })
     }
 
+    /// 平面の位置と高さの並び
+    pub fn ends(&self, key: &str, frame: &Frame) -> Option<Vec<End>> {
+        let Some(array) = self.required(key)?.as_array() else {
+            self.error(
+                key,
+                "[[\"X1\", \"Y1\", \"1FL\"], [\"X5\", \"Y1\", \"1FL\"], …] のように位置を並べてください",
+            );
+            return None;
+        };
+        let read = |(i, value): (usize, &'a Value)| {
+            let ([x, y, level], [dx, dy, dz]) = match self.element(key, i, value) {
+                Some(t) => END.shifted(&t)?,
+                None => (END.names(self, key, value)?, [0.0; 3]),
+            };
+            let told = |m: String| self.error_at(key, value.span(), m);
+            let at = frame.point([x, y], [dx, dy]).unwrap_or_else(|m| {
+                told(m);
+                None
+            });
+            let height = frame.height(level, dz).unwrap_or_else(|m| {
+                told(m);
+                None
+            });
+            Some(End { at: at?, height: height? })
+        };
+        array.iter().enumerate().map(read).collect()
+    }
+
     /// 平面の位置の並び
     pub fn points(&self, key: &str, frame: &Frame) -> Option<Vec<Point>> {
         let Some(array) = self.required(key)?.as_array() else {

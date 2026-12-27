@@ -41,7 +41,7 @@ pub fn on_segment(p: Point, a: Point, b: Point) -> bool {
 }
 
 /// 点が多角形の内側にあるか(辺の上は対象にしない)
-fn inside(x: f64, y: f64, polygon: &[Point]) -> bool {
+pub(crate) fn inside(x: f64, y: f64, polygon: &[Point]) -> bool {
     edges(polygon).filter(|(a, b)| (a.y.0 > y) != (b.y.0 > y)).fold(false, |odd, (a, b)| {
         let cross = a.x.0 + (y - a.y.0) / (b.y.0 - a.y.0) * (b.x.0 - a.x.0);
         odd ^ (x < cross)
@@ -157,6 +157,10 @@ impl Area {
         let filled = cells.all().filter(kept).collect();
         Self { cells, filled }
     }
+    /// 平面を `xs` と `ys`(小さい順)で区切った升のうち、番号が `filled` にある所
+    pub(crate) fn tiles(xs: Vec<f64>, ys: Vec<f64>, filled: BTreeSet<[usize; 2]>) -> Self {
+        Self { cells: Cells { xs, ys }, filled }
+    }
     pub fn is_empty(&self) -> bool {
         self.filled.is_empty()
     }
@@ -164,7 +168,8 @@ impl Area {
         let of = |&[i, j]: &[usize; 2]| {
             (self.cells.xs[i + 1] - self.cells.xs[i]) * (self.cells.ys[j + 1] - self.cells.ys[j])
         };
-        SquareMeter(self.filled.iter().map(of).sum::<f64>() / 1e6)
+        // 空の和は -0 になるので、0 に直す
+        SquareMeter(self.filled.iter().map(of).sum::<f64>() / 1e6 + 0.0)
     }
     /// 周長。囲まれた空きのまわりも数える
     pub fn perimeter(&self) -> Mm {

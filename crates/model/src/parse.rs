@@ -4,6 +4,7 @@
 //! (書き間違いを黙って既定値で計算しないため)。既定値は置かない。
 
 use crate::doc::{Docs, Table};
+use crate::envelope::{Face, FaceRole};
 use crate::geometry::{edges, on_segment};
 use crate::position::Frame;
 use crate::units::{KnPerM2, Meter, Mm};
@@ -108,7 +109,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let root = docs.root()?;
     let project = read_project(&root);
     let [grid, levels, layers, storeys] = ["grid", "levels", "layers", "storeys"].map(|key| root.table(key));
-    let tables = ["floors", "members", "walls"].map(|key| root.optional_table(key));
+    let tables = ["floors", "envelope", "members", "walls"].map(|key| root.optional_table(key));
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
     let [floor_specs, live_loads] = ["floor_specs", "live_loads"].map(|key| root.optional_table(key));
@@ -134,10 +135,11 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let live_loads = live_loads.map_or_else(Vec::new, |t| {
         t.rows(&mut places, |id, l| Some(LiveLoad { id: id.to_string(), seismic: l.weight("seismic")? }))
     });
-    let [floors, members, walls] = tables;
+    let [floors, envelope, members, walls] = tables;
     let floors = floors.map_or_else(Vec::new, |t| {
         t.rows(&mut places, |id, f| read_floor(id, f, &frame, &spec_names, &live_names))
     });
+    let envelope = envelope.map_or_else(Vec::new, |t| t.rows(&mut places, |id, f| read_face(id, f, &frame)));
     let members = members.map_or_else(Vec::new, |t| t.rows(&mut places, |id, m| read_member(id, m, &frame)));
     let walls =
         walls.map_or_else(Vec::new, |t| t.rows(&mut places, |id, w| read_wall(id, w, &frame, &specs)));
@@ -153,7 +155,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         root.error("height", format!("建築物の高さが、いちばん高い層 {} より低くなっています", top.name));
     }
 
-    let b = Building {
+    let mut b = Building {
         id,
         name,
         standard_shear_coefficient,
@@ -170,6 +172,8 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         floors,
         floor_specs,
         live_loads,
+        envelope,
+        enclosure: None,
         members,
         walls,
         report: report?,
@@ -180,6 +184,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     // 柱の書き間違い1件が、壁の誤りとして何件も出るのを防ぐ
     if !docs.has_errors() {
         check_walls(&b, docs);
+        b.enclosure = envelope::enclosure(&b);
     }
     Some(b)
 }
@@ -239,6 +244,28 @@ fn read_floor(id: &str, f: &Table, frame: &Frame, specs: &Names, live_loads: &Na
     let (shift, height, outline) = (shift?, height?, outline?);
     let outline = outline.into_iter().map(|p| shift.point(p)).collect();
     Some(Floor { id: id.to_string(), height: shift.height(height), outline, spec, live_load })
+}
+
+fn read_face(id: &str, f: &Table, frame: &Frame) -> Option<Face> {
+    let role = f.string("role").and_then(|name| {
+        let role = FaceRole::ALL.into_iter().find(|r| r.label() == name);
+        if role.is_none() {
+            f.error(
+                "role",
+                format!("{} のどれかで書いてください", FaceRole::ALL.map(FaceRole::label).join("、")),
+            );
+        }
+        role
+    });
+    let (shift, outline) = (f.shift("offset"), f.ends("outline", frame));
+    let (shift, outline) = (shift?, outline?);
+    let moved = |e: End| End { at: shift.point(e.at), height: shift.height(e.height) };
+    let face = Face { id: id.to_string(), role: role?, outline: outline.into_iter().map(moved).collect() };
+    if let Some(message) = face.mistake() {
+        f.error("outline", message);
+        return None;
+    }
+    Some(face)
 }
 
 fn read_outline(t: &Table, frame: &Frame) -> Option<Vec<Point>> {

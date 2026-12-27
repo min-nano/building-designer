@@ -5,7 +5,7 @@
 
 mod common;
 use bd_api::{Files, WallQuantity, analyze, set_value};
-use common::{edited, sample};
+use common::{edited, enclosed, sample};
 
 const LOADS: &str = r#"spec = "合板24", live_load = "居室", "#;
 
@@ -48,10 +48,10 @@ fn each_floor_has_its_own_weight() {
     let w = ok(&halves(LOADS, r#"spec = "モルタル", live_load = "書庫", "#));
     assert!(mixed(&w));
     for (id, expected) in [
-        ("weight-1", 85.7123904),
-        ("weight-2", 28.0405944),
-        ("seismic-1", 874.616228571),
-        ("seismic-2", 392.725130197),
+        ("weight-1", 91.17731195811591),
+        ("weight-2", 33.50551595811591),
+        ("seismic-1", 930.380734266489),
+        ("seismic-2", 456.8023057196049),
     ] {
         let v = value(&w, id);
         assert!((v - expected).abs() < 1e-6 * expected, "{id}: {v} と {expected}");
@@ -81,7 +81,7 @@ fn only_the_floor_part_of_a_face_is_weighed() {
     // 下屋の上になる2階の壁を除く
     let outside = ["W22 ", "W24 ", "W27 ", "W28 "];
     *t = t.lines().filter(|l| !outside.iter().any(|w| l.starts_with(w))).collect::<Vec<_>>().join("\n");
-    let w = ok(&f);
+    let w = ok(&enclosed(f));
     assert!((value(&w, "floor-2") - (0.61 + 0.60) * 2.73 * 3.64).abs() < 1e-9);
 }
 
