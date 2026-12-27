@@ -431,6 +431,7 @@ try {
       writeFileSync(`${folder}/${n}`, readFileSync(`${folder}/${n}`, 'utf8').replaceAll('"floor-1.toml"', '"パーツ/floor-1.toml"'));
     }
     writeFileSync(`${folder}/memo.txt`, 'メモ');
+    writeFileSync(`${folder}/._roof.toml`, '');
     await page.setInputFiles('#folder', folder);
     await page.waitForFunction(() => 'パーツ/floor-1.toml' in window.app.files());
     assert.equal(await page.evaluate(() => Object.keys(window.app.files()).length), 6);

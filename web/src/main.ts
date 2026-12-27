@@ -330,10 +330,11 @@ $('undo').onclick = () => { const u = undo.pop(); if (u) { files = u.files; reca
 $('open').onclick = () => $('files').click();
 /** 選んだファイルを読む。1つでも読めなければ知らせて null を返す */
 async function read(input: HTMLInputElement): Promise<Files | null> {
-  // フォルダで選んだときは、選んだフォルダの中での位置を名前にし、入力でないファイルを除く
-  const list = [...(input.files ?? [])].filter((f) => !input.webkitdirectory || f.name.endsWith('.toml'));
+  // フォルダで選んだときは、選んだフォルダの中での位置を名前にし、入力でないファイルと、macOS が付け足す「._」のファイルを除く
+  const inside = (f: File) => f.webkitRelativePath.split('/').slice(1);
+  const list = [...(input.files ?? [])].filter((f) => !input.webkitdirectory || (f.name.endsWith('.toml') && !f.name.startsWith('._')));
   try {
-    const read = await Promise.all(list.map(async (f) => [f.webkitRelativePath.split('/').slice(1).join('/') || f.name, await f.text()] as const));
+    const read = await Promise.all(list.map(async (f) => [inside(f).join('/') || f.name, await f.text()] as const));
     // macOS では濁点などが分かれた名前になることがある。その形で import に書かれていなければ、ふつうに打つ文字の形にそろえる
     // project.toml を含むときは今の物件と入れ替わるので、今の物件の書き方は見ない
     const texts = [...read.map(([, body]) => body), ...(read.some(([name]) => name === ENTRY) ? [] : Object.values(files))];
