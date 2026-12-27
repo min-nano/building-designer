@@ -250,10 +250,10 @@ try {
 
   // ドラッグで回し、Shift を押すと動かす
   const middle = [canvas.x + canvas.width / 2, canvas.y + canvas.height / 2];
-  const drag = async (dx, dy) => {
-    await page.mouse.move(...middle);
+  const drag = async (dx, dy, from = middle) => {
+    await page.mouse.move(...from);
     await page.mouse.down();
-    await page.mouse.move(middle[0] + dx, middle[1] + dy, { steps: 4 });
+    await page.mouse.move(from[0] + dx, from[1] + dy, { steps: 4 });
     await page.mouse.up();
   };
   await page.click('button[data-angle=all]');
@@ -264,12 +264,24 @@ try {
   near(turned.y, home.y - 0.6);
   near(turned.p, home.p + 0.24);
   near(turned.d, home.d);
+  // 画面の端にある部材の上から回しても、画面の中心を軸にする
+  const edge = await page.evaluate(() => {
+    const { viewer, analysis } = window.app, c = document.getElementById('canvas');
+    const off = ([x, y]) => Math.hypot(x - c.clientWidth / 2, y - c.clientHeight / 2);
+    return analysis().bars.map((b) => viewer.locate(b)).reduce((a, b) => (off(b) > off(a) ? b : a));
+  });
+  assert.ok(Math.hypot(edge[0] - canvas.width / 2, edge[1] - canvas.height / 2) > 100, `端の部材 ${edge}`);
+  await drag(-60, 20, [canvas.x + edge[0], canvas.y + edge[1]]);
+  const again = await camera(page);
+  near(again.y, turned.y + 0.36);
+  near(again.p, turned.p + 0.12);
+  again.t.forEach((v, i) => near(v, home.t[i]));
   await page.keyboard.down('Shift');
   await drag(100, 0);
   await page.keyboard.up('Shift');
   const panned = await camera(page);
-  assert.deepEqual([panned.y, panned.p, panned.d], [turned.y, turned.p, turned.d]);
-  assert.ok(Math.hypot(...panned.t.map((v, i) => v - turned.t[i])) > 0.1);
+  assert.deepEqual([panned.y, panned.p, panned.d], [again.y, again.p, again.d]);
+  assert.ok(Math.hypot(...panned.t.map((v, i) => v - again.t[i])) > 0.1);
 
   // ホイールは拡大、トラックパッドの2本指は移動、ピンチは拡大。Safari のピンチと回転は gesture で届く
   const wheel = (...events) => page.evaluate((list) => {
@@ -309,6 +321,13 @@ try {
   // 1ページ分の指定でも、1回で動く量には上限がある
   await pause();
   near((await wheel({ deltaY: 1, deltaMode: 2 })).d, moved.d * Math.exp(120 * 0.0022));
+  // マウスの横向きのホイールでも拡大する。機器の種類を決めておけば、小さい値でもマウスとして扱う
+  await pause();
+  const paged = await camera(page);
+  near((await wheel({ deltaX: 3, deltaMode: 1 })).d, paged.d * Math.exp(54 * 0.0022));
+  await page.evaluate(() => { window.app.viewer.wheelDevice = 'mouse'; });
+  near((await wheel(small)).d, paged.d * Math.exp(57 * 0.0022));
+  await page.evaluate(() => { window.app.viewer.wheelDevice = 'auto'; });
 
   // キーで回す・拡大する・選択を外す
   await page.focus('#canvas');
@@ -318,6 +337,8 @@ try {
   const keyed = await camera(page);
   near(keyed.y, unkeyed.y - 13 * 0.006);
   near(keyed.d, unkeyed.d * 0.88);
+  await page.keyboard.press('-');
+  near((await camera(page)).d, keyed.d * 1.14);
 
   // 部材のダブルクリックで近づき、何もない所のダブルクリックで全体に戻る。Esc で選択を外す
   await page.click('button[data-angle=top]');
