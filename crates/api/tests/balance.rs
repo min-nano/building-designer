@@ -31,7 +31,7 @@ fn is(c: &BalanceCheck, sufficiency: [f64; 2], ratio: f64) {
 #[test]
 fn sample_matches_hand_calculation() {
     let w = ok(&sample());
-    assert!(w.ok && w.balances.len() == 4);
+    assert!(w.ok && w.balances.len() == 4 && w.balance_steps.is_empty());
     for (storey, direction, required, sufficiency, ratio) in [
         (1, Direction::X, 204.351852, [2.226552, 3.117173], 0.714286),
         (1, Direction::Y, 204.351852, [4.453104, 2.894517], 0.65),
@@ -42,6 +42,7 @@ fn sample_matches_hand_calculation() {
         for side in &x.sides {
             near(side.area.0, 0.91 * 3.64);
             near(side.required.0, required);
+            assert!(!side.is_one_storey);
         }
         assert_eq!(x.checks.len(), 1);
         is(&x.checks[0], sufficiency, ratio);
@@ -148,15 +149,16 @@ fn partly_upstairs(x: f64) -> Files {
     enclosed(f)
 }
 
-/// 2階の側端部分は2階の範囲の両端から測り、下屋の側端部分にも階全体の床面積あたりの必要壁量を使う
+/// 2階が少しでもかかる側端部分は、平屋とみなさない
 #[test]
-fn each_storey_is_divided_by_its_own_range() {
-    for x in [2000.0, 2780.0] {
+fn a_side_is_one_storey_only_without_any_floor_upstairs() {
+    for (x, one_storey) in [(2000.0, true), (2730.5, true), (2780.0, false)] {
         let w = ok(&partly_upstairs(x));
-        let whole = w.steps.iter().find(|s| s.id == "lw-1").unwrap().value;
-        for direction in [Direction::X, Direction::Y] {
-            assert!(balance(&w, 1, direction).sides.iter().all(|s| s.per_area == whole), "{x}");
-        }
+        let sides = |d| balance(&w, 1, d).sides.each_ref().map(|s| s.is_one_storey);
+        assert_eq!(sides(Direction::Y), [false, one_storey], "{x}");
+        assert_eq!(sides(Direction::X), [false, false], "{x}");
+        assert_eq!(w.balance_steps.len(), if one_storey { 2 } else { 0 }, "{x}");
+        // 2階の側端部分は、2階の範囲の両端から測る
         let upstairs = balance(&w, 2, Direction::Y).sides.each_ref().map(|s| s.half.at.0);
         near(upstairs[0], x / 4.0);
         near(upstairs[1], x * 0.75);

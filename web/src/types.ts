@@ -41,7 +41,7 @@ export interface Judgement {
 }
 /** 平面の端から 1/4 の側端部分 */
 export interface BalanceSide {
-  name: '上' | '下' | '左' | '右'; area: number; per_area: number; required: number;
+  name: '上' | '下' | '左' | '右'; area: number; is_one_storey: boolean; per_area: number; required: number;
 }
 /** 値の組は sides の順 */
 export interface BalanceCheck {
@@ -52,7 +52,7 @@ export interface Balance {
   storey: number; direction: 'x' | 'y'; sides: [BalanceSide, BalanceSide]; checks: BalanceCheck[]; ok: boolean;
 }
 export interface WallQuantity {
-  balances: Balance[];
+  balances: Balance[]; balance_steps: Step[];
   steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
   sources: Source[]; uncounted: string[]; assumptions: string[]; ok: boolean;
 }

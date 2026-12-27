@@ -156,11 +156,18 @@ print("見本 2階 X方向", balance((R2, R2), (2 * PLY, 2 * PLY)))
 print("見本 2階 Y方向", balance((R2, R2), (2 * PLY, 2 * PLY)))
 print("右のたすき掛けの両面に面材を重ねる。上限 7", balance((R1, R1), (4 * PLY, PLY + 91 * 7)))
 print("同じ所で、上限をかけない和 9", balance((R1, R1), (4 * PLY, PLY + 91 * 9.0)))
-# 下屋の側端部分にも、階全体の床面積あたりの必要壁量を使う
-one = actual(**{**LEAN_TO, "ceiling": (W, W)})["1階 cm"] / S
-print("下屋の建物 1階 Y方向", balance((one * Q, one * Q), (4 * PLY, PLY + CROSS)))
-one = rectangle(S, W)["1階 cm"] / S
-print("同じ建物、長方形と仮定。1 m² あたり", one, balance((one * Q, one * Q), (4 * PLY, PLY + CROSS)))
+# 下屋の建物の東の端から 0.91 m。屋根は軒の出 0.455 m とけらばの出を含む。妻壁は高さ 0.4 m から 0 の三角形が2つ
+end_roof = (0.91 + 0.455) * sqrt(2.275**2 + 1) / 2.275 * 4.55
+end_weight = end_roof * (ROOF + SOLAR) + Q * CEILING + shell(0.91 * 0.4) + shell((3.64 + 2 * 0.91) * 2.8) / 2
+one = CO * end_weight / 0.0196
+v = actual(**{**LEAN_TO, "ceiling": (W, W)})
+print("下屋の建物の、平屋とみなす右の側端部分。重さ kN", end_weight, "1 m² あたり", one / Q)
+print("下屋の建物 1階 Y方向", balance((v["1階 cm"] / S * Q, one), (4 * PLY, PLY + CROSS)))
+w1 = rectangle(S, W)["1階 cm"] / S
+wall1 = 45 * 2.8 / 99
+wall1 = sum(ceil(p * 100 - 1e-9) / 100 for p in (OUTER * wall1 * 0.91, INSULATION * wall1 * 0.91, WINDOW * wall1 * 0.09)) + INNER
+one = ceil(CO * (SLOPE * (ROOF + SOLAR) + CEILING + wall1 / 2) / 0.0196)
+print("同じ建物、長方形と仮定。1 m² あたり", w1, one, balance((w1 * Q, one * Q), (4 * PLY, PLY + CROSS)))
 
 
 def projected(z0: float, wall: float = 0.103, roof: float = 0.130, soffit: float = 0.012) -> tuple[float, float]:

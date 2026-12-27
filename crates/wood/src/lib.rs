@@ -190,6 +190,8 @@ pub struct WallQuantity {
     pub judgements: Vec<Judgement>,
     /// 階と方向ごとの壁の配置の検討(四分割法)
     pub balances: Vec<Balance>,
+    /// 平屋とみなした側端部分の必要壁量の計算過程
+    pub balance_steps: Vec<Step>,
     /// 使った根拠(重複なし)
     pub sources: Vec<Source>,
     /// 計算の前提と、この版が確かめないこと
@@ -379,12 +381,12 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         }
     }
     let lines = [0, 1].map(|storey| wall_lines(&segments[storey]));
-    let balances = balance::balances(b, &steps, &segments, &lines);
+    let (balances, balance_steps) = balance::balances(b, &steps, &segments, &lines);
     if balances.iter().any(|x| x.checks.len() > 1) {
         used.push(UNCAPPED);
     }
     let mut sources = Vec::new();
-    let calculated = steps.iter().map(|s| s.source);
+    let calculated = steps.iter().chain(&balance_steps).map(|s| s.source);
     for s in calculated.chain([EXISTING, BALANCE]).chain(used) {
         if !sources.contains(&s) {
             sources.push(s);
@@ -418,6 +420,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         lines,
         judgements,
         balances,
+        balance_steps,
         sources,
         assumptions,
         ok,

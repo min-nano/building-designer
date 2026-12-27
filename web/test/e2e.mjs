@@ -281,7 +281,7 @@ try {
   await page.fill('#text', `${bare}${outer}${hipped.replace(/^R00 .*\n/m, '')}`);
   await page.waitForFunction(() => /RF[^R]*13\.25開いている/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#problems'), /surfaces\.RF.*屋外とつながっています/);
-  // 東の半分が平屋の建物。1階の必要壁量は、下屋の側端部分でも2階のある側と同じになる。壁量も配置も足りなければ、両方を知らせる
+  // 東の半分が平屋の建物。上に2階のない側端部分は、平屋の必要壁量で確かめる。壁量も配置も足りなければ、両方を知らせる
   const level = (id, role, load, [x0, x1], z) => `${id} = { role = "${role}", dead_load = "${load}",${role === '床' ? '' : ' thickness = 100,'} outline = [["${x0}", "Y1", "${z}"], ["${x1}", "Y1", "${z}"], ["${x1}", "Y5", "${z}"], ["${x0}", "Y5", "${z}"]] }\n`;
   const [west, east] = [['X1', 'X3'], ['X3', 'X5']];
   const upstairs = [['X1', 'Y1'], ['X3', 'Y1'], ['X3', 'Y5'], ['X1', 'Y5']];
@@ -290,8 +290,9 @@ try {
     + round.map((p, k) => wall(`E${k}`, p, round[(k + 1) % 4], ['1F土台', '2F梁'])).join('') + upstairs.map((p, k) => wall(`U${k}`, p, upstairs[(k + 1) % 4], ['2F梁', 'RFL'])).join('')
     + level('LR', '屋根', '瓦屋根', east, '2F梁') + level('RR', '屋根', '瓦屋根', west, 'RFL');
   await page.fill('#text', leanTo);
-  await page.waitForFunction(() => /壁の配置が偏っています/.test(document.getElementById('result').textContent));
-  assert.equal(new Set((await balance()).slice(0, 4).map((r) => r[2])).size, 1);
+  await page.waitForFunction(() => /平屋の値/.test(document.getElementById('balance')?.textContent));
+  assert.deepEqual((await balance()).map((r) => r[1]), ['上', '下', '左', '右(平屋の値)', '上', '下', '左', '右']);
+  assert.equal(await page.locator('#step-one-storey-lw-y2').count(), 1);
   assert.deepEqual(await page.locator('#result h2').allTextContents(), ['壁量が足りません(2階X方向、2階Y方向)', '壁の配置が偏っています(2階X方向、2階Y方向)']);
   await page.fill('#text', bare);
   await page.waitForFunction(() => !/外皮による/.test(document.getElementById('result').textContent));
