@@ -1,6 +1,6 @@
 # 見本。sample-2x2 と同じ建物を、モジュールに分けて書いたもの。
 format = 1
-import = ["frame.toml", "floor-1.toml", "floor-2.toml", "roof.toml", "envelope.toml"]  # 通り芯と高さ、1階、2階、小屋、外皮
+import = ["frame.toml", "floor-1.toml", "floor-2.toml", "roof.toml", "surfaces.toml"]  # 通り芯と高さ、1階、2階、小屋、面
 id = "sample-2x2"          # IFCの番号の元。物件ごとに変え、途中で変えない
 name = "見本 総2階 2間×2間"
 
@@ -15,7 +15,7 @@ scale = "auto"             # "1/100" のように選べる。auto は用紙に�
 
 # 重さ。集計の仕方ごとに表を分けて書き、aggregation で切り替える。使わない方の表は省ける
 [loads]
-aggregation = "actual"    # actual は実荷重(外皮と床の実際の面積から)、rectangle は長方形と仮定(表計算ツールの方法)
+aggregation = "actual"    # actual は実荷重(面と床の実際の面積から)、rectangle は長方形と仮定(表計算ツールの方法)
 
 # 実荷重を拾うときの重さ kN/m²。どの面積あたりかは項目ごとに違う。床と積載は、下の floor_specs と live_loads に書く
 [loads.actual]
@@ -26,7 +26,7 @@ ceiling_insulation = 0.10  # D1 天井断熱材。床面積あたり
 outer_wall = 0.60          # G2 外壁。壁面あたり
 wall_insulation = 0.07     # D3 外壁断熱材。壁面あたり
 window = 0.40              # D4 窓。開口面あたり
-inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m のときの値
+partition_wall = 0.30      # 間仕切壁。壁面あたり、両面の仕上げと下地を合わせた値
 
 # 長方形と仮定するときの重さ kN/m²。床と積載も、建物全体で1つずつ書く
 [loads.rectangle]

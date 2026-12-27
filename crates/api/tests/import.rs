@@ -88,7 +88,7 @@ fn a_member_knows_where_it_is_written() {
     assert!(f["roof.toml"].lines().nth(bar.place.line - 1).unwrap().starts_with("R5"));
     assert_eq!(
         a.files,
-        ["project.toml", "frame.toml", "floor-1.toml", "floor-2.toml", "roof.toml", "envelope.toml"]
+        ["project.toml", "frame.toml", "floor-1.toml", "floor-2.toml", "roof.toml", "surfaces.toml"]
     );
 }
 

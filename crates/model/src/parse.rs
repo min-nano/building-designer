@@ -109,7 +109,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let root = docs.root()?;
     let project = read_project(&root);
     let [grid, levels, layers, storeys] = ["grid", "levels", "layers", "storeys"].map(|key| root.table(key));
-    let tables = ["floors", "envelope", "members", "walls"].map(|key| root.optional_table(key));
+    let tables = ["floors", "surfaces", "members", "walls"].map(|key| root.optional_table(key));
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
     let [floor_specs, live_loads] = ["floor_specs", "live_loads"].map(|key| root.optional_table(key));
@@ -135,11 +135,11 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let live_loads = live_loads.map_or_else(Vec::new, |t| {
         t.rows(&mut places, |id, l| Some(LiveLoad { id: id.to_string(), seismic: l.weight("seismic")? }))
     });
-    let [floors, envelope, members, walls] = tables;
+    let [floors, surfaces, members, walls] = tables;
     let floors = floors.map_or_else(Vec::new, |t| {
         t.rows(&mut places, |id, f| read_floor(id, f, &frame, &spec_names, &live_names))
     });
-    let envelope = envelope.map_or_else(Vec::new, |t| t.rows(&mut places, |id, f| read_face(id, f, &frame)));
+    let surfaces = surfaces.map_or_else(Vec::new, |t| t.rows(&mut places, |id, f| read_face(id, f, &frame)));
     let members = members.map_or_else(Vec::new, |t| t.rows(&mut places, |id, m| read_member(id, m, &frame)));
     let walls =
         walls.map_or_else(Vec::new, |t| t.rows(&mut places, |id, w| read_wall(id, w, &frame, &specs)));
@@ -172,7 +172,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         floors,
         floor_specs,
         live_loads,
-        envelope,
+        surfaces,
         enclosure: None,
         members,
         walls,
