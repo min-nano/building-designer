@@ -1321,6 +1321,20 @@ fn an_attic_over_the_outside_needs_a_soffit() {
         );
         assert_eq!(stops(&files(&h.face("U", SOFFIT, &under(ROOF)))), []);
     }
+    // 1階の天井が、2階の張り出しの下まで出ている。向きは正しいので、範囲の誤りとして知らせる
+    let west_only = House::new(&[("F1", FIRST, west), ("F2", SECOND, FULL), ("RF", ROOF, FULL)])
+        .walls("A", west, FIRST, SECOND)
+        .walls("B", FULL, SECOND, ROOF)
+        .gable()
+        .face("U", SOFFIT, &under(SECOND))
+        .face(
+            "I",
+            INNER,
+            &[(1., 5., SECOND, 0.), (5., 5., SECOND, 0.), (5., 1., SECOND, 0.), (1., 1., SECOND, 0.)],
+        );
+    let s = stops(&west_only.files());
+    assert!(s.iter().any(|s| s.0 == "surfaces.I" && s.1.starts_with("内壁のうち 6.63 m²")), "{s:?}");
+    assert!(s.iter().all(|s| !s.1.contains("表と裏が逆です")), "{s:?}");
     // 建物の外に書いた天井は、重さを落とさずに止める
     let ceiling =
         [(11., 1., ROOF, -300.), (11., 5., ROOF, -300.), (12., 5., ROOF, -300.), (12., 1., ROOF, -300.)];
