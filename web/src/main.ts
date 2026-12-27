@@ -261,7 +261,7 @@ function balanceRows(b: Balance): (string | Node)[][] {
   const order: (0 | 1)[] = b.direction === 'x' ? [1, 0] : [0, 1];
   return b.checks.flatMap((c) => order.map((i, row) => [
     row ? '' : `${b.storey}階 ${b.direction.toUpperCase()}${c.is_uncapped ? '(倍率の上限なし)' : ''}`,
-    b.sides[i].name + (b.sides[i].is_one_storey ? '(平屋の値)' : ''),
+    b.sides[i].name,
     up(b.sides[i].required), down(c.existing[i]), c.sufficiency_text[i],
     ...(row ? ['', ''] : [c.ratio_text, el('span', { className: c.ok ? 'ok' : 'ng' }, c.ok ? 'OK' : 'NG')]),
   ]));
@@ -295,7 +295,7 @@ function drawResult() {
     ...(w.surface_loads.length ? [el('details', { id: 'surface-loads', open: open.has('surface-loads') },
       el('summary', {}, '面ごとの荷重'), table(['面', '固定荷重', '積載(地震用)', '地震力に入れる重さ [kN/m²]'], loadRows()), ...sharedChoices())] : []),
     el('h3', {}, '必要壁量の計算過程'),
-    ...[...w.steps, ...w.balance_steps].map((s) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
+    ...w.steps.map((s) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
       el('summary', {}, s.storey ? `${s.storey}階 ${s.title}` : s.title, el('b', {}, s.result)),
       el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
       el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`))),

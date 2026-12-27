@@ -197,7 +197,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         )?;
     }
     corrections(s, w)?;
-    placement_section(s, b, w, scale)?;
+    placement_section(s, b, w, scale);
     writeln!(s, "= 作成に使ったプログラムと入力\n")?;
     writeln!(s, "- みんなの建築設計 {version}(行列計算は使っていません)")?;
     writeln!(s, "- 入力ファイルの SHA-256: #{}", text(&spaced(meta.input_hash)))
@@ -351,12 +351,12 @@ fn balances(s: &mut String, all: &[Balance]) {
     }
 }
 
-/// 壁の配置の節。側端部分の図と床面積、平屋とみなした側端部分の必要壁量
-fn placement_section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt::Result {
+/// 壁の配置の節。側端部分の図と床面積の内訳
+fn placement_section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
     s.push_str("#pagebreak(weak: true)\n= 壁の配置(四分割法)\n\n");
     s.push_str(&format!(
         "濃い茶色が側端部分の床、黒い一点鎖線が屋内の範囲の端から 1/4 の線です。赤い形は検討する向きの耐力壁、丸囲みの数字は表の符号(図を通した番号)、寸法の単位は [mm] です。\
-         必要壁量は床面積 × #{}、存在壁量は側端部分にある耐力壁の壁量の合計で、結果は「判定」の表にあります。\n\n",
+         必要壁量は床面積 × #{}(階全体の値)、存在壁量は側端部分にある耐力壁の壁量の合計で、結果は「判定」の表にあります。\n\n",
         math("Lw")
     ));
     for (i, x) in w.balances.iter().enumerate() {
@@ -368,16 +368,6 @@ fn placement_section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32)
             b.report.paper.name
         ));
     }
-    if !w.balance_steps.is_empty() {
-        s.push_str("*上に2階のない側端部分の必要壁量*\n\n上に2階が少しもかからない側端部分では、2階建ての1階の値でなく、平屋とみなした値を使います。\n\n");
-    }
-    for x in &w.balance_steps {
-        step(s, x)?;
-    }
-    for (note, titles) in unverified(w.balance_steps.iter().map(|x| (x.source, x.source.title))) {
-        s.push_str(&format!("- #{}\n\n", text(&format!("根拠({}): {note}。", titles.join("、")))));
-    }
-    Ok(())
 }
 
 /// 床面積の段。代入の式の代わりに、算定範囲の図と長方形ごとの面積の表を示す
@@ -900,7 +890,7 @@ mod tests {
         let mut f = sample();
         let s = body(&f);
         assert!(s.contains("壁の配置(四分割法)も、各階・各方向とも基準を満たします。"));
-        assert!(!s.contains("上限なし") && !s.contains("上に2階のない側端部分"));
+        assert!(!s.contains("上限なし"));
         let row = "table.cell(rowspan: 2)[1階], table.cell(rowspan: 2)[X], [上], [3.31], [61.70], [204.4], [637.0], [3.11], table.cell(rowspan: 2)[0.71], table.cell(rowspan: 2)[OK], [下], [3.31], [61.70], [204.4], [455.0], [2.22], ";
         assert!(s.contains(row), "{s}");
         // 2階の壁を片側に寄せ、1階に倍率の和が 7 を超える所を作る
@@ -919,13 +909,13 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
-    /// 上に2階のない側端部分は、平屋とみなした計算を添える
+    /// 下屋の側端部分にも、階全体の床面積あたりの必要壁量を使う
     #[test]
-    fn a_side_under_a_lean_to_shows_its_own_requirement() {
+    fn a_side_under_a_lean_to_uses_the_whole_storey() {
         let (s, b, w) = with_lean_to();
-        assert_eq!(w.balance_steps.len(), 2);
-        assert!(s.contains("上に2階のない側端部分の必要壁量") && s.contains("独自の解釈"));
-        assert!(s.contains("(「階の上」の面積)"));
+        let first = w.balances.iter().filter(|x| x.storey == 1).flat_map(|x| &x.sides);
+        let whole = w.steps.iter().find(|x| x.id == "lw-1").unwrap().value;
+        assert!(first.clone().count() == 4 && first.clone().all(|side| side.per_area == whole));
         let (_, warnings) = typeset::typeset(s).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         // 図の右に入らなければ、表を図の下に置く

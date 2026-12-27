@@ -10,7 +10,7 @@
 use crate::geometry::{edges, inside};
 use crate::shape::{Vec3, cross, length, sub};
 use crate::units::{Mm, SquareMeter};
-use crate::{Area, Building, End, Floor, Half, Point, Rectangle, Region, SurfaceLoads, area};
+use crate::{Area, Building, End, Floor, Point, Rectangle, Region, SurfaceLoads, area};
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -464,36 +464,7 @@ pub(crate) fn enclosure(b: &Building) -> Option<Enclosure> {
         return None;
     }
     let model = Model::new(b);
-    Some(model.judge(b, None))
-}
-
-/// 平面の片側だけにある、面と床の面積。建物の一部が負担する重さを求めるのに使う。
-/// 片側に限るのは `floors` の `parts` と `thin`、`faces` だけで、階の判定は建物全体で行う
-pub fn enclosures_within(b: &Building, sides: &[Half]) -> Vec<Enclosure> {
-    let model = Model::new(b);
-    sides.iter().map(|side| model.judge(b, Some(side))).collect()
-}
-
-/// 鉛直な面が区切る線の上にあるとみなす離れ mm
-const ON_LINE: f64 = 1.0;
-
-/// 線の上の範囲を、平面の片側に入る割合ごとに分ける。区切る線の上にある面は、両側に半分ずつ入る
-fn shares(line: &Line, [low, high]: [f64; 2], within: Option<&Half>) -> Vec<([f64; 2], f64)> {
-    let Some(side) = within else { return vec![([low, high], 1.0)] };
-    let depth = |s: f64| {
-        let [x, y] = line.point(s);
-        side.depth(Point::new(x, y))
-    };
-    let (a, b) = (depth(low), depth(high));
-    if a.abs() < ON_LINE && b.abs() < ON_LINE {
-        return vec![([low, high], 0.5)];
-    }
-    let share = |v: f64| if v > 0.0 { 1.0 } else { 0.0 };
-    if a * b >= 0.0 {
-        return vec![([low, high], share(a + b))];
-    }
-    let middle = low + (high - low) * a / (a - b);
-    vec![([low, middle], share(a)), ([middle, high], share(b))]
+    Some(model.judge(b))
 }
 
 struct Model {
@@ -757,8 +728,7 @@ impl Model {
         reached
     }
 
-    /// `within` があれば、重さを求めるための面積を、平面の片側に限る
-    fn judge(&self, b: &Building, within: Option<&Half>) -> Enclosure {
+    fn judge(&self, b: &Building) -> Enclosure {
         // 上に面のない空間は、どれも空につながる
         let sky = (0..self.spaces.len()).filter(|&i| self.spaces[i].above.is_none());
         let outside = self.reach(sky, |_| true);
@@ -835,7 +805,6 @@ impl Model {
             if is == FloorUse::UnderAttic && outside[under].is_some() && !cell.is_thin() {
                 part.open_below.0 += area;
             }
-            let area = self.area_within(space.cell, within);
             add(&mut part.parts, is, area);
             if cell.is_thin() {
                 add(&mut part.thin, is, area);
@@ -889,8 +858,8 @@ impl Model {
         let owners = self.owners(b, &rooms, &outside, &layers);
         let none = vec![SquareMeter(0.0); b.storeys.len()];
         let mut faces = vec![FaceSpace { rooms: none.clone(), tops: none }; b.surfaces.len()];
-        self.weigh(b, &owners, within, &mut storeys, &mut faces);
-        let partitions_outside = self.weigh_partitions(b, &owners, within, &mut storeys, &mut faces);
+        self.weigh(b, &owners, &mut storeys, &mut faces);
+        let partitions_outside = self.weigh_partitions(b, &owners, &mut storeys, &mut faces);
         let overlaps =
             self.overlaps().into_iter().map(|pair| pair.map(|i| b.surfaces[i].id.clone())).collect();
         Enclosure { storeys, floors, faces, overlaps, partitions_outside }
@@ -1050,18 +1019,11 @@ impl Model {
         out
     }
 
-    /// 升の面積。`within` があれば、その側だけ
-    fn area_within(&self, cell: usize, within: Option<&Half>) -> f64 {
-        let cell = &self.cells[cell];
-        within.map_or_else(|| cell.area(), |side| area(&side.clip(&cell.outline())).0)
-    }
-
     /// 外壁と屋根の面積を、重さが入る階に分ける
     fn weigh(
         &self,
         b: &Building,
         owners: &[Option<Owner>],
-        within: Option<&Half>,
         storeys: &mut [StoreySpace],
         faces: &mut [FaceSpace],
     ) {
@@ -1076,16 +1038,12 @@ impl Model {
             let slope = (1.0 + sheet.z[0].powi(2) + sheet.z[1].powi(2)).sqrt();
             // 外へ傾いた壁のように、面の上が屋内のこともある
             let owner = [i, i + 1].into_iter().filter_map(|i| owners[i]).max_by_key(prefer);
-            parts[face].push((owner, sheet.at(center), self.area_within(space.cell, within) * slope));
+            parts[face].push((owner, sheet.at(center), self.cells[space.cell].area() * slope));
         }
         for (line, sides) in self.sides().into_iter().enumerate() {
             let walls: Vec<&Upright> = self.uprights.iter().filter(|w| w.line == line).collect();
             for (pair, span) in sides {
-                for (span, share) in shares(&self.lines[line], span, within) {
-                    self.upright_parts(&walls, span, &pair, owners, |w, (owner, z, area)| {
-                        parts[w.face].push((owner, z, area * share));
-                    });
-                }
+                self.upright_parts(&walls, span, &pair, owners, |w, part| parts[w.face].push(part));
             }
         }
         for ((face, parts), found) in b.surfaces.iter().zip(parts).zip(faces) {
@@ -1117,7 +1075,6 @@ impl Model {
         &self,
         b: &Building,
         owners: &[Option<Owner>],
-        within: Option<&Half>,
         storeys: &mut [StoreySpace],
         faces: &mut [FaceSpace],
     ) -> Vec<(String, SquareMeter)> {
@@ -1136,24 +1093,21 @@ impl Model {
                 let at = line.point((from + to) / 2.0);
                 let cells: Vec<usize> =
                     (0..self.cells.len()).filter(|&c| self.cells[c].is_near(at)).collect();
-                for (span, share) in shares(line, [*from, *to], within) {
-                    self.upright_parts(&[w], span, &cells, owners, |_, (owner, z, area)| {
-                        let area = area * share;
-                        if owner.is_none() {
-                            outside += area;
-                        }
-                        let Owner { storey, attic } = owner.unwrap_or_else(|| by_height(b, z));
-                        let into = &mut storeys[storey];
-                        if attic {
-                            into.attic_partition.0 += area;
-                            faces[w.face].tops[storey].0 += area;
-                        } else {
-                            into.partition.0 += area;
-                            faces[w.face].rooms[storey].0 += area;
-                            rooms[storey] += area;
-                        }
-                    });
-                }
+                self.upright_parts(&[w], [*from, *to], &cells, owners, |_, (owner, z, area)| {
+                    if owner.is_none() {
+                        outside += area;
+                    }
+                    let Owner { storey, attic } = owner.unwrap_or_else(|| by_height(b, z));
+                    let into = &mut storeys[storey];
+                    if attic {
+                        into.attic_partition.0 += area;
+                        faces[w.face].tops[storey].0 += area;
+                    } else {
+                        into.partition.0 += area;
+                        faces[w.face].rooms[storey].0 += area;
+                        rooms[storey] += area;
+                    }
+                });
             }
             // 縁が数 mm はみ出す分は、入力の端数として許す
             let around: f64 = edges(&w.outline).map(|(a, b)| (a.x.0 - b.x.0).hypot(a.y.0 - b.y.0)).sum();

@@ -1,8 +1,6 @@
 //! 壁の配置の検討(四分割法)。階と方向ごとに、両端 1/4 の側端部分の壁量充足率と壁率比を求める。
 
-use crate::seismic::{OneStorey, one_storey};
 use crate::{MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text};
-use bd_model::envelope::GAP;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::{Area, Building, Direction, EPS_MM, Half, Point, Rectangle, Region, Source};
 use serde::Serialize;
@@ -33,9 +31,7 @@ pub struct BalanceSide {
     /// 床のある範囲を分けた長方形。平面図で上から、左から
     pub parts: Vec<Rectangle>,
     pub area: SquareMeter,
-    /// 上に2階がないので、平屋の必要壁量を使うか
-    pub is_one_storey: bool,
-    /// 床面積あたりの必要壁量 cm/m²
+    /// 床面積あたりの必要壁量 cm/m²。階全体の値
     pub per_area: f64,
     pub required: WallCm,
     /// 範囲にある耐力壁の、通りの名前と壁量。位置の小さい順
@@ -129,25 +125,24 @@ fn uncapped(s: &Segment) -> f64 {
     if s.sum > MAX_MULTIPLIER + TOLERANCE { s.sum } else { s.multiplier }
 }
 
-/// 階と方向ごとの検討と、平屋とみなした側端部分の必要壁量の段。`whole` は建物全体の必要壁量の段
+/// 階と方向ごとの検討。`steps` は必要壁量の段で、床面積あたりの必要壁量は、下屋の側端部分でも階全体の値を使う
 pub(crate) fn balances(
     b: &Building,
-    whole: &[Step],
+    steps: &[Step],
     segments: &[Vec<Segment>; 2],
     lines: &[Vec<WallLine>; 2],
-) -> (Vec<Balance>, Vec<Step>) {
+) -> Vec<Balance> {
     let mut out = Vec::new();
-    let mut lean_to = Vec::new();
     for storey in [0, 1] {
         let parts = b.enclosure.iter().flat_map(|e| &e.storeys[storey].floor_parts);
         let corners: Vec<[Point; 4]> = parts.map(Rectangle::corners).collect();
         let floor: Region = corners.iter().map(<[Point; 4]>::as_slice).collect();
         let per_area = |s: &&Step| s.id == format!("lw-{}", storey + 1);
-        let per_area = whole.iter().find(per_area).map_or(0.0, |s| s.value);
+        let per_area = steps.iter().find(per_area).map_or(0.0, |s| s.value);
         for direction in [Direction::X, Direction::Y] {
-            let (axis, names) = match direction {
-                Direction::X => ("X", ["下", "上"]),
-                Direction::Y => ("Y", ["左", "右"]),
+            let names = match direction {
+                Direction::X => ["下", "上"],
+                Direction::Y => ["左", "右"],
             };
             let halves = halves(b, storey, direction);
             let sides = [0, 1].map(|i| {
@@ -156,44 +151,13 @@ pub(crate) fn balances(
                 let within: Region = [cover.as_slice()].into_iter().collect();
                 let parts = Area::of([&floor, &within], |[a, b]| a && b).rectangles();
                 let area = SquareMeter(parts.iter().map(|r| r.area().0).sum());
-                // 2階の外壁の、数 mm のずれの分は、2階がかかっているとみなさない
-                let upstairs = Area::of([&b.indoor(1), &within], |[a, b]| a && b).rectangles();
-                let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > GAP);
-                let is_one_storey = storey == 0 && !upstairs.iter().any(is_wide);
-                if is_one_storey && area.0 > 0.0 {
-                    lean_to.push((
-                        out.len(),
-                        OneStorey {
-                            half,
-                            name: format!("1階{axis}方向 側端部分({name})"),
-                            key: format!("{}{}", axis.to_lowercase(), if half.upper { 2 } else { 1 }),
-                            area: area.0,
-                        },
-                    ));
-                }
                 let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position);
                 let lines =
                     lines[storey].iter().filter(here).map(|l| (l.label.clone(), l.quantity)).collect();
-                BalanceSide {
-                    name,
-                    half,
-                    parts,
-                    area,
-                    is_one_storey,
-                    per_area,
-                    required: WallCm(per_area * area.0),
-                    lines,
-                }
+                BalanceSide { name, half, parts, area, per_area, required: WallCm(per_area * area.0), lines }
             });
             out.push(Balance { storey: storey + 1, direction, sides, checks: Vec::new(), ok: false });
         }
-    }
-    let (places, lean_to): (Vec<usize>, Vec<OneStorey>) = lean_to.into_iter().unzip();
-    let (found, steps) = one_storey(b, &lean_to, whole);
-    for ((place, side), per_area) in places.into_iter().zip(&lean_to).zip(found) {
-        let side = &mut out[place].sides[usize::from(side.half.upper)];
-        side.per_area = per_area;
-        side.required = WallCm(per_area * side.area.0);
     }
     for x in &mut out {
         let (direction, all) = (x.direction, &segments[x.storey - 1]);
@@ -210,12 +174,12 @@ pub(crate) fn balances(
         x.ok = checks.iter().all(|c| c.ok);
         x.checks = checks;
     }
-    (out, steps)
+    out
 }
 
 /// 検討の前提
 pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::FloorArea; 2]) -> Vec<String> {
-    let mut v = vec!["壁の配置(四分割法)の側端部分は、各階の床の高さでの屋内の範囲(吹抜けを含む)の両端から 1/4 の範囲です。必要壁量は地震力に対するもので、風圧力は見込みません。上に2階が少しでもかかる側端部分には、2階建ての1階の値を使います。偏心率を計算して確かめる方法には対応していません。".to_string()];
+    let mut v = vec!["壁の配置(四分割法)の側端部分は、各階の床の高さでの屋内の範囲(吹抜けを含む)の両端から 1/4 の範囲です。必要壁量は地震力に対するもので、風圧力は見込みません。床面積あたりの必要壁量は、上に2階のない下屋の側端部分でも、建物を一体とみなして階全体の値を使います。偏心率を計算して確かめる方法には対応していません。".to_string()];
     let mut on_line = Vec::new();
     for x in balances {
         for side in &x.sides {
