@@ -540,6 +540,11 @@ fn the_weights_follow_the_faces() {
         *t = t.lines().filter(|l| !l.starts_with("W2")).collect::<Vec<_>>().join("\n");
         let a = analyze(&f);
         let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?}", a.stops));
+        // 傾いた壁の下では小屋梁面が部屋より 3.64 m × 0.91 m 小さい。その分の天井の重さは、黙って落とさない
+        let open: Vec<_> =
+            w.assumptions.iter().filter(|a| a.contains("天井の重さを加えていません")).collect();
+        assert_eq!(open.len(), usize::from(second > 20.0), "{open:?}");
+        assert!(open.iter().all(|a| a.starts_with("2F の屋内のうち 3.31 m²")), "{open:?}");
         for (id, expected) in [("weight-1", first), ("weight-2", second)] {
             let v = w.steps.iter().find(|s| s.id == id).unwrap().value;
             assert!((v - expected).abs() < 1e-6 * expected, "{id}: {v} と {expected}");

@@ -580,6 +580,7 @@ try {
   const half = (id, a, b) => row.replace('F2 =', `${id} =`).replace('dead_load = "合板24", live_load = "居室"', 'import = "loads.toml"').replace(/outline.*/, (outline) => outline.replace(/X1|X5/g, (x) => (x === 'X1' ? a : b)));
   const shared = { 'project.toml': stock.replace(row, `${half('F2', 'X1', 'X3')}\n${half('F3', 'X3', 'X5')}`), 'loads.toml': 'dead_load = "モルタル"\nlive_load = "居室"\n' };
   await page.setInputFiles('#files', Object.entries(shared).map(([name, text]) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) })));
+  await page.click('#surface-loads summary');
   await page.waitForSelector('.shared');
   assert.match((await page.locator('.shared').allTextContents()).join(), /F2、F3 の固定荷重.*F2、F3 の積載/);
   await page.selectOption('#live_load-F2', '書庫');

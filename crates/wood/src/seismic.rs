@@ -471,6 +471,19 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
             v.insert(0, format!("{} には間仕切壁が書かれていないので、その重さは 0 です。書き忘れなら、必要壁量が小さく出ています。surfaces に、役割が間仕切壁の面を書いてください。", none.join("、")));
         }
     }
+    if b.loads.aggregation == Aggregation::Actual {
+        // 勾配天井なら面がなくてよく、小屋梁面の書き忘れと区別できない
+        let [second, roof] = [0, 1].map(|i| b.layer_region(b.storeys[i].upper_layer));
+        let rooms = [
+            Area::of([&b.indoor(0), &b.indoor(1), &second, &roof], |[here, upstairs, floor, roof]| {
+                here && !upstairs && !floor && !roof
+            }),
+            Area::of([&b.indoor(1), &roof], |[here, roof]| here && !roof),
+        ];
+        for (s, open) in b.storeys.iter().zip(rooms).filter(|(_, a)| a.area().0 >= 0.005) {
+            v.insert(0, format!("{} の屋内のうち {:.2} m² は、上に小屋梁面が書かれていないので、天井の重さを加えていません。勾配天井なら、天井の重さを屋根の固定荷重に含めてください。小屋梁面の書き忘れなら、必要壁量が小さく出ています。", s.name, open.area().0));
+        }
+    }
     // 面のうち、指定した使われ方の部分があるものの id と、面積の合計
     let parts = |layer: usize, of: FloorUse| {
         let here = found.floors.iter().zip(&b.floors).filter(|(_, f)| b.layer_of(f.height) == Some(layer));
