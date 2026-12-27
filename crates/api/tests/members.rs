@@ -154,6 +154,131 @@ P2 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"]
     }
 }
 
+/// 床大梁 G5(せい 270)の下に納まらない壁は、つぶれた形を書き出さずに誤りにする
+#[test]
+fn a_wall_needs_height_below_the_beam() {
+    let columns = TALL.replace("RFL", "2F梁");
+    let low = |spec: &str, height: f64| {
+        let rest = match spec {
+            "N" | "A" => ", side = \"+Y\"",
+            "B" => ", foot = \"from\"",
+            _ => "",
+        };
+        let wall = format!(
+            r#"Q1 = {{ spec = "{spec}", from = ["X2", "Y3"], to = ["X3", "Y3"], bottom = {{ level = "2F梁", offset = -{height} }}, top = "2F梁"{rest} }}"#
+        );
+        let mut f = with(&columns, &wall);
+        let p = f.get_mut("project.toml").unwrap();
+        *p = p.replace(
+            "[wall_specs]\n",
+            "[wall_specs]\nN = { type = \"plywood\", mount = \"inset\", thickness = 9, nail = \"CN50\", spacing = [75, 150] }\nK = { type = \"example-damper\" }\n",
+        );
+        f
+    };
+    // 真壁の面材は、梁の下に高さが残ればよい。筋かいは断面のせい 90、ダンパーは箱の高さ 300 も要る
+    for (spec, short, enough) in [
+        ("N", [200.0, 270.0], 300.0),
+        ("B", [270.0, 350.0], 370.0),
+        ("C", [270.0, 350.0], 370.0),
+        ("K", [400.0, 570.0], 600.0),
+    ] {
+        for height in short {
+            let f = low(spec, height);
+            let m = messages(&f);
+            assert_eq!(m.len(), 1, "{spec} {height} {m:?}");
+            assert!(m[0].starts_with("walls.Q1: ") && m[0].contains("せい 270 mm を引くと"), "{m:?}");
+            assert!(ifc(&f, Timestamp { unix_seconds: 0 }).is_err());
+        }
+        let f = low(spec, enough);
+        assert!(messages(&f).is_empty(), "{spec} {:?}", messages(&f));
+        assert!(!ifc(&f, Timestamp { unix_seconds: 0 }).unwrap().contains("(NaN"));
+    }
+    // 壁に沿うせい 120 の梁があれば、端の柱に直交する G5 のせいは関係しない。
+    // G5 の幅が柱の面からはみ出すときは、その下に納まる高さが要る
+    let beam = |id: &str, from: &str, to: &str| {
+        format!(
+            r#"{id} = {{ role = "床小梁", from = {from}, to = {to}, alignment = "top", size = [120, 120] }}"#
+        )
+    };
+    let deep = |from: &str, to: &str| beam("G7", from, to).replace("[120, 120]", "[150, 390]");
+    let (x1, x2, x3) = (r#"["X1", "Y3", "2F梁"]"#, r#"["X2", "Y3", "2F梁"]"#, r#"["X3", "Y3", "2F梁"]"#);
+    let half = r#"{ at = ["X2", "Y3", "2F梁"], offset = [300, 0, 0] }"#;
+    let jointed = format!("{}\n{}", beam("G8", x3, half), beam("G9", x2, half));
+    for (beams, width, fits) in [
+        (beam("G9", x3, x1), 120, true),
+        (jointed, 120, true),
+        (beam("G9", x2, half), 120, true),
+        // 柱の外面に寄せた、幅の狭い梁
+        (
+            beam("G9", x3, x1).replace("size = [120, 120]", "offset = [0, 7.5, 0], size = [105, 120]"),
+            120,
+            true,
+        ),
+        // 断面の中心で高さを書いた梁
+        (
+            beam("G9", x3, x1)
+                .replace(r#"alignment = "top""#, r#"alignment = "center", offset = [0, 0, -60]"#),
+            120,
+            true,
+        ),
+        // 壁に沿う梁がなければ、端の柱に載る G5 を数える
+        (String::new(), 120, false),
+        // 壁の線の上で外へ延びる深い梁は関係しない。斜めに載る梁は、壁の側へはみ出すときだけ数える
+        (format!("{}\n{}", beam("G8", x3, x2), deep(x2, r#"["X1", "Y3", "2F梁"]"#)), 120, true),
+        (format!("{}\n{}", beam("G9", x3, x1), deep(x2, r#"["X3", "Y5", "2F梁"]"#)), 120, false),
+        (
+            format!(
+                "{}\n{}",
+                beam("G9", x3, x1),
+                deep(x2, r#"["X1", "Y5", "2F梁"]"#).replace("[150,", "[120,")
+            ),
+            120,
+            true,
+        ),
+        // 柱の面から面までで書いた梁
+        (
+            beam(
+                "G9",
+                r#"{ at = ["X2", "Y3", "2F梁"], offset = [60, 0, 0] }"#,
+                r#"{ at = ["X3", "Y3", "2F梁"], offset = [-60, 0, 0] }"#,
+            ),
+            120,
+            true,
+        ),
+        (beam("G9", x3, x1), 180, false),
+    ] {
+        let mut f = low("N", 250.0);
+        let t = f.get_mut("floor-1.toml").unwrap();
+        *t = t.replace("[members]\n", &format!("[members]\n{beams}\n"));
+        let t = f.get_mut("floor-2.toml").unwrap();
+        assert_eq!(t.matches("size = [120, 270]").count(), 1);
+        *t = t.replace("size = [120, 270]", &format!("size = [{width}, 270]"));
+        let a = analyze(&f);
+        let depth = a.bars.iter().find(|b| b.item == "walls.Q1").map(|b| b.depth);
+        assert_eq!(depth, fits.then_some(250.0 - 120.0), "{beams} {width} {:?}", a.diagnostics);
+    }
+    // 柱の間に隙間のない短い壁
+    let mut f = low("B", 200.0);
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t.replace(r#"["X3", "Y3""#, r#"["X2", "Y3""#);
+    *t = t.replace(r#"P2 = { role = "柱", "#, r#"P2 = { role = "柱", offset = [100, 0, 0], "#);
+    *t =
+        t.replace(r#"to = ["X2", "Y3"], bottom"#, r#"to = { at = ["X2", "Y3"], offset = [100, 0] }, bottom"#);
+    *t = t.replace("[members]\n", &format!("[members]\n{}\n", deep(x1, x3)));
+    let m = messages(&f);
+    assert!(m.len() == 1 && m[0].contains("せい 390 mm を引くと"), "{m:?}");
+    // 上に横架材が載らない腰壁
+    let f = low("K", 200.0);
+    let wainscot = f["floor-1.toml"].replace(
+        r#"bottom = { level = "2F梁", offset = -200 }, top = "2F梁""#,
+        r#"bottom = "1F土台", top = { level = "1F土台", offset = 200 }"#,
+    );
+    let m = messages(&f.into_iter().chain([("floor-1.toml".to_string(), wainscot)]).collect());
+    assert!(m.len() == 1 && m[0].contains("高さが、200 mm で、仕様 K"), "{m:?}");
+    // 大壁の面材は横架材の天端から天端まで張るので、低くても形になる
+    assert!(messages(&low("A", 200.0)).is_empty());
+}
+
 /// 3階建てでは、通し柱が何階までかを区別できる。壁量計算は対応していないと知らせる
 #[test]
 fn three_storeys_are_read_but_not_calculated() {
