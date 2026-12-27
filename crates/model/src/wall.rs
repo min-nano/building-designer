@@ -67,6 +67,11 @@ pub trait WallElement: Debug + Send + Sync {
         false
     }
 
+    /// 筋かいの種類。柱の引抜き力は、筋かいの傾く向きで変わるので、N値計算の補正に使う。筋かいでなければ None
+    fn brace(&self) -> Option<Brace> {
+        None
+    }
+
     /// 告示の併用の決まり(両面の面材と筋かい1組まで、和の上限 7)で重ねてよいか。
     /// false なら、重ねるには入力の `wall_combinations` がいる
     fn combines_by_notification(&self) -> bool {
@@ -105,6 +110,27 @@ pub enum Layer {
     Brace,
     /// 軸組の中に納まる、そのほかのもの
     Frame,
+}
+
+/// N値計算で見る、筋かいの種類
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Brace {
+    pub class: BraceClass,
+    pub is_crossed: bool,
+}
+
+/// 筋かいの断面の区分。N値計算の補正値の表の欄に当たる
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BraceClass {
+    /// 木材 15×90 以上か、径 9 mm 以上の鉄筋
+    Timber15,
+    /// 木材 30×90 以上
+    Timber30,
+    /// 木材 45×90 以上
+    Timber45,
+    /// 木材 90×90 以上
+    Timber90,
 }
 
 /// 平面図の縮尺と、つぶれないように決めた大きさの下限

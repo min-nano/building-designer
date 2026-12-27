@@ -2,7 +2,7 @@
 
 ## 計算
 
-[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs) の期待値にしています。
+[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs)、[crates/api/tests/joints.rs](../crates/api/tests/joints.rs) の期待値にしています。
 
 外壁、屋根、間仕切壁の面積は、寸法から手で起こした式で求め、Rust の分け方は使いません。
 
@@ -35,9 +35,28 @@
 
 存在壁量と、通りごとの集計は手計算です。見本の1階X方向は 91 × 2.5 × 3 + 91 × (2.5 + 2.0) = 1092.0 cm です。
 
-検算は同じ資料から式を起こしているため、**式そのものの誤りは見つけられません**。公的な計算例や、ほかの計算プログラムの結果との照合は、まだ行っていません。
+検算は同じ資料から式を起こしているため、**式そのものの誤りは見つけられません**。必要壁量と存在壁量は、公的な計算例との照合をまだ行っていません。
 
 長方形と仮定する集計は、実物の表計算ツール(在来軸組工法用 ver1.2、2階建て)と照合しました。屋根・外壁・太陽光・断熱材の重さ、床面積、階高、Co を変えた 60 通りをツールに入れ、LibreOffice で計算し直した結果を [crates/wood/tests/spreadsheet.csv](../crates/wood/tests/spreadsheet.csv) に置いています。床面積あたりの必要壁量はすべて同じで、各階が負担する重さの差は、1階の床面積あたり 10⁻⁹ kN/m² 未満です。60 通りには、2階の床面積が1階より大きい場合も含みます。吹抜けのある建物は、吹抜けを除いた床面積だけを使う同じ式です。
+
+### 柱頭・柱脚の接合部
+
+| 建物と柱 | N値 | 接合方法 |
+|---|---|---|
+| 見本の1階 X1Y5(出隅、面材と片筋かい、上端が付く) X | 5.00 | ぬ |
+| 見本の1階 X2Y5(下端が付く) X | 1.65 | へ |
+| 見本の1階 X5Y5(出隅、たすき掛け) Y | 4.20 | り |
+| 見本の1階 X1Y3(両側に同じ壁) Y | −0.35 | 2階の柱に合わせて ろ |
+| 見本の2階の出隅、その他 | 1.60、0.65 | ほ、ろ |
+| 見本の X1〜X2・Y5 を面材2面とたすき掛け(倍率の和 9.0)にしたときの X2Y5 | 4.15 | り |
+| 同じ壁の X1Y5(出隅) | 8.20 | 表の範囲を超える |
+| 見本の1階の階高を 3.4 m にしたときの X1Y5 | 5.90963 | 表の範囲を超える |
+| 見本の X3〜X5 を平屋にしたときの X5Y5(下屋の出隅、たすき掛け) Y | 2.80 | と |
+| 同じ建物の X3Y1(2階の出隅と、同じ梁に載る2階の柱2本を受ける) Y | 2.90 | ち |
+
+倍率の和 9.0 の X2Y5 は、上限 7 をかけると 3.15 で、1つ弱い「ち」になります。上限をかけていないことを、この値で確かめています。
+
+式と補正値は、審査マニュアルの正誤表にある計算例とも照合しました(2026-12-27)。別に書いた使い捨てのスクリプトに計算例の壁を入れ、補正値と A は 123 行、1階のN値は 54 行が、計算例の値と一致しました。Rust には計算例の全部は入れていません。補正値の表は [crates/wood/src/joints.rs](../crates/wood/src/joints.rs) のテストで確かめています。
 
 ## 外皮による屋内の判定
 
@@ -49,7 +68,7 @@
 
 ## 画面
 
-[web/test/e2e.mjs](../web/test/e2e.mjs) が、Chromium で、計算結果の表示、3Dでの部材の選択と寸法の変更、誤りの表示、IFC と PDF の書き出し、スマートフォンの幅での表示を確かめます。3Dの操作(マウス、ホイール、キー、タッチ)と、書き出しの失敗、3Dや保存を使えない環境での動きも、ブラウザで作ったイベントで確かめます。Safari と、実機のタッチ操作は確かめていません。
+[web/test/e2e.mjs](../web/test/e2e.mjs) が、Chromium で、計算結果と接合部の表示、3Dでの部材の選択と寸法の変更、誤りの表示、IFC と PDF の書き出し、スマートフォンの幅での表示を確かめます。3Dの操作(マウス、ホイール、キー、タッチ)と、書き出しの失敗、3Dや保存を使えない環境での動きも、ブラウザで作ったイベントで確かめます。Safari と、実機のタッチ操作は確かめていません。
 
 ## テストカバレッジ
 

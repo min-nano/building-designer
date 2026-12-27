@@ -1,6 +1,6 @@
 import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Bar, Files, Place } from './types';
+import type { Aggregation, Analysis, Bar, Connection, Files, Joints, Place } from './types';
 import { LAYERS, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -256,6 +256,21 @@ function enclosure(): Node[] {
   ];
 }
 
+/** 柱頭と柱脚の接合部。式と途中の値は計算書に書く */
+function jointTables({ columns, undecided }: Joints): Node[] {
+  const n = (v: number) => (Math.ceil(v * 100 - 1e-6) / 100).toFixed(2);
+  const end = (c: Connection | null) => (!c ? '—' : c.symbol ? `${c.symbol}(${c.strength.toFixed(1)} kN)`
+    : el('span', { className: 'ng' }, `表の範囲を超える(${up(c.strength)} kN)`));
+  return [
+    el('h3', {}, '柱頭・柱脚の接合部(N値計算法)'),
+    el('p', {}, '壁の倍率は、上限(7)をかける前の実際の和を使っています。符号は平12建告1460号 表三、( ) は必要耐力です。通し柱の、継ぎ目のない側は — です。'),
+    ...undecided.map((u) => el('p', { className: 'ng' }, u.message)),
+    ...[1, 0].flatMap((i) => [table([`${i + 1}階の柱`, '位置', 'N値', '柱頭', '柱脚'], columns[i]!.map((c) => [
+      c.columns.join('、'), c.at.join(' ') + (c.is_corner ? '(出隅)' : ''),
+      c.checks.map((x) => `${x.direction.toUpperCase()} ${n(x.n)}`).join('、'), end(c.head), end(c.foot)])), el('br')]),
+  ];
+}
+
 function drawResult() {
   const w = analysis.wall_quantity, box = $('result');
   if (!w) {
@@ -269,7 +284,8 @@ function drawResult() {
   const ng = w.judgements.filter((j) => !j.ok);
   const nodes: Node[] = [
     el('h2', { className: w.ok ? 'ok' : 'ng' }, w.ok ? '壁量は足りています' : `壁量が足りません(${ng.map((j) => `${j.storey}階${j.direction.toUpperCase()}方向`).join('、')})`),
-    el('p', {}, '確かめたのは壁量だけです。壁の配置や柱、接合部、基礎は計算していません。'),
+    el('p', {}, '確かめたのは壁量と、柱頭・柱脚の接合部だけです。壁の配置や柱の小径、基礎は計算していません。'),
+    ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
     loadAggregation(),
     reportSetup(),
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
@@ -288,9 +304,10 @@ function drawResult() {
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
       r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),
+    ...jointTables(w.joints),
     ...enclosure(),
     el('h3', {}, '前提と、確かめていないこと'),
-    el('ul', {}, ...w.assumptions.map((a) => el('li', {}, a))),
+    el('ul', {}, ...[...w.assumptions, ...w.joints.assumptions].map((a) => el('li', {}, a))),
   ];
   box.replaceChildren(...nodes);
 }

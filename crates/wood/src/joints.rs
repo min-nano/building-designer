@@ -1,0 +1,660 @@
+//! 柱頭・柱脚の接合部。N値計算法で、必要な接合方法を告示の表から選ぶ。
+//!
+//! 倍率は、存在壁量で使う上限(7)をかける前の、実際の和を使う。上限をかけると引抜き力を小さく見積もる。
+
+use crate::{Stop, TOLERANCE, WallRow, line_label};
+use bd_model::shape::placement;
+use bd_model::wall::{Brace, BraceClass};
+use bd_model::{
+    Alignment, BraceFoot, Building, Direction, EPS_MM, Member, MemberRole, Point, Region, Source, Wall,
+};
+use serde::Serialize;
+use std::fmt::Write;
+
+const FORMULA: Source = Source {
+    title: "平12建告1460号 第二号、国土交通省 木造一戸建て住宅(軸組構法)等の確認申請・審査マニュアル(2024年11月 第3版)101頁",
+    checked_on: "2026-12-27",
+    unverified: "式と係数はマニュアルで確認。令和6年の改正の後の告示の本文は未確認",
+};
+const CORRECTION: Source =
+    Source {
+        title: "同マニュアル 102頁 表3-14(筋かいの補正値)", checked_on: "2026-12-27", unverified: ""
+    };
+const CONNECTION: Source = Source {
+    title: "平12建告1460号 表三、同マニュアル 55頁(N値の区分)、105頁 表3-16(必要耐力)",
+    checked_on: "2026-12-27",
+    unverified: "",
+};
+const MULTIPLIER: Source = Source {
+    title: "国住指第425号(令和7年3月17日)5頁(接合部は実態上の倍率のみで検証)、国土交通省 改正説明資料(令和6年6月27日)38頁(筋かいは αh で低減した倍率)",
+    checked_on: "2026-12-27",
+    unverified: "筋かいの補正値も αh で低減するかは、記載が見つからない",
+};
+
+/// 階高をそのまま使い始める高さと、N値の式の元になる高さ mm
+const TALL: f64 = 3_200.0;
+const STANDARD_HEIGHT: f64 = 2_700.0;
+
+/// 出隅かどうかと、上に2階があるかを調べる点の、柱の芯からの距離 mm(X方向とY方向)。
+/// 外皮の面を柱の芯からずらして書いても、同じ結果になるように離す。半間より狭い
+const PROBE: f64 = 300.0;
+
+/// N値 1 に当たる引張力 kN(1.96 kN/m × 2.7 m)
+const KN_PER_N: f64 = 1.96 * 2.7;
+
+/// 告示の表三の接合方法1つ
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Method {
+    pub symbol: &'static str,
+    /// 使えるN値の上限
+    pub most: f64,
+    /// 必要耐力 kN
+    pub strength: f64,
+    /// 代表的な金物など。同等以上のものでもよい
+    pub name: &'static str,
+}
+
+const fn method(symbol: &'static str, most: f64, strength: f64, name: &'static str) -> Method {
+    Method { symbol, most, strength, name }
+}
+
+/// 弱い順
+pub const METHODS: [Method; 10] = [
+    method("い", 0.0, 0.0, "短ほぞ差し、かすがい打ち"),
+    method("ろ", 0.65, 3.4, "長ほぞ差し込み栓打ち、L字型のかど金物"),
+    method("は", 1.0, 5.1, "T字型のかど金物、山形プレート"),
+    method("に", 1.4, 7.5, "羽子板ボルト、短ざく金物(スクリュー釘なし)"),
+    method("ほ", 1.6, 8.5, "羽子板ボルト、短ざく金物(スクリュー釘あり)"),
+    method("へ", 1.8, 10.0, "引き寄せ金物 10 kN"),
+    method("と", 2.8, 15.0, "引き寄せ金物 15 kN"),
+    method("ち", 3.7, 20.0, "引き寄せ金物 20 kN"),
+    method("り", 4.7, 25.0, "引き寄せ金物 25 kN"),
+    method("ぬ", 5.6, 30.0, "引き寄せ金物 15 kN を2組"),
+];
+
+/// 必要な接合方法
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Connection {
+    /// 告示の表三の符号。N値が表の範囲を超えれば None
+    pub symbol: Option<&'static str>,
+    /// 必要耐力 kN。表の範囲を超えれば、N値から求めた引張力
+    pub strength: f64,
+}
+
+fn connection(n: f64) -> Connection {
+    let found = METHODS.iter().find(|m| n <= m.most + TOLERANCE);
+    found.map_or(Connection { symbol: None, strength: n * KN_PER_N }, |m| Connection {
+        symbol: Some(m.symbol),
+        strength: m.strength,
+    })
+}
+
+/// 筋かいの、柱に取り付く端
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum End {
+    /// 上端が柱頭に付く
+    Top,
+    /// 下端が柱脚に付く
+    Foot,
+    /// たすき掛け
+    Both,
+}
+
+/// 柱の片側に取り付く耐力壁
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Side {
+    /// 倍率の和。上限をかけず、階高による低減はかけた値
+    pub multiplier: f64,
+    pub brace: Option<(BraceClass, End)>,
+    pub walls: Vec<String>,
+}
+
+/// N値の式の (A × B) × H/2.7 の項
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Term {
+    /// 項を求めた階にある柱の位置の、部材の id
+    pub columns: Vec<String>,
+    /// 座標の小さい側と大きい側
+    pub sides: [Side; 2],
+    pub correction: f64,
+    /// 倍率の差に補正値を足した値。負になれば 0 とする
+    pub a: f64,
+    pub is_corner: bool,
+    pub b: f64,
+    /// 横架材の天端の間の距離 mm。壁が付かなければ None
+    pub height: Option<f64>,
+    /// H/2.7。3.2 m 以下では 1
+    pub height_ratio: f64,
+}
+
+impl Term {
+    fn value(&self) -> f64 {
+        self.a * self.b * self.height_ratio
+    }
+}
+
+/// 1方向のN値
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Check {
+    pub direction: Direction,
+    pub term: Term,
+    /// 受ける2階の柱の項(A2)。2本以上あれば、すべてを足す
+    pub upper: Vec<Term>,
+    /// 鉛直荷重による押さえの効果
+    pub l: f64,
+    pub n: f64,
+}
+
+/// 柱1本の、1つの階の接合部
+#[derive(Debug, Clone, Serialize)]
+pub struct ColumnJoint {
+    /// 部材の id。上下に継いでいれば、低い順に複数
+    pub columns: Vec<String>,
+    /// X通りとY通りの名前
+    pub at: [String; 2],
+    pub position: Point,
+    pub is_corner: bool,
+    /// 上に2階があるか。2階の柱では false
+    pub has_storey_above: bool,
+    pub checks: Vec<Check>,
+    /// 方向ごとのN値の大きい方
+    pub n: f64,
+    /// 柱頭と柱脚。上下の階でつながる接合部は、大きい方にそろえる。通し柱の、継ぎ目のない側は None
+    pub head: Option<Connection>,
+    pub foot: Option<Connection>,
+}
+
+/// 接合部を決められない柱
+pub type Undecided = Stop;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Joints {
+    /// 1階、2階の、耐力壁の付く柱と、耐力壁の付く2階の柱を受ける1階の柱
+    pub columns: [Vec<ColumnJoint>; 2],
+    pub undecided: Vec<Undecided>,
+    pub sources: Vec<Source>,
+    pub assumptions: Vec<String>,
+    /// すべての柱の接合方法が、告示の表三から決まったか
+    pub ok: bool,
+}
+
+/// 同じ位置に立つ、1つの階の柱
+struct Post<'a> {
+    position: Point,
+    members: Vec<&'a Member>,
+    /// 1階の下から2階の上の横架材まで、継がずに通るか
+    is_through: bool,
+    /// 階の上の横架材まで届くか。途中で終わる束は、上の階の柱を支えない
+    is_full: bool,
+    is_corner: bool,
+}
+
+impl Post<'_> {
+    fn ids(&self) -> Vec<String> {
+        self.members.iter().map(|m| m.id.clone()).collect()
+    }
+}
+
+/// 柱のまわりの4か所(左下、右下、左上、右上)が範囲に入るか
+fn around(region: &Region, p: Point) -> [bool; 4] {
+    [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+        .map(|(x, y)| region.contains_point(p.x.0 + x * PROBE, p.y.0 + y * PROBE))
+}
+
+/// 1か所だけが屋内か、角どうしが触れるように向かい合う2か所だけが屋内なら出隅
+fn is_corner(region: &Region, p: Point) -> bool {
+    let inside = around(region, p);
+    let count = inside.iter().filter(|v| **v).count();
+    count == 1 || inside == [true, false, false, true] || inside == [false, true, true, false]
+}
+
+/// 層の横架材と、その天端の高さ mm
+fn beams(b: &Building, layer: usize) -> impl Iterator<Item = (&Member, f64)> {
+    let [low, high] = b.layer_range(layer);
+    let beams = b.members.iter().filter(|m| matches!(m.role, MemberRole::Beam(_)) && m.is_horizontal());
+    beams
+        .map(|m| {
+            let rise = if m.alignment == Alignment::Center { m.size[1].0 / 2.0 } else { 0.0 };
+            (m, m.from.height.z.0 + rise)
+        })
+        .filter(move |(_, top)| low.0 - EPS_MM < *top && *top < high.0 + EPS_MM)
+}
+
+/// `p` に立つ柱の上端 `top` が、層の横架材まで届くか。天端のほか、横架材の下端で止めた柱も届くとみなす
+fn reaches(b: &Building, layer: usize, p: Point, top: f64) -> bool {
+    let is_on = |m: &Member| {
+        let [(ax, ay), (bx, by)] = [m.from.at, m.to.at].map(|q| (q.x.0 - p.x.0, q.y.0 - p.y.0));
+        let length = (bx - ax).hypot(by - ay);
+        // 柱の芯が、横架材の両端の間にあり、横架材の線の上にある
+        (ax * by - ay * bx).abs() < EPS_MM * length && ax.hypot(ay) + bx.hypot(by) < length + EPS_MM
+    };
+    top > b.layer_range(layer)[0].0 - EPS_MM
+        || beams(b, layer).any(|(m, high)| is_on(m) && high - m.size[1].0 < top + EPS_MM)
+}
+
+fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
+    let indoor = b.indoor(storey);
+    let other: Vec<&str> = b.storey_columns(1 - storey).map(|m| m.id.as_str()).collect();
+    let top = |m: &Member| m.range()[1].0;
+    let mut out: Vec<Post> = Vec::new();
+    for m in b.storey_columns(storey) {
+        let i = out.iter().position(|p| p.position.same(m.from.at)).unwrap_or_else(|| {
+            let is_corner = is_corner(&indoor, m.from.at);
+            out.push(Post {
+                position: m.from.at,
+                members: Vec::new(),
+                is_through: false,
+                is_full: false,
+                is_corner,
+            });
+            out.len() - 1
+        });
+        out[i].members.push(m);
+        // 上の階の途中で終わる柱は、通し柱にしない
+        out[i].is_through |=
+            other.contains(&m.id.as_str()) && reaches(b, b.storeys[1].upper_layer, m.from.at, top(m));
+        out[i].is_full |= reaches(b, b.storeys[storey].upper_layer, m.from.at, top(m));
+    }
+    for p in &mut out {
+        p.members.sort_by(|a, b| a.range()[0].0.total_cmp(&b.range()[0].0));
+    }
+    // 計算書では、図の左上から順に並べる
+    out.sort_by(|a, b| {
+        b.position.y.0.total_cmp(&a.position.y.0).then(a.position.x.0.total_cmp(&b.position.x.0))
+    });
+    out
+}
+
+/// 壁に沿う位置と、直交する位置
+fn split(direction: Direction, p: Point) -> (f64, f64) {
+    match direction {
+        Direction::X => (p.x.0, p.y.0),
+        Direction::Y => (p.y.0, p.x.0),
+    }
+}
+
+fn term(b: &Building, walls: &[(&Wall, &WallRow)], post: &Post, direction: Direction) -> Term {
+    let (along, across) = split(direction, post.position);
+    let mut sides = [Side::default(), Side::default()];
+    let mut height: Option<f64> = None;
+    for (w, row) in walls.iter().filter(|(w, _)| w.direction == direction) {
+        let ([start, end], line) = w.span();
+        if (line - across).abs() >= EPS_MM {
+            continue;
+        }
+        // 途中の柱では、同じ壁が両側に付く
+        let is_beside =
+            [start < along - EPS_MM && along < end + EPS_MM, start < along + EPS_MM && along < end - EPS_MM];
+        for (side, _) in sides.iter_mut().zip(is_beside).filter(|(_, is)| *is) {
+            side.multiplier += row.multiplier;
+            side.walls.push(w.id.clone());
+            let brace = b.wall_spec(&w.spec).and_then(|s| s.element.brace());
+            side.brace = brace.map(|x| (x.class, brace_end(x, w, post.position))).or(side.brace);
+            // 段差のある所で両側の高さが違えば、高い方による
+            let h = placement(b, w).storey_height;
+            height = Some(height.map_or(h, |v| v.max(h)));
+        }
+    }
+    let correction = correction(sides[0].brace, sides[1].brace);
+    // 負の値で押さえの効果を増やさない
+    let a = ((sides[0].multiplier - sides[1].multiplier).abs() + correction).max(0.0);
+    let height_ratio = height.filter(|h| *h > TALL + EPS_MM).map_or(1.0, |h| h / STANDARD_HEIGHT);
+    let b = if post.is_corner { 0.8 } else { 0.5 };
+    Term { columns: post.ids(), sides, correction, a, is_corner: post.is_corner, b, height, height_ratio }
+}
+
+fn brace_end(brace: Brace, w: &Wall, at: Point) -> End {
+    let foot = match w.foot {
+        Some(BraceFoot::From) => w.from,
+        Some(BraceFoot::To) => w.to,
+        None => return End::Both,
+    };
+    if brace.is_crossed {
+        End::Both
+    } else if foot.same(at) {
+        End::Foot
+    } else {
+        End::Top
+    }
+}
+
+/// 筋かいの補正値(表3-14)。左右を入れ替えても同じ
+fn correction(left: Option<(BraceClass, End)>, right: Option<(BraceClass, End)>) -> f64 {
+    let index = |class| match class {
+        BraceClass::Timber15 => 0,
+        BraceClass::Timber30 => 1,
+        BraceClass::Timber45 => 2,
+        BraceClass::Timber90 => 3,
+    };
+    // 上端が柱に付く片筋かい1つの値。下端が付くときは、符号が逆になる
+    const SINGLE: [f64; 4] = [0.0, 0.5, 0.5, 2.0];
+    // 両側とも上端が柱に付くとき
+    const TOPS: [[f64; 4]; 4] =
+        [[0.0, 0.5, 0.5, 2.0], [0.5, 1.0, 1.0, 2.5], [0.5, 1.0, 1.0, 2.5], [2.0, 2.5, 2.5, 4.0]];
+    // 両側が同じ向きに傾くとき。行は上端が柱に付く筋かい、欄は下端が柱に付く筋かい
+    const PARALLEL: [[f64; 4]; 4] =
+        [[0.0, -0.5, -0.5, 2.0], [0.5, 0.5, 0.0, 1.5], [0.5, 0.5, 0.5, 1.5], [2.0, 1.5, 1.5, 2.0]];
+    match (left, right) {
+        (None, None) => 0.0,
+        (Some((class, end)), None) | (None, Some((class, end))) => match end {
+            End::Top => SINGLE[index(class)],
+            End::Foot => 0.0 - SINGLE[index(class)],
+            End::Both => 0.0,
+        },
+        (Some((l, End::Top)), Some((r, End::Top))) => TOPS[index(l)][index(r)],
+        (Some((top, End::Top)), Some((foot, End::Foot)))
+        | (Some((foot, End::Foot)), Some((top, End::Top))) => PARALLEL[index(top)][index(foot)],
+        (Some((class, End::Top)), Some((_, End::Both))) | (Some((_, End::Both)), Some((class, End::Top))) => {
+            SINGLE[index(class)]
+        }
+        // 両側とも下端か、下端とたすき掛けか、両側ともたすき掛け
+        (Some(_), Some(_)) => 0.0,
+    }
+}
+
+/// 2階の柱 `at` を載せる、`direction` の向きの梁をたどって最初に着く、両側の1階の柱の番号
+fn supports(b: &Building, posts: &[Post], at: Point, direction: Direction) -> [Option<usize>; 2] {
+    let (along, across) = split(direction, at);
+    let beams: Vec<[f64; 2]> = beams(b, b.storeys[0].upper_layer)
+        .filter_map(|(m, _)| {
+            let ((a, p), (b, q)) = (split(direction, m.from.at), split(direction, m.to.at));
+            let is_on = (p - across).abs() < EPS_MM && (q - across).abs() < EPS_MM;
+            is_on.then_some([a.min(b), a.max(b)])
+        })
+        .collect();
+    // 梁が切れ目なく届く範囲
+    let mut reach = [along, along];
+    loop {
+        let touching = beams.iter().filter(|[a, b]| *a < reach[1] + EPS_MM && *b > reach[0] - EPS_MM);
+        let next = touching.fold(reach, |[low, high], [a, b]| [low.min(*a), high.max(*b)]);
+        if next == reach {
+            break;
+        }
+        reach = next;
+    }
+    let on_line = posts.iter().enumerate().filter(|(_, p)| p.is_full).filter_map(|(i, p)| {
+        let (s, t) = split(direction, p.position);
+        ((t - across).abs() < EPS_MM).then_some((i, s))
+    });
+    let on_line: Vec<(usize, f64)> =
+        on_line.filter(|(_, s)| reach[0] - EPS_MM < *s && *s < reach[1] + EPS_MM).collect();
+    let before = on_line.iter().filter(|(_, s)| *s < along).max_by(|a, b| a.1.total_cmp(&b.1));
+    let after = on_line.iter().filter(|(_, s)| *s > along).min_by(|a, b| a.1.total_cmp(&b.1));
+    [before, after].map(|p| p.map(|(i, _)| *i))
+}
+
+pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
+    let walls = [0, 1].map(|i| b.storey_walls(i).zip(&rows[i]).collect::<Vec<_>>());
+    let posts = [0, 1].map(|i| posts(b, i));
+    const BOTH: [Direction; 2] = [Direction::X, Direction::Y];
+    let has_wall = |t: &Term| t.height.is_some();
+    let mut undecided = Vec::new();
+    let mut stop = |member: &str, message: String| {
+        let item = format!("members.{member}");
+        let at = b.place(&item);
+        undecided.push(Stop { file: at.file, line: at.line, item, message });
+    };
+
+    // 2階の柱。1階の柱の接合部にも使う
+    let mut upper: Vec<Option<ColumnJoint>> = Vec::new();
+    for p in &posts[1] {
+        let l = if p.is_corner { 0.4 } else { 0.6 };
+        let checks = BOTH.map(|d| (d, term(b, &walls[1], p, d))).into_iter().filter(|(_, t)| has_wall(t));
+        let checks = checks.map(|(direction, term)| {
+            let n = term.value() - l;
+            Check { direction, term, upper: Vec::new(), l, n }
+        });
+        upper.push(joint(b, p, false, checks.collect()));
+    }
+
+    // 1階の柱ごとの、引抜き力を受ける2階の柱(方向と番号)
+    let mut loads: Vec<Vec<(Direction, usize)>> = vec![Vec::new(); posts[0].len()];
+    // 引抜き力の一部しかたどれず、接合部を決められない1階の柱
+    let mut is_blocked = vec![false; posts[0].len()];
+    for (u, (post, joint)) in posts[1].iter().zip(&upper).enumerate() {
+        let Some(joint) = joint else { continue };
+        if let Some(i) = posts[0].iter().position(|p| p.is_full && p.position.same(post.position)) {
+            loads[i].extend(joint.checks.iter().map(|c| (c.direction, u)));
+            continue;
+        }
+        for c in joint.checks.iter().filter(|c| c.term.a > TOLERANCE) {
+            let found = supports(b, &posts[0], post.position, c.direction);
+            if let [Some(before), Some(after)] = found {
+                loads[before].push((c.direction, u));
+                loads[after].push((c.direction, u));
+            } else {
+                let mut to = String::from("引抜き力を受ける1階の柱");
+                for i in found.into_iter().flatten() {
+                    is_blocked[i] = true;
+                    write!(to, " {} ", posts[0][i].ids().join("、")).unwrap_or_default();
+                }
+                stop(
+                    &post.members[0].id,
+                    format!(
+                        "2階の柱 {} の真下に1階の柱がなく、{}の耐力壁に沿う梁をたどっても、両側の1階の柱に届きません。{to}の接合部(真上に柱があれば、その柱脚も)を決められないので、別に検討してください",
+                        joint.columns.join("、"),
+                        match c.direction {
+                            Direction::X => "X方向",
+                            Direction::Y => "Y方向",
+                        }
+                    ),
+                );
+            }
+        }
+    }
+
+    let above = b.indoor(1);
+    let mut lower: Vec<Option<ColumnJoint>> = Vec::new();
+    // 受ける2階の柱に合わせたあとの、接合方法を選ぶN値
+    let mut raised = Vec::new();
+    for ((p, loads), is_blocked) in posts[0].iter().zip(&loads).zip(is_blocked) {
+        let most = loads.iter().filter_map(|(_, u)| upper[*u].as_ref()).map(|j| j.n);
+        let most = most.fold(f64::NEG_INFINITY, f64::max);
+        if is_blocked {
+            lower.push(None);
+            raised.push(most);
+            continue;
+        }
+        let has_storey_above = around(&above, p.position).contains(&true);
+        if !has_storey_above && let Some((_, u)) = loads.first() {
+            stop(
+                &p.members[0].id,
+                format!(
+                    "上に2階のない柱 {} が、2階の柱 {} の引抜き力を受けます。鉛直荷重による押さえの効果 L を決められないので、この柱の接合部(真上に柱があれば、その柱脚も)は、別に検討してください",
+                    p.ids().join("、"),
+                    posts[1][*u].ids().join("、")
+                ),
+            );
+            lower.push(None);
+            raised.push(most);
+            continue;
+        }
+        let l = match (has_storey_above, p.is_corner) {
+            (true, true) => 1.0,
+            (true, false) => 1.6,
+            (false, true) => 0.4,
+            (false, false) => 0.6,
+        };
+        let check = |direction| {
+            let term = term(b, &walls[0], p, direction);
+            let from = loads.iter().filter(|(d, _)| *d == direction).filter_map(|(_, u)| upper[*u].as_ref());
+            let terms = from.flat_map(|j| &j.checks).filter(|c| c.direction == direction).map(|c| &c.term);
+            let upper: Vec<Term> = terms.cloned().collect();
+            if !has_wall(&term) && upper.is_empty() {
+                return None;
+            }
+            let n = term.value() + upper.iter().map(Term::value).sum::<f64>() - l;
+            Some(Check { direction, term, upper, l, n })
+        };
+        let checks = BOTH.into_iter().filter_map(check).collect();
+        let mut found = joint(b, p, has_storey_above, checks);
+        if let Some(found) = &mut found {
+            // 1階の柱は、受ける2階の柱と同じかそれより強い接合部にする
+            let connection = connection(most.max(found.n));
+            found.head = (!p.is_through).then_some(connection);
+            found.foot = Some(connection);
+        }
+        raised.push(found.as_ref().map_or(most, |j| most.max(j.n)));
+        lower.push(found);
+    }
+    // 2階の柱脚は、真下の1階の柱頭とつながるので、同じかそれより強くする
+    for (p, joint) in posts[1].iter().zip(&mut upper) {
+        let Some(joint) = joint else { continue };
+        let below = posts[0].iter().position(|o| o.is_full && o.position.same(p.position));
+        let below = below.map_or(joint.n, |i| raised[i]);
+        joint.foot = (!p.is_through).then(|| connection(below.max(joint.n)));
+    }
+
+    let columns = [lower, upper].map(|v| v.into_iter().flatten().collect::<Vec<_>>());
+    let ends = columns.iter().flatten().flat_map(|c| [c.head, c.foot]).flatten();
+    let ok = undecided.is_empty() && ends.into_iter().all(|c| c.symbol.is_some());
+    let is_used = |f: fn(&Term) -> bool| {
+        let checks = columns.iter().flatten().flat_map(|c| &c.checks);
+        checks.flat_map(|c| std::iter::once(&c.term).chain(&c.upper)).any(f)
+    };
+    let mut sources = vec![FORMULA, MULTIPLIER];
+    if is_used(|t| t.sides.iter().any(|s| s.brace.is_some())) {
+        sources.push(CORRECTION);
+    }
+    sources.push(CONNECTION);
+    Joints { assumptions: assumptions(b, &columns, &posts), columns, undecided, sources, ok }
+}
+
+/// 壁の付かない柱なら None。柱頭と柱脚は、この階だけで決めた値にしておく
+fn joint(b: &Building, p: &Post, has_storey_above: bool, checks: Vec<Check>) -> Option<ColumnJoint> {
+    let n = checks.iter().map(|c| c.n).reduce(f64::max)?;
+    Some(ColumnJoint {
+        columns: p.ids(),
+        at: [line_label(&b.grid_x, p.position.x), line_label(&b.grid_y, p.position.y)],
+        position: p.position,
+        is_corner: p.is_corner,
+        has_storey_above,
+        checks,
+        n,
+        head: Some(connection(n)),
+        foot: Some(connection(n)),
+    })
+}
+
+fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>; 2]) -> Vec<String> {
+    let mut v: Vec<String> = vec![
+        "N値計算の対象は、存在壁量に入れた耐力壁の付く柱と、その2階の柱を受ける1階の柱だけです。ほかの柱の接合方法は決めていません。準耐力壁等と、存在壁量に入れていない壁は、N値に入れていません。".into(),
+        "柱のまわりの4か所のうち、屋内が1か所だけの柱を出隅とみなしています。1階の柱のまわりのどこかが2階の屋内(吹抜けを含む)の下なら、上に2階があるとみなしています。".into(),
+        "選んだ接合方法は必要な最低の仕様です。実際に使う金物の耐力、樹種、取付けの条件と、基礎のアンカーボルトは確かめていません。".into(),
+    ];
+    let is_offset = |id: &String| {
+        !posts[0].iter().any(|p| {
+            p.is_full && posts[1].iter().any(|u| u.ids().contains(id) && u.position.same(p.position))
+        })
+    };
+    let mut offset: Vec<&str> = Vec::new();
+    for t in columns[0].iter().flat_map(|c| &c.checks).flat_map(|c| &c.upper) {
+        if let Some(id) = t.columns.first().filter(|id| is_offset(id))
+            && !offset.contains(&id.as_str())
+        {
+            offset.push(id);
+        }
+    }
+    if !offset.is_empty() {
+        v.push(format!(
+            "2階の柱 {} の真下には1階の柱がないので、梁でつながる両側の1階の柱のそれぞれに、2階の柱の項(A2×B2)を減らさずに加えています。国の資料の記入例にならった扱いで、明文の規定は見つかっていません。",
+            offset.join("、")
+        ));
+    }
+    let terms = || {
+        let checks = columns.iter().flatten().flat_map(|c| &c.checks);
+        checks.flat_map(|c| std::iter::once(&c.term).chain(&c.upper))
+    };
+    if columns[0].iter().flat_map(|c| &c.checks).any(|c| c.upper.len() > 1) {
+        v.push("1階の柱が2本以上の2階の柱の引抜き力を受ける所では、2階の柱の項(A2×B2)をすべて足しています。同時に働くとは限らないので、大きめの値です。国の資料に記載は見つかっていません。".into());
+    }
+    if terms().any(|t| (t.sides[0].multiplier - t.sides[1].multiplier).abs() + t.correction < -TOLERANCE) {
+        v.push("倍率の差に筋かいの補正値を足した値(A)が負になる所では、0 としています。国の資料に記載は見つかっていません。".into());
+    }
+    if (0..2).any(|i| b.is_stepped(b.storeys[i].lower_layer)) || b.is_stepped(b.storeys[1].upper_layer) {
+        v.push("段差のある階で、柱の両側の壁の高さが違うときは、N値の H に高い方を使っています。".into());
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bd_model::units::Mm;
+
+    #[test]
+    fn connections_follow_the_table() {
+        let of = |n| connection(n).symbol;
+        for (n, symbol) in [
+            (-0.35, "い"),
+            (0.0, "い"),
+            (0.01, "ろ"),
+            (0.65, "ろ"),
+            (0.66, "は"),
+            (1.4, "に"),
+            (1.6, "ほ"),
+            (1.61, "へ"),
+            // 4.0×0.8 − 0.4 は、計算機では 2.8 をわずかに超える
+            (4.0 * 0.8 - 0.4, "と"),
+            (3.7, "ち"),
+            (4.7, "り"),
+            (5.6, "ぬ"),
+        ] {
+            assert_eq!(of(n), Some(symbol), "{n}");
+        }
+        let over = connection(5.61);
+        assert!(over.symbol.is_none() && (over.strength - 5.61 * 5.292).abs() < 1e-9);
+    }
+
+    #[test]
+    fn corrections_follow_the_table() {
+        use BraceClass::{Timber15 as A, Timber30 as B, Timber45 as C, Timber90 as D};
+        use End::{Both, Foot, Top};
+        let of = |l, r| {
+            let v = correction(l, r);
+            assert_eq!(v, correction(r, l), "左右を入れ替えた値");
+            v
+        };
+        for (class, v) in [(A, 0.0), (B, 0.5), (C, 0.5), (D, 2.0)] {
+            assert_eq!(of(None, Some((class, Top))), v);
+            assert_eq!(of(None, Some((class, Foot))), -v);
+            assert_eq!(of(None, Some((class, Both))), 0.0);
+            for crossed in [A, B, C, D] {
+                assert_eq!(of(Some((crossed, Both)), Some((class, Top))), v);
+                assert_eq!(of(Some((crossed, Both)), Some((class, Foot))), 0.0);
+                assert_eq!(of(Some((crossed, Both)), Some((class, Both))), 0.0);
+                assert_eq!(of(Some((crossed, Foot)), Some((class, Foot))), 0.0);
+            }
+        }
+        assert_eq!(of(Some((C, Top)), Some((C, Top))), 1.0);
+        assert_eq!(of(Some((B, Top)), Some((D, Top))), 2.5);
+        assert_eq!(of(Some((D, Top)), Some((D, Top))), 4.0);
+        // 同じ向きに傾く2つは、どちらの上端が柱に付くかで値が変わる
+        assert_eq!(of(Some((B, Top)), Some((C, Foot))), 0.0);
+        assert_eq!(of(Some((C, Top)), Some((B, Foot))), 0.5);
+        assert_eq!(of(Some((A, Top)), Some((C, Foot))), -0.5);
+        assert_eq!(of(Some((A, Top)), Some((D, Foot))), 2.0);
+        assert_eq!(of(None, None), 0.0);
+    }
+
+    #[test]
+    fn a_corner_has_one_indoor_quarter() {
+        let point = |x: f64, y: f64| Point { x: Mm(x), y: Mm(y) };
+        // L形。外皮は柱の芯より 100 mm 外側に書いてある
+        let l = [(0., 0.), (6000., 0.), (6000., 3000.), (3000., 3000.), (3000., 6000.), (0., 6000.)]
+            .map(|(x, y): (f64, f64)| point(x, y));
+        let region = Region::from_iter([l.as_slice()]);
+        for (at, corner) in [
+            (point(100., 100.), true),
+            (point(5900., 2900.), true),
+            (point(2900., 5900.), true),
+            (point(3000., 100.), false),
+            // 入隅と、部屋の中
+            (point(2900., 2900.), false),
+            (point(1500., 1500.), false),
+        ] {
+            assert_eq!(is_corner(&region, at), corner, "{at:?}");
+        }
+    }
+}

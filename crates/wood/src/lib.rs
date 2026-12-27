@@ -4,9 +4,11 @@
 //! 途中の値は丸めない(重さの集計で長方形と仮定するときの必要壁量を除く)。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
 
 mod floor_area;
+mod joints;
 mod seismic;
 
 pub use floor_area::{FloorArea, meters};
+pub use joints::{Check, ColumnJoint, Connection, End, Joints, METHODS, Method, Side, Term, Undecided};
 pub use seismic::{SurfaceLoad, number};
 
 use bd_model::envelope::{FloorSpace, FloorUse};
@@ -177,6 +179,8 @@ pub struct WallQuantity {
     /// 1階、2階の、通りごとの集計。位置の小さい順
     pub lines: [Vec<WallLine>; 2],
     pub judgements: Vec<Judgement>,
+    /// 柱頭・柱脚の接合部。壁量の判定(`ok`)には入れない
+    pub joints: Joints,
     /// 使った根拠(重複なし)
     pub sources: Vec<Source>,
     /// 計算の前提と、この版が確かめないこと
@@ -354,6 +358,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let placed = |s: &&WallSpec| walls.iter().flatten().any(|w| w.symbol == s.id);
     let specs: Vec<&WallSpec> = b.wall_specs.iter().filter(placed).collect();
     let lines = [0, 1].map(|storey| wall_lines(&segments[storey]));
+    let joints = joints::joints(b, &walls);
     let counted = |w: &Wall| walls.iter().flatten().any(|r| r.id == w.id);
     let uncounted: Vec<String> = b.walls.iter().filter(|w| !counted(w)).map(|w| w.id.clone()).collect();
     let assumptions = assumptions(b, &specs, &segments, &uncounted);
@@ -376,6 +381,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         specs,
         lines,
         judgements,
+        joints,
         sources,
         assumptions,
         ok,
@@ -767,7 +773,7 @@ fn assumptions(
     uncounted: &[String],
 ) -> Vec<String> {
     let mut v: Vec<String> = [
-        "確かめたのは壁量だけです。壁の配置(四分割法)、柱の小径、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。",
+        "確かめたのは壁量と、N値計算法で求めた柱頭・柱脚の接合部だけです。壁の配置(四分割法)、柱の小径、筋かい端部の接合部、基礎、横架材は、この版では計算していません。",
         "屋内の範囲は、surfaces に書いた外壁と屋根の面で囲まれた所です。床面積は、役割が床の面のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "見付面積は入力値です。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",

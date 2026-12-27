@@ -507,6 +507,11 @@ impl Building {
         );
         from && to
     }
+    /// 階にかかる、鉛直な柱。通し柱は、かかるすべての階に入る
+    pub fn storey_columns(&self, storey: usize) -> impl Iterator<Item = &Member> {
+        let columns = self.members.iter().filter(|m| m.role == MemberRole::Column && m.is_vertical());
+        columns.filter(move |m| self.passes(m, storey))
+    }
     /// 平面図に描く柱の位置と、X方向とY方向の寸法。傾いた柱は、その階でいちばん低い所で表す
     pub fn columns_on_plan(&self, storey: usize) -> impl Iterator<Item = (Point, [Mm; 2])> {
         let layers = self.storeys[storey].layers();
