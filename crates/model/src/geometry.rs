@@ -139,6 +139,33 @@ impl Region<'_> {
     }
 }
 
+/// 辺が軸に平行な長方形
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Rectangle {
+    /// 座標の小さい方の角
+    pub low: Point,
+    pub high: Point,
+}
+
+impl Rectangle {
+    /// X方向とY方向の長さ
+    pub fn size(&self) -> [Mm; 2] {
+        [Mm(self.high.x.0 - self.low.x.0), Mm(self.high.y.0 - self.low.y.0)]
+    }
+    pub fn area(&self) -> SquareMeter {
+        let [x, y] = self.size();
+        SquareMeter(x.0 * y.0 / 1e6)
+    }
+    pub fn center(&self) -> Point {
+        Point::new((self.low.x.0 + self.high.x.0) / 2.0, (self.low.y.0 + self.high.y.0) / 2.0)
+    }
+    /// 角の位置。左回り
+    pub fn corners(&self) -> [Point; 4] {
+        let ([x0, y0], [x1, y1]) = ([self.low.x.0, self.low.y.0], [self.high.x.0, self.high.y.0]);
+        [Point::new(x0, y0), Point::new(x1, y0), Point::new(x1, y1), Point::new(x0, y1)]
+    }
+}
+
 /// いくつかの範囲を重ねて、条件に合う所だけを取り出した範囲
 #[derive(Debug, Clone)]
 pub struct Area {
@@ -176,6 +203,54 @@ impl Area {
         let around = self.filled.iter().flat_map(|c| self.cells.neighbours(*c));
         let open = around.filter(|(next, _)| !next.is_some_and(|n| self.filled.contains(&n)));
         open.map(|(_, length)| Mm(length)).sum()
+    }
+    /// 重ならずに範囲を覆う長方形。X方向とY方向の帯のうち、数の少ない分け方にする。
+    /// 平面図で上にあるものから、同じ高さなら左から並べる
+    pub fn rectangles(&self) -> Vec<Rectangle> {
+        let [rows, columns] = [false, true].map(|up| self.strips(up));
+        let mut out = if columns.len() < rows.len() { columns } else { rows };
+        out.sort_by(|a, b| b.high.y.0.total_cmp(&a.high.y.0).then(a.low.x.0.total_cmp(&b.low.x.0)));
+        out
+    }
+    /// 升を `up` ならY方向、そうでなければX方向につないだ帯。両端のそろう隣の帯とは合わせる
+    fn strips(&self, up: bool) -> Vec<Rectangle> {
+        let [nx, ny] = self.cells.size();
+        let (along, across) = if up { (ny, nx) } else { (nx, ny) };
+        let is = |s: usize, t: usize| self.filled.contains(&if up { [t, s] } else { [s, t] });
+        // 帯に沿う範囲と、直交する範囲の、区切りの番号
+        let mut strips: Vec<([usize; 2], [usize; 2])> = Vec::new();
+        for t in 0..across {
+            for run in runs(along, |s| is(s, t)) {
+                match strips.iter_mut().find(|(r, [_, end])| *r == run && *end == t) {
+                    Some((_, [_, end])) => *end = t + 1,
+                    None => strips.push((run, [t, t + 1])),
+                }
+            }
+        }
+        let rectangle = |(s, t): ([usize; 2], [usize; 2])| {
+            let ([x0, x1], [y0, y1]) = if up { (t, s) } else { (s, t) };
+            let point = |i: usize, j: usize| Point::new(self.cells.xs[i], self.cells.ys[j]);
+            Rectangle { low: point(x0, y0), high: point(x1, y1) }
+        };
+        strips.into_iter().map(rectangle).collect()
+    }
+    /// 範囲の縁の線分。空きのまわりも含み、まっすぐ続く所は1本にする
+    pub fn boundary(&self) -> Vec<[Point; 2]> {
+        let [nx, ny] = self.cells.size();
+        let is =
+            |i: Option<usize>, j: Option<usize>| i.zip(j).is_some_and(|(i, j)| self.filled.contains(&[i, j]));
+        let point = |i: usize, j: usize| Point::new(self.cells.xs[i], self.cells.ys[j]);
+        let mut out = Vec::new();
+        // 升目が空なら、区切りの線もない
+        for i in 0..self.cells.xs.len() {
+            let edge = |j| is(i.checked_sub(1), Some(j)) != is(Some(i), Some(j));
+            out.extend(runs(ny, edge).into_iter().map(|[a, b]| [point(i, a), point(i, b)]));
+        }
+        for j in 0..self.cells.ys.len() {
+            let edge = |i| is(Some(i), j.checked_sub(1)) != is(Some(i), Some(j));
+            out.extend(runs(nx, edge).into_iter().map(|[a, b]| [point(a, j), point(b, j)]));
+        }
+        out
     }
     /// 範囲を覆う多角形。離れた部分ごとに分け、空きを囲む部分は、空きの左の辺を通る線で左右に分ける
     pub fn outlines(&self) -> Vec<Vec<Point>> {
@@ -253,6 +328,18 @@ impl Area {
     }
 }
 
+/// 0 から `count` までの番号のうち、`is` が続く範囲。始まりと、終わりの次の番号
+fn runs(count: usize, is: impl Fn(usize) -> bool) -> Vec<[usize; 2]> {
+    let mut out: Vec<[usize; 2]> = Vec::new();
+    for i in (0..count).filter(|i| is(*i)) {
+        match out.last_mut() {
+            Some([_, end]) if *end == i => *end = i + 1,
+            _ => out.push([i, i + 1]),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,6 +401,38 @@ mod tests {
         let expected = [(0., 0.), (4000., 0.), (4000., 2000.), (2000., 2000.), (2000., 4000.), (0., 4000.)];
         assert_eq!(l.outlines(), [poly(&expected)]);
         assert!(Area::of([&region(&[&corner]), &region(&[&all])], |_| false).outlines().is_empty());
+    }
+
+    #[test]
+    fn a_region_is_divided_into_few_rectangles() {
+        let of = |x: f64, y: f64, w: f64, h: f64| Rectangle {
+            low: Point::new(x, y),
+            high: Point::new(x + w, y + h),
+        };
+        // 分けて書いた床も、1つの長方形に戻る
+        let parts = [square(0., 0., 1500., 3000.), square(1500., 0., 2500., 3000.)];
+        assert_eq!(whole(&[&parts[0], &parts[1]]).rectangles(), [of(0., 0., 4000., 3000.)]);
+        // H 形。横の帯では5つになるので、縦の3つに分ける
+        let bars = [
+            square(0., 0., 1000., 3000.),
+            square(1000., 1000., 1000., 1000.),
+            square(2000., 0., 1000., 3000.),
+        ];
+        let bars = whole(&[&bars[0], &bars[1], &bars[2]]);
+        assert_eq!(
+            bars.rectangles(),
+            [of(0., 0., 1000., 3000.), of(2000., 0., 1000., 3000.), of(1000., 1000., 1000., 1000.)]
+        );
+        // 空きを囲む範囲。面積は変わらず、縁は外と内の4本ずつ
+        let (all, middle) = (square(0., 0., 3000., 3000.), square(1000., 1000., 1000., 1000.));
+        let ring = Area::of([&region(&[&all]), &region(&[&middle])], |[a, b]| a && !b);
+        let parts = ring.rectangles();
+        assert_eq!((parts.len(), parts.iter().map(|r| r.area().0).sum::<f64>()), (4, 8.0));
+        let edges = ring.boundary();
+        let length = |[a, b]: &[Point; 2]| (b.x.0 - a.x.0) + (b.y.0 - a.y.0);
+        assert_eq!((edges.len(), edges.iter().map(length).sum::<f64>()), (8, 16_000.0));
+        let none = whole(&[]);
+        assert!(none.rectangles().is_empty() && none.boundary().is_empty());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! 集計の仕方は2つ。実荷重を拾うときは、外壁と屋根の重さを外皮の面の面積から求め、途中の値を丸めない。
 //! 長方形と仮定するときは、床面積だけを使い、表計算ツールと同じ段で切り上げる。
 
+use crate::floor_area::{FloorArea, meters};
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
 use bd_model::envelope::FloorUse;
 use bd_model::seismic::{Aggregation, INNER_WALL_HEIGHT, PartWeights, RectangleWeights, Weights};
@@ -345,6 +346,7 @@ fn has_void(s: &Storey) -> bool {
 /// 1階、2階の必要壁量と、そこまでの段。`height` は建築物の高さ m で、長方形と仮定するときは階の部分だけの高さ
 fn calculate(
     weights: &Weights,
+    areas: &[String; 2],
     floors: &[FloorLoad],
     co: f64,
     storeys: [Storey; 2],
@@ -357,8 +359,8 @@ fn calculate(
         steps.push(step(
             format!("area-{n}"),
             format!("{n}階の床面積 Af{n}"),
-            "床のうち、外皮で囲まれた屋内の部分の面積",
-            format!("{n}階の床と外皮による"),
+            "床のうち、外皮で囲まれた屋内の部分の面積。長方形に分けて、X方向×Y方向 [m] を合計",
+            areas[i].clone(),
             s.area,
             format!("{:.2} [m²]", s.area),
             FLOOR_AREA,
@@ -434,6 +436,20 @@ fn calculate(
     (steps, required)
 }
 
+/// 床面積を長方形に分けて求める式
+fn area_text(a: &FloorArea) -> String {
+    let mut parts: Vec<String> = (a.parts.iter())
+        .map(|r| {
+            let [x, y] = r.size().map(meters);
+            format!("{x}×{y}")
+        })
+        .collect();
+    if a.has_rest() {
+        parts.push(format!("({:.4})", a.rest.0));
+    }
+    parts.join(" + ")
+}
+
 /// 重さを集計する階の寸法
 fn sizes(b: &Building) -> [Storey; 2] {
     let Some(found) = &b.enclosure else { return Default::default() };
@@ -457,14 +473,24 @@ fn sizes(b: &Building) -> [Storey; 2] {
 }
 
 /// 地震力に対する必要壁量。結果は1階、2階の順。
-pub(crate) fn required(b: &Building, floors: &[FloorLoad]) -> (Vec<Step>, [WallCm; 2]) {
+pub(crate) fn required(
+    b: &Building,
+    areas: &[FloorArea; 2],
+    floors: &[FloorLoad],
+) -> (Vec<Step>, [WallCm; 2]) {
     let storeys = sizes(b);
     let height = match b.loads.aggregation {
         Aggregation::Actual => b.height.0,
         Aggregation::Rectangle => b.stack_height().0 / 1000.0,
     };
-    let (steps, required) =
-        calculate(&b.loads.weights, floors, b.standard_shear_coefficient, storeys, height);
+    let (steps, required) = calculate(
+        &b.loads.weights,
+        &areas.each_ref().map(area_text),
+        floors,
+        b.standard_shear_coefficient,
+        storeys,
+        height,
+    );
     (steps, required.map(WallCm))
 }
 
@@ -558,8 +584,14 @@ mod tests {
                 roof: none,
                 ceiling: none,
             };
-            let (steps, _) =
-                calculate(&weights, &[], c[2], [storey(c[3], c[0]), storey(c[4], c[1])], c[0] + c[1]);
+            let (steps, _) = calculate(
+                &weights,
+                &Default::default(),
+                &[],
+                c[2],
+                [storey(c[3], c[0]), storey(c[4], c[1])],
+                c[0] + c[1],
+            );
             let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
             // ツールの重さは1階の床面積あたり
             for (id, expected) in [("weight-1", c[10]), ("weight-2", c[11])] {

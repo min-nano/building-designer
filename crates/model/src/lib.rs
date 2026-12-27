@@ -22,7 +22,7 @@ pub mod wall;
 
 pub use diag::Diagnostic;
 pub use doc::{ENTRY, load, used_files};
-pub use geometry::{Area, Point, Region, area, on_segment};
+pub use geometry::{Area, Point, Rectangle, Region, area, on_segment};
 pub use line::LineWidth;
 pub use parse::parse;
 pub use source::{LATER_AMENDMENT, Source};
