@@ -241,7 +241,7 @@ try {
   await page.fill('#text', start.split('\n').filter((l) => !/^(C6|C2|W2) = /.test(l)).join('\n')
     .replace('C26 = { role = "柱"', 'C2 = { role = "柱", from = ["X5", "Y1", "2F梁"], to = ["X5", "Y1", "RFL"], size = [120, 120] }\nC26 = { role = "柱"')
     .replace('from = ["X5", "Y1"], to = ["X5", "Y2"], bottom = "1F土台"', 'from = ["X5", "Y2"], to = ["X5", "Y4"], bottom = "1F土台"'));
-  await page.waitForFunction(() => /柱 C2 の真下に1階の柱がなく/.test(document.getElementById('result').textContent));
+  await page.waitForFunction(() => /柱 C2\(X5 Y1\) の真下に1階の柱がなく/.test(document.getElementById('result').textContent));
 
   // 外壁と屋根の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上が屋外なので止め、外皮がなければ書くように知らせる
   const bare = start.slice(0, start.indexOf('# 外壁、屋根、間仕切壁\n'));

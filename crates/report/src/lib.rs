@@ -625,7 +625,9 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], siz
         );
         let s = whole.split("= 柱頭・柱脚の接合部").nth(1).unwrap();
         assert!(
-            s.contains("—/超") && s.contains("5.6 を超える") && s.contains("柱 P1 の真下に1階の柱がなく")
+            s.contains("—/超")
+                && s.contains("5.6 を超える")
+                && s.contains("柱 P1(X2 Y2) の真下に1階の柱がなく")
         );
         assert!(s.contains(&math("H1/2.7")) && s.contains("[1.260]"));
         let (_, warnings) = typeset::typeset(whole).unwrap();

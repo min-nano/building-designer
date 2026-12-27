@@ -197,7 +197,7 @@ fn pull_that_cannot_be_traced_is_reported() {
     let messages: Vec<&str> = w.joints.undecided.iter().map(|u| u.message.as_str()).collect();
     assert!(messages.iter().any(|m| m.contains("上に2階のない柱 C6")), "{messages:?}");
     // X3 の梁の上の柱は、両側に1階の柱がない
-    assert!(messages.iter().any(|m| m.contains("柱 C30 の真下に1階の柱がなく")), "{messages:?}");
+    assert!(messages.iter().any(|m| m.contains("柱 C30(X3 Y2) の真下に1階の柱がなく")), "{messages:?}");
     assert!(!w.joints.ok);
     // 決められない柱の結果は出さない
     assert!(w.joints.columns[0].iter().all(|c| c.at.concat() != "X4Y1"));
@@ -227,7 +227,7 @@ fn a_column_on_a_beam_pulls_both_neighbours() {
     assert_eq!(at(&w, 1, "X4Y1").checks[0].upper.len(), 2);
     assert_eq!((ends(&w, 1, "X4Y1"), ends(&w, 2, "X4Y1")), (["と", "と"], ["ろ", "と"]));
     assert!(w.joints.assumptions.iter().any(|a| a.contains("すべて足しています")));
-    assert!(w.joints.assumptions.iter().any(|a| a.contains("柱 C25 の真下には1階の柱がない")));
+    assert!(w.joints.assumptions.iter().any(|a| a.contains("柱 C25(X3 Y1) の真下には1階の柱がない")));
     // 梁の上に立つ2階の柱の柱脚は、その柱だけで決まる
     assert_eq!(ends(&w, 2, "X3Y1"), ["ろ", "ろ"]);
     assert!(w.joints.ok);
@@ -293,8 +293,14 @@ fn a_cantilever_blocks_the_only_support() {
         .collect();
     let w = calc(&f);
     let messages: Vec<&str> = w.joints.undecided.iter().map(|u| u.message.as_str()).collect();
-    assert!(messages.iter().any(|m| m.contains("引抜き力を受ける1階の柱 C6 の接合部")), "{messages:?}");
-    assert!(messages.iter().any(|m| m.contains("引抜き力を受ける1階の柱 C10 の接合部")), "{messages:?}");
+    assert!(
+        messages.iter().any(|m| m.contains("引抜き力を受ける1階の柱 C6(X4 Y1) の接合部")),
+        "{messages:?}"
+    );
+    assert!(
+        messages.iter().any(|m| m.contains("引抜き力を受ける1階の柱 C10(X5 Y2) の接合部")),
+        "{messages:?}"
+    );
     // 引抜き力の一部しか見ていない結果は出さない
     assert!(w.joints.columns[0].iter().all(|c| !["X4Y1", "X5Y2"].contains(&c.at.concat().as_str())));
     assert!(!w.joints.ok);
@@ -306,4 +312,25 @@ fn the_lean_of_a_brace_changes_the_pull() {
     let w = calc(&edited("floor-1.toml", r#"foot = "to""#, r#"foot = "from""#));
     near(n(&w, 1, "X1Y5", X), 4.2);
     near(n(&w, 1, "X2Y5", X), 2.15);
+}
+
+#[test]
+fn a_column_between_grid_lines_is_named_by_its_offset() {
+    let mut f = sample();
+    for (file, column, wall) in [("floor-1.toml", "C5 = ", "W1 = "), ("floor-2.toml", "C25 = ", "W21 = ")] {
+        let text = f.get_mut(file).unwrap();
+        let moved = |l: &str| {
+            if l.starts_with(column) {
+                l.replace("size =", "offset = [455, 0, 0], size =")
+            } else if l.starts_with(wall) {
+                l.replace(r#"to = ["X2", "Y1"]"#, r#"to = { at = ["X2", "Y1"], offset = [455, 0] }"#)
+            } else {
+                l.into()
+            }
+        };
+        *text = text.lines().map(|l| moved(l) + "\n").collect();
+    }
+    let w = calc(&f);
+    assert_eq!(at(&w, 1, "X2+455Y1").checks[0].upper[0].at, ["X2+455", "Y1"]);
+    near(n(&w, 1, "X2+455Y1", X), 0.9);
 }

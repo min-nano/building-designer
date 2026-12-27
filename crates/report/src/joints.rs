@@ -99,7 +99,7 @@ pub(crate) fn section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32
     }
 
     s.push_str(
-        "「左右の倍率」は、X方向では西(Xの小さい側)、Y方向では南(Yの小さい側)を左に書いた、柱の両側の倍率です。縦棒が柱で、／ と ＼ は片筋かいの傾き、× はたすき掛けです。柱頭と柱脚は、方向ごとのN値の大きい方で選び、上下の階でつながる所は強い方にそろえます。\n\n",
+        "柱は、図の通りの名前で表します。通りから外れた柱は、手前の通りからのずれ [mm] を付けて、X2+455 のように書きます。「左右の倍率」は、X方向では西(Xの小さい側)、Y方向では南(Yの小さい側)を左に書いた、柱の両側の倍率です。縦棒が柱で、／ と ＼ は片筋かいの傾き、× はたすき掛けです。柱頭と柱脚は、方向ごとのN値の大きい方で選び、上下の階でつながる所は強い方にそろえます。\n\n",
     );
     for i in [1, 0] {
         table(s, &joints.columns[i], i, has_ratio)?;
@@ -148,20 +148,20 @@ fn table(s: &mut String, columns: &[ColumnJoint], storey: usize, has_ratio: bool
         format!("[左右の倍率], [補正], [#{}], [#{}]{ratio}", math(&format!("A{i}")), math(&format!("B{i}")))
     };
     let is_lower = storey == 0;
-    let widths = format!("(auto,) * {}", if is_lower { term * 2 + 9 } else { term + 8 });
+    let widths = format!("(auto,) * {}", if is_lower { term * 2 + 8 } else { term + 7 });
     writeln!(
         s,
         "#[#set text(size: 7pt)\n#table(columns: {widths}, inset: (x: 2.5pt, y: 3pt), align: center + horizon,"
     )?;
     let tall = |t: &str| format!("table.cell(rowspan: 2)[{t}]");
-    write!(s, "table.header({}, {}, {}, {}, ", tall("柱"), tall("位置"), tall("隅"), tall("方向"))?;
+    write!(s, "table.header({}, {}, {}, ", tall("柱の位置"), tall("隅"), tall("方向"))?;
     write!(s, "table.cell(colspan: {term})[この階], ")?;
     if is_lower {
         write!(s, "table.cell(colspan: {})[2階], ", term + 1)?;
     }
     write!(s, "{}, {}, {}, {}, {}", tall("L"), tall("N"), tall("柱頭"), tall("柱脚"), heads(1))?;
     if is_lower {
-        write!(s, ", [柱], {}", heads(2))?;
+        write!(s, ", [位置], {}", heads(2))?;
     }
     writeln!(s, "),")?;
     for c in columns {
@@ -175,7 +175,7 @@ fn table(s: &mut String, columns: &[ColumnJoint], storey: usize, has_ratio: bool
                     (false, true) => "出隅",
                     (false, false) => "—",
                 };
-                write!(s, "{}{}{}", cell(&ids(&c.columns)), cell(&c.at.join(" ")), cell(place))?;
+                write!(s, "{}{}", cell(&position(&c.at)), cell(place))?;
             }
             write!(s, "{}[{}], ", spanned(x), direction(x.direction))?;
             check(s, x, is_lower, has_ratio)?;
@@ -212,9 +212,9 @@ fn spanned(x: &Check) -> String {
     }
 }
 
-/// 部材の id。長くても欄の中で折り返せるように、どの文字の間でも切れるようにする
-fn ids(ids: &[String]) -> String {
-    ids.join("、").chars().flat_map(|c| [c, '\u{200b}']).collect()
+/// 柱の位置を表す通りの名前。長くても欄の中で折り返せるように、どの文字の間でも切れるようにする
+fn position(at: &[String; 2]) -> String {
+    at.join(" ").chars().flat_map(|c| [c, '\u{200b}']).collect()
 }
 
 /// 方向1つ分の欄。項、L、N
@@ -243,7 +243,7 @@ fn term(t: &Term, cell: &str, has_ratio: bool) -> String {
 
 /// 2階の柱の欄
 fn upper(t: &Term, has_ratio: bool) -> String {
-    format!("[#{}], {}", text(&ids(&t.columns)), term(t, "", has_ratio))
+    format!("[#{}], {}", text(&position(&t.at)), term(t, "", has_ratio))
 }
 
 /// 柱の両側の倍率と筋かい。柱を縦棒で表す
@@ -274,6 +274,7 @@ mod tests {
     fn lower_roofs_and_empty_storeys_are_named() {
         let term = Term {
             columns: vec!["C1".into()],
+            at: ["X1".into(), "Y1".into()],
             sides: [Side { multiplier: 4.0, ..Side::default() }, Side::default()],
             correction: 0.0,
             a: 4.0,

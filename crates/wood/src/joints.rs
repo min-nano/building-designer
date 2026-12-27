@@ -117,6 +117,8 @@ pub struct Side {
 pub struct Term {
     /// 項を求めた階にある柱の位置の、部材の id
     pub columns: Vec<String>,
+    /// 柱の位置。X通りとY通りの名前
+    pub at: [String; 2],
     /// 座標の小さい側と大きい側
     pub sides: [Side; 2],
     pub correction: f64,
@@ -146,6 +148,11 @@ pub struct Check {
     /// 鉛直荷重による押さえの効果
     pub l: f64,
     pub n: f64,
+}
+
+/// 図で探せるように、部材の id に通りの名前を添える
+fn named(columns: &[String], at: &[String; 2]) -> String {
+    format!("{}({})", columns.join("、"), at.join(" "))
 }
 
 /// 柱1本の、1つの階の接合部
@@ -184,6 +191,8 @@ pub struct Joints {
 /// 同じ位置に立つ、1つの階の柱
 struct Post<'a> {
     position: Point,
+    /// X通りとY通りの名前
+    at: [String; 2],
     members: Vec<&'a Member>,
     /// 1階の下から2階の上の横架材まで、継がずに通るか
     is_through: bool,
@@ -195,6 +204,9 @@ struct Post<'a> {
 impl Post<'_> {
     fn ids(&self) -> Vec<String> {
         self.members.iter().map(|m| m.id.clone()).collect()
+    }
+    fn name(&self) -> String {
+        named(&self.ids(), &self.at)
     }
 }
 
@@ -245,6 +257,7 @@ fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
             let is_corner = is_corner(&indoor, m.from.at);
             out.push(Post {
                 position: m.from.at,
+                at: [line_label(&b.grid_x, m.from.at.x), line_label(&b.grid_y, m.from.at.y)],
                 members: Vec::new(),
                 is_through: false,
                 is_full: false,
@@ -303,7 +316,17 @@ fn term(b: &Building, walls: &[(&Wall, &WallRow)], post: &Post, direction: Direc
     let a = ((sides[0].multiplier - sides[1].multiplier).abs() + correction).max(0.0);
     let height_ratio = height.filter(|h| *h > TALL + EPS_MM).map_or(1.0, |h| h / STANDARD_HEIGHT);
     let b = if post.is_corner { 0.8 } else { 0.5 };
-    Term { columns: post.ids(), sides, correction, a, is_corner: post.is_corner, b, height, height_ratio }
+    Term {
+        columns: post.ids(),
+        at: post.at.clone(),
+        sides,
+        correction,
+        a,
+        is_corner: post.is_corner,
+        b,
+        height,
+        height_ratio,
+    }
 }
 
 fn brace_end(brace: Brace, w: &Wall, at: Point) -> End {
@@ -401,7 +424,7 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
             let n = term.value() - l;
             Check { direction, term, upper: Vec::new(), l, n }
         });
-        upper.push(joint(b, p, false, checks.collect()));
+        upper.push(joint(p, false, checks.collect()));
     }
 
     // 1階の柱ごとの、引抜き力を受ける2階の柱(方向と番号)
@@ -423,13 +446,13 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
                 let mut to = String::from("引抜き力を受ける1階の柱");
                 for i in found.into_iter().flatten() {
                     is_blocked[i] = true;
-                    write!(to, " {} ", posts[0][i].ids().join("、")).unwrap_or_default();
+                    write!(to, " {} ", posts[0][i].name()).unwrap_or_default();
                 }
                 stop(
                     &post.members[0].id,
                     format!(
                         "2階の柱 {} の真下に1階の柱がなく、{}の耐力壁に沿う梁をたどっても、両側の1階の柱に届きません。{to}の接合部(真上に柱があれば、その柱脚も)を決められないので、別に検討してください",
-                        joint.columns.join("、"),
+                        post.name(),
                         match c.direction {
                             Direction::X => "X方向",
                             Direction::Y => "Y方向",
@@ -458,8 +481,8 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
                 &p.members[0].id,
                 format!(
                     "上に2階のない柱 {} が、2階の柱 {} の引抜き力を受けます。鉛直荷重による押さえの効果 L を決められないので、この柱の接合部(真上に柱があれば、その柱脚も)は、別に検討してください",
-                    p.ids().join("、"),
-                    posts[1][*u].ids().join("、")
+                    p.name(),
+                    posts[1][*u].name()
                 ),
             );
             lower.push(None);
@@ -484,7 +507,7 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
             Some(Check { direction, term, upper, l, n })
         };
         let checks = BOTH.into_iter().filter_map(check).collect();
-        let mut found = joint(b, p, has_storey_above, checks);
+        let mut found = joint(p, has_storey_above, checks);
         if let Some(found) = &mut found {
             // 1階の柱は、受ける2階の柱と同じかそれより強い接合部にする
             let connection = connection(most.max(found.n));
@@ -518,11 +541,11 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
 }
 
 /// 壁の付かない柱なら None。柱頭と柱脚は、この階だけで決めた値にしておく
-fn joint(b: &Building, p: &Post, has_storey_above: bool, checks: Vec<Check>) -> Option<ColumnJoint> {
+fn joint(p: &Post, has_storey_above: bool, checks: Vec<Check>) -> Option<ColumnJoint> {
     let n = checks.iter().map(|c| c.n).reduce(f64::max)?;
     Some(ColumnJoint {
         columns: p.ids(),
-        at: [line_label(&b.grid_x, p.position.x), line_label(&b.grid_y, p.position.y)],
+        at: p.at.clone(),
         position: p.position,
         is_corner: p.is_corner,
         has_storey_above,
@@ -544,12 +567,11 @@ fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>
             p.is_full && posts[1].iter().any(|u| u.ids().contains(id) && u.position.same(p.position))
         })
     };
-    let mut offset: Vec<&str> = Vec::new();
+    let mut offset: Vec<String> = Vec::new();
     for t in columns[0].iter().flat_map(|c| &c.checks).flat_map(|c| &c.upper) {
-        if let Some(id) = t.columns.first().filter(|id| is_offset(id))
-            && !offset.contains(&id.as_str())
-        {
-            offset.push(id);
+        let name = named(&t.columns, &t.at);
+        if t.columns.first().is_some_and(is_offset) && !offset.contains(&name) {
+            offset.push(name);
         }
     }
     if !offset.is_empty() {
