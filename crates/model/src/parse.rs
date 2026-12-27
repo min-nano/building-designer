@@ -535,21 +535,21 @@ fn check_walls(b: &Building, docs: &Docs) {
                 error(format!("{key} の位置の柱が、壁の下端から上端まで続いていません"));
             }
         }
-        if let Some(spec) = b.wall_spec(&w.spec) {
-            let at = placement(b, w);
-            if is_too_low(spec, &at) {
-                let clear = at.clear[1] - at.clear[0];
-                let over = at.storey_height - clear;
-                let left = if over > EPS_MM {
-                    format!("上に載る横架材のせい {over} mm を引くと {clear} mm で")
-                } else {
-                    format!("{clear} mm で")
-                };
-                error(format!(
-                    "下端から上端までの高さが、{left}、仕様 {} が納まりません。bottom と top の高さか、横架材の size を確かめてください",
-                    spec.id
-                ));
-            }
+        let at = placement(b, w);
+        if let Some(spec) = b.wall_spec(&w.spec)
+            && is_too_low(spec, &at)
+        {
+            let clear = at.clear[1] - at.clear[0];
+            let over = at.storey_height - clear;
+            let left = if over > EPS_MM {
+                format!("上に載る横架材のせい {over} mm を引くと {clear} mm で")
+            } else {
+                format!("{clear} mm で")
+            };
+            error(format!(
+                "下端から上端までの高さが、{left}、仕様 {} が納まりません。bottom と top の高さか、横架材の size を確かめてください",
+                spec.id
+            ));
         }
         let between = b
             .columns_between(range)

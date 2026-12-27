@@ -214,6 +214,13 @@ fn a_wall_needs_height_below_the_beam() {
             120,
             true,
         ),
+        // 断面の中心で高さを書いた梁
+        (
+            beam("G9", x3, x1)
+                .replace(r#"alignment = "top""#, r#"alignment = "center", offset = [0, 0, -60]"#),
+            120,
+            true,
+        ),
         // 壁に沿う梁がなければ、端の柱に載る G5 を数える
         (String::new(), 120, false),
         // 壁の線の上で外へ延びる深い梁は関係しない。斜めに載る梁は、壁の側へはみ出すときだけ数える
