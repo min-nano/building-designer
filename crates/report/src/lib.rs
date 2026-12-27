@@ -155,11 +155,12 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         writeln!(s, "- #{}", text(&format!("必要壁量の根拠({}): {note}。", titles.join("、"))))?;
     }
 
-    writeln!(s, "\n= 必要壁量\n")?;
+    // 各階の床面積の図を、なるべく同じページに並べる
+    writeln!(s, "\n#pagebreak(weak: true)\n= 必要壁量\n")?;
     writeln!(
         s,
         "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁と屋根)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
-         太い線が範囲の縁、丸囲みの数字が表の符号、寸法の単位は [mm] です。吹抜け(×印)、下屋の小屋梁面、中庭は、図に名前を書き、床面積に入れていません。\n"
+         太い線が範囲の縁、丸囲みの数字が表の符号、寸法の単位は [mm] です。×印は屋内で床のない所で、床面積に入れていません。\n"
     )?;
     for x in &w.steps {
         match (0..2).find(|i| x.id == format!("area-{}", i + 1)) {
@@ -275,7 +276,7 @@ fn floor_area(
     scale: u32,
     x: &Step,
 ) -> std::fmt::Result {
-    let [figure, table] = plan::area_plan(b, &w.floor_areas[storey], storey, scale, [&x.title, &x.result]);
+    let [figure, table] = plan::area_plan(b, &w.floor_areas, storey, scale, [&x.title, &x.result]);
     writeln!(
         s,
         "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(2mm) S=1/{scale}({}) #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n#v(1mm)\n{figure}]\n\n{table}",
@@ -566,9 +567,8 @@ mod tests {
         // 3.64 × 3.64 = 13.2496。1階と2階に1つずつ
         assert_eq!(s.matches("\"3.640 × 3.640\"").count(), 2, "{s}");
         assert_eq!(s.matches("\"13.2496\"").count(), 2);
-        assert!(!s.contains("\"吹抜け\""));
         let s = body(&grooved(3));
-        assert!(s.contains("\"③\"") && s.contains("\"0.052 × 3.640\"") && s.contains("\"吹抜け\""));
+        assert!(s.contains("\"③\"") && s.contains("\"0.052 × 3.640\""));
         let (_, warnings) = typeset::typeset(s).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
     }

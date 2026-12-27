@@ -17,40 +17,11 @@ pub struct FloorArea {
     /// 範囲の縁の線分
     #[serde(skip)]
     pub boundary: Vec<[Point; 2]>,
-    /// まわりにあるが、床面積に入れない所
-    pub excluded: Vec<Excluded>,
-}
-
-/// 床面積に入れない所。種類ごとに1つ
-#[derive(Debug, Clone, Serialize)]
-pub struct Excluded {
-    pub kind: ExcludedKind,
-    pub parts: Vec<Rectangle>,
+    /// 屋内のうち、階の床のない所(吹抜け)
+    pub voids: Vec<Rectangle>,
+    /// 床のない所の縁の線分
     #[serde(skip)]
-    pub boundary: Vec<[Point; 2]>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum ExcludedKind {
-    /// 屋内で、階の床のない所
-    #[serde(rename = "吹抜け")]
-    Void,
-    /// 階の床の層にある、下屋の小屋梁面
-    #[serde(rename = "下屋")]
-    LeanTo,
-    /// 屋内の範囲に囲まれた屋外
-    #[serde(rename = "中庭")]
-    Courtyard,
-}
-
-impl ExcludedKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Void => "吹抜け",
-            Self::LeanTo => "下屋",
-            Self::Courtyard => "中庭",
-        }
-    }
+    pub void_boundary: Vec<[Point; 2]>,
 }
 
 impl FloorArea {
@@ -73,26 +44,17 @@ pub(crate) fn floor_areas(b: &Building) -> [FloorArea; 2] {
         let area = found.map(|s| s.floor).unwrap_or_default();
         let corners: Vec<[Point; 4]> = parts.iter().map(Rectangle::corners).collect();
         let floor: Region = corners.iter().map(<[Point; 4]>::as_slice).collect();
-        let (indoor, faces) = (b.indoor(storey), b.layer_region(b.storeys[storey].lower_layer));
-        let counted = Area::of([&floor], |[here]| here);
-        let excluded = [
-            (ExcludedKind::Void, Area::of([&indoor, &floor], |[inside, floor]| inside && !floor)),
-            (ExcludedKind::LeanTo, Area::of([&faces, &indoor], |[face, inside]| face && !inside)),
-            (ExcludedKind::Courtyard, Area::of([&indoor], |[inside]| inside).holes()),
-        ];
+        let void = Area::of([&b.indoor(storey), &floor], |[inside, floor]| inside && !floor);
+        // 床の縁と外壁の、数 mm のずれの分は、床のない所とみなさない
+        let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > GAP);
+        let voids = Some(void.rectangles()).filter(|v| v.iter().any(is_wide));
         FloorArea {
             area,
             rest: SquareMeter(area.0 - parts.iter().map(|r| r.area().0).sum::<f64>()),
+            boundary: Area::of([&floor], |[here]| here).boundary(),
+            void_boundary: voids.as_ref().map(|_| void.boundary()).unwrap_or_default(),
+            voids: voids.unwrap_or_default(),
             parts,
-            boundary: counted.boundary(),
-            excluded: excluded.into_iter().filter_map(|(kind, area)| exclude(kind, &area)).collect(),
         }
     })
-}
-
-/// 床の縁と外壁の、数 mm のずれの分は、入れない所とみなさない
-fn exclude(kind: ExcludedKind, area: &Area) -> Option<Excluded> {
-    let parts = area.rectangles();
-    let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > GAP);
-    parts.iter().any(is_wide).then(|| Excluded { kind, parts, boundary: area.boundary() })
 }

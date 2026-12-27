@@ -6,7 +6,7 @@
 mod floor_area;
 mod seismic;
 
-pub use floor_area::{Excluded, ExcludedKind, FloorArea, meters};
+pub use floor_area::{FloorArea, meters};
 pub use seismic::{FloorLoad, FloorPart};
 
 use bd_model::envelope::FloorUse;
