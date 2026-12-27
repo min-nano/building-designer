@@ -336,18 +336,17 @@ fn seismic_table(s: &mut String, steps: &[&Step]) -> std::fmt::Result {
     }
     let by_surfaces = steps.iter().any(|x| x.id.starts_with("top-"));
     let inputs = if by_surfaces { " g、Co と面の面積" } else { " G1、D1、Co など" };
-    writeln!(
-        s,
-        "#block(breakable: false, width: 100%, above: 1.6em, below: 1.6em)[*地震力に対する必要壁量*\n\n#{}\n",
-        math(&format!(
-            "記号の添え字 i は階です。式の{inputs}は「建物の概要と入力値」の値で、計算には、表示のために丸める前の値を使います。"
-        ))
-    )?;
-    writeln!(
-        s,
-        "#set text(size: 8pt)\n#table(columns: (1fr, 1.45fr, auto, auto, 0.8fr), align: (x, y) => if x == 2 or x == 3 {{ right + horizon }} else {{ left + horizon }},"
-    )?;
-    writeln!(s, "table.header([項目], [式], [1階], [2階], [根拠]),")?;
+    let note = math(&format!(
+        "記号の添え字 i は階です。式の{inputs}は「建物の概要と入力値」の値で、計算には、表示のために丸める前の値を使います。"
+    ));
+    s.push_str(&format!(
+        "#block(breakable: false, width: 100%, above: 1.6em, below: 1.6em)[*地震力に対する必要壁量*\n\n#{note}\n"
+    ));
+    s.push_str(
+        "#set text(size: 8pt)\n\
+         #table(columns: (1fr, 1.45fr, auto, auto, 0.8fr), align: (x, y) => if x == 2 or x == 3 { right + horizon } else { left + horizon },\n\
+         table.header([項目], [式], [1階], [2階], [根拠]),\n",
+    );
     // 続く行の根拠が同じなら、欄をつなげて1度だけ書く
     for group in rows.chunk_by(|a, b| a[0].source.title == b[0].source.title) {
         for (i, row) in group.iter().enumerate() {
@@ -367,11 +366,8 @@ fn seismic_table(s: &mut String, steps: &[&Step]) -> std::fmt::Result {
                 // 代入した値がほかの行にないので、式に添える
                 let substitution = math(&format!("= {}", x.substitution));
                 write!(s, "[#{} \\ #{substitution}], ", math(&x.formula))?;
-                write!(
-                    s,
-                    "table.cell(colspan: 2, align: center + horizon){}, ",
-                    cell(split_unit(&x.result).0)
-                )?;
+                let value = cell(split_unit(&x.result).0);
+                write!(s, "table.cell(colspan: 2, align: center + horizon){value}, ")?;
             }
             if i == 0 {
                 write!(s, "table.cell(rowspan: {})[#{}],", group.len(), text(x.source.title))?;
