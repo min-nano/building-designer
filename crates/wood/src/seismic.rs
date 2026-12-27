@@ -166,7 +166,7 @@ fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut 
         let ratio = perimeter * s.height / area;
         steps.push(step(
             format!("wall-area-{n}"),
-            format!("{n}階の床面積あたりの外周の壁の面積 r{n}"),
+            format!("{n}階床面積あたりの外周の壁の面積 r{n}"),
             &format!("外周の長さ·階高/床面積、平面を {x} m × {y} m の長方形と仮定"),
             format!("{perimeter:.3}×{:.3}/{area:.3}", s.height),
             ratio,
@@ -362,8 +362,8 @@ fn calculate(
         let n = i + 1;
         steps.push(step(
             format!("area-{n}"),
-            format!("{n}階の床面積 Af{n}"),
-            "床のうち、外皮で囲まれた屋内の部分の面積。長方形に分けて、X方向×Y方向 [m] を合計",
+            format!("{n}階床面積 Af{n}"),
+            "床のうち、外皮で囲まれた屋内の部分の面積。長方形に分けて、幅×奥行 [m] を合計",
             areas[i].clone(),
             s.area,
             format!("{:.2} [m²]", s.area),
@@ -418,7 +418,7 @@ fn calculate(
         };
         steps.push(step(
             format!("lw-{n}"),
-            format!("{n}階の床面積あたりの必要壁量 Lw{n}"),
+            format!("{n}階床面積あたりの必要壁量 Lw{n}"),
             formula,
             substitution,
             lw,

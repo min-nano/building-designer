@@ -157,11 +157,10 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
 
     // 各階の床面積の図を、なるべく同じページに並べる
     writeln!(s, "\n#pagebreak(weak: true)\n= 必要壁量\n")?;
-    writeln!(
-        s,
+    s.push_str(
         "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁と屋根)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
-         太い線が範囲の縁、丸囲みの数字が表の符号、寸法の単位は [mm] です。×印は屋内で床のない所で、床面積に入れていません。\n"
-    )?;
+         太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は屋内で床のない所で、床面積に入れていません。\n\n",
+    );
     for x in &w.steps {
         match (0..2).find(|i| x.id == format!("area-{}", i + 1)) {
             Some(i) => floor_area(s, b, w, i, scale, x)?,
@@ -278,7 +277,9 @@ fn floor_area(
     scale: u32,
     x: &Step,
 ) -> std::fmt::Result {
-    let [figure, table] = plan::area_plan(b, &w.floor_areas, storey, scale, [&x.title, &x.result]);
+    // 単位は表の見出しにあるので、合計の欄では省く
+    let total = [x.title.as_str(), x.result.trim_end_matches(" [m²]")];
+    let [figure, table] = plan::area_plan(b, &w.floor_areas, storey, scale, total);
     writeln!(
         s,
         "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(2mm) S=1/{scale}({}) #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n#v(1mm)\n{figure}]\n\n{table}",

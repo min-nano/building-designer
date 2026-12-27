@@ -16,7 +16,7 @@ const TABLE_GAP: f64 = 8.0;
 /// 表の1行の高さ mm
 const ROW: f64 = 5.2;
 /// 表の見出し
-const HEAD: [&str; 3] = ["符号", "X方向 × Y方向 [m]", "面積 [m²]"];
+const HEAD: [&str; 3] = ["符号", "幅 [m] × 奥行 [m]", "面積 [m²]"];
 
 /// 長方形の符号
 fn mark(index: usize) -> String {
@@ -31,7 +31,7 @@ fn mark(index: usize) -> String {
 }
 
 /// 縮尺 1/`scale` の算定範囲の図と表。表は、用紙に収まれば図の右に、収まらなければ図の下に置く。
-/// `total` は床面積の名前と値。返すのは、改ページで分けない部分と、図の下に続く表(右に置いたときは空)
+/// 符号は1階から2階へ続く通し番号にする。`total` は床面積の名前と、単位を除いた値。返すのは、改ページで分けない部分と、図の下に続く表(右に置いたときは空)
 pub fn area_plan(
     b: &Building,
     areas: &[FloorArea; 2],
@@ -43,8 +43,9 @@ pub fn area_plan(
     let (plane, size) = plane(b, areas, storey, scale);
     let mut figure = String::new();
     // String への書き込みは失敗しない
-    let _ = draw(&mut figure, b, area, &plane, size);
-    let rows = rows(area);
+    let first = areas[..storey].iter().map(|a| a.parts.len()).sum();
+    let _ = draw(&mut figure, b, area, first, &plane, size);
+    let rows = rows(area, first);
     let widths = widths(&rows, total);
     let table = table(&rows, widths, total);
     let [width, height] = b.report.paper.size;
@@ -81,9 +82,17 @@ fn plane(b: &Building, areas: &[FloorArea; 2], storey: usize, scale: u32) -> (Pl
     (plane, size)
 }
 
-fn draw(s: &mut String, b: &Building, area: &FloorArea, plane: &Plane, size: [f64; 2]) -> Result {
+/// `first` は、この階の最初の長方形の番号
+fn draw(
+    s: &mut String,
+    b: &Building,
+    area: &FloorArea,
+    first: usize,
+    plane: &Plane,
+    size: [f64; 2],
+) -> Result {
     let labels: Vec<Label> =
-        (area.parts.iter().enumerate()).map(|(i, r)| label(plane, r, &mark(i))).collect();
+        (area.parts.iter().enumerate()).map(|(i, r)| label(plane, r, &mark(first + i))).collect();
     writeln!(s, "box(width: {:.3}mm, height: {:.3}mm, {{", size[0], size[1])?;
     let mut c = Canvas { s, fit: 1.0 };
     for r in &area.parts {
@@ -119,11 +128,11 @@ fn label(plane: &Plane, r: &Rectangle, t: &str) -> Label {
     (plane.at(r.center()), [at_one * size + 0.8, size * 0.4], plain(size, t))
 }
 
-/// 表の行。符号、式、面積
-fn rows(area: &FloorArea) -> Vec<[String; 3]> {
+/// 表の行。符号、式、面積。`first` は最初の長方形の番号
+fn rows(area: &FloorArea, first: usize) -> Vec<[String; 3]> {
     let part = |(i, r): (usize, &Rectangle)| {
         let [x, y] = r.size().map(meters);
-        [mark(i), format!("{x} × {y}"), format!("{:.4}", r.area().0)]
+        [mark(first + i), format!("{x} × {y}"), format!("{:.4}", r.area().0)]
     };
     let mut rows: Vec<[String; 3]> = area.parts.iter().enumerate().map(part).collect();
     if area.has_rest() {
@@ -157,7 +166,7 @@ fn table(rows: &[[String; 3]], widths: [f64; 3], total: [&str; 2]) -> String {
         let _ = writeln!(s, "{},", row.each_ref().map(|t| plain(TEXT, t)).join(", "));
     }
     let [name, value] = total.map(|t| format!("strong(text(size: {TEXT}pt, {}))", typeset::math(t)));
-    let _ = write!(s, "table.cell(colspan: 2, {name}), {value})");
+    let _ = write!(s, "table.cell(colspan: 2, align: right + horizon, {name}), {value})");
     s
 }
 
@@ -213,8 +222,20 @@ mod tests {
     #[test]
     fn a_remainder_has_its_own_row() {
         let area = |rest| area(vec![rectangle(2000.0, 1000.0)], rest);
-        assert_eq!(rows(&area(1e-9)), [["①", "2.000 × 1.000", "2.0000"]]);
-        assert_eq!(rows(&area(0.0123))[1], ["", "面と面の細いすき間", "0.0123"]);
+        assert_eq!(rows(&area(1e-9), 0), [["①", "2.000 × 1.000", "2.0000"]]);
+        assert_eq!(rows(&area(0.0123), 0)[1], ["", "面と面の細いすき間", "0.0123"]);
+    }
+
+    #[test]
+    fn marks_continue_to_the_next_storey() {
+        let areas =
+            [area(vec![rectangle(3640.0, 1820.0); 2], 0.0), area(vec![rectangle(3000.0, 3000.0)], 0.0)];
+        let marks = [0, 1].map(|i| {
+            let page = area_plan(&sample(), &areas, i, 100, ["床面積", "9.00"]).concat();
+            ["①", "②", "③"].map(|m| page.matches(m).count())
+        });
+        // 図と表に1つずつ
+        assert_eq!(marks, [[2, 2, 0], [0, 0, 2]]);
     }
 
     #[test]
