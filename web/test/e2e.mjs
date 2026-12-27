@@ -408,6 +408,11 @@ try {
   await page.click('#problems p button');
   assert.equal(await page.textContent('#tabs [aria-selected=true]'), 'project');
 
+  // 「開く」で選んだファイルは、拡張子が違っても捨てずに一覧に出す
+  await page.setInputFiles('#files', [{ name: 'WALLS.TOML', mimeType: 'text/plain', buffer: Buffer.from('a = 1\n') }]);
+  await page.waitForFunction(() => 'WALLS.TOML' in window.app.files());
+  await page.click('#undo');
+
   // 改行が CRLF の入力でも、誤りの行をちょうど選ぶ
   const crlf = good.replace('W2 = { spec = "A", from = ["X4", "Y1"]', 'W2 = { spec = "A", from = ["X9", "Y1"]').replaceAll('\n', '\r\n');
   await page.setInputFiles('#files', [{ name: 'project.toml', mimeType: 'text/plain', buffer: Buffer.from(crlf) }]);
@@ -431,6 +436,12 @@ try {
     assert.equal(await page.evaluate(() => Object.keys(window.app.files()).length), 6);
     assert.equal(await page.textContent('#result table'), before);
     assert.equal(await page.textContent('#tabs [aria-selected=true]'), 'project');
+    // import も濁点の分かれた形で書かれていれば、その名前のまま読み込む
+    const entry = readFileSync(`${folder}/project.toml`, 'utf8');
+    writeFileSync(`${folder}/project.toml`, entry.replace('パーツ', 'パーツ'.normalize('NFD')));
+    await page.setInputFiles('#folder', folder);
+    await page.waitForFunction((name) => window.app.analysis().files.includes(name), `${'パーツ'.normalize('NFD')}/floor-1.toml`);
+    assert.equal(await page.textContent('#result table'), before);
     await page.setInputFiles('#folder', `${folder}/${'パーツ'.normalize('NFD')}`);
     await page.waitForFunction(() => /直下に project\.toml がありません/.test(document.getElementById('toast').textContent));
     assert.equal(await page.evaluate(() => Object.keys(window.app.files()).length), 6);

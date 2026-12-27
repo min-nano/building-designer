@@ -330,12 +330,13 @@ $('undo').onclick = () => { const u = undo.pop(); if (u) { files = u.files; reca
 $('open').onclick = () => $('files').click();
 /** 選んだファイルを読む。1つでも読めなければ知らせて null を返す */
 async function read(input: HTMLInputElement): Promise<Files | null> {
-  // フォルダで選んだときは、選んだフォルダの中での位置を名前にする。
-  // macOS では濁点などが分かれた名前になることがあるので、import に打つ文字と同じ形にそろえる
-  const name = (f: File) => (f.webkitRelativePath.split('/').slice(1).join('/') || f.name).normalize('NFC');
-  const list = [...(input.files ?? [])].filter((f) => f.name.endsWith('.toml'));
+  // フォルダで選んだときは、選んだフォルダの中での位置を名前にし、入力でないファイルを除く
+  const list = [...(input.files ?? [])].filter((f) => !input.webkitdirectory || f.name.endsWith('.toml'));
   try {
-    return Object.fromEntries(await Promise.all(list.map(async (f) => [name(f), await f.text()] as const)));
+    const read = await Promise.all(list.map(async (f) => [f.webkitRelativePath.split('/').slice(1).join('/') || f.name, await f.text()] as const));
+    // macOS では濁点などが分かれた名前になることがある。その形で import に書かれていなければ、ふつうに打つ文字の形にそろえる
+    const texts = [...read.map(([, body]) => body), ...Object.values(files)];
+    return Object.fromEntries(read.map(([name, body]) => [texts.some((t) => t.includes(name)) ? name : name.normalize('NFC'), body]));
   } catch (e) {
     toast(`ファイルを読めませんでした: ${(e as Error).message}`);
     return null;
