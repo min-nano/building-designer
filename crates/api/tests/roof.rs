@@ -6,6 +6,7 @@
 mod common;
 use bd_api::{Files, Timestamp, WallQuantity, analyze, ifc};
 use bd_model::Point;
+use bd_wood::FloorArea;
 use common::{at_level, edited, enclosed, sample};
 
 const WHOLE: &str = r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#;
@@ -181,6 +182,44 @@ fn walls_under_an_overhang_are_not_counted() {
     let w = ok(&f);
     let noted = |text: &str| w.assumptions.iter().any(|a| a.contains(text));
     assert!(noted("(吹抜け)が 3.31 m²") && noted("外壁と屋根の重さが抜けて"));
+}
+
+/// 床面積に入れた範囲と、屋内で床のない所を、長方形で示す。寸法は手計算による
+#[test]
+fn the_floor_area_is_shown_as_rectangles() {
+    // 長方形の X と Y の長さ m と、床のない所の面積 m²
+    let shown = |a: &FloorArea| {
+        assert!(!a.has_rest(), "{a:?}");
+        let sizes: Vec<[f64; 2]> = a.parts.iter().map(|r| r.size().map(|v| v.0 / 1000.0)).collect();
+        let void = a.voids.iter().map(|r| r.area().0).sum::<f64>();
+        (sizes, (void * 1e6).round() / 1e6)
+    };
+    let whole = vec![[3.64, 3.64]];
+    let w = ok(&faces(&[WHOLE], &[CORNER], &[WHOLE]));
+    assert_eq!(shown(&w.floor_areas[0]), (whole.clone(), 0.0));
+    // 上の帯と下の帯。空いた角は吹抜け
+    let corner = vec![[1.82, 1.82], [3.64, 1.82]];
+    assert_eq!(shown(&w.floor_areas[1]), (corner, 3.3124));
+    let text = |id: &str| w.steps.iter().find(|s| s.id == id).unwrap().substitution.as_str();
+    assert_eq!([text("area-1"), text("area-2")], ["3.640×3.640", "1.820×1.820 + 3.640×1.820"]);
+
+    let ring = vec![[3.64, 0.91], [0.91, 1.82], [0.91, 1.82], [3.64, 0.91]];
+    let w = ok(&faces(&[WHOLE], &RING, &[WHOLE]));
+    assert_eq!(shown(&w.floor_areas[1]), (ring.clone(), 3.3124));
+    let w = ok(&faces(&RING, &RING, &RING));
+    for a in &w.floor_areas {
+        assert_eq!(shown(a), (ring.clone(), 0.0));
+    }
+
+    // 2階の床の層の面のうち、2階の部屋の外は下屋
+    let mut f = faces(&[WHOLE], &[WHOLE], &[WEST]);
+    let t = f.get_mut("floor-2.toml").unwrap();
+    let outdoor = ["W22 ", "W24 ", "W27 ", "W28 "];
+    *t = t.lines().filter(|l| !outdoor.iter().any(|w| l.starts_with(w))).collect::<Vec<_>>().join("\n");
+    let w = ok(&f);
+    assert_eq!(shown(&w.floor_areas[0]), (whole, 0.0));
+    let half = vec![[1.82, 3.64]];
+    assert_eq!(shown(&w.floor_areas[1]), (half, 0.0));
 }
 
 /// 小屋梁面には床版を作らず、床と下屋の小屋梁面にまたがる面は床の範囲だけにする

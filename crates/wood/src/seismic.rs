@@ -3,6 +3,7 @@
 //! 集計の仕方は2つ。実荷重を拾うときは、外壁、屋根、間仕切壁の重さを面の面積から求め、途中の値を丸めない。
 //! 長方形と仮定するときは、床面積だけを使い、表計算ツールと同じ段で切り上げる。
 
+use crate::floor_area::{FloorArea, meters};
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
 use bd_model::envelope::FloorUse;
 use bd_model::seismic::{ActualWeights, Aggregation, INNER_WALL_HEIGHT, RectangleWeights, Weights};
@@ -165,7 +166,7 @@ fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut 
         let ratio = perimeter * s.height / area;
         steps.push(step(
             format!("wall-area-{n}"),
-            format!("{n}階の床面積あたりの外周の壁の面積 r{n}"),
+            format!("{n}階床面積あたりの外周の壁の面積 r{n}"),
             &format!("外周の長さ·階高/床面積、平面を {x} m × {y} m の長方形と仮定"),
             format!("{perimeter:.3}×{:.3}/{area:.3}", s.height),
             ratio,
@@ -349,6 +350,7 @@ fn has_void(s: &Storey) -> bool {
 /// 1階、2階の必要壁量と、そこまでの段。`height` は建築物の高さ m で、長方形と仮定するときは階の部分だけの高さ
 fn calculate(
     weights: &Weights,
+    areas: &[String; 2],
     floors: &[FloorLoad],
     co: f64,
     storeys: [Storey; 2],
@@ -360,9 +362,9 @@ fn calculate(
         let n = i + 1;
         steps.push(step(
             format!("area-{n}"),
-            format!("{n}階の床面積 Af{n}"),
-            "床のうち、外皮で囲まれた屋内の部分の面積",
-            format!("{n}階の床と外皮による"),
+            format!("{n}階床面積 Af{n}"),
+            "床のうち、外皮で囲まれた屋内の部分の面積。長方形に分けて、幅×奥行 [m] を合計",
+            areas[i].clone(),
             s.area,
             format!("{:.2} [m²]", s.area),
             FLOOR_AREA,
@@ -416,7 +418,7 @@ fn calculate(
         };
         steps.push(step(
             format!("lw-{n}"),
-            format!("{n}階の床面積あたりの必要壁量 Lw{n}"),
+            format!("{n}階床面積あたりの必要壁量 Lw{n}"),
             formula,
             substitution,
             lw,
@@ -436,6 +438,20 @@ fn calculate(
         quantity
     });
     (steps, required)
+}
+
+/// 床面積を長方形に分けて求める式
+fn area_text(a: &FloorArea) -> String {
+    let mut parts: Vec<String> = (a.parts.iter())
+        .map(|r| {
+            let [x, y] = r.size().map(meters);
+            format!("{x}×{y}")
+        })
+        .collect();
+    if a.has_rest() {
+        parts.push(format!("({:.4})", a.rest.0));
+    }
+    parts.join(" + ")
 }
 
 /// 重さを集計する階の寸法
@@ -463,14 +479,24 @@ fn sizes(b: &Building) -> [Storey; 2] {
 }
 
 /// 地震力に対する必要壁量。結果は1階、2階の順。
-pub(crate) fn required(b: &Building, floors: &[FloorLoad]) -> (Vec<Step>, [WallCm; 2]) {
+pub(crate) fn required(
+    b: &Building,
+    areas: &[FloorArea; 2],
+    floors: &[FloorLoad],
+) -> (Vec<Step>, [WallCm; 2]) {
     let storeys = sizes(b);
     let height = match b.loads.aggregation {
         Aggregation::Actual => b.height.0,
         Aggregation::Rectangle => b.stack_height().0 / 1000.0,
     };
-    let (steps, required) =
-        calculate(&b.loads.weights, floors, b.standard_shear_coefficient, storeys, height);
+    let (steps, required) = calculate(
+        &b.loads.weights,
+        &areas.each_ref().map(area_text),
+        floors,
+        b.standard_shear_coefficient,
+        storeys,
+        height,
+    );
     (steps, required.map(WallCm))
 }
 
@@ -580,8 +606,14 @@ mod tests {
                 attic_partition: none,
                 ceiling: none,
             };
-            let (steps, _) =
-                calculate(&weights, &[], c[2], [storey(c[3], c[0]), storey(c[4], c[1])], c[0] + c[1]);
+            let (steps, _) = calculate(
+                &weights,
+                &Default::default(),
+                &[],
+                c[2],
+                [storey(c[3], c[0]), storey(c[4], c[1])],
+                c[0] + c[1],
+            );
             let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
             // ツールの重さは1階の床面積あたり
             for (id, expected) in [("weight-1", c[10]), ("weight-2", c[11])] {
@@ -597,6 +629,21 @@ mod tests {
     fn the_floor_area_says_what_is_not_confirmed() {
         assert!(FLOOR_AREA.unverified.starts_with(bd_model::LATER_AMENDMENT));
         assert!(FLOOR_AREA.unverified.contains("天井の低い部分"));
+    }
+
+    #[test]
+    fn the_floor_area_is_written_as_a_sum() {
+        let point = bd_model::Point::new;
+        let area = FloorArea {
+            area: SquareMeter(1.8323),
+            parts: vec![bd_model::Rectangle { low: point(0.0, 0.0), high: point(1000.0, 1820.25) }],
+            rest: SquareMeter(0.0121),
+            boundary: Vec::new(),
+            voids: Vec::new(),
+            void_boundary: Vec::new(),
+        };
+        // 1 mm 未満の端数があれば、桁を増やす
+        assert_eq!(area_text(&area), "1.000×1.82025 + (0.0121)");
     }
 
     #[test]

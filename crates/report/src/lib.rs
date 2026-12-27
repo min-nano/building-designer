@@ -11,7 +11,7 @@ use bd_model::wall::Reduction;
 use bd_model::{Building, Direction, LineWidth, input_hash};
 use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
 use std::fmt::Write;
-use typeset::text;
+use typeset::{math, text};
 
 /// 計算書に載せる、入力と計算以外の情報
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,7 +134,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         }
         writeln!(s, "#table(columns: (1fr, auto), align: (left, right), [項目], [値],")?;
         for (k, v) in half {
-            writeln!(s, "[#{}], [#{}],", text(k), text(v))?;
+            writeln!(s, "[#{}], [#{}],", math(k), text(v))?;
         }
         writeln!(s, ")")?;
     }
@@ -155,9 +155,17 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         writeln!(s, "- #{}", text(&format!("必要壁量の根拠({}): {note}。", titles.join("、"))))?;
     }
 
-    writeln!(s, "\n= 必要壁量\n")?;
+    // 各階の床面積の図を、なるべく同じページに並べる
+    writeln!(s, "\n#pagebreak(weak: true)\n= 必要壁量\n")?;
+    s.push_str(
+        "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁と屋根)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
+         太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は屋内で床のない所で、床面積に入れていません。\n\n",
+    );
     for x in &w.steps {
-        step(s, x)?;
+        match (0..2).find(|i| x.id == format!("area-{}", i + 1)) {
+            Some(i) => floor_area(s, b, w, i, scale, x)?,
+            None => step(s, x)?,
+        }
     }
 
     writeln!(s, "#pagebreak(weak: true)\n= 存在壁量\n")?;
@@ -219,7 +227,9 @@ fn floor_loads(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
     )?;
     writeln!(
         s,
-        "table.header([2階の床], [仕様], [床 G4 \\[kN/m²\\]], [積載], [地震用 P1 \\[kN/m²\\]], [面積 \\[m²\\]]),"
+        "table.header([2階の床], [仕様], [#{}], [積載], [#{}], [面積 \\[m²\\]]),",
+        math("床 G4 [kN/m²]"),
+        math("地震用 P1 [kN/m²]")
     )?;
     for x in &w.floor_loads {
         let ids: Vec<&str> = x.floors.iter().map(|f| f.id.as_str()).collect();
@@ -258,14 +268,35 @@ fn judgement(s: &mut String, j: &Judgement) -> std::fmt::Result {
     )
 }
 
+/// 床面積の段。代入の式の代わりに、算定範囲の図と長方形ごとの面積の表を示す
+fn floor_area(
+    s: &mut String,
+    b: &Building,
+    w: &WallQuantity,
+    storey: usize,
+    scale: u32,
+    x: &Step,
+) -> std::fmt::Result {
+    // 単位は表の見出しにあるので、合計の欄では省く
+    let total = [x.title.as_str(), x.result.trim_end_matches(" [m²]")];
+    let [figure, table] = plan::area_plan(b, &w.floor_areas, storey, scale, total);
+    writeln!(
+        s,
+        "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(2mm) S=1/{scale}({}) #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n#v(1mm)\n{figure}]\n\n{table}",
+        math(&x.title),
+        b.report.paper.name,
+        text(x.source.title)
+    )
+}
+
 fn step(s: &mut String, x: &Step) -> std::fmt::Result {
     writeln!(
         s,
         "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}] \\\n#text(fill: sub)[#{}] \\\n#{} \\\n*#{}*]\n",
-        text(&x.title),
+        math(&x.title),
         text(x.source.title),
-        text(&x.formula),
-        text(&format!("= {}", x.substitution)),
+        math(&x.formula),
+        math(&format!("= {}", x.substitution)),
         text(&format!("= {}", x.result))
     )
 }
@@ -511,6 +542,54 @@ mod tests {
         let t = f.get_mut("project.toml").unwrap();
         *t = t.replace("見本 総2階 2間×2間", r##"#panic() ] *$ \\ \" #read(\"/etc/passwd\") <a> @b"##);
         assert!(typeset::typeset(body(&f)).is_ok());
+    }
+
+    /// 2階の床を、幅 52 mm の溝で `count` 本に分けた見本。溝は吹抜けになる
+    fn grooved(count: usize) -> Files {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let line = t.lines().find(|l| l.starts_with("F2 = ")).unwrap().to_string();
+        let strip = |i: usize| {
+            let (low, high) = (i * 104, if i + 1 == count { 3640 } else { i * 104 + 52 });
+            let at =
+                |y: &str, x: usize| format!("{{ at = [\"X1\", \"{y}\", \"2F梁\"], offset = [{x}, 0, 0] }}");
+            format!(
+                "F2-{i} = {{ role = \"床\", spec = \"合板24\", live_load = \"居室\", outline = [{}, {}, {}, {}] }}",
+                at("Y1", low),
+                at("Y1", high),
+                at("Y5", high),
+                at("Y5", low)
+            )
+        };
+        *t = t.replace(&line, &(0..count).map(strip).collect::<Vec<_>>().join("\n"));
+        f
+    }
+
+    #[test]
+    fn shows_where_the_floor_area_comes_from() {
+        let s = body(&sample());
+        // 3.64 × 3.64 = 13.2496。1階と2階に1つずつ
+        assert_eq!(s.matches("\"3.640 × 3.640\"").count(), 2, "{s}");
+        assert_eq!(s.matches("\"13.2496\"").count(), 2);
+        let s = body(&grooved(3));
+        assert!(s.contains("\"③\"") && s.contains("\"0.052 × 3.640\""));
+        let (_, warnings) = typeset::typeset(s).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    /// 長方形が多く、図の右に収まらない表は、図の下に置いて次のページへ続ける
+    #[test]
+    fn a_long_table_of_areas_goes_below_the_figure() {
+        for (count, is_below) in [(3, false), (35, true)] {
+            let mut f = grooved(count);
+            let t = f.get_mut("project.toml").unwrap();
+            *t = t.replace("paper = \"A4\"", "paper = \"A4横\"").replace("\"auto\"", "\"1/100\"");
+            let s = body(&f);
+            let below = |l: &str| l.starts_with("#table(") && l.contains("rows: 5.2mm");
+            assert_eq!(s.lines().any(below), is_below, "{count}");
+            let (_, warnings) = typeset::typeset(s).unwrap();
+            assert!(warnings.is_empty(), "{warnings:?}");
+        }
     }
 
     #[test]

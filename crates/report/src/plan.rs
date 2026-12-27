@@ -3,6 +3,10 @@
 //! X方向の壁は Y通りの並びで図の右に、Y方向の壁は X通りの並びで図の上に、横向きで集計する。
 //! 最後の行の先に方向ごとの合計を置き、壁量の列にそろえる。値は [`bd_wood::WallLine`] のもので、ここでは計算しない。
 
+mod area;
+
+pub use area::area_plan;
+
 use crate::direction;
 use crate::labels::{self, Rect, Request};
 use crate::typeset::{self, text};
@@ -21,7 +25,7 @@ const CAPTION: f64 = 12.0;
 /// 自動で選ぶ縮尺の分母
 const SCALES: [u32; 15] = [20, 30, 50, 100, 150, 200, 250, 300, 400, 500, 600, 1_000, 2_000, 5_000, 10_000];
 /// 文字の大きさの下限 pt。図を縮めたあとの大きさで守る
-const MIN_TEXT: f64 = 6.0;
+const MIN_TEXT: f64 = typeset::MIN_SIZE;
 /// 図全体(平面の縮尺と線の太さを除く)を縮めてよい限度。集計表の小さい文字が下限になる率
 const LEAST_FIT: f64 = MIN_TEXT / SMALL_TEXT;
 /// 通り名を囲む丸の直径。長い名前が入らなければ、すべての丸を同じ大きさまで広げる
@@ -70,21 +74,31 @@ const TOTAL_GAP: f64 = 1.67;
 /// 壁の記号の文字。中心、枠の大きさ、本文
 type Label = (At, [f64; 2], String);
 
-/// 線の太さ、色、一点鎖線かどうか
+/// 線の種類
 #[derive(Clone, Copy)]
-struct Pen(LineWidth, &'static str, bool);
+enum Dash {
+    Solid,
+    /// 一点鎖線
+    Chain,
+    /// 二点鎖線
+    DoubleChain,
+}
+
+/// 線の太さ、色、種類
+#[derive(Clone, Copy)]
+struct Pen(LineWidth, &'static str, Dash);
 
 /// 寸法線
-const DIMENSION_PEN: Pen = Pen(LineWidth::Fine, "#999999", false);
+const DIMENSION_PEN: Pen = Pen(LineWidth::Fine, "#999999", Dash::Solid);
 /// 基準線と寸法補助線
-const GRID: Pen = Pen(LineWidth::Fine, "#999999", true);
-const LEADER: Pen = Pen(LineWidth::Fine, "#777777", false);
+const GRID: Pen = Pen(LineWidth::Fine, "#999999", Dash::Chain);
+const LEADER: Pen = Pen(LineWidth::Fine, "#777777", Dash::Solid);
 /// 柱の輪郭。対角線がつぶれるほど小さい柱では、輪郭も極細線にする
-const COLUMN: Pen = Pen(LineWidth::Fine, "#000000", false);
-const SMALL_COLUMN: Pen = Pen(LineWidth::ExtraFine, "#000000", false);
+const COLUMN: Pen = Pen(LineWidth::Fine, "#000000", Dash::Solid);
+const SMALL_COLUMN: Pen = Pen(LineWidth::ExtraFine, "#000000", Dash::Solid);
 /// 小さい柱とみなす幅 mm(紙の上)
 const SMALL: f64 = 1.5;
-const DIAGONAL: Pen = Pen(LineWidth::ExtraFine, "#000000", false);
+const DIAGONAL: Pen = Pen(LineWidth::ExtraFine, "#000000", Dash::Solid);
 /// 床の色
 const FLOOR: &str = "#f8f2e9";
 /// 壁の形の色
@@ -220,6 +234,17 @@ impl Dimensions {
         Self { text, row, bubble, held, levels, below, line, total, names, label }
     }
 
+    /// 全体の寸法線を引くか。間隔が1つだけなら、同じ寸法になるので引かない
+    fn has_total(&self) -> bool {
+        self.held.len() > 2
+    }
+
+    /// 位置 `at` の補助線が届く距離。両端は全体の寸法線まで、途中は内側の寸法線まで
+    fn reach(&self, at: f64) -> f64 {
+        let is_end = [self.held.first(), self.held.last()].contains(&Some(&at));
+        if is_end && self.has_total() { self.total } else { self.line }
+    }
+
     /// 段の丸の中心の距離
     fn name(&self, level: usize) -> f64 {
         self.label + level as f64 * (self.bubble + BUBBLE_GAP)
@@ -257,9 +282,9 @@ impl Dimensions {
             Ok(())
         };
         chain(&self.held, self.line, &|i| self.level(self.levels[i]))?;
-        if let [first, _, .., last] = self.held[..] {
+        if let ([first, .., last], true) = (&self.held[..], self.has_total()) {
             let side = if self.below { -0.5 } else { 0.5 };
-            chain(&[first, last], self.total, &|_| self.total + side * self.row)?;
+            chain(&[*first, *last], self.total, &|_| self.total + side * self.row)?;
         }
         Ok(())
     }
@@ -314,8 +339,12 @@ struct Canvas<'s> {
 }
 
 impl Canvas<'_> {
-    fn stroke(&self, Pen(width, color, chain): Pen) -> String {
-        let dash = if chain { "(array: (4mm, 0.7mm, 0.5mm, 0.7mm), phase: 0mm)" } else { "none" };
+    fn stroke(&self, Pen(width, color, dash): Pen) -> String {
+        let dash = match dash {
+            Dash::Solid => "none",
+            Dash::Chain => "(array: (4mm, 0.7mm, 0.5mm, 0.7mm), phase: 0mm)",
+            Dash::DoubleChain => "(array: (4mm, 0.7mm, 0.5mm, 0.7mm, 0.5mm, 0.7mm), phase: 0mm)",
+        };
         format!("(thickness: {:.3}mm, paint: rgb(\"{color}\"), dash: {dash})", width.mm() / self.fit)
     }
 
@@ -436,11 +465,11 @@ fn draw_shapes(c: &mut Canvas, shapes: &[Shape], from: At, to: At, across: At) -
     let path = |points: &[[f64; 2]]| points.iter().map(|p| at(*p)).collect::<Vec<At>>();
     for shape in shapes {
         match shape {
-            Shape::Polygon(width, p) => c.polygon(&path(p), "none", Pen(*width, WALL, false))?,
+            Shape::Polygon(width, p) => c.polygon(&path(p), "none", Pen(*width, WALL, Dash::Solid))?,
             Shape::Fill(p) => c.fill(&path(p), WALL)?,
-            Shape::Line(width, p) => c.path(&path(p), Pen(*width, WALL, false))?,
+            Shape::Line(width, p) => c.path(&path(p), Pen(*width, WALL, Dash::Solid))?,
             Shape::Circle(width, center, r) => {
-                let stroke = c.stroke(Pen(*width, WALL, false));
+                let stroke = c.stroke(Pen(*width, WALL, Dash::Solid));
                 let (x, y) = at(*center);
                 writeln!(
                     c.s,
@@ -585,10 +614,8 @@ impl Frame {
     }
 }
 
-/// 図の割り付け。長さは、集計表と文字を縮める前の紙の上の mm
-struct Layout<'w> {
-    fit: f64,
-    paper: Paper,
+/// 平面の置き方と、まわりの寸法線と通り名
+struct Plane {
     /// 実際の 1 mm の、縮める前の紙の上での長さ
     k: f64,
     /// 平面の左上の、実際の位置
@@ -597,13 +624,71 @@ struct Layout<'w> {
     corner: At,
     /// 平面の大きさ
     plan: [f64; 2],
+    dims_x: Dimensions,
+    dims_y: Dimensions,
+}
+
+impl Plane {
+    fn at(&self, p: Point) -> At {
+        let ((x0, y1), (left, top)) = (self.origin, self.corner);
+        (left + (p.x.0 - x0) * self.k, top + (y1 - p.y.0) * self.k)
+    }
+
+    /// 基準線と通り名、寸法線と補助線。`labels` の文字の所は線を空ける
+    fn guides(&self, c: &mut Canvas, b: &Building, labels: &[Label]) -> Result {
+        let Self { k, origin: (x0, y1), corner: (left, top), plan: [width, height], dims_x, dims_y } = self;
+        // 線をすべて引いてから丸を描き、外側の段へ向かう線が内側の丸を横切らないようにする
+        let mut bubbles = Vec::new();
+        for (l, level) in b.grid_x.iter().zip(&dims_x.names) {
+            let center = (left + (l.position.0 - x0) * k, top + height + dims_x.name(*level));
+            c.guide((center.0, top - OVERRUN), (center.0, center.1 - dims_x.bubble / 2.0), labels)?;
+            bubbles.push((center, dims_x.bubble, &l.label));
+        }
+        for (l, level) in b.grid_y.iter().zip(&dims_y.names) {
+            let center = (left - dims_y.name(*level), top + (y1 - l.position.0) * k);
+            c.guide((center.0 + dims_y.bubble / 2.0, center.1), (left + width + OVERRUN, center.1), labels)?;
+            bubbles.push((center, dims_y.bubble, &l.label));
+        }
+        for (center, diameter, label) in bubbles {
+            c.bubble(center, diameter, label)?;
+        }
+        // 通り芯にない柱と壁の端にも、基準線と同じように反対側まで補助線を引く。こちらは寸法線で止める
+        let off =
+            |grid: &[bd_model::GridLine], v: f64| grid.iter().all(|g| (g.position.0 - v).abs() >= EPS_MM);
+        for at in dims_x.held.iter().filter(|x| off(&b.grid_x, **x)) {
+            let x = left + (at - x0) * k;
+            c.guide((x, top - OVERRUN), (x, top + height + dims_x.reach(*at)), labels)?;
+        }
+        for at in dims_y.held.iter().filter(|y| off(&b.grid_y, **y)) {
+            let y = top + (y1 - at) * k;
+            c.guide((left + width + OVERRUN, y), (left - dims_y.reach(*at), y), labels)?;
+        }
+        dims_x.draw(c, |x, away| (left + (x - x0) * k, top + height + away))?;
+        dims_y.draw(c, |y, away| (left - away, top + (y1 - y) * k))?;
+        Ok(())
+    }
+}
+
+/// 通り芯と床がすべて入る範囲。X方向とY方向の、小さい方と大きい方
+fn plan_range(b: &Building, storey: usize) -> [(f64, f64); 2] {
+    let corners = || b.storey_floors(storey).flat_map(|f| &f.outline);
+    let range = |grid: &[bd_model::GridLine], of: fn(&Point) -> f64| {
+        let all = grid.iter().map(|g| g.position.0).chain(corners().map(of));
+        all.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)))
+    };
+    [range(&b.grid_x, |p| p.x.0), range(&b.grid_y, |p| p.y.0)]
+}
+
+/// 図の割り付け。長さは、集計表と文字を縮める前の紙の上の mm
+struct Layout<'w> {
+    fit: f64,
+    paper: Paper,
+    plane: Plane,
     /// 上と右の集計表の行と、その中心
     columns: (Vec<&'w WallLine>, Vec<f64>),
     rows: (Vec<&'w WallLine>, Vec<f64>),
     above: Frame,
     beside: Frame,
-    dims_x: Dimensions,
-    dims_y: Dimensions,
     /// 上の合計の横の位置と、右の合計の縦の位置
     totals: At,
     size: [f64; 2],
@@ -611,13 +696,7 @@ struct Layout<'w> {
 
 impl<'w> Layout<'w> {
     fn new(b: &Building, w: &'w WallQuantity, storey: usize, scale: u32, fit: f64) -> Self {
-        let corners = || b.storey_floors(storey).flat_map(|f| &f.outline);
-        // 通り芯と床がすべて入る範囲
-        let range = |grid: &[bd_model::GridLine], of: fn(&Point) -> f64| {
-            let all = grid.iter().map(|g| g.position.0).chain(corners().map(of));
-            all.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)))
-        };
-        let ((x0, x1), (y0, y1)) = (range(&b.grid_x, |p| p.x.0), range(&b.grid_y, |p| p.y.0));
+        let [(x0, x1), (y0, y1)] = plan_range(b, storey);
         let k = 1.0 / (f64::from(scale) * fit);
         let paper = Paper::new(k, fit);
         let (width, height) = ((x1 - x0) * k, (y1 - y0) * k);
@@ -683,34 +762,23 @@ impl<'w> Layout<'w> {
         Self {
             fit,
             paper,
-            k,
-            origin: (x0, y1),
-            corner: (left, top),
-            plan: [width, height],
+            plane: Plane { k, origin: (x0, y1), corner: (left, top), plan: [width, height], dims_x, dims_y },
             columns: (columns, xs),
             rows: (rows, ys),
             above,
             beside,
-            dims_x,
-            dims_y,
             totals: (total_x, total_y),
             size,
         }
-    }
-
-    fn at(&self, p: Point) -> At {
-        let ((x0, y1), (left, top)) = (self.origin, self.corner);
-        (left + (p.x.0 - x0) * self.k, top + (y1 - p.y.0) * self.k)
     }
 }
 
 fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &Layout) -> Result {
     let walls: Vec<&Wall> = b.storey_walls(storey).collect();
-    let Layout { fit, k, origin: (x0, y1), corner: (left, top), plan: [width, height], .. } = *layout;
-    let Layout { paper, columns: (columns, xs), rows: (rows, ys), above, beside, dims_x, dims_y, .. } =
-        layout;
+    let Layout { fit, paper, plane, columns: (columns, xs), rows: (rows, ys), above, beside, .. } = layout;
+    let Plane { k, origin: (x0, y1), corner: (left, top), plan: [width, height], .. } = *plane;
     let ((total_x, total_y), size) = (layout.totals, layout.size);
-    let at = |p: Point| layout.at(p);
+    let at = |p: Point| plane.at(p);
 
     writeln!(
         s,
@@ -719,7 +787,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         size[0],
         size[1]
     )?;
-    let mut c = Canvas { s, fit };
+    let mut c = Canvas { s, fit: *fit };
 
     // 引き出し線が壁の文字に重ならないように、文字の背景より先に描く
     table(&mut c, *beside, rows, ys, |v| top + v, |l| top + (y1 - l.position.0) * k)?;
@@ -782,31 +850,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
     for (position, size) in b.columns_on_plan(storey) {
         c.column(at(position), size.map(|v| paper.column(v.0)))?;
     }
-    // 線をすべて引いてから丸を描き、外側の段へ向かう線が内側の丸を横切らないようにする
-    let mut bubbles = Vec::new();
-    for (l, level) in b.grid_x.iter().zip(&dims_x.names) {
-        let center = (left + (l.position.0 - x0) * k, top + height + dims_x.name(*level));
-        c.guide((center.0, top - OVERRUN), (center.0, center.1 - dims_x.bubble / 2.0), &labels)?;
-        bubbles.push((center, dims_x.bubble, &l.label));
-    }
-    for (l, level) in b.grid_y.iter().zip(&dims_y.names) {
-        let center = (left - dims_y.name(*level), top + (y1 - l.position.0) * k);
-        c.guide((center.0 + dims_y.bubble / 2.0, center.1), (left + width + OVERRUN, center.1), &labels)?;
-        bubbles.push((center, dims_y.bubble, &l.label));
-    }
-    for (center, diameter, label) in bubbles {
-        c.bubble(center, diameter, label)?;
-    }
-    // 通り芯にない柱と壁の端にも、基準線と同じように反対側まで補助線を引く。こちらは寸法線で止める
-    let off = |grid: &[bd_model::GridLine], v: f64| grid.iter().all(|g| (g.position.0 - v).abs() >= EPS_MM);
-    for x in dims_x.held.iter().filter(|x| off(&b.grid_x, **x)).map(|x| left + (x - x0) * k) {
-        c.guide((x, top - OVERRUN), (x, top + height + dims_x.line), &labels)?;
-    }
-    for y in dims_y.held.iter().filter(|y| off(&b.grid_y, **y)).map(|y| top + (y1 - y) * k) {
-        c.guide((left + width + OVERRUN, y), (left - dims_y.line, y), &labels)?;
-    }
-    dims_x.draw(&mut c, |x, away| (left + (x - x0) * k, top + height + away))?;
-    dims_y.draw(&mut c, |y, away| (left - away, top + (y1 - y) * k))?;
+    plane.guides(&mut c, b, &labels)?;
     // 筋かいなどは、面材の上に重ねる
     let (faces, inner): (Vec<&Wall>, Vec<&Wall>) = walls.into_iter().partition(|w| w.side.is_some());
     for wall in faces.into_iter().chain(inner) {
@@ -964,6 +1008,19 @@ mod tests {
         assert_eq!(levels(&[0.0, 120.0, 240.0, 360.0, 480.0, 600.0], 0.01, 6.0), [1, 2, 3, 4, 1]);
         assert!(levels(&[0.0], 0.01, 6.0).is_empty());
         assert_eq!((length_text(910.0), length_text(1212.34)), ("910".into(), "1212.3".into()));
+    }
+
+    #[test]
+    fn guides_at_both_ends_reach_the_total() {
+        let dims = |held: &[f64], below| Dimensions::new(held.to_vec(), &[], 0.01, 1.0, below, 3.5);
+        for below in [true, false] {
+            let d = dims(&[0.0, 910.0, 2730.0], below);
+            assert!(d.total > d.line);
+            assert_eq!([0.0, 910.0, 2730.0].map(|v| d.reach(v)), [d.total, d.line, d.total]);
+            // 全体の寸法線がなければ、その先へ延ばさない
+            let d = dims(&[0.0, 910.0], below);
+            assert_eq!([0.0, 910.0].map(|v| d.reach(v)), [d.line; 2]);
+        }
     }
 
     #[test]

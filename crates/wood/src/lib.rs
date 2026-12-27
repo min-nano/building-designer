@@ -3,8 +3,10 @@
 //! 計算の各段は [`Step`] に式・代入・結果・根拠として残し、計算書と画面の両方が同じ記録を使う。
 //! 途中の値は丸めない(重さの集計で長方形と仮定するときの必要壁量を除く)。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
 
+mod floor_area;
 mod seismic;
 
+pub use floor_area::{FloorArea, meters};
 pub use seismic::{FloorLoad, FloorPart};
 
 use bd_model::envelope::FloorUse;
@@ -158,6 +160,8 @@ pub struct Judgement {
 pub struct WallQuantity {
     /// 荷重から必要壁量までの計算過程
     pub steps: Vec<Step>,
+    /// 1階、2階の床面積に入れた範囲
+    pub floor_areas: [FloorArea; 2],
     /// 2階の床の仕様と積載
     pub floor_loads: Vec<FloorLoad>,
     /// 1階、2階に配置した要素。上下端がその場所の階の床と天井にそろうもの
@@ -306,7 +310,8 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     }
 
     let floor_loads = seismic::floor_loads(b);
-    let (mut steps, seismic) = seismic::required(b, &floor_loads);
+    let floor_areas = floor_area::floor_areas(b);
+    let (mut steps, seismic) = seismic::required(b, &floor_areas, &floor_loads);
     let mut judgements = Vec::new();
     for (storey, area) in b.storeys.iter().map(|s| s.wind_area).enumerate() {
         for direction in [Direction::X, Direction::Y] {
@@ -353,6 +358,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         .collect();
     Ok(WallQuantity {
         steps,
+        floor_areas,
         floor_loads,
         walls,
         uncounted,

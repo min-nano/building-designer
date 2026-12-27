@@ -10,7 +10,7 @@
 use crate::geometry::{edges, inside};
 use crate::shape::{Vec3, cross, length, sub};
 use crate::units::{Mm, SquareMeter};
-use crate::{Area, Building, Choice, End, Floor, Point, area};
+use crate::{Area, Building, Choice, End, Floor, Point, Rectangle, area};
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -381,6 +381,9 @@ pub struct StoreySpace {
     /// 階の床の高さでの屋内の範囲(床と吹抜け)を覆う多角形
     #[serde(skip)]
     pub indoor: Vec<Vec<Point>>,
+    /// `indoor` のうち、床のある範囲を分けた長方形
+    #[serde(skip)]
+    pub floor_parts: Vec<Rectangle>,
     /// 屋内の範囲の縁が、X方向にもY方向にも平行でない所があるか。あれば `indoor` は正しくない
     pub has_slanted_edge: bool,
     /// 階の部屋を囲む外壁の面積
@@ -784,6 +787,7 @@ impl Model {
         let under: Vec<_> = b.storeys.iter().map(|s| b.under(s.lower_layer)).collect();
         for (s, storey) in b.storeys.iter().enumerate() {
             let faces = b.layer_region(storey.lower_layer);
+            storeys[s].floor_parts = self.merged(&indoor[s]).0.rectangles();
             let at_level =
                 |i: &usize| rooms[s][*i] && self.spaces[*i].below == Some(level(storey.lower_layer));
             for i in (0..self.spaces.len()).filter(at_level) {

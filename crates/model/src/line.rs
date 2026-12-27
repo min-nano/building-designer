@@ -12,7 +12,7 @@ pub enum LineWidth {
     Fine,
     /// 中線。製品の記号
     Medium,
-    /// 太線。今は使う所がない
+    /// 太線。床面積の算定範囲の縁
     Thick,
     /// 極太線。今は使う所がない
     ExtraThick,
