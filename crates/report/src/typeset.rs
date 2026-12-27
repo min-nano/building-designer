@@ -31,6 +31,9 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// 文字の大きさの下限 pt
+pub(crate) const MIN_SIZE: f64 = 6.0;
+
 /// 標準の文字と、見出しや強調の文字の太さ。書体は 100〜900 のどの太さにもなる
 pub(crate) const WEIGHTS: [u16; 2] = [300, 500];
 
@@ -126,4 +129,42 @@ pub(crate) fn text(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// 計算の式や見出しの文字。床面積 Af1、Af2、Afi の、A より後を下付きにする。ほかの文字は [`text`] と同じに扱う
+pub(crate) fn math(s: &str) -> String {
+    let mut parts = Vec::new();
+    let mut rest = s;
+    while let Some(i) = ["Af1", "Af2", "Afi"].iter().filter_map(|name| rest.find(name)).min() {
+        let (before, name) = (&rest[..i + 1], &rest[i + 1..i + 3]);
+        // 本文で同じ名前の色を定めているので、std を付けて呼ぶ。大きさは文字の下限にし、f と i をつなげない
+        parts.push(format!(
+            "{} + std.sub(typographic: false, size: {MIN_SIZE}pt, text(ligatures: false, {}))",
+            text(before),
+            text(name)
+        ));
+        rest = &rest[i + 3..];
+    }
+    if parts.is_empty() {
+        return text(s);
+    }
+    parts.push(text(rest));
+    format!("({})", parts.join(" + "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_index_of_a_floor_area_is_lowered() {
+        let lowered =
+            |v: &str| format!("std.sub(typographic: false, size: 6pt, text(ligatures: false, \"{v}\"))");
+        assert_eq!(math("Lw·Afi"), format!("(\"Lw·A\" + {} + \"\")", lowered("fi")));
+        assert_eq!(
+            math("Af1 と Af2"),
+            format!("(\"A\" + {} + \" と A\" + {} + \"\")", lowered("f1"), lowered("f2"))
+        );
+        assert_eq!(math("\"Wf2\""), text("\"Wf2\""));
+    }
 }

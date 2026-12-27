@@ -156,7 +156,7 @@ fn table(rows: &[[String; 3]], widths: [f64; 3], total: [&str; 2]) -> String {
     for row in rows {
         let _ = writeln!(s, "{},", row.each_ref().map(|t| plain(TEXT, t)).join(", "));
     }
-    let [name, value] = total.map(|t| format!("strong({})", plain(TEXT, t)));
+    let [name, value] = total.map(|t| format!("strong(text(size: {TEXT}pt, {}))", typeset::math(t)));
     let _ = write!(s, "table.cell(colspan: 2, {name}), {value})");
     s
 }

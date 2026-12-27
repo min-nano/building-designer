@@ -11,7 +11,7 @@ use bd_model::wall::Reduction;
 use bd_model::{Building, Direction, LineWidth, input_hash};
 use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
 use std::fmt::Write;
-use typeset::text;
+use typeset::{math, text};
 
 /// 計算書に載せる、入力と計算以外の情報
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,7 +280,7 @@ fn floor_area(
     writeln!(
         s,
         "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(2mm) S=1/{scale}({}) #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n#v(1mm)\n{figure}]\n\n{table}",
-        text(&x.title),
+        math(&x.title),
         b.report.paper.name,
         text(x.source.title)
     )
@@ -290,10 +290,10 @@ fn step(s: &mut String, x: &Step) -> std::fmt::Result {
     writeln!(
         s,
         "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}] \\\n#text(fill: sub)[#{}] \\\n#{} \\\n*#{}*]\n",
-        text(&x.title),
+        math(&x.title),
         text(x.source.title),
-        text(&x.formula),
-        text(&format!("= {}", x.substitution)),
+        math(&x.formula),
+        math(&format!("= {}", x.substitution)),
         text(&format!("= {}", x.result))
     )
 }
