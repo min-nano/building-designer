@@ -353,17 +353,21 @@ fn balances(s: &mut String, all: &[Balance]) {
 fn placement_section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
     s.push_str("#pagebreak(weak: true)\n= 壁の配置(四分割法)\n\n");
     s.push_str(&format!(
-        "濃い茶色が側端部分の床、黒い一点鎖線が屋内の範囲の端から 1/4 の線です。赤い形は検討する向きの耐力壁、丸囲みの数字は表の符号(図を通した番号)、寸法の単位は [mm] です。\
-         必要壁量は床面積 × #{}、存在壁量は側端部分にある耐力壁の壁量の合計で、結果は「判定」の表にあります。\n\n",
+        "黒い一点鎖線が屋内の範囲の端から 1/4 の線、茶色が側端部分の床で、X方向(上下)とY方向(左右)の側端部分が重なる隅は濃く見えます。\
+         赤い形が側端部分の存在壁量に入れた耐力壁で、灰色の壁は入れていません。X方向の壁は上下、Y方向の壁は左右の側端部分にあるものを入れ、図の右と上に集計します。\
+         必要壁量は、床面積 × #{} です。寸法の単位は [mm]、丸囲みの数字は床面積の表の符号(各階を通した番号)です。\n\n",
         math("Lw")
     ));
-    for (i, x) in w.balances.iter().enumerate() {
-        let [figure, table] = plan::balance_plan(b, &w.balances, i, scale);
+    if w.balances.iter().any(|x| x.checks.len() > 1) {
+        s.push_str("図の値は、重なった倍率の和に上限 7 をかけたものです。かけない値での結果は「判定」の表にあります。\n\n");
+    }
+    for i in [0, 1] {
         s.push_str(&format!(
-            "#block(breakable: false, width: 100%, below: 1.6em)[*{}階 {}方向* #h(2mm) S=1/{scale}({})\n#v(1mm)\n{figure}]\n\n{table}\n",
-            x.storey,
-            direction(x.direction),
-            b.report.paper.name
+            "#block(breakable: false)[*{}階* #h(2mm) S=1/{scale}({}) #v(1mm) #{}]\n\n{}\n",
+            i + 1,
+            b.report.paper.name,
+            plan::balance_plan(b, w, i, scale),
+            plan::balance_areas(w, i)
         ));
     }
     if !w.balance_steps.is_empty() {
@@ -977,7 +981,7 @@ mod tests {
         *t = t.replace("[walls]\n", &format!("[walls]\n{}{}", wall("P1", "+X"), wall("P2", "-X")));
         let s = body(&f);
         assert!(s.contains("存在壁量が必要壁量以上です。壁の配置(四分割法)が基準を満たさない"));
-        assert!(s.contains("耐力壁の壁量 [cm] なし") && s.contains("「上限なし」は"));
+        assert!(s.contains("図の値は、重なった倍率の和に上限 7") && s.contains("「上限なし」は"));
         let (_, warnings) = typeset::typeset(s).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
     }
@@ -985,15 +989,93 @@ mod tests {
     /// 上に2階のない側端部分は、平屋とみなした計算を添える
     #[test]
     fn a_side_under_a_lean_to_shows_its_own_requirement() {
-        let (s, b, w) = with_lean_to();
+        let (s, _, w) = with_lean_to();
         assert_eq!(w.balance_steps.len(), 2);
         assert!(s.contains("上に2階のない側端部分の必要壁量") && s.contains("独自の解釈"));
         assert!(s.contains("(「階の上」の面積)"));
         let (_, warnings) = typeset::typeset(s).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
-        // 図の右に入らなければ、表を図の下に置く
-        let below = |scale| !plan::balance_plan(&b, &w.balances, 0, scale)[1].is_empty();
-        assert_eq!([50, 20].map(below), [false, true]);
+    }
+
+    /// 四分割法の図は階ごとに1枚で、側端部分ごとに通りの壁量を集計し、入れていない壁を灰色にする
+    #[test]
+    fn walls_outside_the_sides_are_grayed_out() {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let column = |id: &str, x: &str| {
+            format!(
+                "{id} = {{ role = \"柱\", from = [\"{x}\", \"Y3\", \"1F土台\"], to = [\"{x}\", \"Y3\", \"2F梁\"], size = [120, 120] }}\n"
+            )
+        };
+        *t = t.replace("[members]\n", &format!("[members]\n{}{}", column("P4", "X4"), column("P5", "X5")));
+        *t = t.replace(
+            "[walls]\n",
+            "[walls]\nP1 = { spec = \"A\", from = [\"X4\", \"Y3\"], to = [\"X5\", \"Y3\"], bottom = \"1F土台\", top = \"2F梁\", side = \"+Y\" }\n",
+        );
+        let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
+        let w = bd_wood::wall_quantity(&b).unwrap();
+        let figures = [0, 1].map(|i| plan::balance_plan(&b, &w, i, 50));
+        // 灰色なのは、1階の Y3 の面材と符号だけ
+        assert_eq!(figures.each_ref().map(|s| s.contains("#8c8c8c")), [true, false]);
+        assert!(!plan::plan(&b, &w, 0, 50).contains("#8c8c8c"));
+        // Y3 は集計しない。通り名の丸には出る
+        let count = |s: &str, t: &str| s.matches(&format!("\"{t}\"")).count();
+        assert_eq!(["Y1", "Y3", "Y5"].map(|t| count(&figures[0], t)), [2, 1, 2]);
+        for t in [
+            "側端部分(上)の存在壁量",
+            "側端部分(下)の存在壁量",
+            "側端部分(左)の存在壁量",
+            "側端部分(右)の存在壁量",
+            "X方向の壁率比",
+            "Y方向の壁率比",
+        ] {
+            assert_eq!(figures.each_ref().map(|s| count(s, t)), [1, 1], "{t}");
+        }
+        // 床面積の表の符号は、図の符号と同じ
+        for (figure, marks) in figures.iter().zip([["①", "②", "③", "④"], ["⑤", "⑥", "⑦", "⑧"]])
+        {
+            assert!(marks.iter().all(|m| count(figure, m) == 1));
+        }
+        assert!(plan::balance_areas(&w, 1).contains('⑧'));
+    }
+
+    /// 吹抜けで分かれた側端部分は、長方形ごとの面積と合計を書く。床がなければ、そのことを書く
+    #[test]
+    fn a_divided_side_shows_the_sum_of_its_parts() {
+        let with_floor = |corners: &[[&str; 2]]| {
+            let mut f = sample();
+            let t = f.get_mut("project.toml").unwrap();
+            let old = t.lines().find(|l| l.starts_with("F2 = ")).unwrap().to_string();
+            let corners: Vec<String> =
+                corners.iter().map(|[x, y]| format!("[\"{x}\", \"{y}\", \"2F梁\"]")).collect();
+            let start = &old[..old.find("outline").unwrap()];
+            *t = t.replace(&old, &format!("{start}outline = [{}] }}", corners.join(", ")));
+            let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
+            let w = bd_wood::wall_quantity(&b).unwrap();
+            let (_, warnings) = typeset::typeset(body(&f)).unwrap();
+            assert!(warnings.is_empty(), "{warnings:?}");
+            (plan::balance_plan(&b, &w, 1, 100), plan::balance_areas(&w, 1))
+        };
+        // 左下の 0.91 m × 1.82 m が吹抜け。左の側端部分は上の半分だけになる
+        let (_, areas) =
+            with_floor(&[["X2", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"], ["X1", "Y3"], ["X2", "Y3"]]);
+        assert!(areas.contains("0.910 × 1.820") && !areas.contains("合計"), "{areas}");
+        // 左の中ほどが吹抜けなら、左の側端部分は上下に分かれる
+        let (figure, areas) = with_floor(&[
+            ["X1", "Y1"],
+            ["X5", "Y1"],
+            ["X5", "Y5"],
+            ["X1", "Y5"],
+            ["X1", "Y4"],
+            ["X2", "Y4"],
+            ["X2", "Y2"],
+            ["X1", "Y2"],
+        ]);
+        assert!(areas.contains("合計") && areas.contains("1.6562"), "{areas}");
+        assert!(["⑦", "⑧", "⑨"].iter().all(|m| figure.contains(m) && areas.contains(m)));
+        // 左の側端部分がすべて吹抜け
+        let (_, areas) = with_floor(&[["X2", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X2", "Y5"]]);
+        assert!(areas.contains("床なし") && areas.contains("0.0000"), "{areas}");
     }
 
     /// 東の半分が平屋で、陸屋根の建物

@@ -42,6 +42,13 @@ pub struct BalanceSide {
     pub lines: Vec<(String, WallCm)>,
 }
 
+impl BalanceSide {
+    /// 線の位置(壁に直交する向き)が、この側端部分にあるか
+    pub fn holds(&self, position: Mm) -> bool {
+        holds(&self.half, position)
+    }
+}
+
 /// 倍率の取り方1つについての、両側の壁量充足率と壁率比。値の組は [`Balance::sides`] の順
 #[derive(Debug, Clone, Serialize)]
 pub struct BalanceCheck {

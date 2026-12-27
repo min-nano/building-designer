@@ -12,9 +12,9 @@ const VOID: Pen = Pen(LineWidth::ExtraFine, "#555555", Dash::DoubleChain);
 /// 長方形の符号の文字の大きさ pt。小さい長方形では下限まで縮める
 const MARK: f64 = 10.0;
 /// 図と表の間 mm
-pub(super) const TABLE_GAP: f64 = 8.0;
+const TABLE_GAP: f64 = 8.0;
 /// 表の1行の高さ mm
-pub(super) const ROW: f64 = 5.2;
+const ROW: f64 = 5.2;
 /// 表の見出し
 const HEAD: [&str; 3] = ["符号", "幅 [m] × 奥行 [m]", "面積 [m²]"];
 
@@ -62,33 +62,19 @@ pub fn area_plan(
 
 /// 平面の置き方と、図の大きさ mm。階によって範囲や寸法の段が違っても、紙の上の位置はそろえる
 fn plane(b: &Building, areas: &[FloorArea; 2], storey: usize, scale: u32) -> (Plane, [f64; 2]) {
-    let held = areas.each_ref().map(|a| [ends(&a.parts, |p| p.x.0, &[]), ends(&a.parts, |p| p.y.0, &[])]);
-    plane_of(b, &held, storey, scale)
-}
-
-/// 長方形の端の位置と `more` を、重なりを除いて小さい順に並べる
-pub(super) fn ends(parts: &[Rectangle], of: fn(&Point) -> f64, more: &[f64]) -> Vec<f64> {
-    let mut v: Vec<f64> =
-        parts.iter().flat_map(|r| [of(&r.low), of(&r.high)]).chain(more.iter().copied()).collect();
-    v.sort_by(f64::total_cmp);
-    v.dedup_by(|a, b| (*a - *b).abs() < EPS_MM);
-    v
-}
-
-/// 並べる図のうち `index` 番目の、平面の置き方と大きさ。`held` は図ごとの、寸法を押さえる X と Y の位置
-pub(super) fn plane_of(b: &Building, held: &[[Vec<f64>; 2]], index: usize, scale: u32) -> (Plane, [f64; 2]) {
     let ranges = [0, 1].map(|i| plan_range(b, i));
     let [(x0, x1), (y0, y1)] =
         [0, 1].map(|k| (ranges[0][k].0.min(ranges[1][k].0), ranges[0][k].1.max(ranges[1][k].1)));
     let k = 1.0 / f64::from(scale);
     let [width, height] = [(x1 - x0) * k, (y1 - y0) * k];
-    let below = |i: usize| Dimensions::new(held[i][0].clone(), &b.grid_x, k, 1.0, true, 3.5);
-    let beside = |i: usize| Dimensions::new(held[i][1].clone(), &b.grid_y, k, 1.0, false, 3.5);
-    let all = 0..held.len();
-    let bottom = all.clone().map(|i| below(i).end()).fold(0.0, f64::max);
-    let left = all.map(|i| beside(i).end()).fold(0.0, f64::max);
+    let ends = |area: &FloorArea, of: fn(&Point) -> f64| {
+        in_order(area.parts.iter().flat_map(|r| [of(&r.low), of(&r.high)]).collect())
+    };
+    let below = areas.each_ref().map(|a| Dimensions::new(ends(a, |p| p.x.0), &b.grid_x, k, 1.0, true, 3.5));
+    let beside = areas.each_ref().map(|a| Dimensions::new(ends(a, |p| p.y.0), &b.grid_y, k, 1.0, false, 3.5));
+    let [bottom, left] = [&below, &beside].map(|d| d[0].end().max(d[1].end()));
     let size = [left + width + OVERRUN, OVERRUN + height + bottom];
-    let (dims_x, dims_y) = (below(index), beside(index));
+    let [dims_x, dims_y] = [below, beside].map(|[first, second]| if storey == 0 { first } else { second });
     let plane = Plane { k, origin: (x0, y1), corner: (left, OVERRUN), plan: [width, height], dims_x, dims_y };
     (plane, size)
 }
@@ -103,7 +89,7 @@ fn draw(
     size: [f64; 2],
 ) -> Result {
     let labels: Vec<Label> =
-        (area.parts.iter().enumerate()).map(|(i, r)| label(plane, r, &mark(first + i))).collect();
+        (area.parts.iter().enumerate()).map(|(i, r)| label(plane, r, &mark(first + i), MIN_TEXT)).collect();
     writeln!(s, "box(width: {:.3}mm, height: {:.3}mm, {{", size[0], size[1])?;
     let mut c = Canvas { s, fit: 1.0 };
     for r in &area.parts {
@@ -130,12 +116,12 @@ fn draw(
     write!(c.s, "}})")
 }
 
-/// 長方形の中央に置く符号。入らなければ下限の大きさまで縮め、それでも入らないときははみ出させる
-pub(super) fn label(plane: &Plane, r: &Rectangle, t: &str) -> Label {
+/// 長方形の中央に置く符号。入らなければ下限の大きさ `least` まで縮め、それでも入らないときははみ出させる
+pub(super) fn label(plane: &Plane, r: &Rectangle, t: &str, least: f64) -> Label {
     let [w, h] = r.size().map(|v| v.0 * plane.k);
     let at_one = typeset::width(1.0, false, t);
     // 1 ポイントの文字の高さは、ゆとりを入れて 0.4 mm
-    let size = MARK.min(w / (at_one + 0.1)).min(h / 0.4).max(MIN_TEXT);
+    let size = MARK.min(w / (at_one + 0.1)).min(h / 0.4).max(least);
     (plane.at(r.center()), [at_one * size + 0.8, size * 0.4], plain(size, t))
 }
 
@@ -224,7 +210,7 @@ mod tests {
         let b = sample();
         let areas = [area(vec![rectangle(3640.0, 3640.0)], 0.0), area(vec![], 0.0)];
         let (plane, _) = plane(&b, &areas, 0, 100);
-        let text = |x, y| label(&plane, &rectangle(x, y), "①").2;
+        let text = |x, y| label(&plane, &rectangle(x, y), "①", MIN_TEXT).2;
         assert!(text(910.0, 910.0).contains("10pt"));
         assert!(text(910.0, 280.0).contains("7"));
         assert!(text(100.0, 910.0).contains("6pt"));
