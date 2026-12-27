@@ -299,3 +299,11 @@ fn a_cantilever_blocks_the_only_support() {
     assert!(w.joints.columns[0].iter().all(|c| !["X4Y1", "X5Y2"].contains(&c.at.concat().as_str())));
     assert!(!w.joints.ok);
 }
+
+#[test]
+fn the_lean_of_a_brace_changes_the_pull() {
+    // 見本の片筋かいの下端を、出隅の側にする
+    let w = calc(&edited("floor-1.toml", r#"foot = "to""#, r#"foot = "from""#));
+    near(n(&w, 1, "X1Y5", X), 4.2);
+    near(n(&w, 1, "X2Y5", X), 2.15);
+}

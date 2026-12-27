@@ -49,18 +49,16 @@ pub(crate) fn section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32
     writeln!(s, "#pagebreak(weak: true)\n= 柱頭・柱脚の接合部(N値計算法)\n")?;
     let checks = || joints.columns.iter().flatten().flat_map(|c| &c.checks);
     let has_ratio = checks().any(|c| std::iter::once(&c.term).chain(&c.upper).any(|t| t.height_ratio != 1.0));
-    writeln!(
-        s,
-        "耐力壁の付く柱の引抜き力をN値で求め、告示の表から接合方法を選びます。壁の倍率は、存在壁量で使う上限(7)をかける前の、実際の和を使います。\n"
-    )?;
+    s.push_str(
+        "耐力壁の付く柱の引抜き力をN値で求め、告示の表から接合方法を選びます。壁の倍率は、存在壁量で使う上限(7)をかける前の、実際の和を使います。\n\n",
+    );
     let formulas = [
         ("2階の柱と、上に2階のない1階の柱", "N = A1·B1·(H1/2.7) − L", "L は出隅 0.4、その他 0.6"),
         ("上に2階のある1階の柱", "N = A1·B1·(H1/2.7) + A2·B2·(H2/2.7) − L", "L は出隅 1.0、その他 1.6"),
     ];
-    writeln!(
-        s,
-        "#table(columns: (auto, auto, 1fr), align: left + horizon, table.header([柱], [式], [鉛直荷重の押さえ]),"
-    )?;
+    s.push_str(
+        "#table(columns: (auto, auto, 1fr), align: left + horizon, table.header([柱], [式], [鉛直荷重の押さえ]),\n",
+    );
     for (which, formula, l) in formulas {
         writeln!(s, "[{which}], [#{}], [{l}],", math(formula))?;
     }
@@ -86,10 +84,9 @@ pub(crate) fn section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32
     }
     writeln!(s, "]\n")?;
 
-    writeln!(
-        s,
-        "図の柱のそばの文字が、必要な接合方法の符号です。「ろ/へ」のように2つ並ぶ所は、柱頭/柱脚の順です。通し柱は、継ぎ目のない側を — と書きます。\n"
-    )?;
+    s.push_str(
+        "図の柱のそばの文字が、必要な接合方法の符号です。「ろ/へ」のように2つ並ぶ所は、柱頭/柱脚の順です。通し柱は、継ぎ目のない側を — と書きます。\n\n",
+    );
     methods(s, joints)?;
     for i in [1, 0] {
         writeln!(
@@ -101,10 +98,9 @@ pub(crate) fn section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32
         )?;
     }
 
-    writeln!(
-        s,
-        "「左右の倍率」は、X方向では西(Xの小さい側)、Y方向では南(Yの小さい側)を左に書いた、柱の両側の倍率です。縦棒が柱で、／ と ＼ は片筋かいの傾き、× はたすき掛けです。柱頭と柱脚は、方向ごとのN値の大きい方で選び、上下の階でつながる所は強い方にそろえます。\n"
-    )?;
+    s.push_str(
+        "「左右の倍率」は、X方向では西(Xの小さい側)、Y方向では南(Yの小さい側)を左に書いた、柱の両側の倍率です。縦棒が柱で、／ と ＼ は片筋かいの傾き、× はたすき掛けです。柱頭と柱脚は、方向ごとのN値の大きい方で選び、上下の階でつながる所は強い方にそろえます。\n\n",
+    );
     for i in [1, 0] {
         table(s, &joints.columns[i], i, has_ratio)?;
     }
@@ -121,10 +117,9 @@ pub(crate) fn section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32
 /// 使った接合方法の一覧
 fn methods(s: &mut String, joints: &Joints) -> Result {
     let ends = || joints.columns.iter().flatten().flat_map(|c| [c.head, c.foot]).flatten();
-    writeln!(
-        s,
-        "#block(breakable: false)[#table(columns: (auto, auto, auto, 1fr), align: (center, right, right, left),"
-    )?;
+    s.push_str(
+        "#block(breakable: false)[#table(columns: (auto, auto, auto, 1fr), align: (center, right, right, left),\n",
+    );
     writeln!(s, "table.header([符号], [N値], [必要耐力 \\[kN\\]], [接合方法(同等以上のものを含む)]),")?;
     for m in METHODS.iter().filter(|m| ends().any(|c| c.symbol == Some(m.symbol))) {
         writeln!(s, "[{}], [{} 以下], [{:.1}], [{}],", m.symbol, m.most, m.strength, m.name)?;
@@ -267,4 +262,47 @@ fn sides([left, right]: &[Side; 2]) -> String {
         brace(right, false),
         ceil_text(right.multiplier, 2)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bd_model::units::Mm;
+    use bd_model::{Direction, Point};
+
+    #[test]
+    fn lower_roofs_and_empty_storeys_are_named() {
+        let term = Term {
+            columns: vec!["C1".into()],
+            sides: [Side { multiplier: 4.0, ..Side::default() }, Side::default()],
+            correction: 0.0,
+            a: 4.0,
+            is_corner: true,
+            b: 0.8,
+            height: Some(2800.0),
+            height_ratio: 1.0,
+        };
+        let check = Check { direction: Direction::Y, term, upper: Vec::new(), l: 0.4, n: 2.8 };
+        let column = |is_corner| ColumnJoint {
+            columns: vec!["C1".into()],
+            at: ["X1".into(), "Y1".into()],
+            position: Point { x: Mm(0.0), y: Mm(0.0) },
+            is_corner,
+            has_storey_above: false,
+            checks: vec![check.clone()],
+            n: 2.8,
+            head: None,
+            foot: None,
+        };
+        let shown = |columns: &[ColumnJoint], storey| {
+            let mut s = String::new();
+            table(&mut s, columns, storey, false).unwrap();
+            s
+        };
+        let lower = shown(&[column(true), column(false)], 0);
+        assert!(lower.contains("下屋の出隅") && lower.contains("\"下屋\""), "{lower}");
+        // 2階の柱には、下屋の区別を書かない
+        assert!(!shown(&[column(true)], 1).contains("下屋"));
+        assert!(shown(&[], 1).contains("対象の柱はありません。"));
+    }
 }

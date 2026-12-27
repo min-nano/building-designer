@@ -54,22 +54,24 @@ pub struct Method {
     pub name: &'static str,
 }
 
-const fn method(symbol: &'static str, most: f64, strength: f64, name: &'static str) -> Method {
-    Method { symbol, most, strength, name }
-}
-
 /// 弱い順
 pub const METHODS: [Method; 10] = [
-    method("い", 0.0, 0.0, "短ほぞ差し、かすがい打ち"),
-    method("ろ", 0.65, 3.4, "長ほぞ差し込み栓打ち、L字型のかど金物"),
-    method("は", 1.0, 5.1, "T字型のかど金物、山形プレート"),
-    method("に", 1.4, 7.5, "羽子板ボルト、短ざく金物(スクリュー釘なし)"),
-    method("ほ", 1.6, 8.5, "羽子板ボルト、短ざく金物(スクリュー釘あり)"),
-    method("へ", 1.8, 10.0, "引き寄せ金物 10 kN"),
-    method("と", 2.8, 15.0, "引き寄せ金物 15 kN"),
-    method("ち", 3.7, 20.0, "引き寄せ金物 20 kN"),
-    method("り", 4.7, 25.0, "引き寄せ金物 25 kN"),
-    method("ぬ", 5.6, 30.0, "引き寄せ金物 15 kN を2組"),
+    Method { symbol: "い", most: 0.0, strength: 0.0, name: "短ほぞ差し、かすがい打ち" },
+    Method {
+        symbol: "ろ", most: 0.65, strength: 3.4, name: "長ほぞ差し込み栓打ち、L字型のかど金物"
+    },
+    Method { symbol: "は", most: 1.0, strength: 5.1, name: "T字型のかど金物、山形プレート" },
+    Method {
+        symbol: "に", most: 1.4, strength: 7.5, name: "羽子板ボルト、短ざく金物(スクリュー釘なし)"
+    },
+    Method {
+        symbol: "ほ", most: 1.6, strength: 8.5, name: "羽子板ボルト、短ざく金物(スクリュー釘あり)"
+    },
+    Method { symbol: "へ", most: 1.8, strength: 10.0, name: "引き寄せ金物 10 kN" },
+    Method { symbol: "と", most: 2.8, strength: 15.0, name: "引き寄せ金物 15 kN" },
+    Method { symbol: "ち", most: 3.7, strength: 20.0, name: "引き寄せ金物 20 kN" },
+    Method { symbol: "り", most: 4.7, strength: 25.0, name: "引き寄せ金物 25 kN" },
+    Method { symbol: "ぬ", most: 5.6, strength: 30.0, name: "引き寄せ金物 15 kN を2組" },
 ];
 
 /// 必要な接合方法
@@ -306,17 +308,11 @@ fn term(b: &Building, walls: &[(&Wall, &WallRow)], post: &Post, direction: Direc
 
 fn brace_end(brace: Brace, w: &Wall, at: Point) -> End {
     let foot = match w.foot {
-        Some(BraceFoot::From) => w.from,
-        Some(BraceFoot::To) => w.to,
-        None => return End::Both,
+        Some(BraceFoot::From) if !brace.is_crossed => w.from,
+        Some(BraceFoot::To) if !brace.is_crossed => w.to,
+        _ => return End::Both,
     };
-    if brace.is_crossed {
-        End::Both
-    } else if foot.same(at) {
-        End::Foot
-    } else {
-        End::Top
-    }
+    if foot.same(at) { End::Foot } else { End::Top }
 }
 
 /// 筋かいの補正値(表3-14)。左右を入れ替えても同じ
