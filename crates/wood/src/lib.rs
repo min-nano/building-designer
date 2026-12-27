@@ -60,6 +60,8 @@ pub const COMBINATION: Source = Source {
 #[derive(Debug, Clone, Serialize)]
 pub struct Step {
     pub id: String,
+    /// 階ごとに同じ式で求める段の、階(1から)。題名と式は階によらず同じで、計算書では1つの行にまとめる
+    pub storey: Option<usize>,
     pub title: String,
     pub formula: String,
     pub substitution: String,
@@ -216,7 +218,15 @@ fn step(
     result: String,
     source: Source,
 ) -> Step {
-    Step { id: id.into(), title: title.into(), formula: formula.into(), substitution, value, result, source }
+    let (id, title, formula) = (id.into(), title.into(), formula.into());
+    Step { id, storey: None, title, formula, substitution, value, result, source }
+}
+
+impl Step {
+    /// 階ごとに同じ式で求める段にする。`id` には階を付ける
+    fn on(self, storey: usize) -> Step {
+        Step { id: format!("{}-{storey}", self.id), storey: Some(storey), ..self }
+    }
 }
 
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {

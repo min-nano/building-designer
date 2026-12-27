@@ -129,19 +129,25 @@ pub(crate) fn ai(alpha: f64, t: f64) -> f64 {
     1.0 + (1.0 / alpha.sqrt() - alpha) * 2.0 * t / (1.0 + 3.0 * t)
 }
 
+/// 1階、2階が地震時に負担する重さの段の題名
+const LOADED: &str = "地震時に負担する重さ Σwi";
+
 /// 2階の床と積載の重さ
 fn floor_weight(floors: &[FloorLoad], source: Source, steps: &mut Vec<Step>) -> f64 {
     let weight = floors.iter().map(|f| ((f.weight + f.seismic) * f.area()).0).sum::<f64>();
     let parts = floors.iter().map(|f| format!("({}+{})×{:.3}", f.weight.0, f.seismic.0, f.area().0));
-    steps.push(step(
-        "floor-2",
-        "2階の床と積載の重さ Wf2",
-        "Σ(床 G4 + 積載 P1)·面積、仕様と積載の組ごと",
-        parts.collect::<Vec<_>>().join(" + "),
-        weight,
-        format!("{} [kN]", ceil_text(weight, 2)),
-        if floors.len() > 1 { Source { unverified: MIXED, ..source } } else { source },
-    ));
+    steps.push(
+        step(
+            "floor",
+            "床と積載の重さ Wfi",
+            "Σ(床 G4 + 積載 P1)·面積、仕様と積載の組ごと",
+            parts.collect::<Vec<_>>().join(" + "),
+            weight,
+            format!("{} [kN]", ceil_text(weight, 2)),
+            if floors.len() > 1 { Source { unverified: MIXED, ..source } } else { source },
+        )
+        .on(2),
+    );
     weight
 }
 
@@ -164,33 +170,54 @@ fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut 
         let (n, s) = (i + 1, storeys[i]);
         let (perimeter, area) = (2.0 * (x + y), x * y);
         let ratio = perimeter * s.height / area;
-        steps.push(step(
-            format!("wall-area-{n}"),
-            format!("{n}階床面積あたりの外周の壁の面積 r{n}"),
-            &format!("外周の長さ·階高/床面積、平面を {x} m × {y} m の長方形と仮定"),
-            format!("{perimeter:.3}×{:.3}/{area:.3}", s.height),
-            ratio,
-            format!("{ratio:.4} [m²/m²]"),
-            TOOL,
-        ));
-        let solid = 1.0 - l.opening_ratio;
-        let outer = up(l.outer_wall.0 * ratio * solid);
-        let insulation = up(l.wall_insulation.0 * ratio * solid);
-        let window = up(l.window.0 * ratio * l.opening_ratio);
-        let inner = whole.inner_wall.0 * s.height / INNER_WALL_HEIGHT;
+        steps.push(
+            step(
+                "wall-area",
+                "床面積あたりの外周の壁の面積 ri",
+                &format!("外周の長さ·階高/床面積、平面を {x} m × {y} m の長方形と仮定"),
+                format!("{perimeter:.3}×{:.3}/{area:.3}", s.height),
+                ratio,
+                format!("{ratio:.4} [m²/m²]"),
+                TOOL,
+            )
+            .on(n),
+        );
+        let mut part = |id, title, formula: &str, substitution, value: f64| {
+            let result = format!("{} [kN/m²]", ceil_text(value, 4));
+            steps.push(step(id, title, formula, substitution, value, result, TOOL).on(n));
+            value
+        };
+        let (open, solid) = (l.opening_ratio, 1.0 - l.opening_ratio);
+        let rounded = |v: f64, share: f64| (format!("{v}×{ratio:.4}×{share}"), up(v * ratio * share));
+        let (text, v) = rounded(l.outer_wall.0, solid);
+        let formula = format!("G2·ri·(1−w)、w = 開口の比 {open}。0.01 kN/m² 単位に切り上げ");
+        let outer = part("outer", "外壁の床面積あたりの重さ goi", &formula, text, v);
+        let (text, v) = rounded(l.wall_insulation.0, solid);
+        let formula = "D3·ri·(1−w)。0.01 kN/m² 単位に切り上げ";
+        let insulation = part("insulation", "外壁断熱材の床面積あたりの重さ gdi", formula, text, v);
+        let (text, v) = rounded(l.window.0, open);
+        let formula = "D4·ri·w。0.01 kN/m² 単位に切り上げ";
+        let window = part("window", "窓の床面積あたりの重さ gwi", formula, text, v);
+        let inner = part(
+            "inner",
+            "内壁の床面積あたりの重さ gni",
+            &format!("G3·階高/{INNER_WALL_HEIGHT}"),
+            format!("{}×{:.3}/{INNER_WALL_HEIGHT}", whole.inner_wall.0, s.height),
+            whole.inner_wall.0 * s.height / INNER_WALL_HEIGHT,
+        );
         let sum = outer + insulation + window + inner;
-        steps.push(step(
-            format!("wall-{n}"),
-            format!("{n}階の壁の床面積あたりの重さ g{n}"),
-            &format!(
-                "外壁 G2·r{n}·(1−w) + 断熱材 D3·r{n}·(1−w) + 窓 D4·r{n}·w + 内壁 G3·階高/{INNER_WALL_HEIGHT}、w = 開口の比 {}。内壁のほかは、それぞれ 0.01 kN/m² 単位に切り上げ",
-                l.opening_ratio
-            ),
-            format!("{outer:.4} + {insulation:.4} + {window:.4} + {inner:.4}"),
-            sum,
-            format!("{} [kN/m²]", ceil_text(sum, 3)),
-            TOOL,
-        ));
+        steps.push(
+            step(
+                "wall",
+                "壁の床面積あたりの重さ gi",
+                "goi + gdi + gwi + gni",
+                format!("{outer:.4} + {insulation:.4} + {window:.4} + {inner:.4}"),
+                sum,
+                format!("{} [kN/m²]", ceil_text(sum, 3)),
+                TOOL,
+            )
+            .on(n),
+        );
         sum
     });
 
@@ -198,33 +225,40 @@ fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut 
     let source = if has_void(&storeys[1]) { Source { unverified: VOID_BY_FLOOR, ..TOOL } } else { TOOL };
     let [a1, a2] = storeys.map(|s| s.area);
     let floor = whole.floor.0 + whole.live.0;
+    let formula = "gr·(i階から上の階の Af の最大) + 上の階の (g + 床 G4 + 積載 P1)·Af + 0.5·gi·Afi。最上階では、上の階の分は 0";
     let w2 = (roof + 0.5 * walls[1]) * a2;
-    steps.push(step(
-        "weight-2",
-        "2階が地震時に負担する重さ Σw2",
-        "(gr + 0.5·g2)·Af2",
-        format!("({roof:.3} + 0.5×{:.3})×{a2:.3}", walls[1]),
-        w2,
-        format!("{} [kN]", ceil_text(w2, 2)),
-        source,
-    ));
+    steps.push(
+        step(
+            "weight",
+            LOADED,
+            formula,
+            format!("({roof:.3} + 0.5×{:.3})×{a2:.3}", walls[1]),
+            w2,
+            format!("{} [kN]", ceil_text(w2, 2)),
+            source,
+        )
+        .on(2),
+    );
     let w1 = roof * a1.max(a2) + (walls[1] + floor) * a2 + 0.5 * walls[0] * a1;
-    steps.push(step(
-        "weight-1",
-        "1階が地震時に負担する重さ Σw1",
-        "gr·(Af1 と Af2 の大きい方) + (g2 + 床 G4 + 積載 P1)·Af2 + 0.5·g1·Af1",
-        format!(
-            "{roof:.3}×{:.3} + ({:.3}+{}+{})×{a2:.3} + 0.5×{:.3}×{a1:.3}",
-            a1.max(a2),
-            walls[1],
-            whole.floor.0,
-            whole.live.0,
-            walls[0]
-        ),
-        w1,
-        format!("{} [kN]", ceil_text(w1, 2)),
-        source,
-    ));
+    steps.push(
+        step(
+            "weight",
+            LOADED,
+            formula,
+            format!(
+                "{roof:.3}×{:.3} + ({:.3}+{}+{})×{a2:.3} + 0.5×{:.3}×{a1:.3}",
+                a1.max(a2),
+                walls[1],
+                whole.floor.0,
+                whole.live.0,
+                walls[0]
+            ),
+            w1,
+            format!("{} [kN]", ceil_text(w1, 2)),
+            source,
+        )
+        .on(1),
+    );
     [w1, w2]
 }
 
@@ -252,93 +286,100 @@ fn weights_by_surfaces(
         format!("{} [kN/m²]", ceil_text(face, 4)),
         WEIGHT,
     ));
-    let mut area = |id: String, title: String, formula: &str, value: f64| {
+    let mut area = |id, n, title, formula, value: f64| {
         let shown = format!("{value:.3}");
-        steps.push(step(id, title, formula, shown, value, format!("{value:.2} [m²]"), source));
+        steps.push(step(id, title, formula, shown, value, format!("{value:.2} [m²]"), source).on(n));
     };
     // 高い所から順に示す
     for (i, s) in storeys.iter().enumerate().rev() {
         let n = i + 1;
-        let over = if i == 1 {
-            "2階の部屋か、その上の小屋裏を覆う"
-        } else {
-            "2階のない所(下屋)を覆う"
-        };
         area(
-            format!("roof-area-{n}"),
-            format!("{n}階の上の屋根の面積 Sr{n}"),
-            &format!("{over}屋根の面の面積。勾配なりの面積で、軒とけらばの出を含む"),
+            "roof-area",
+            n,
+            "階の上の屋根の面積 Sri",
+            "真上に階のない部屋か、その上の小屋裏を覆う屋根の面の面積。勾配なりの面積で、軒とけらばの出を含む",
             s.roof,
         );
         area(
-            format!("ceiling-{n}"),
-            format!("{n}階の、上に部屋のない天井の面積 Sc{n}"),
+            "ceiling",
+            n,
+            "上に部屋のない天井の面積 Sci",
             "屋内の範囲(吹抜けを含む)のうち、真上に上の階の屋内がない所の面積",
             s.ceiling,
         );
         area(
-            format!("gable-area-{n}"),
-            format!("{n}階の上の小屋裏を囲む外壁の面積 Sg{n}"),
+            "gable-area",
+            n,
+            "階の上の小屋裏を囲む外壁の面積 Sgi",
             "妻壁など、階の上の層より高い所の外壁。開口を除かない面積",
             s.gable,
         );
         area(
-            format!("wall-area-{n}"),
-            format!("{n}階を囲む外壁の面積 Sw{n}"),
-            "階の部屋を囲む外壁の面の面積。開口を除かない面積",
-            s.wall,
-        );
-        area(
-            format!("attic-partition-area-{n}"),
-            format!("{n}階の上の小屋裏にある間仕切壁の面積 Sq{n}"),
+            "attic-partition-area",
+            n,
+            "階の上の小屋裏にある間仕切壁の面積 Sqi",
             "階の上の層より高い所の間仕切壁。開口を除かない面積",
             s.attic_partition,
         );
         area(
-            format!("partition-area-{n}"),
-            format!("{n}階の間仕切壁の面積 Sp{n}"),
+            "wall-area",
+            n,
+            "階を囲む外壁の面積 Swi",
+            "階の部屋を囲む外壁の面の面積。開口を除かない面積",
+            s.wall,
+        );
+        area(
+            "partition-area",
+            n,
+            "階の間仕切壁の面積 Spi",
             "階の部屋の中にある間仕切壁の面の面積(片側から見た面積)。開口を除かない面積",
             s.partition,
         );
     }
-    let [first, second] = storeys;
-    let over = |s: &Storey| {
-        roof * s.roof + l.ceiling_insulation.0 * s.ceiling + face * s.gable + partition * s.attic_partition
+    let mut weight = |id, i: usize, title, formula, substitution, value: f64| {
+        let result = format!("{} [kN]", ceil_text(value, 2));
+        steps.push(step(id, title, formula, substitution, value, result, source).on(i + 1));
+        value
     };
-    let over_text = |s: &Storey| {
-        format!(
-            "{roof}×{:.3} + {}×{:.3} + {face:.4}×{:.3} + {partition}×{:.3}",
-            s.roof, l.ceiling_insulation.0, s.ceiling, s.gable, s.attic_partition
+    let insulation = l.ceiling_insulation.0;
+    let [over1, over2] = [0, 1].map(|i| {
+        let s = &storeys[i];
+        weight(
+            "over",
+            i,
+            "階の上の屋根と小屋裏の重さ Wri",
+            "(G1 + D2)·Sri + D1·Sci + gw·Sgi + gp·Sqi、gp = 間仕切壁の面積あたりの重さ",
+            format!(
+                "{roof}×{:.3} + {insulation}×{:.3} + {face:.4}×{:.3} + {partition}×{:.3}",
+                s.roof, s.ceiling, s.gable, s.attic_partition
+            ),
+            roof * s.roof + insulation * s.ceiling + face * s.gable + partition * s.attic_partition,
         )
-    };
-    let walls = |s: &Storey| face * s.wall + partition * s.partition;
-    let walls_text = |s: &Storey| format!("{face:.4}×{:.3} + {partition}×{:.3}", s.wall, s.partition);
-    let w2 = over(&second) + 0.5 * walls(&second);
-    steps.push(step(
-        "weight-2",
-        "2階が地震時に負担する重さ Σw2",
-        "(G1 + D2)·Sr2 + D1·Sc2 + gw·Sg2 + gp·Sq2 + 0.5·(gw·Sw2 + gp·Sp2)、gp = 間仕切壁の面積あたりの重さ",
-        format!("{} + 0.5×({})", over_text(&second), walls_text(&second)),
-        w2,
-        format!("{} [kN]", ceil_text(w2, 2)),
-        source,
-    ));
+    });
+    let [walls1, walls2] = [0, 1].map(|i| {
+        let s = &storeys[i];
+        weight(
+            "walls",
+            i,
+            "階の外壁と間仕切壁の重さ Wwi",
+            "gw·Swi + gp·Spi",
+            format!("{face:.4}×{:.3} + {partition}×{:.3}", s.wall, s.partition),
+            face * s.wall + partition * s.partition,
+        )
+    });
     let floor = floor_weight(floors, WEIGHT, steps);
-    let w1 = w2 + over(&first) + floor + 0.5 * (walls(&second) + walls(&first));
-    steps.push(step(
-        "weight-1",
-        "1階が地震時に負担する重さ Σw1",
-        "Σw2 + (G1 + D2)·Sr1 + D1·Sc1 + gw·Sg1 + gp·Sq1 + Wf2 + 0.5·(gw·Sw2 + gp·Sp2 + gw·Sw1 + gp·Sp1)",
-        format!(
-            "{w2:.3} + {} + {floor:.3} + 0.5×({} + {})",
-            over_text(&first),
-            walls_text(&second),
-            walls_text(&first)
-        ),
-        w1,
-        format!("{} [kN]", ceil_text(w1, 2)),
-        source,
-    ));
+    let formula = "Wri + 0.5·Wwi + 上の階の (Σw + Wf + 0.5·Ww)。最上階では、上の階の分は 0";
+    let mut loaded = |n, substitution, value: f64| {
+        let result = format!("{} [kN]", ceil_text(value, 2));
+        steps.push(step("weight", LOADED, formula, substitution, value, result, source).on(n));
+        value
+    };
+    let w2 = loaded(2, format!("{over2:.3} + 0.5×{walls2:.3}"), over2 + 0.5 * walls2);
+    let w1 = loaded(
+        1,
+        format!("{over1:.3} + 0.5×{walls1:.3} + ({w2:.3} + {floor:.3} + 0.5×{walls2:.3})"),
+        over1 + 0.5 * walls1 + (w2 + floor + 0.5 * walls2),
+    );
     [w1, w2]
 }
 
@@ -360,15 +401,18 @@ fn calculate(
     let mut steps = Vec::new();
     for (i, s) in storeys.iter().enumerate() {
         let n = i + 1;
-        steps.push(step(
-            format!("area-{n}"),
-            format!("{n}階床面積 Af{n}"),
-            "床のうち、外皮で囲まれた屋内の部分の面積。長方形に分けて、幅×奥行 [m] を合計",
-            areas[i].clone(),
-            s.area,
-            format!("{:.2} [m²]", s.area),
-            FLOOR_AREA,
-        ));
+        steps.push(
+            step(
+                "area",
+                "床面積 Afi",
+                "床のうち、外皮で囲まれた屋内の部分",
+                areas[i].clone(),
+                s.area,
+                format!("{:.2} [m²]", s.area),
+                FLOOR_AREA,
+            )
+            .on(n),
+        );
     }
     let [w1, w2] = match weights {
         Weights::Actual(l) => weights_by_surfaces(l, floors, storeys, &mut steps),
@@ -397,44 +441,65 @@ fn calculate(
     let required = [0, 1].map(|i| {
         let (n, w, a) = (i + 1, [w1, w2][i], storeys[i].area);
         let alpha = if w1 > 0.0 { w / w1 } else { 1.0 };
+        steps.push(
+            step(
+                "alpha",
+                "重さの比 αi",
+                "Σwi/Σw1",
+                format!("{w:.3}/{w1:.3}"),
+                alpha,
+                format!("{alpha:.4}"),
+                AI,
+            )
+            .on(n),
+        );
         let ai = ai(alpha, t);
-        steps.push(step(
-            format!("ai-{n}"),
-            format!("{n}階の層せん断力分布係数 A{n}"),
-            "Ai = 1 + (1/√αi − αi)·2T/(1+3T)、αi = Σwi/Σw1",
-            format!("1 + (1/√{alpha:.4} − {alpha:.4})×2×{t:.3}/(1+3×{t:.3})"),
-            ai,
-            ceil_text(ai, 3),
-            AI,
-        ));
+        steps.push(
+            step(
+                "ai",
+                "層せん断力分布係数 Ai",
+                "1 + (1/√αi − αi)·2T/(1+3T)",
+                format!("1 + (1/√{alpha:.4} − {alpha:.4})×2×{t:.3}/(1+3×{t:.3})"),
+                ai,
+                ceil_text(ai, 3),
+                AI,
+            )
+            .on(n),
+        );
         let exact = ai * co * w / (KN_PER_WALL_CM * a);
         let substitution = format!("{ai:.4}×{co}×{w:.3}/(0.0196×{a:.3})");
         let (lw, formula, substitution, result) = if rectangle {
             let lw = round_up(exact, 1.0);
-            let formula = "Lw = Ai·Co·Σwi/(0.0196·Afi) を整数に切り上げ";
+            let formula = "Ai·Co·Σwi/(0.0196·Afi) を整数に切り上げ";
             (lw, formula, format!("{substitution} = {exact:.3}"), lw.to_string())
         } else {
-            (exact, "Lw = Ai·Co·Σwi/(0.0196·Afi)", substitution, ceil_text(exact, 2))
+            (exact, "Ai·Co·Σwi/(0.0196·Afi)", substitution, ceil_text(exact, 2))
         };
-        steps.push(step(
-            format!("lw-{n}"),
-            format!("{n}階床面積あたりの必要壁量 Lw{n}"),
-            formula,
-            substitution,
-            lw,
-            format!("{result} [cm/m²]"),
-            if rectangle { TOOL } else { LW },
-        ));
+        steps.push(
+            step(
+                "lw",
+                "床面積あたりの必要壁量 Lwi",
+                formula,
+                substitution,
+                lw,
+                format!("{result} [cm/m²]"),
+                if rectangle { TOOL } else { LW },
+            )
+            .on(n),
+        );
         let quantity = lw * a;
-        steps.push(step(
-            format!("seismic-{n}"),
-            format!("{n}階 地震力に対する必要壁量"),
-            "Lw·Afi",
-            if rectangle { format!("{lw}×{a:.3}") } else { format!("{lw:.3}×{a:.3}") },
-            quantity,
-            format!("{} [cm]", ceil_text(quantity, 1)),
-            LW,
-        ));
+        steps.push(
+            step(
+                "seismic",
+                "地震力に対する必要壁量",
+                "Lwi·Afi",
+                if rectangle { format!("{lw}×{a:.3}") } else { format!("{lw:.3}×{a:.3}") },
+                quantity,
+                format!("{} [cm]", ceil_text(quantity, 1)),
+                LW,
+            )
+            .on(n),
+        );
         quantity
     });
     (steps, required)

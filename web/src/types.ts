@@ -15,6 +15,8 @@ export interface Bar {
 }
 export interface Source { title: string; checked_on: string; unverified: string }
 export interface Step {
+  /** 階ごとに同じ式で求める段の、階(1から)。題名には階が入らない */
+  storey: number | null;
   id: string; title: string; formula: string; substitution: string; value: number; result: string; source: Source;
 }
 /** 使った壁の仕様 */

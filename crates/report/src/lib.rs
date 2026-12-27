@@ -107,7 +107,8 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         s,
         "table.header([階], [方向], [地震力 \\[cm\\]], [風圧力 \\[cm\\]], [必要壁量 \\[cm\\]], [存在壁量 \\[cm\\]], [壁量充足率], [判定]),"
     )?;
-    for j in &w.judgements {
+    // 階が並ぶ表は、建物と同じに、上の階を上に書く
+    for j in w.judgements.chunk_by(|a, b| a.storey == b.storey).rev().flatten() {
         judgement(s, j)?;
     }
     writeln!(s, ")\n")?;
@@ -161,11 +162,15 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁と屋根)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
          太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は屋内で床のない所で、床面積に入れていません。\n\n",
     );
-    for x in &w.steps {
-        match (0..2).find(|i| x.id == format!("area-{}", i + 1)) {
-            Some(i) => floor_area(s, b, w, i, scale, x)?,
-            None => step(s, x)?,
+    for i in 0..2 {
+        if let Some(x) = w.steps.iter().find(|x| x.id == format!("area-{}", i + 1)) {
+            floor_area(s, b, w, i, scale, x)?;
         }
+    }
+    let (wind, seismic): (Vec<&Step>, Vec<&Step>) = w.steps.iter().partition(|x| x.id.starts_with("wind-"));
+    seismic_table(s, &seismic)?;
+    for x in wind {
+        step(s, x)?;
     }
 
     writeln!(s, "#pagebreak(weak: true)\n= 存在壁量\n")?;
@@ -278,15 +283,93 @@ fn floor_area(
     x: &Step,
 ) -> std::fmt::Result {
     // 単位は表の見出しにあるので、合計の欄では省く
-    let total = [x.title.as_str(), x.result.trim_end_matches(" [m²]")];
+    let title = format!("{0}階床面積 Af{0}", storey + 1);
+    let total = [title.as_str(), x.result.trim_end_matches(" [m²]")];
     let [figure, table] = plan::area_plan(b, &w.floor_areas, storey, scale, total);
     writeln!(
         s,
         "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(2mm) S=1/{scale}({}) #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n#v(1mm)\n{figure}]\n\n{table}",
-        math(&x.title),
+        math(&title),
         b.report.paper.name,
         text(x.source.title)
     )
+}
+
+/// 結果を、値と、かっこ付きの単位に分ける
+fn split_unit(result: &str) -> (&str, &str) {
+    result.split_once(' ').unwrap_or((result, ""))
+}
+
+/// 地震力に対する必要壁量。階を行に、項目を欄に並べた値の表と、式の一覧に分け、式は1度だけ書く。
+/// 行の数は決まっていて、どちらもA4横の1ページに収まるので、ページをまたがせない
+fn seismic_table(s: &mut String, steps: &[&Step]) -> std::fmt::Result {
+    // 階だけが違う段の集まり。階によらない段は1つだけになる
+    let mut items: Vec<Vec<&Step>> = Vec::new();
+    for x in steps {
+        match items.iter_mut().find(|r| r[0].title == x.title) {
+            Some(r) => r.push(x),
+            None => items.push(vec![x]),
+        }
+    }
+    let note = math(
+        "記号の添え字 i は階です。式の G1、D1、Co などは「建物の概要と入力値」の値で、計算には、表示のために丸める前の値を使います。",
+    );
+    s.push_str(&format!(
+        "#block(breakable: false, width: 100%, above: 1.6em)[*地震力に対する必要壁量*\n\n#{note}\n#set text(size: 8pt)\n"
+    ));
+    // 欄が多いので、重さを求めるための値と、階の重さから後の値とで、表を分ける。床面積は、後の表で使う
+    let by_storey: Vec<&Vec<&Step>> = items.iter().filter(|r| r[0].storey.is_some()).collect();
+    let first_weight = by_storey.iter().position(|r| split_unit(&r[0].result).1 == "[kN]").unwrap_or(0);
+    let (before, after) = by_storey.split_at(first_weight);
+    let (area, before): (Vec<_>, Vec<_>) = before.iter().partition(|r| r[0].id.starts_with("area-"));
+    storey_table(s, &before)?;
+    storey_table(s, &[area, after.to_vec()].concat())?;
+    s.push_str(
+        "]\n#block(breakable: false, width: 100%, below: 1.6em)[#set text(size: 8pt)\n\
+         #table(columns: (auto, 2.6fr, 1fr), inset: (x: 5pt, y: 3pt), align: left + horizon, table.header([記号], [式], [根拠]),\n",
+    );
+    // 続く行の根拠が同じなら、欄をつなげて1度だけ書く
+    for group in items.chunk_by(|a, b| a[0].source.title == b[0].source.title) {
+        for (i, x) in group.iter().map(|r| r[0]).enumerate() {
+            if x.storey.is_some() {
+                // 名前は値の表にあるので、記号だけにする
+                let symbol = x.title.rsplit(' ').next().unwrap_or(&x.title);
+                write!(s, "[#{}], [#{}], ", math(symbol), math(&x.formula))?;
+            } else {
+                // 値の表に載らないので、代入と結果も添える
+                let value = math(&format!("= {} = {}", x.substitution, x.result));
+                write!(s, "[#{}], [#{} \\ #{value}], ", math(&x.title), math(&x.formula))?;
+            }
+            if i == 0 {
+                write!(s, "table.cell(rowspan: {})[#{}],", group.len(), text(x.source.title))?;
+            }
+            writeln!(s)?;
+        }
+    }
+    writeln!(s, ")]\n")
+}
+
+/// 階を行に、項目を欄に並べた値の表。建物と同じに、上の階を上に書く
+fn storey_table(s: &mut String, items: &[&Vec<&Step>]) -> std::fmt::Result {
+    write!(s, "#table(columns: (auto, ..(1fr,) * {}), ", items.len())?;
+    writeln!(s, "align: (x, y) => if x == 0 or y == 0 {{ center + horizon }} else {{ right + horizon }},")?;
+    write!(s, "table.header([階], ")?;
+    for x in items.iter().map(|r| r[0]) {
+        // 単位の途中では折り返さない
+        write!(s, "[#{} #box({})], ", math(&x.title), text(split_unit(&x.result).1))?;
+    }
+    writeln!(s, "),")?;
+    for storey in [2, 1] {
+        write!(s, "[{storey}階], ")?;
+        for item in items {
+            let value = item.iter().find(|x| x.storey == Some(storey));
+            let value = text(value.map_or("—", |x| split_unit(&x.result).0));
+            let is_answer = item[0].id.starts_with("seismic-");
+            write!(s, "{}, ", if is_answer { format!("[*#{value}*]") } else { format!("[#{value}]") })?;
+        }
+        writeln!(s)?;
+    }
+    writeln!(s, ")\n")
 }
 
 fn step(s: &mut String, x: &Step) -> std::fmt::Result {
@@ -368,6 +451,7 @@ fn corrections(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
             None => reduced.push((storey, row, reduction, vec![&row.id])),
         }
     }
+    reduced.sort_by_key(|(storey, ..)| std::cmp::Reverse(*storey));
     let mut reasons: Vec<&Reduction> = Vec::new();
     for (_, _, r, _) in &reduced {
         if !reasons.iter().any(|x| x.reason == r.reason) {
@@ -402,7 +486,7 @@ fn corrections(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
             "#table(columns: (auto, auto, 1fr, 1fr, auto, auto, 1.6fr), align: (center, center, left, left, right, right, left),"
         )?;
         writeln!(s, "table.header([階], [通り], [区間], [符号], [倍率の和], [上限], [上限の出所]),")?;
-        for (storey, segments) in w.segments.iter().enumerate() {
+        for (storey, segments) in w.segments.iter().enumerate().rev() {
             for x in segments.iter().filter(capped) {
                 writeln!(
                     s,
@@ -577,6 +661,39 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
+    /// 階ごとの計算は、階を行にした表に並べ、式は1度だけ書く
+    #[test]
+    fn puts_the_seismic_quantity_of_every_storey_in_one_table() {
+        let mut f = sample();
+        let check = |s: &str, upper: &str, lower: &str, formulas: &[&str]| {
+            // 上の階を上に書く
+            let [upper, lower] = [upper, lower].map(|t| s.find(t).unwrap_or_else(|| panic!("{t}\n{s}")));
+            assert!(upper < lower);
+            for x in formulas {
+                assert_eq!(s.matches(&math(x)).count(), 1, "{x}");
+            }
+            let (_, warnings) = typeset::typeset(s.into()).unwrap();
+            assert!(warnings.is_empty(), "{warnings:?}");
+        };
+        let common = ["Lwi·Afi", "1 + (1/√αi − αi)·2T/(1+3T)"];
+        let s = body(&f);
+        check(
+            &s,
+            r##"[2階], [#"13.25"], [#"19.54"], [#"28.34"], [#"16.04"], [#"33.71"], [#"0.4288"], [#"1.288"], [#"33.43"], [*#"443.0"*],"##,
+            r##"[1階], [#"13.25"], [#"0.00"], [#"29.39"], [#"—"], [#"78.60"], [#"1.0000"], [#"1.000"], [#"60.53"], [*#"802.0"*],"##,
+            &common,
+        );
+        assert!(s.contains(r#""= 0.03×7.2 = 0.216 [秒]""#), "{s}");
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("\"actual\"", "\"rectangle\"").replace("paper = \"A4\"", "paper = \"A4横\"");
+        check(
+            &body(&f),
+            r##"[#"0.4120"], [#"1.293"], [#"21"], [*#"278.3"*],"##,
+            r##"[#"1.0000"], [#"1.000"], [#"39"], [*#"516.8"*],"##,
+            &common,
+        );
+    }
+
     /// 長方形が多く、図の右に収まらない表は、図の下に置いて次のページへ続ける
     #[test]
     fn a_long_table_of_areas_goes_below_the_figure() {
@@ -624,6 +741,31 @@ mod tests {
         // 低減も上限もない見本には、どちらの表も出さない
         let plain = body(&sample());
         assert!(!plain.contains("低減後の倍率") && !plain.contains("上限の出所"));
+    }
+
+    /// 階が並ぶ表は、1階を下に書く
+    #[test]
+    fn upper_storeys_come_first_in_tables() {
+        let mut f = sample();
+        let order = |s: &str, rows: &[&str]| {
+            let at: Vec<usize> =
+                rows.iter().map(|r| s.find(r).unwrap_or_else(|| panic!("{r}\n{s}"))).collect();
+            assert!(at.is_sorted(), "{rows:?} {at:?}");
+        };
+        order(&body(&f), &["[2階], [X]", "[2階], [Y]", "[1階], [X]", "[1階], [Y]"]);
+        // どちらの階も階高を 3200 mm より高くし、筋かいの倍率を低減させる
+        let t = f.get_mut("project.toml").unwrap();
+        for (from, to) in [
+            ("height = 7.2", "height = 8.8"),
+            ("2FL = { height = 3350 }", "2FL = { height = 3950 }"),
+            ("RFL = { height = 6022 }", "RFL = { height = 7522 }"),
+            ("W28 = { spec = \"A\"", "W28 = { spec = \"C\""),
+            ("top = \"RFL\", side = \"+X\" }\n\n", "top = \"RFL\" }\n\n"),
+        ] {
+            assert_eq!(t.matches(from).count(), 1, "{from}");
+            *t = t.replace(from, to);
+        }
+        order(&body(&f), &["低減後の倍率", "[2階], [*#", "[1階], [*#"]);
     }
 
     #[test]
