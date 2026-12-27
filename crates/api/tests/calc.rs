@@ -41,14 +41,14 @@ fn sample_matches_hand_calculation() {
     assert!(w.steps.iter().all(|s| !s.result.starts_with('-')));
     // 風圧力が地震力を上回る。見付面積は scripts/hand_calc.py による
     for (id, area) in [
-        ("wind-area-1x", 17.8177533967),
-        ("wind-area-1y", 19.9308049967),
-        ("wind-area-2x", 7.0489533967),
-        ("wind-area-2y", 9.1620049967),
+        ("wind-area-1x", 17.8267945711),
+        ("wind-area-1y", 19.9386487678),
+        ("wind-area-2x", 7.0579945711),
+        ("wind-area-2y", 9.1698487678),
     ] {
         near(value(&w, id), area);
     }
-    near(w.judgements[0].required.0, 17.8177533967 * 50.0);
+    near(w.judgements[0].required.0, 17.8267945711 * 50.0);
 }
 
 const ACTUAL: &str = "aggregation = \"actual\"";
@@ -412,11 +412,11 @@ fn a_given_wind_area_is_used_and_compared() {
         w.judgements.iter().filter(|j| j.storey == storey).map(|j| j.wind.0).collect::<Vec<_>>()
     };
     assert_eq!(wind(2), [380.0, 500.0]);
-    near(wind(1)[0], 17.8177533967 * 50.0);
+    near(wind(1)[0], 17.8267945711 * 50.0);
     assert!(w.steps.iter().all(|s| s.id != "wind-area-2x"));
     let note = w.assumptions.iter().find(|a| a.contains("入力値を使っています")).unwrap();
     assert!(
-        note.contains("2F は X方向 7.6、Y方向 10(形から求めると 7.05、9.17)") && !note.contains("1F"),
+        note.contains("2F は X方向 7.6、Y方向 10(形から求めると 7.06、9.17)") && !note.contains("1F"),
         "{note}"
     );
     assert!(ok(&sample()).assumptions.iter().all(|a| !a.contains("入力値を使っています")));
@@ -427,7 +427,10 @@ fn a_given_wind_area_is_used_and_compared() {
 fn the_wind_area_grows_with_the_thickness() {
     let mut f = sample();
     let t = f.get_mut("surfaces.toml").unwrap();
-    *t = t.replace("thickness = 103", "thickness = 0").replace("thickness = 130", "thickness = 0");
+    *t = t
+        .replace("thickness = 103", "thickness = 0")
+        .replace("thickness = 130", "thickness = 0")
+        .replace("thickness = 12,", "thickness = 0,");
     let w = ok(&f);
     let areas = w.projections.iter().flat_map(|p| p.areas.iter().map(|a| a.0));
     for (a, b) in areas.zip([16.32904, 6.13704, 18.4821, 8.2901]) {

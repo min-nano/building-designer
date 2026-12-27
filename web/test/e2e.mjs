@@ -58,7 +58,7 @@ try {
   await settle(page);
   await shot(page, 'desktop');
   assert.match(await page.textContent('#result h2'), /足りています/);
-  assert.match(await page.textContent('#result table'), /890\.9/);
+  assert.match(await page.textContent('#result table'), /891\.4/);
 
   // 描いた画面が背景だけではないこと
   const countColors = () => page.evaluate(() => {

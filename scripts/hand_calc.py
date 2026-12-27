@@ -138,21 +138,24 @@ print("見本の屋根の片面に、積載 0.60 をかける", actual(**SAMPLE,
 print("下屋の建物の屋上で、積載を見込まない", actual(**HALF, wall=(E * 2.8, 10.92 * 2.7), extra=(W * 1.10, 0)))
 
 
-def projected(z0: float, wall: float = 0.103, roof: float = 0.130) -> tuple[float, float]:
+def projected(z0: float, wall: float = 0.103, roof: float = 0.130, soffit: float = 0.012) -> tuple[float, float]:
     """見本を X方向と Y方向から見た、高さ z0 m(設計GLから)より上の見付面積 m²。
 
     wall と roof は、通り芯と垂木の下端から仕上げ面までの厚み。外壁の上端は屋根の下の面までで、屋根の軒先と
-    けらばは屋根面に直角に切る。棟では2枚の屋根の仕上げ面を、交わる所まで延ばす
+    けらばは屋根面に直角に切る。棟では2枚の屋根の仕上げ面を、交わる所まで延ばす。
+    soffit は、垂木の下端から軒天の仕上げ面までの厚み。軒天は外壁の仕上げ面で止まり、軒先では面に直角に切る
     """
     eaves, width, slope = 6.022, 3.64 + 2 * wall, 0.4
     # 妻側。屋根の下の五角形と、屋根2枚の断面。断面は、棟まで延ばした分だけ三角形が付く
     below = width * (eaves - slope * wall - z0) + width**2 * slope / 4
     band = 2 * (2.275 * STEEP * roof + roof**2 * slope / 2)
+    # 外壁の外に見える軒天の断面。壁に接する端だけが鉛直な台形
+    band += 2 * soffit * ((2.275 - 1.82 - wall) * STEEP - soffit * slope / 2)
     # 桁側。軒先から棟までの長方形と、その下の外壁
-    ridge, low = eaves + 0.728 + roof * STEEP, eaves - 0.182
+    ridge, low = eaves + 0.728 + roof * STEEP, eaves - 0.182 - soffit / STEEP
     return below + band, 4.55 * (ridge - low) + width * (low - z0)
 
 
 print("見本の見付面積 1階 (X, Y)", projected(0.55 + 1.35))
 print("見本の見付面積 2階 (X, Y)", projected(3.35 + 1.35))
-print("厚みを 0 としたとき 1階、2階", projected(0.55 + 1.35, 0, 0), projected(3.35 + 1.35, 0, 0))
+print("厚みを 0 としたとき 1階、2階", projected(0.55 + 1.35, 0, 0, 0), projected(3.35 + 1.35, 0, 0, 0))

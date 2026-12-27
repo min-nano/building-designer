@@ -27,13 +27,15 @@ pub fn at_level(outline: &str, level: &str) -> String {
 }
 
 /// 表と裏が逆の面の、角の順を逆にする。向きは屋内の判定に影響しないので、判定の結果で直せる。
-/// 向きの誤りは、別のテストで確かめる
+/// 向きの誤りは、別のテストで確かめる。軒天は、床を屋外床に直す前の判定では決まらないので、書いたままにする
 #[allow(dead_code)]
 pub fn oriented(mut f: Files) -> Files {
     let enclosure = bd_api::analyze(&f).building.and_then(|b| b.enclosure);
     for id in enclosure.map(|e| e.reversed).unwrap_or_default() {
         let text = f.get_mut("surfaces.toml").unwrap();
-        *text = turned(text, &id);
+        if !text.lines().any(|l| l.starts_with(&format!("{id} = ")) && l.contains("dead_load = \"軒天\"")) {
+            *text = turned(text, &id);
+        }
     }
     f
 }

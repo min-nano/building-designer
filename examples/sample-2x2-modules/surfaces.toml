@@ -12,6 +12,9 @@ B4 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X1",
 # 勾配 4 寸の切妻屋根。軒とけらばを 455 mm 出す
 R1 = { role = "屋根", dead_load = "瓦屋根", thickness = 130, outline = [{ at = ["X1", "Y1", "RFL"], offset = [-455, -455, -182] }, { at = ["X5", "Y1", "RFL"], offset = [455, -455, -182] }, { at = ["X5", "Y3", "RFL"], offset = [455, 0, 728] }, { at = ["X1", "Y3", "RFL"], offset = [-455, 0, 728] }] }
 R2 = { role = "屋根", dead_load = "瓦屋根", thickness = 130, outline = [{ at = ["X1", "Y3", "RFL"], offset = [-455, 0, 728] }, { at = ["X5", "Y3", "RFL"], offset = [455, 0, 728] }, { at = ["X5", "Y5", "RFL"], offset = [455, 455, -182] }, { at = ["X1", "Y5", "RFL"], offset = [-455, 455, -182] }] }
+# 軒天。屋根が外壁の外へ出た所の裏に、下向きの外壁を書く。下から見て左回り。ここでは垂木の下に張るので、屋根と同じ勾配になる
+S1 = { role = "外壁", dead_load = "軒天", thickness = 12, outline = [{ at = ["X1", "Y3", "RFL"], offset = [0, 0, 728] }, ["X1", "Y1", "RFL"], ["X5", "Y1", "RFL"], { at = ["X5", "Y3", "RFL"], offset = [0, 0, 728] }, { at = ["X5", "Y3", "RFL"], offset = [455, 0, 728] }, { at = ["X5", "Y1", "RFL"], offset = [455, -455, -182] }, { at = ["X1", "Y1", "RFL"], offset = [-455, -455, -182] }, { at = ["X1", "Y3", "RFL"], offset = [-455, 0, 728] }] }
+S2 = { role = "外壁", dead_load = "軒天", thickness = 12, outline = [{ at = ["X1", "Y3", "RFL"], offset = [-455, 0, 728] }, { at = ["X1", "Y5", "RFL"], offset = [-455, 455, -182] }, { at = ["X5", "Y5", "RFL"], offset = [455, 455, -182] }, { at = ["X5", "Y3", "RFL"], offset = [455, 0, 728] }, { at = ["X5", "Y3", "RFL"], offset = [0, 0, 728] }, ["X5", "Y5", "RFL"], ["X1", "Y5", "RFL"], { at = ["X1", "Y3", "RFL"], offset = [0, 0, 728] }] }
 # 妻壁
 G1 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [{ at = ["X1", "Y3", "RFL"], offset = [0, 0, 728] }, ["X1", "Y5", "RFL"], ["X1", "Y1", "RFL"]] }
 G2 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X5", "Y1", "RFL"], ["X5", "Y5", "RFL"], { at = ["X5", "Y3", "RFL"], offset = [0, 0, 728] }] }

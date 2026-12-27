@@ -13,7 +13,7 @@ const NEAR: f64 = crate::envelope::GAP;
 /// 平行とみなす、単位法線のなす角の正弦。これより平行に近い面とは、交わる所が遠くなるので延ばさない
 const PARALLEL: f64 = 0.05;
 
-/// 延ばしてよい長さの、厚みに対する比。鋭い角で、仕上げ面がとがって伸びるのを防ぐ
+/// 延ばしてよい長さの、厚み(隣の面と厚い方)に対する比。鋭い角で、仕上げ面がとがって伸びるのを防ぐ
 const MAX_REACH: f64 = 4.0;
 
 /// 面1枚の、角を書いた面と仕上げ面
@@ -105,8 +105,8 @@ fn meet([a, b, c]: [Plane; 3]) -> Option<Vec3> {
         .then(|| std::array::from_fn(|k| (bc[k] * a.d + ca[k] * b.d + ab[k] * c.d) / det))
 }
 
-/// 辺 `i` の所で、仕上げ面の縁を決める平面。隣の面がなければ、面に直交する平面
-fn end(side: &Side, i: usize, all: &[Side]) -> Plane {
+/// 辺 `i` の所で、仕上げ面の縁を決める平面と、その面の厚み。隣の面がなければ、面に直交する平面
+fn end(side: &Side, i: usize, all: &[Side]) -> (Plane, f64) {
     let edge = side.edge(i);
     let others = || {
         all.iter().filter(|o| !std::ptr::eq(*o, side) && o.is_outer == side.is_outer).filter(|o| {
@@ -114,27 +114,46 @@ fn end(side: &Side, i: usize, all: &[Side]) -> Plane {
             length(cross(o.base.n, side.base.n)) > PARALLEL
         })
     };
-    let overlap = |o: &Side| (0..o.corners.len()).map(|k| shared(edge, o.edge(k))).fold(0.0, f64::max);
-    let next = others().map(|o| (o, overlap(o))).filter(|(_, l)| *l > NEAR);
-    if let Some((o, _)) = next.max_by(|a, b| a.1.total_cmp(&b.1)) {
-        return o.surface();
-    }
     let [a, b] = edge;
+    // 屋外床と軒天のように、同じ辺に面がいくつも集まる所では、表の側から回って最初に当たる面とつなぐ
+    let along = unit(sub(b, a));
+    let into = |n: Vec3, along: Vec3| cross(n, along);
+    let next = others().filter_map(|o| {
+        let edges = (0..o.corners.len()).map(|k| (shared(edge, o.edge(k)), o.edge(k)));
+        let (overlap, [c, d]) = edges.max_by(|a, b| a.0.total_cmp(&b.0))?;
+        let to = into(o.base.n, unit(sub(d, c)));
+        let turn = dot(to, side.base.n).atan2(dot(to, into(side.base.n, along)));
+        // 辺の向きが反対なら、裏どうし、表どうしがつながる
+        let is_joined = dot(sub(d, c), along) < 0.0;
+        let turn = if turn < 0.0 { turn + std::f64::consts::TAU } else { turn };
+        (overlap > NEAR).then_some((o, (is_joined, overlap.round(), -turn)))
+    });
+    let order = |a: (bool, f64, f64), b: (bool, f64, f64)| {
+        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2))
+    };
+    if let Some((o, _)) = next.max_by(|a, b| order(a.1, b.1)) {
+        return (o.surface(), o.thickness);
+    }
     let middle = add(a, sub(b, a), 0.5);
     let flat = |o: &&Side| [a, b].iter().all(|p| o.base.distance(*p).abs() <= NEAR);
     if let Some(o) = others().filter(flat).find(|o| o.has_inside(middle)) {
-        return o.base;
+        // 屋根の裏に当たる外壁は角を書いた面まで、外壁の表に当たる軒天は仕上げ面まで
+        let is_front = side.corners.iter().map(|p| o.base.distance(*p)).sum::<f64>() > 0.0;
+        return (if is_front { o.surface() } else { o.base }, o.thickness);
     }
-    Plane::through(unit(cross(sub(b, a), side.base.n)), a)
+    (Plane::through(unit(cross(sub(b, a), side.base.n)), a), 0.0)
 }
 
 fn surface(side: &Side, all: &[Side]) -> Vec<Vec3> {
     let n = side.corners.len();
-    let ends: Vec<Plane> = (0..n).map(|i| end(side, i, all)).collect();
+    let ends: Vec<(Plane, f64)> = (0..n).map(|i| end(side, i, all)).collect();
     let corner = |i: usize| {
         let plain = add(side.corners[i], side.base.n, side.thickness);
-        let met = meet([side.surface(), ends[(i + n - 1) % n], ends[i]]);
-        met.filter(|p| length(sub(*p, plain)) <= side.thickness * MAX_REACH + NEAR).unwrap_or(plain)
+        let [(a, s), (b, t)] = [ends[(i + n - 1) % n], ends[i]];
+        // 薄い軒天も、厚い外壁の仕上げ面まで届かせる
+        let reach = side.thickness.max(s).max(t) * MAX_REACH + NEAR;
+        let met = meet([side.surface(), a, b]);
+        met.filter(|p| length(sub(*p, plain)) <= reach).unwrap_or(plain)
     };
     (0..n).map(corner).collect()
 }
@@ -166,6 +185,36 @@ pub fn finished(b: &Building) -> Vec<Finished> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 南の壁の外へ、高さ 2800 で張り出すバルコニー。床と軒天と、上下の階の外壁が同じ辺に集まる
+    #[test]
+    fn faces_around_one_edge_meet_the_one_in_front() {
+        let floor = vec![[0., -900., 2800.], [4000., -900., 2800.], [4000., 0., 2800.], [0., 0., 2800.]];
+        let wall =
+            |low: f64, high: f64| vec![[0., 0., low], [4000., 0., low], [4000., 0., high], [0., 0., high]];
+        let mut soffit = floor.clone();
+        soffit.reverse();
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0]] {
+            let faces =
+                [(&floor, 50.), (&soffit, 20.), (&wall(0., 2800.), 100.), (&wall(2800., 5500.), 100.)];
+            let all = order.map(|i| Side::new(&i.to_string(), true, faces[i].0.clone(), faces[i].1));
+            let zs = |i: usize| {
+                let found = surface(all.iter().find(|s| s.id == i.to_string()).unwrap(), &all);
+                assert!(i < 2 || found.iter().all(|p| (p[1] + 100.).abs() < 1e-9));
+                // バルコニーの床と軒天は、外壁の仕上げ面まで
+                assert!(i > 1 || found.iter().any(|p| (p[1] + 100.).abs() < 1e-9));
+                let z = found.iter().map(|p| p[2]);
+                (z.clone().fold(f64::INFINITY, f64::min), z.fold(0.0, f64::max))
+            };
+            assert_eq!(
+                [zs(0), zs(1), zs(2), zs(3)],
+                [(2850., 2850.), (2780., 2780.), (0., 2780.), (2850., 5500.)]
+            );
+        }
+        // 続いた1枚の外壁の途中に当たるときも、仕上げ面で止まる
+        let all = [Side::new("", true, soffit, 20.), Side::new("", true, wall(0., 5500.), 100.)];
+        assert_eq!(surface(&all[0], &all).iter().map(|p| p[1]).fold(-900., f64::max), -100.);
+    }
 
     fn check(found: &[Vec3], expected: &[Vec3]) {
         assert_eq!(found.len(), expected.len());

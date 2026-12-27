@@ -685,6 +685,20 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         let message = "表と裏が逆です。角は、表(外壁と屋根では屋外、内壁では部屋の中)から見て左回りに並べます。outline の順を逆にしてください";
         stops.push((on(id), message.into()));
     }
+    // 外壁などの書き忘れで屋根の裏まで屋外になっているときは、そちらを先に知らせる
+    let open = |f: &FloorSpace| f.open_below.0 + f.area(FloorUse::Terrace).0 + f.area(FloorUse::Outdoor).0;
+    let mut floors = found.floors.iter().zip(&b.floors).filter(|(_, floor)| floor.role == FloorRole::Floor);
+    let is_open = floors.any(|(f, floor)| {
+        let is_first = b.layer_of(floor.height) == Some(b.storeys[0].lower_layer);
+        open(f) - if is_first { f.open_below.0 } else { 0.0 } > 1e-4
+    });
+    for (id, area) in found.bare.iter().filter(|_| !is_open) {
+        let message = format!(
+            "裏が屋外に出ている所が {} m² あります。軒、けらば、ポーチの屋根の裏には、軒天として、下向きの外壁の面を書いてください。屋根と同じ所に書くか、離すなら、鼻隠しや破風も外壁として書いて、間を囲みます",
+            ceil_text(area.0, 2)
+        );
+        stops.push((on(id), message));
+    }
     for s in found.storeys.iter().filter(|s| s.has_slanted_edge) {
         let message = format!(
             "{} の屋内の範囲の縁に、X方向にもY方向にも平行でない所があります。斜めの外形には、まだ対応していません",
@@ -730,9 +744,15 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             stops.extend(check_live(f, live).into_iter().map(|message| (on(&f.id), message)));
         }
         // 囲む面に数えるのは、外壁、屋根、屋外床と1階の床だけ。ほかの床の片側だけが屋外なら、外側の面が足りない
-        if some(f.open_below) {
+        if some(f.open_below) && !is_floor {
             let message = format!(
-                "上が屋内で、真下が屋外の所が {} あります。2階が張り出しているなら、裏(軒天)に、下向きの外壁の面を書いてください。下が屋内なら、1階の床か外壁の書き忘れです。軒の出やポーチの屋根なら、床の面から除いて、屋根の面だけを書いてください",
+                "真下が屋外の所が {} あります。バルコニーなどの裏には、軒天として、下向きの外壁の面を書いてください。屋外床と同じ所に書くか、下に離すなら、側面も外壁として書いて、間を囲みます",
+                size(f.open_below)
+            );
+            stops.push((on(&f.id), message));
+        } else if some(f.open_below) {
+            let message = format!(
+                "上が屋内で、真下が屋外の所が {} あります。2階が張り出しているなら、裏(軒天)に、下向きの外壁の面を書いてください。下が屋内なら、1階の床か外壁の書き忘れです。軒の出やポーチの屋根なら、床の面から除いて、屋根と軒天の面を書いてください",
                 size(f.open_below)
             );
             stops.push((on(&f.id), message));
@@ -741,7 +761,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             let outside = SquareMeter(f.area(FloorUse::Terrace).0 + f.area(FloorUse::Outdoor).0);
             if some(outside) {
                 let message = format!(
-                    "上が屋外の所が {} あります。屋内なら、屋根か外壁の書き忘れです。屋上やバルコニーなら、その範囲を別の面に分けて、role を屋外床にしてください。軒の出やポーチの屋根なら、床の面から除いて、屋根の面だけを書いてください{opening}",
+                    "上が屋外の所が {} あります。屋内なら、屋根か外壁の書き忘れです。屋上やバルコニーなら、その範囲を別の面に分けて、role を屋外床にしてください。軒の出やポーチの屋根なら、床の面から除いて、屋根と軒天の面を書いてください{opening}",
                     size(outside)
                 );
                 stops.push((on(&f.id), message));

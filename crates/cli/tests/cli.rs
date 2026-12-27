@@ -92,10 +92,10 @@ fn check_tells_what_is_not_supported() {
 fn calc_tells_the_verdict_by_the_exit_code() {
     let o = run(&["calc", SAMPLE]);
     assert_eq!(o.code, 0, "{}", o.err);
-    // 必要 17.818×50、存在 91×2.5×3 + 91×(2.5+2.0)(docs/verification.md)
+    // 必要 17.827×50、存在 91×2.5×3 + 91×(2.5+2.0)(docs/verification.md)
     let first = o.out.lines().nth(1).unwrap();
     let cells: Vec<_> = first.split_whitespace().collect();
-    assert_eq!(cells, ["1", "X", "890.9", "1092.0", "1.22", "OK"]);
+    assert_eq!(cells, ["1", "X", "891.4", "1092.0", "1.22", "OK"]);
 
     let dir = short("calc-short");
     let o = run(&["calc", &dir]);
