@@ -194,12 +194,13 @@ fn a_wall_needs_height_below_the_beam() {
         assert!(!ifc(&f, Timestamp { unix_seconds: 0 }).unwrap().contains("(NaN"));
     }
     // 壁に沿うせい 120 の梁が端から端まで架かれば、端の柱に直交する G5 のせいは関係しない。
-    // 途中までのときと、G5 の幅が柱の面からはみ出すときは、G5 の下に納まる高さが要る
+    // 途中までのときと、G5 の幅が柱の面からはみ出すときは、その下に納まる高さが要る
     let beam = |id: &str, from: &str, to: &str| {
         format!(
             r#"{id} = {{ role = "床小梁", from = {from}, to = {to}, alignment = "top", size = [120, 120] }}"#
         )
     };
+    let deep = |from: &str, to: &str| beam("G7", from, to).replace("[120, 120]", "[150, 390]");
     let (x1, x2, x3) = (r#"["X1", "Y3", "2F梁"]"#, r#"["X2", "Y3", "2F梁"]"#, r#"["X3", "Y3", "2F梁"]"#);
     let half = r#"{ at = ["X2", "Y3", "2F梁"], offset = [300, 0, 0] }"#;
     let jointed = format!("{}\n{}", beam("G8", x3, half), beam("G9", x2, half));
@@ -207,6 +208,9 @@ fn a_wall_needs_height_below_the_beam() {
         (beam("G9", x3, x1), 120, true),
         (jointed, 120, true),
         (beam("G9", x2, half), 120, false),
+        // 壁の線の上で外へ延びる深い梁は関係しない。斜めに載る梁は、壁の側へはみ出すとみなす
+        (format!("{}\n{}", beam("G8", x3, x2), deep(x2, r#"["X1", "Y3", "2F梁"]"#)), 120, true),
+        (format!("{}\n{}", beam("G9", x3, x1), deep(x2, r#"["X3", "Y5", "2F梁"]"#)), 120, false),
         (beam("G9", x3, x1), 180, false),
     ] {
         let mut f = low("N", 250.0);
