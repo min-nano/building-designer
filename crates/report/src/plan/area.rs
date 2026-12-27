@@ -203,6 +203,54 @@ fn table(rows: &[[String; 3]], widths: [f64; 3], total: [&str; 2]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bd_model::units::SquareMeter;
+
+    /// 紙の上の 1 mm が実際の 100 mm になる平面
+    fn plane() -> Plane {
+        let dims = |below| Dimensions::new(Vec::new(), &[], 0.01, 1.0, below, 3.5);
+        Plane {
+            k: 0.01,
+            origin: (0.0, 0.0),
+            corner: (0.0, 0.0),
+            plan: [100.0, 100.0],
+            dims_x: dims(true),
+            dims_y: dims(false),
+        }
+    }
+
+    fn rectangle(x: f64, y: f64) -> Rectangle {
+        Rectangle { low: Point::new(0.0, 0.0), high: Point::new(x, y) }
+    }
+
+    #[test]
+    fn names_fit_in_their_places() {
+        let excluded = |kind, parts| Excluded { kind, parts, boundary: Vec::new() };
+        let turned = |l: &Label| l.2.contains("rotate");
+        // 広い所では横に、縦長の所では縦に書く
+        let wide = names(&plane(), &excluded(ExcludedKind::LeanTo, vec![rectangle(3000.0, 1000.0)]));
+        assert!(wide.len() == 1 && !turned(&wide[0]) && wide[0].2.contains("下屋"));
+        let tall = names(&plane(), &excluded(ExcludedKind::Courtyard, vec![rectangle(400.0, 3000.0)]));
+        assert!(tall.len() == 1 && turned(&tall[0]) && tall[0].2.contains("中庭"));
+        // 入る所にだけ書き、どこにも入らなければ、一番大きい所にはみ出させる
+        let some = vec![rectangle(3000.0, 1000.0), rectangle(100.0, 100.0)];
+        assert_eq!(names(&plane(), &excluded(ExcludedKind::Void, some)).len(), 1);
+        let small = vec![rectangle(100.0, 100.0), rectangle(200.0, 100.0)];
+        let small = names(&plane(), &excluded(ExcludedKind::Void, small));
+        assert!(small.len() == 1 && small[0].0 == (1.0, -0.5) && small[0].2.contains("6pt"), "{small:?}");
+    }
+
+    #[test]
+    fn a_remainder_has_its_own_row() {
+        let area = |rest| FloorArea {
+            area: SquareMeter(2.0 + rest),
+            parts: vec![rectangle(2000.0, 1000.0)],
+            rest: SquareMeter(rest),
+            boundary: Vec::new(),
+            excluded: Vec::new(),
+        };
+        assert_eq!(rows(&area(1e-9)), [["①", "2.000 × 1.000", "2.0000"]]);
+        assert_eq!(rows(&area(0.0123))[1], ["", "面と面の細いすき間", "0.0123"]);
+    }
 
     #[test]
     fn marks_are_circled_while_the_font_has_them() {

@@ -610,6 +610,20 @@ mod tests {
     }
 
     #[test]
+    fn the_floor_area_is_written_as_a_sum() {
+        let point = bd_model::Point::new;
+        let area = FloorArea {
+            area: SquareMeter(1.8323),
+            parts: vec![bd_model::Rectangle { low: point(0.0, 0.0), high: point(1000.0, 1820.25) }],
+            rest: SquareMeter(0.0121),
+            boundary: Vec::new(),
+            excluded: Vec::new(),
+        };
+        // 1 mm 未満の端数があれば、桁を増やす
+        assert_eq!(area_text(&area), "1.000×1.82025 + (0.0121)");
+    }
+
+    #[test]
     fn rounding_noise_does_not_carry() {
         assert!((round_up(0.7 + 1e-13, 0.01) - 0.7).abs() < 1e-12);
         assert!((round_up(0.7001, 0.01) - 0.71).abs() < 1e-12);
