@@ -81,37 +81,40 @@ pub(crate) fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
 
 /// 壁の上に載る横架材のせい。`halves` は両端の柱の、壁に沿う方向の寸法の半分。
 ///
-/// 壁に沿う横架材が端から端まで架かっていれば、端の柱に載るほかの横架材は、
-/// 壁の側へはみ出すものだけを数える。架かっていなければ、どれも数える
+/// 壁に沿う横架材が柱から柱まで架かっていれば、端の柱に載るほかの横架材は、
+/// 柱の面から壁の側へはみ出すものだけを数える。架かっていなければ、どれも数える
 fn beam_depth_over_wall(b: &Building, w: &Wall, halves: [f64; 2]) -> f64 {
     // [壁に沿う位置, 壁に直交する位置]
     let flat = |p: Point| if w.direction == Direction::X { [p.x.0, p.y.0] } else { [p.y.0, p.x.0] };
-    let ([a0, n], [a1, _]) = (flat(w.from), flat(w.to));
-    let (low, high) = (a0.min(a1), a0.max(a1));
+    let (mut ends, n) = ([(flat(w.from)[0], halves[0]), (flat(w.to)[0], halves[1])], flat(w.from)[1]);
+    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // 柱の面から面まで
+    let (low, high) = (ends[0].0 + ends[0].1, ends[1].0 - ends[1].1);
+    // 横架材の平面の形が、壁の芯の線の上で占める範囲。柱の面の間にかかるものだけを返す
     let span = |m: &Member| {
         let ([s, p], [t, q]) = (flat(m.from.at), flat(m.to.at));
-        let on_line = (p - n).abs() < EPS_MM && (q - n).abs() < EPS_MM;
-        let [s, t] = [s.min(t), s.max(t)];
-        (on_line && t.min(high) - s.max(low) > EPS_MM).then_some((s, t, m.size[1].0))
+        let length = (t - s).hypot(q - p);
+        let (dx, dy, half) = ((t - s) / length, (q - p) / length, m.size[0].0 / 2.0);
+        // 材軸に沿う位置が 0〜length、直交する位置が ±half に入る範囲を、順に狭める
+        let limits = [(dx, (n - p) * dy, 0.0, length), (-dy, (n - p) * dx, -half, half)];
+        let (from, to) = limits.iter().fold((low, high), |(from, to), &(k, c, min, max)| {
+            if k.abs() < 1e-9 {
+                return if (min..=max).contains(&c) { (from, to) } else { (from, from) };
+            }
+            let (a, b) = (s + (min - c) / k, s + (max - c) / k);
+            (from.max(a.min(b)), to.min(a.max(b)))
+        });
+        (to - from > EPS_MM).then_some((from, to))
     };
-    let mut along: Vec<_> = beams_at(b, w.top.z).filter_map(span).collect();
-    along.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let reach = along.iter().fold(low, |x, (s, t, _)| if *s < x + EPS_MM { x.max(*t) } else { x });
+    let on_line = |m: &Member| [m.from.at, m.to.at].iter().all(|p| (flat(*p)[1] - n).abs() < EPS_MM);
+    let along: Vec<&Member> = beams_at(b, w.top.z).filter(|m| on_line(m) && span(m).is_some()).collect();
+    let mut spans: Vec<(f64, f64)> = along.iter().filter_map(|m| span(m)).collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let reach = spans.iter().fold(low, |x, &(s, t)| if s < x + EPS_MM { x.max(t) } else { x });
     let covered = reach > high - EPS_MM;
-    // 端の柱に載る横架材が、柱の面から壁の側へはみ出すか。壁の線の上で外へ延びるものははみ出さない。
-    // 斜めのものは、はみ出すとみなす
-    let protrudes = |m: &Member, half: f64| {
-        let ([s, p], [t, q]) = (flat(m.from.at), flat(m.to.at));
-        let (parallel, square) = ((p - q).abs() < EPS_MM, (s - t).abs() < EPS_MM);
-        !parallel && (!square || m.size[0].0 / 2.0 > half + EPS_MM)
-    };
-    let ends = [w.from, w.to].into_iter().zip(halves).flat_map(|(p, half)| {
-        beams_at(b, w.top.z)
-            .filter(move |m| on_segment(p, m.from.at, m.to.at))
-            .filter(move |m| !covered || protrudes(m, half))
-            .map(|m| m.size[1].0)
-    });
-    along.iter().map(|(_, _, depth)| *depth).chain(ends).fold(0.0, f64::max)
+    let over_end = |m: &&Member| [w.from, w.to].iter().any(|p| on_segment(*p, m.from.at, m.to.at));
+    let others = beams_at(b, w.top.z).filter(over_end).filter(|m| !covered || span(m).is_some());
+    along.into_iter().chain(others).map(|m| m.size[1].0).fold(0.0, f64::max)
 }
 
 /// 壁1枚分の枠

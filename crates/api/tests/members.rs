@@ -208,9 +208,20 @@ fn a_wall_needs_height_below_the_beam() {
         (beam("G9", x3, x1), 120, true),
         (jointed, 120, true),
         (beam("G9", x2, half), 120, false),
-        // 壁の線の上で外へ延びる深い梁は関係しない。斜めに載る梁は、壁の側へはみ出すとみなす
+        // 壁の線の上で外へ延びる深い梁は関係しない。斜めに載る梁は、壁の側へはみ出すときだけ数える
         (format!("{}\n{}", beam("G8", x3, x2), deep(x2, r#"["X1", "Y3", "2F梁"]"#)), 120, true),
         (format!("{}\n{}", beam("G9", x3, x1), deep(x2, r#"["X3", "Y5", "2F梁"]"#)), 120, false),
+        (format!("{}\n{}", beam("G9", x3, x1), deep(x2, r#"["X1", "Y5", "2F梁"]"#)), 120, true),
+        // 柱の面から面までで書いた梁
+        (
+            beam(
+                "G9",
+                r#"{ at = ["X2", "Y3", "2F梁"], offset = [60, 0, 0] }"#,
+                r#"{ at = ["X3", "Y3", "2F梁"], offset = [-60, 0, 0] }"#,
+            ),
+            120,
+            true,
+        ),
         (beam("G9", x3, x1), 180, false),
     ] {
         let mut f = low("N", 250.0);
