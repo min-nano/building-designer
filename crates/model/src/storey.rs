@@ -141,11 +141,16 @@ fn read_storey(name: &str, s: &Table, layers: Option<&[FloorLayer]>) -> Option<S
         }
         found
     });
-    let wind_area = s.table("wind_area").and_then(|w| {
-        let (x, y) = (w.number("x", 0.0..=1_000.0), w.number("y", 0.0..=1_000.0));
-        w.finish();
-        Some(WindArea { x: SquareMeter(x?), y: SquareMeter(y?) })
-    });
+    // "auto" は、面の形から求める。省いたときに黙って求めず、どちらかを必ず書いてもらう
+    let wind_area = if s.optional("wind_area").is_some_and(|w| w.as_str() == Some("auto")) {
+        Some(None)
+    } else {
+        s.table("wind_area").and_then(|w| {
+            let (x, y) = (w.number("x", 0.0..=1_000.0), w.number("y", 0.0..=1_000.0));
+            w.finish();
+            Some(Some(WindArea { x: SquareMeter(x?), y: SquareMeter(y?) }))
+        })
+    };
     Some(Storey {
         name: name.to_string(),
         lower_layer: lower_layer?,

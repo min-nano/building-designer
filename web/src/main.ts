@@ -1,7 +1,7 @@
 import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
 import type { Aggregation, Analysis, Bar, Files, Place } from './types';
-import { LAYERS, Viewer } from './viewer';
+import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const ENTRY = 'project.toml';
@@ -47,7 +47,7 @@ function recalc() {
   try { localStorage.setItem(DRAFT, JSON.stringify(files)); } catch { /* 保存できない環境でも使える */ }
   $<HTMLButtonElement>('undo').disabled = !undo.length;
   const ok = analysis.building !== null;
-  if (ok) { $('name').textContent = analysis.building!.name; viewer?.show(analysis); }
+  if (ok) { $('name').textContent = analysis.building!.name; viewer?.show(analysis); trimLayers(); }
   $('stale').hidden = ok;
   for (const id of ['ifc', 'pdf']) $<HTMLButtonElement>(id).disabled = !analysis.wall_quantity;
   drawTabs(); drawEditor(); drawProblems(); drawMember(); drawResult();
@@ -180,7 +180,7 @@ function loadRows(): (string | Node)[][] {
   const total = new Map<string, number[]>();
   // 使われ方で区切った面は、2つの重さを持つ
   for (const l of analysis.wall_quantity!.surface_loads) for (const id of l.ids) total.set(id, [...(total.get(id) ?? []), l.weight]);
-  return [...floors.map((f) => ({ ...f, role: '床' })), ...surfaces].map(({ id, role, loads }) => {
+  return [...floors, ...surfaces].map(({ id, role, loads }) => {
     const places = analysis.load_places[id]!, weight = total.get(id);
     return [
       `${role} ${id}`,
@@ -384,9 +384,13 @@ $<HTMLInputElement>('files').onchange = async (e) => {
 };
 
 function layers() {
-  $('layers').replaceChildren(...LAYERS.map((l, i) => {
+  const swatchOf = (color: string) => {
     const swatch = el('i');
-    swatch.style.background = l.color;
+    swatch.style.background = color;
+    return swatch;
+  };
+  $('layers').replaceChildren(...LAYERS.map((l, i) => {
+    const swatch = swatchOf(l.color);
     const b = el('button', { onclick: () => {
       const on = b.getAttribute('aria-pressed') !== 'true';
       b.setAttribute('aria-pressed', String(on));
@@ -394,7 +398,14 @@ function layers() {
     } }, swatch, l.name);
     b.setAttribute('aria-pressed', 'true');
     return b;
-  }));
+  }), el('span', { className: 'back' }, swatchOf(BACK), '面の裏'));
+}
+
+/** 3D を狭くしないように、建物にない種類の面のボタンは出さない */
+function trimLayers() {
+  const buttons = $('layers').children;
+  for (const [role, i] of Object.entries(PANEL)) (buttons[i] as HTMLElement | undefined)?.toggleAttribute('hidden', !analysis.panels.some((p) => p.role === role));
+  document.querySelector('#layers .back')?.toggleAttribute('hidden', !analysis.panels.some((p) => p.has_sides));
 }
 
 function draft(): Files | null {

@@ -21,7 +21,6 @@ export interface Step {
 }
 /** 使った壁の仕様 */
 export interface WallSpec { symbol: string; spec: string; multiplier: number; source: Source }
-/** 仕様と積載の組が同じ、2階の床 */
 /** 役割と荷重が同じ面の集まり。weight は固定荷重と地震用の積載を合わせた kN/m² */
 export interface SurfaceLoad { role: string; dead: string[]; live: string | null; weight: number; ids: string[] }
 export interface WallRow {
@@ -44,16 +43,16 @@ export interface WallQuantity {
   steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
   sources: Source[]; uncounted: string[]; assumptions: string[]; ok: boolean;
 }
-/** 外壁、屋根、間仕切壁の面。triangles は corners の番号の組 */
+/** 外壁、屋根、屋外床、内壁、間仕切壁の面。厚みのある面の corners は仕上げ面の位置。triangles は corners の番号の組で、表から見て左回り */
 export interface Panel {
-  item: string; file: string; line: number; path: string[]; id: string; role: '外壁' | '屋根' | '間仕切壁';
-  corners: Vec3[]; triangles: [number, number, number][]; area: number;
+  item: string; file: string; line: number; path: string[]; id: string; role: '外壁' | '屋根' | '屋外床' | '内壁' | '間仕切壁';
+  corners: Vec3[]; triangles: [number, number, number][]; area: number; /** 表と裏の区別があるか */ has_sides: boolean;
 }
 /** 外皮から決めた屋内と屋外 */
 export interface Enclosure {
   /** partition は階の部屋の中、attic_partition はその上の小屋裏にある間仕切壁の面積 */
   storeys: { name: string; floor: number; void: number; partition: number; attic_partition: number }[];
-  floors: { id: string; parts: ['床' | '小屋裏の下' | '屋上' | '屋外', number][]; opening: Vec3 | null }[];
+  floors: { id: string; parts: ['床' | '小屋裏の下' | '屋外(下は屋内)' | '屋外(下も屋外)', number][]; opening: Vec3 | null }[];
 }
 /** 面に選んだ荷重の名前。固定荷重は書いた順 */
 export interface SurfaceLoads { dead: string[]; live: string | null }
@@ -64,9 +63,9 @@ export interface Building {
   /** 入力した壁の仕様。壁の spec はこの id を指す */
   wall_specs: { id: string; multiplier: number; name: string; type: string; layer: 'face' | 'brace' | 'frame'; needs_foot: boolean }[];
   walls: { id: string; spec: string }[];
-  /** 床と小屋梁面 */
-  floors: { id: string; loads: SurfaceLoads }[];
-  /** 外壁、屋根、間仕切壁 */
+  /** 床と小屋梁面、屋外床 */
+  floors: { id: string; role: string; loads: SurfaceLoads }[];
+  /** 外壁、屋根、内壁、間仕切壁 */
   surfaces: { id: string; role: string; loads: SurfaceLoads }[];
   /** 計算書の用紙と縮尺の分母(null は自動) */
   report: { paper: string; scale: number | null };

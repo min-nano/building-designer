@@ -307,3 +307,64 @@ fn a_wall_must_reach_the_roof_beams_at_its_place() {
     // 東の壁は、低い軒桁より高い所まで書いてある
     assert_eq!(ok(&f).uncounted, ["W22", "W24", "W27", "W28"]);
 }
+
+/// 厚み 100 mm の外壁と陸屋根の箱の見付面積。下屋の屋根に載る2階の外壁も、外へ 100 mm 出る。期待値は手計算による
+#[test]
+fn the_wind_area_of_boxes_follows_the_finished_faces() {
+    let areas = |f: &Files| -> Vec<f64> {
+        analyze(f)
+            .wall_quantity
+            .unwrap_or_else(|| panic!("{:?}", analyze(f).stops))
+            .projections
+            .iter()
+            .flat_map(|p| p.areas.iter().map(|a| a.0))
+            .collect()
+    };
+    let near = |found: Vec<f64>, expected: [f64; 4]| {
+        assert!(found.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-6), "{found:?} と {expected:?}");
+    };
+    // 屋根の仕上げ面は 6.122 m。数えるのは 1.9 m と 4.7 m より上
+    let whole = [3.84 * 4.222, 3.84 * 1.422];
+    near(areas(&faces(&[WHOLE], &[WHOLE], &[WHOLE])), [whole[0], whole[1], whole[0], whole[1]]);
+    // 東の半分は平屋で、下屋の屋根の仕上げ面は 3.422 m
+    let mut f = faces(&[WHOLE], &[WHOLE], &[WEST]);
+    let t = f.get_mut("floor-2.toml").unwrap();
+    let outdoor = ["W22 ", "W24 ", "W27 ", "W28 "];
+    *t = t.lines().filter(|l| !outdoor.iter().any(|w| l.starts_with(w))).collect::<Vec<_>>().join("\n");
+    near(areas(&f), [whole[0], whole[1], 3.84 * 1.522 + 2.02 * 2.7, 2.02 * 1.422]);
+    // 2階が東へ張り出す建物では、裏の面も下へ 100 mm 出る
+    let mut f = faces(&[WEST], &[WHOLE], &[WHOLE]);
+    let t = f.get_mut("floor-1.toml").unwrap();
+    let outdoor = ["W2 ", "W4 ", "W7 ", "W8 "];
+    *t = t.lines().filter(|l| !outdoor.iter().any(|w| l.starts_with(w))).collect::<Vec<_>>().join("\n");
+    near(areas(&f), [whole[0], whole[1], 3.84 * 2.9 + 2.02 * 1.322, whole[1]]);
+}
+
+/// 屋外床はいつも上が表なので、角をどちら回りに書いても、仕上げ面は上へずれる
+#[test]
+fn an_outdoor_floor_faces_up_in_either_order() {
+    let clockwise = r#"[["X1", "Y1"], ["X1", "Y5"], ["X5", "Y5"], ["X5", "Y1"]]"#;
+    for outline in [WHOLE, clockwise] {
+        let mut f = faces(&[WHOLE], &[WHOLE], &[WHOLE]);
+        let t = f.get_mut("surfaces.toml").unwrap();
+        *t = t.lines().filter(|l| !l.contains("role = \"屋根\"")).collect::<Vec<_>>().join("\n");
+        let t = f.get_mut("roof.toml").unwrap();
+        let old = at_level(WHOLE, "RFL");
+        assert!(t.contains("RF = { role = \"床\", ") && t.contains(&old));
+        *t = t
+            .replace("RF = { role = \"床\", ", "RF = { role = \"屋外床\", thickness = 100, ")
+            .replace(&old, &at_level(outline, "RFL"));
+        let w = ok(&f);
+        // 外壁の仕上げ面との境まで広がり、陸屋根の箱と同じ形になる
+        assert!((w.projections[0].areas[0].0 - 3.84 * 4.222).abs() < 1e-6, "{:?}", w.projections[0].areas);
+        let a = analyze(&f);
+        let panel = a.panels.iter().find(|p| p.id == "RF").unwrap();
+        assert!(panel.has_sides && panel.corners.iter().all(|c| (c[2] - 6122.0).abs() < 1e-9));
+        for t in &panel.triangles {
+            let [p, q, r] = t.map(|i| panel.corners[i]);
+            assert!((q[0] - p[0]) * (r[1] - p[1]) > (q[1] - p[1]) * (r[0] - p[0]), "{panel:?}");
+        }
+        let json = serde_json::to_value(&a).unwrap();
+        assert_eq!(json["building"]["enclosure"]["floors"][2]["parts"][0][0], "屋外(下は屋内)");
+    }
+}
