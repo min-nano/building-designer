@@ -14,7 +14,7 @@ scale = "auto"             # "1/100" のように選べる。auto は用紙に�
 
 # 重さ。集計の仕方ごとに表を分けて書き、aggregation で切り替える。使わない方の表は省ける
 [loads]
-aggregation = "actual"    # actual は実荷重(外皮と床の実際の面積から)、rectangle は長方形と仮定(表計算ツールの方法)
+aggregation = "actual"    # actual は実荷重(面と床の実際の面積から)、rectangle は長方形と仮定(表計算ツールの方法)
 
 # 実荷重を拾うときの重さ kN/m²。どの面積あたりかは項目ごとに違う。床と積載は、下の floor_specs と live_loads に書く
 [loads.actual]
@@ -25,7 +25,7 @@ ceiling_insulation = 0.10  # D1 天井断熱材。床面積あたり
 outer_wall = 0.60          # G2 外壁。壁面あたり
 wall_insulation = 0.07     # D3 外壁断熱材。壁面あたり
 window = 0.40              # D4 窓。開口面あたり
-inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m のときの値
+partition_wall = 0.30      # 間仕切壁。壁面あたり、両面の仕上げと下地を合わせた値
 
 # 長方形と仮定するときの重さ kN/m²。床と積載も、建物全体で1つずつ書く
 [loads.rectangle]
@@ -147,8 +147,8 @@ W25 = { spec = "A", from = ["X1", "Y1"], to = ["X1", "Y3"], bottom = "2F梁", to
 W27 = { spec = "A", from = ["X5", "Y1"], to = ["X5", "Y2"], bottom = "2F梁", top = "RFL", side = "+X" }
 W28 = { spec = "A", from = ["X5", "Y4"], to = ["X5", "Y5"], bottom = "2F梁", top = "RFL", side = "+X" }
 
-# 外皮。外壁と屋根の面を、角の位置を順に並べて書く。すべての面で建物を囲み、囲まれた所が屋内になる
-[envelope]
+# 面。外壁、屋根、間仕切壁を、角の位置を順に並べて書く。外壁と屋根(外皮)で建物をすべて囲み、囲まれた所が屋内になる
+[surfaces]
 A1 = { role = "外壁", outline = [["X1", "Y1", "1F土台"], ["X5", "Y1", "1F土台"], ["X5", "Y1", "2F梁"], ["X1", "Y1", "2F梁"]] }
 A2 = { role = "外壁", outline = [["X5", "Y1", "1F土台"], ["X5", "Y5", "1F土台"], ["X5", "Y5", "2F梁"], ["X5", "Y1", "2F梁"]] }
 A3 = { role = "外壁", outline = [["X5", "Y5", "1F土台"], ["X1", "Y5", "1F土台"], ["X1", "Y5", "2F梁"], ["X5", "Y5", "2F梁"]] }
@@ -163,3 +163,6 @@ R2 = { role = "屋根", outline = [{ at = ["X1", "Y5", "RFL"], offset = [-455, 4
 # 妻壁
 G1 = { role = "外壁", outline = [["X1", "Y1", "RFL"], ["X1", "Y5", "RFL"], { at = ["X1", "Y3", "RFL"], offset = [0, 0, 728] }] }
 G2 = { role = "外壁", outline = [["X5", "Y1", "RFL"], ["X5", "Y5", "RFL"], { at = ["X5", "Y3", "RFL"], offset = [0, 0, 728] }] }
+# 間仕切壁。同じ書き方で、屋内の壁を書く。囲む必要はなく、actual の重さにだけ使う
+P1 = { role = "間仕切壁", outline = [["X1", "Y3", "1F土台"], ["X5", "Y3", "1F土台"], ["X5", "Y3", "2F梁"], ["X1", "Y3", "2F梁"]] }
+P2 = { role = "間仕切壁", outline = [["X3", "Y1", "2F梁"], ["X3", "Y5", "2F梁"], ["X3", "Y5", "RFL"], ["X3", "Y1", "RFL"]] }

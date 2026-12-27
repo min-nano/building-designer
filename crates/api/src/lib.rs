@@ -28,7 +28,7 @@ pub struct Analysis {
     pub floor_places: BTreeMap<String, FloorPlaces>,
     pub building: Option<Building>,
     pub bars: Vec<Bar>,
-    /// 外皮の面
+    /// 外壁、屋根、間仕切壁の面
     pub panels: Vec<Panel>,
     pub wall_quantity: Option<WallQuantity>,
 }

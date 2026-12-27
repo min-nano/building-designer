@@ -151,7 +151,7 @@ function drawMember() {
 // ---- 重さの集計の仕方 ----
 function loadAggregation(): HTMLElement {
   const { aggregation: now, written } = analysis.building!.loads, place = analysis.aggregation_place!;
-  const options: [Aggregation, string][] = [['actual', '実荷重(外皮と床の実際の面積から)'], ['rectangle', '長方形と仮定(表計算ツールの方法)']];
+  const options: [Aggregation, string][] = [['actual', '実荷重(面と床の実際の面積から)'], ['rectangle', '長方形と仮定(表計算ツールの方法)']];
   const select = el('select', { id: 'aggregation' }, ...options.map(([value, name]) => {
     const ready = written.includes(value);
     return el('option', { value, selected: value === now, disabled: !ready }, ready ? name : `${name}。[loads.${value}] に重さがありません`);
@@ -240,7 +240,7 @@ function enclosure(): Node[] {
   const m2 = (v: number) => v.toFixed(2);
   return [
     el('h3', {}, '外皮による屋内の判定'),
-    table(['階', '床面積 [m²]', '吹抜け [m²]'], e.storeys.map((s) => [s.name, m2(s.floor), m2(s.void)])), el('br'),
+    table(['階', '床面積 [m²]', '吹抜け [m²]', '間仕切壁 [m²]'], e.storeys.map((s) => [s.name, m2(s.floor), m2(s.void), m2(s.partition + s.attic_partition)])), el('br'),
     // 上に屋根などがあるのに屋外とつながる面は、外皮のどこかが開いている
     table(['面', '使われ方と面積 [m²]', '外皮'], e.floors.map((f) => [f.id, f.parts.map(([use, area]) => `${use} ${m2(area)}`).join('、'),
       f.opening ? el('span', { className: 'ng' }, '開いている') : ''])),

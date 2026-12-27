@@ -9,10 +9,11 @@ export const LAYERS = [
   { name: '通り芯', color: '#8a8d88' },
   { name: '外壁', color: '#c9a58c' },
   { name: '屋根', color: '#7d8fb0' },
+  { name: '間仕切壁', color: '#9c8fc0' },
 ] as const;
 const LAYER_OF = { column: 0, beam: 1, diagonal: 3, panel: 2, brace: 3, device: 3, slab: 2 } as const;
 const GRID = 4;
-const PANEL = { 外壁: 5, 屋根: 6 } as const;
+const PANEL = { 外壁: 5, 屋根: 6, 間仕切壁: 7 } as const;
 const N = 13; // 箱1つの数値の数: 中心3、半分の寸法3、材軸3、せいの向き3、種類1
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -25,7 +26,7 @@ const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) 
 const VERTEX = `#version 300 es
 layout(location=0)in vec3 p;layout(location=1)in vec3 n;
 layout(location=2)in vec3 c;layout(location=3)in vec3 h;layout(location=4)in vec3 ax;layout(location=5)in vec3 az;layout(location=6)in float k;
-uniform mat4 V;uniform vec3 eye;uniform vec2 S;uniform vec3 K[7];uniform float hid[7];
+uniform mat4 V;uniform vec3 eye;uniform vec2 S;uniform vec3 K[${LAYERS.length}];uniform float hid[${LAYERS.length}];
 out vec3 vl;out float vd;flat out vec3 vh,vc;flat out float vs;out vec3 vn;
 void main(){vec3 ay=cross(az,ax);mat3 B=mat3(ax,ay,az);vec3 w=c+B*(p*h);int i=int(k+.5);
  vl=p*h;vh=h;vn=B*n;vd=distance(eye,w);float id=float(gl_InstanceID);vs=id>=S.x&&id<S.y?1.:0.;vc=K[i];
@@ -37,7 +38,7 @@ void main(){float l=.62+.3*max(dot(normalize(vn),normalize(vec3(.45,-.7,.9))),0.
  float line=(1.-smoothstep(.5*w,1.5*w,e))*clamp(t/w/3.,0.,1.)*.55;
  vec3 col=mix(vc,vec3(.85,.2,.1),vs*.8)*l;o=vec4(mix(col,vec3(.08),line),1);}`;
 
-// 外皮の面。中の部材が見えるように透かして塗り、輪郭は透かさずに描く
+// 外壁、屋根、間仕切壁の面。中の部材が見えるように透かして塗り、輪郭は透かさずに描く
 const PANEL_VERTEX = `#version 300 es
 layout(location=0)in vec3 p;uniform mat4 V;void main(){gl_Position=V*vec4(p,1);}`;
 const PANEL_FRAGMENT = `#version 300 es

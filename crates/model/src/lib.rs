@@ -94,8 +94,8 @@ pub struct Building {
     pub floor_specs: Vec<FloorSpec>,
     /// 積載。書かれた順
     pub live_loads: Vec<LiveLoad>,
-    /// 外皮の面。書かれた順
-    pub envelope: Vec<envelope::Face>,
+    /// 外壁、屋根、間仕切壁の面。書かれた順
+    pub surfaces: Vec<envelope::Face>,
     /// 外皮から決めた屋内と屋外。外皮が書かれていなければ None
     pub enclosure: Option<envelope::Enclosure>,
     /// 壁の仕様。書かれた順

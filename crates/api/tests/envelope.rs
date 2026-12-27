@@ -92,7 +92,7 @@ impl House {
             assert!(text.contains(&old));
             *text = text.replace(&old, &rows);
         }
-        f.insert("envelope.toml".into(), format!("[envelope]\n{}", self.faces));
+        f.insert("surfaces.toml".into(), format!("[surfaces]\n{}", self.faces));
         f
     }
     fn analyze(&self) -> Analysis {
@@ -297,7 +297,7 @@ fn an_opening_is_reported_with_its_place() {
         "{:?}",
         a.stops
     );
-    assert_eq!((a.stops[0].item.as_str(), a.stops[0].file.as_str()), ("envelope", "envelope.toml"));
+    assert_eq!((a.stops[0].item.as_str(), a.stops[0].file.as_str()), ("surfaces", "surfaces.toml"));
 }
 
 #[test]
@@ -328,10 +328,13 @@ fn mistakes_in_a_face_are_reported() {
     assert!(base(&closed).contains("最初の角を最後に"), "{}", base(&closed));
     let error = |text: &str| {
         let mut f = sample();
-        f.insert("envelope.toml".into(), format!("[envelope]\n{text}\n"));
+        f.insert("surfaces.toml".into(), format!("[surfaces]\n{text}\n"));
         analyze(&f).diagnostics.into_iter().next().unwrap().message
     };
-    assert!(error(r#"Z = { role = "窓", outline = [["X1", "Y1", "RFL"]] }"#).contains("外壁、屋根 のどれか"));
+    assert!(
+        error(r#"Z = { role = "窓", outline = [["X1", "Y1", "RFL"]] }"#)
+            .contains("外壁、屋根、間仕切壁 のどれか")
+    );
     assert!(error(r#"Z = { role = "屋根", outline = "X1" }"#).contains("位置を並べて"));
     assert!(error(r#"Z = { role = "屋根", outline = [["X1", "Y1"]] }"#).contains("のように書いてください"));
     assert!(error(r#"Z = { role = "屋根", outline = [["X9", "Y1", "RFL"]] }"#).contains("X9"));
@@ -509,9 +512,9 @@ fn every_part_of_the_envelope_is_counted_once() {
 #[test]
 fn the_weights_follow_the_faces() {
     for (house, first, second) in [
-        (lean_to(), 60.2974889345, 17.6669575530),
-        (leaning("外壁"), 69.1911911505, 25.3206207753),
-        (leaning("屋根"), 70.1691943482, 29.6469625982),
+        (lean_to(), 57.6948889345, 17.0281375530),
+        (leaning("外壁"), 65.3109511505, 24.0429807753),
+        (leaning("屋根"), 66.2889543482, 28.3693225982),
     ] {
         // 2階の部屋の外になる耐力壁を除く
         let mut f = house.files();
@@ -529,7 +532,7 @@ fn the_weights_follow_the_faces() {
 #[test]
 fn a_building_without_an_envelope_is_shown_but_not_calculated() {
     let mut f = sample();
-    f.insert("envelope.toml".into(), "[envelope]\n".into());
+    f.insert("surfaces.toml".into(), "[surfaces]\n".into());
     let a = analyze(&f);
     assert!(a.diagnostics.is_empty() && a.wall_quantity.is_none() && !a.bars.is_empty());
     assert!(a.stops.len() == 1 && a.stops[0].message.starts_with("外皮がありません"), "{:?}", a.stops);
@@ -614,8 +617,8 @@ fn faces_written_twice_at_one_place_stop() {
     let mut h = roof;
     writeln!(h.faces, "{copy}").unwrap();
     let a = h.analyze();
-    assert!(a.stops.len() == 1 && a.stops[0].item == "envelope.R1", "{:?}", a.stops);
-    assert!(a.stops[0].message.contains("外皮の面 R9 と、同じ所で重なって"));
+    assert!(a.stops.len() == 1 && a.stops[0].item == "surfaces.R1", "{:?}", a.stops);
+    assert!(a.stops[0].message.contains("面 R9 と、同じ所で重なって"));
     for h in [plain().gable(), lean_to(), leaning("外壁")] {
         assert!(overlaps(h).is_empty());
     }
@@ -671,4 +674,185 @@ fn an_open_ceiling_under_a_stepped_roof_layer_does_not_change_the_gables() {
     let a = analyze(&f);
     let e = a.building.unwrap_or_else(|| panic!("{:?}", a.diagnostics)).enclosure.unwrap();
     assert!((e.storeys[1].gable.0 - 3.64 * 0.91).abs() < 1e-6, "{e:?}");
+}
+
+const PARTITION: &str = "間仕切壁";
+
+/// 平面の線の上の、`bottom` から `top` までの長方形
+fn upright<'a>([a, b, c, d]: [f64; 4], bottom: (&'a str, f64), top: (&'a str, f64)) -> [Corner<'a>; 4] {
+    [(a, b, bottom.0, bottom.1), (c, d, bottom.0, bottom.1), (c, d, top.0, top.1), (a, b, top.0, top.1)]
+}
+
+/// 階ごとの、部屋の中と小屋裏の間仕切壁の面積
+fn partitions(e: &Enclosure) -> Vec<f64> {
+    e.storeys.iter().flat_map(|s| [s.partition.0, s.attic_partition.0]).collect()
+}
+
+fn assert_near(found: &[f64], expected: &[f64]) {
+    assert_eq!(found.len(), expected.len());
+    for (a, b) in found.iter().zip(expected) {
+        assert!((a - b).abs() < 1e-6, "{found:?} と {expected:?}");
+    }
+}
+
+/// 棟の下で、1階の床から屋根までを1枚で書いた間仕切壁と、1階の斜めの間仕切壁
+fn divided() -> House {
+    plain().gable().face("P", PARTITION, &upright([1., 3., 5., 3.], (FIRST, 0.), (ROOF, 910.))).face(
+        "Q",
+        PARTITION,
+        &upright([2., 1., 3., 2.], (FIRST, 0.), (SECOND, 0.)),
+    )
+}
+
+#[test]
+fn partitions_are_split_into_storeys_and_the_attic() {
+    let e = divided().judge();
+    let q = 0.91 * 2f64.sqrt() * 2.8;
+    assert_near(&partitions(&e), &[3.64 * 2.8 + q, 0., 3.64 * 2.7, 3.64 * 0.91]);
+    assert!(e.partitions_outside.is_empty() && e.overlaps.is_empty());
+    // 下屋の小屋裏の間仕切壁は、1階だけに入る
+    let triangle = [(3., 3., SECOND, 0.), (5., 3., SECOND, 0.), (3., 3., SECOND, 800.)];
+    let e = lean_to().face("P", PARTITION, &triangle).judge();
+    assert_near(&partitions(&e), &[0., 1.82 * 0.8 / 2.0, 0., 0.]);
+    // 床の段差や下屋の境など、升の境の線の上にあっても、途中で終わっていても、1回だけ数える
+    let e = lean_to().face("P", PARTITION, &upright([3., 1.5, 3., 4.], (FIRST, 0.), (SECOND, -400.))).judge();
+    assert_near(&partitions(&e), &[2.5 * 0.91 * 2.4, 0., 0., 0.]);
+}
+
+/// 間仕切壁は屋内を分けるだけなので、どこにどう書いても、屋内の判定と外皮の面積は変わらない
+#[test]
+fn partitions_do_not_change_what_is_indoors() {
+    let judged = |h: &House| {
+        let e = h.judge();
+        let storeys: Vec<_> =
+            e.storeys.iter().map(|s| [s.floor.0, s.void.0, s.wall.0, s.gable.0, s.roof.0]).collect();
+        (storeys, format!("{:?}", e.floors), e.storeys[1].leak)
+    };
+    let mm = 1.0 / 910.0;
+    for base in [plain().gable(), lean_to(), without(plain().gable(), &["B1"])] {
+        let expected = judged(&base);
+        let h = base
+            .face("P", PARTITION, &upright([1., 3., 5., 3.], (FIRST, 0.), (SECOND, 0.)))
+            .face("Q", PARTITION, &upright([2., 1., 3., 2.], (FIRST, 0.), (SECOND, 0.)))
+            .face(
+                "S",
+                PARTITION,
+                &upright([1. + 30. * mm, 1., 1. + 30. * mm, 5.], (FIRST, 0.), (SECOND, 0.)),
+            );
+        assert_eq!(judged(&h), expected);
+    }
+    // 外壁を間仕切壁と書き間違えれば、閉じていないことに気付く
+    let mut h = plain().gable();
+    h.faces = h.faces.replace("B1 = { role = \"外壁\"", "B1 = { role = \"間仕切壁\"");
+    assert!(h.judge().storeys[1].leak.is_some());
+    // 間仕切壁だけでは、外皮がないのと同じ
+    let mut h = House::new(&plain().floors);
+    h = h.face("P", PARTITION, &upright([1., 3., 5., 3.], (FIRST, 0.), (SECOND, 0.)));
+    assert!(h.analyze().stops[0].message.starts_with("外皮がありません"));
+}
+
+#[test]
+fn partitions_that_cannot_be_weighed_stop_with_a_reason() {
+    let stops = |corners: &[Corner]| {
+        let a = plain().gable().face("P", PARTITION, corners).analyze();
+        a.stops.iter().map(|s| format!("{}: {}", s.item, s.message)).collect::<Vec<_>>()
+    };
+    let one = |corners: &[Corner], text: &str| {
+        let s = stops(corners);
+        assert!(s.len() == 1 && s[0].contains(text), "{s:?}");
+    };
+    let full = (FIRST, 0.);
+    // 東の外壁から 0.91 m 出ている。床の下に 0.1 m 出ている
+    one(&upright([1., 3., 6., 3.], full, (SECOND, 0.)), "surfaces.P: 間仕切壁のうち 2.55 m²");
+    one(&upright([1., 3., 5., 3.], (FIRST, -100.), (SECOND, 0.)), "surfaces.P: 間仕切壁のうち 0.37 m²");
+    // 数 mm のはみ出しは許す
+    let mm = 1.0 / 910.0;
+    let wide = upright([1. - 5. * mm, 3., 5. + 5. * mm, 3.], (FIRST, -5.), (ROOF, 915.));
+    assert_eq!(stops(&wide), [""; 0]);
+    // 外壁と同じ所
+    one(&upright([1., 1., 3., 1.], full, (SECOND, 0.)), "同じ所で重なって");
+    // 間仕切壁どうし。線の向きが逆でも、斜めでも見つける
+    for line in [[2., 1., 2., 4.], [2., 1., 3., 2.]] {
+        let back = [line[2], line[3], line[0], line[1]];
+        let h = plain().gable().face("P", PARTITION, &upright(line, full, (SECOND, 0.))).face(
+            "Q",
+            PARTITION,
+            &upright(back, (FIRST, 1000.), (SECOND, 0.)),
+        );
+        assert_eq!(h.judge().overlaps, [["P", "Q"].map(String::from)]);
+    }
+    // 端数の丸めで向きがわずかに違う、短い斜めの壁
+    let at = |x: f64, y: f64| (1. + x / 910., 1. + y / 910.);
+    let short = |(c, d): (f64, f64)| {
+        let (a, b) = at(500., 500.);
+        upright([a, b, c, d], full, (SECOND, 0.))
+    };
+    let h = plain().gable().face("P", PARTITION, &short(at(1000., 1366.)));
+    let h = h.face("Q", PARTITION, &short(at(1002., 1365.)));
+    assert_eq!(h.judge().overlaps, [["P", "Q"].map(String::from)]);
+    // 直角からわずかにずれて交わるだけの壁は、重なりではない
+    for x in [15., -15., 12.] {
+        let (from, to) = (at(1820., 0.), at(1820. + x, 3640.));
+        for [p, q] in [["P", "Q"], ["Q", "P"]] {
+            let h = plain().gable().face(p, PARTITION, &upright([1., 3., 5., 3.], full, (SECOND, 0.))).face(
+                q,
+                PARTITION,
+                &upright([from.0, from.1, to.0, to.1], full, (SECOND, 0.)),
+            );
+            assert!(h.judge().overlaps.is_empty(), "{x}");
+        }
+    }
+    // 角で接するだけの壁と、上下に続く壁は重なりではない
+    let h = plain()
+        .gable()
+        .face("P", PARTITION, &upright([1., 3., 3., 3.], full, (SECOND, 0.)))
+        .face("Q", PARTITION, &upright([3., 3., 5., 3.], full, (SECOND, 0.)))
+        .face("S", PARTITION, &upright([3., 3., 3., 4.], full, (SECOND, 0.)))
+        .face("T", PARTITION, &upright([1., 3., 5., 3.], (SECOND, 0.), (ROOF, 0.)));
+    assert!(h.judge().overlaps.is_empty());
+    // 傾いた間仕切壁
+    let lean = [(1., 3., FIRST, 0.), (5., 3., FIRST, 0.), (5., 4., SECOND, 0.), (1., 4., SECOND, 0.)];
+    let a = analyze(&plain().gable().face("P", PARTITION, &lean).files());
+    assert!(
+        a.diagnostics.len() == 1 && a.diagnostics[0].message.contains("鉛直な面で"),
+        "{:?}",
+        a.diagnostics
+    );
+}
+
+/// 期待値は scripts/hand_calc.py による。長方形と仮定する集計では、間仕切壁の面を使わない
+#[test]
+fn partitions_are_weighed_by_their_area_only_in_the_actual_method() {
+    let weights = |h: &House, method: &str| {
+        let mut f = h.files();
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("aggregation = \"actual\"", &format!("aggregation = \"{method}\""));
+        let a = analyze(&f);
+        let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?} {:?}", a.stops, a.diagnostics));
+        let value = |id: &str| w.steps.iter().find(|s| s.id == id).unwrap().value;
+        let missing = w.assumptions.iter().find(|a| a.contains("間仕切壁が書かれていない")).cloned();
+        ([value("weight-1"), value("weight-2")], missing)
+    };
+    let (found, missing) = weights(&divided(), "actual");
+    assert_near(&found, &[81.1810453061, 35.7516888826]);
+    assert_eq!(missing, None);
+    // 書き忘れに気付けるように、間仕切壁のない階を書く
+    let (_, missing) = weights(&plain().gable(), "actual");
+    assert!(missing.unwrap().starts_with("1F、2F には"));
+    // 1階の間仕切壁の上端が2階の床から 5 mm 出ていても、2階にあるとはみなさない
+    let first = upright([1., 3., 5., 3.], (FIRST, 0.), (SECOND, 5.));
+    let (_, missing) = weights(&plain().gable().face("P", PARTITION, &first), "actual");
+    assert!(missing.unwrap().starts_with("2F には"));
+    assert_eq!(weights(&divided(), "rectangle"), weights(&plain().gable(), "rectangle"));
+}
+
+/// 床面積あたりの内壁の重さを、壁面あたりの値として読まない
+#[test]
+fn the_weight_per_floor_area_is_not_read_as_the_weight_of_partitions() {
+    let mut f = sample();
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace("partition_wall = 0.30", "inner_wall = 0.20");
+    let m: Vec<_> = analyze(&f).diagnostics.into_iter().map(|d| d.message).collect();
+    assert!(m.iter().any(|m| m.contains("loads.actual.partition_wall がありません")), "{m:?}");
+    assert!(m.iter().any(|m| m.contains("loads.actual.inner_wall") && m.contains("知らない")), "{m:?}");
 }

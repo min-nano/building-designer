@@ -9,7 +9,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Aggregation {
-    /// 実荷重。外壁と屋根の重さを外皮の面の面積から、床と積載の重さを床ごとの面積から求める
+    /// 実荷重。外壁、屋根、間仕切壁の重さを面の面積から、床と積載の重さを床ごとの面積から求める
     Actual,
     /// 平面を決まった大きさの長方形とみなす。公開されている表計算ツールの方法
     Rectangle,
@@ -32,11 +32,11 @@ pub struct Loads {
 #[derive(Debug, Clone)]
 pub enum Weights {
     /// 実荷重。床と積載は、床ごとに選ぶので [`crate::FloorSpec`] と [`crate::LiveLoad`] にある
-    Actual(PartWeights),
+    Actual(ActualWeights),
     Rectangle(RectangleWeights),
 }
 
-/// 部位の面積あたりの重さ。記号は国土交通省の補足資料に合わせる
+/// どちらの集計でも使う、部位の面積あたりの重さ。記号は国土交通省の補足資料に合わせる
 #[derive(Debug, Clone)]
 pub struct PartWeights {
     /// 外壁の面積に対する開口の面積の比
@@ -53,8 +53,14 @@ pub struct PartWeights {
     pub wall_insulation: KnPerM2,
     /// D4 窓(開口面)
     pub window: KnPerM2,
-    /// G3 内壁(床面積。階高 [`INNER_WALL_HEIGHT`] のとき)
-    pub inner_wall: KnPerM2,
+}
+
+/// 実荷重を拾うときの重さ
+#[derive(Debug, Clone)]
+pub struct ActualWeights {
+    pub parts: PartWeights,
+    /// 間仕切壁(壁面)
+    pub partition_wall: KnPerM2,
 }
 
 /// 長方形と仮定するときの重さ。床と積載も、建物全体で1つずつ
@@ -63,6 +69,8 @@ pub struct RectangleWeights {
     pub parts: PartWeights,
     /// 床面積に対する屋根面の面積の比。勾配と軒の出による
     pub roof_area_ratio: f64,
+    /// G3 内壁(床面積。階高 [`INNER_WALL_HEIGHT`] のとき)
+    pub inner_wall: KnPerM2,
     /// G4 床の自重(床面積)
     pub floor: KnPerM2,
     /// P1 積載(床面積)
@@ -88,11 +96,7 @@ impl Loads {
         written.extend(actual.is_some().then_some(Aggregation::Actual));
         written.extend(rectangle.is_some().then_some(Aggregation::Rectangle));
         // 使わない方の表も、誤りは確かめる
-        let actual = actual.and_then(|t| {
-            let parts = PartWeights::read(&t);
-            t.finish();
-            parts.map(Weights::Actual)
-        });
+        let actual = actual.and_then(|t| ActualWeights::read(&t).map(Weights::Actual));
         let rectangle = rectangle.and_then(|t| RectangleWeights::read(&t).map(Weights::Rectangle));
         let aggregation = aggregation?;
         let (weights, table) = match aggregation {
@@ -116,7 +120,7 @@ impl PartWeights {
         let v = |k: &str| t.weight(k);
         let (roof, solar, ceiling_insulation) = (v("roof"), v("solar"), v("ceiling_insulation"));
         let (outer_wall, wall_insulation) = (v("outer_wall"), v("wall_insulation"));
-        let (window, inner_wall) = (v("window"), v("inner_wall"));
+        let window = v("window");
         Some(Self {
             opening_ratio: opening_ratio?,
             roof: roof?,
@@ -125,16 +129,29 @@ impl PartWeights {
             outer_wall: outer_wall?,
             wall_insulation: wall_insulation?,
             window: window?,
-            inner_wall: inner_wall?,
         })
+    }
+}
+
+impl ActualWeights {
+    fn read(t: &Table) -> Option<Self> {
+        let (parts, partition_wall) = (PartWeights::read(t), t.weight("partition_wall"));
+        t.finish();
+        Some(Self { parts: parts?, partition_wall: partition_wall? })
     }
 }
 
 impl RectangleWeights {
     fn read(t: &Table) -> Option<Self> {
         let (parts, roof_area_ratio) = (PartWeights::read(t), t.number("roof_area_ratio", 1.0..=3.0));
-        let (floor, live) = (t.weight("floor"), t.weight("live"));
+        let (inner_wall, floor, live) = (t.weight("inner_wall"), t.weight("floor"), t.weight("live"));
         t.finish();
-        Some(Self { parts: parts?, roof_area_ratio: roof_area_ratio?, floor: floor?, live: live? })
+        Some(Self {
+            parts: parts?,
+            roof_area_ratio: roof_area_ratio?,
+            inner_wall: inner_wall?,
+            floor: floor?,
+            live: live?,
+        })
     }
 }

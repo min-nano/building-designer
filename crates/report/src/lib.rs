@@ -138,10 +138,11 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         }
         writeln!(s, ")")?;
     }
-    writeln!(
-        s,
-        "]\n重さは、かっこの中の面積 1 m² あたりの入力値です。内壁は階高 2.8 m のときの値で、階高に比例させます。\n"
-    )?;
+    let inner = match &b.loads.weights {
+        Weights::Actual(_) => "間仕切壁は、両面を合わせた、片側から見た面積あたりの値です。",
+        Weights::Rectangle(_) => "内壁は階高 2.8 m のときの値で、階高に比例させます。",
+    };
+    writeln!(s, "]\n重さは、かっこの中の面積 1 m² あたりの入力値です。{inner}\n")?;
     if !w.floor_loads.is_empty() {
         floor_loads(s, w)?;
     }
@@ -182,9 +183,9 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
 }
 
 /// 重さと、その集計の条件
-fn load_rows(weights: &Weights) -> Vec<(&'static str, String)> {
-    let (aggregation, l, whole) = match weights {
-        Weights::Actual(l) => ("実荷重", l, None),
+fn load_rows(loads: &Weights) -> Vec<(&'static str, String)> {
+    let (aggregation, l, whole) = match loads {
+        Weights::Actual(a) => ("実荷重", &a.parts, None),
         Weights::Rectangle(r) => ("長方形と仮定", &r.parts, Some(r)),
     };
     let mut rows = vec![("重さの集計", aggregation.to_string())];
@@ -197,9 +198,15 @@ fn load_rows(weights: &Weights) -> Vec<(&'static str, String)> {
         ("外壁 G2(壁面)", l.outer_wall),
         ("外壁断熱材 D3(壁面)", l.wall_insulation),
         ("窓 D4(開口面)", l.window),
-        ("内壁 G3(床面積)", l.inner_wall),
     ];
-    weights.extend(whole.into_iter().flat_map(|r| [("床 G4(床面積)", r.floor), ("積載 P1(床面積)", r.live)]));
+    match loads {
+        Weights::Actual(a) => weights.push(("間仕切壁 gp(壁面)", a.partition_wall)),
+        Weights::Rectangle(r) => weights.extend([
+            ("内壁 G3(床面積)", r.inner_wall),
+            ("床 G4(床面積)", r.floor),
+            ("積載 P1(床面積)", r.live),
+        ]),
+    }
     rows.extend(weights.into_iter().map(|(name, v)| (name, format!("{} [kN/m²]", v.0))));
     rows
 }
