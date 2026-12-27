@@ -7,6 +7,7 @@ use crate::doc::{Docs, Table};
 use crate::envelope::{Face, FaceRole};
 use crate::geometry::{edges, on_segment};
 use crate::position::Frame;
+use crate::shape::beam_depth_over;
 use crate::units::{KnPerM2, Meter, Mm};
 use crate::wall::{Layer, SpecInput, WallType};
 use crate::*;
@@ -619,6 +620,16 @@ fn check_floors(b: &Building, docs: &Docs) {
 
 fn check_members(b: &Building, docs: &Docs) {
     for (i, m) in b.members.iter().enumerate() {
+        let [low, high] = m.low_high();
+        let length = high.height.z.0 - low.height.z.0;
+        // 柱は、上に載る横架材の下で止める。長さが残らなければ形にできない
+        let beam = if m.is_vertical() { beam_depth_over(b, high.height.z, high.at) } else { 0.0 };
+        if m.is_vertical() && length - beam < EPS_MM {
+            let message = format!(
+                "下端から上端までの {length} mm が、上に載る横架材のせい {beam} mm 以下なので、横架材の下に部材が残りません。from と to の高さか、横架材の size を確かめてください"
+            );
+            error_on(b, docs, format!("members.{}", m.id), message);
+        }
         let same = |o: &&Member| {
             let ends = |a: End, b: End| a.at.same(b.at) && a.height.same(b.height.z);
             let ([a, b], [c, d]) = ([o.from, o.to], [m.from, m.to]);

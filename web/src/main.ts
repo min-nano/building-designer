@@ -1,3 +1,4 @@
+import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
 import type { Aggregation, Analysis, Bar, Files } from './types';
 import { LAYERS, Viewer } from './viewer';
@@ -81,7 +82,8 @@ function drawEditor() {
 function goto(file: string, line: number) {
   setView('input');
   openFile(file);
-  const rows = (files[file] ?? '').split('\n'), start = rows.slice(0, line - 1).reduce((n, r) => n + r.length + 1, 0);
+  // 欄の中では、改行が CRLF の入力も LF になる。選ぶ位置は欄の文字で数える
+  const rows = text.value.split('\n'), start = rows.slice(0, line - 1).reduce((n, r) => n + r.length + 1, 0);
   text.focus({ preventScroll: true });
   text.setSelectionRange(start, start + (rows[line - 1]?.length ?? 0));
   text.scrollTop = Math.max(0, (line - 6) * parseFloat(getComputedStyle(text).lineHeight));
@@ -292,8 +294,9 @@ declare global {
   }
 }
 
-async function save(data: BlobPart, type: string, extension: string) {
-  const name = `${(analysis.building?.name ?? 'building').replace(/[\\/:*?"<>|\s]+/g, '_')}.${extension}`;
+const named = (extension: string) => `${(analysis.building?.name ?? 'building').replace(/[\\/:*?"<>|\s]+/g, '_')}.${extension}`;
+
+async function save(data: BlobPart, type: string, name: string) {
   const blob = new Blob([data], { type });
   if (window.hostSave) {
     await window.hostSave(name, blob);
@@ -305,14 +308,22 @@ async function save(data: BlobPart, type: string, extension: string) {
   toast(`${name} を書き出しました`);
 }
 
+// 入力に誤りがあっても保存できる。ファイルが1つなら、そのまま開き直せる名前で、分かれていれば ZIP にまとめる
+$('save').onclick = async () => {
+  const only = Object.keys(files).length === 1 ? files[ENTRY] : undefined;
+  try {
+    if (only !== undefined) await save(only, 'application/toml', ENTRY);
+    else await save(pack(files), 'application/zip', named('zip'));
+  } catch (e) { toast(`保存できませんでした: ${(e as Error).message}`); }
+};
 $('ifc').onclick = async () => {
-  try { await save(engine.ifc(files), 'application/x-step', 'ifc'); } catch (e) { toast(`IFCを書き出せませんでした: ${e}`); }
+  try { await save(engine.ifc(files), 'application/x-step', named('ifc')); } catch (e) { toast(`IFCを書き出せませんでした: ${e}`); }
 };
 $('pdf').onclick = async () => {
   const b = $<HTMLButtonElement>('pdf');
   b.disabled = true;
   toast('計算書を作っています。初回はフォントを読むため時間がかかります', true);
-  try { await save(await engine.pdf(files), 'application/pdf', 'pdf'); } catch (e) { toast(`計算書を作れませんでした: ${(e as Error).message}`); }
+  try { await save(await engine.pdf(files), 'application/pdf', named('pdf')); } catch (e) { toast(`計算書を作れませんでした: ${(e as Error).message}`); }
   b.disabled = !analysis.wall_quantity;
 };
 
@@ -327,14 +338,40 @@ text.oninput = () => change({ ...files, [current]: text.value }, true);
 text.onscroll = () => { $('lines').scrollTop = text.scrollTop; };
 $('undo').onclick = () => { const u = undo.pop(); if (u) { files = u.files; recalc(); } };
 $('open').onclick = () => $('files').click();
+/** 選んだファイルを読む。ZIP は、ほかと混ぜずに1つだけ選ぶ */
+async function read(list: File[]): Promise<Files> {
+  const zip = list.find((f) => /\.zip$/i.test(f.name));
+  if (zip && list.length > 1) throw new Error('ZIP は1つだけを選んでください');
+  const strange = list.find((f) => !/\.(toml|zip)$/i.test(f.name));
+  if (strange) throw new Error(`${strange.name} は .toml でも .zip でもありません`);
+  const opened = zip
+    ? unpack(new Uint8Array(await zip.arrayBuffer()), ENTRY)
+    : await Promise.all(list.map(async (f): Promise<[string, string]> => [f.name, decodeBody(f.name, await f.arrayBuffer())]));
+  // macOS では濁点などが分かれた名前になることがある。その形で import に書かれていなければ、ふつうに打つ文字の形にそろえる。
+  // project.toml を含むときは今の物件と入れ替わるので、今の物件の書き方は見ない
+  const texts = [...opened.map(([, body]) => body), ...(opened.some(([name]) => name === ENTRY) ? [] : Object.values(files))];
+  const next: Files = {};
+  for (const [name, body] of opened) {
+    const key = texts.some((t) => t.includes(name)) ? name : name.normalize('NFC');
+    if (key in next) throw new Error(`同じ名前のファイル ${key} が2つあります`);
+    next[key] = body;
+  }
+  return next;
+}
+
 $<HTMLInputElement>('files').onchange = async (e) => {
   const input = e.target as HTMLInputElement, list = [...(input.files ?? [])];
-  const next = Object.fromEntries(await Promise.all(list.map(async (f) => [f.name, await f.text()] as const)));
-  input.value = '';
-  // project.toml を含まないときは、今の物件に加えるモジュールとして扱う
   if (!list.length) return;
+  let next: Files;
+  try {
+    next = await read(list);
+  } catch (e) {
+    toast(`開けませんでした: ${(e as Error).message}`);
+    return;
+  } finally { input.value = ''; }
+  // project.toml を含まないときは、今の物件に加えるモジュールとして扱う
   change(ENTRY in next ? next : { ...files, ...next });
-  openFile(ENTRY in next ? ENTRY : list[0]!.name);
+  openFile(ENTRY in next ? ENTRY : Object.keys(next)[0]!);
 };
 
 function layers() {
