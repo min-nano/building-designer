@@ -174,16 +174,16 @@ fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut 
         let rounded = |v: f64, share: f64| (format!("{v}×{ratio:.4}×{share}"), up(v * ratio * share));
         let (text, v) = rounded(l.outer_wall.0, solid);
         let formula = format!("G2·ri·(1−w)、w = 開口の比 {open}。0.01 kN/m² 単位に切り上げ");
-        let outer = part("outer", "外壁の床面積あたりの重さ", &formula, text, v);
+        let outer = part("outer", "外壁の床面積あたりの重さ goi", &formula, text, v);
         let (text, v) = rounded(l.wall_insulation.0, solid);
         let formula = "D3·ri·(1−w)。0.01 kN/m² 単位に切り上げ";
-        let insulation = part("insulation", "外壁断熱材の床面積あたりの重さ", formula, text, v);
+        let insulation = part("insulation", "外壁断熱材の床面積あたりの重さ gdi", formula, text, v);
         let (text, v) = rounded(l.window.0, open);
         let formula = "D4·ri·w。0.01 kN/m² 単位に切り上げ";
-        let window = part("window", "窓の床面積あたりの重さ", formula, text, v);
+        let window = part("window", "窓の床面積あたりの重さ gwi", formula, text, v);
         let inner = part(
             "inner",
-            "内壁の床面積あたりの重さ",
+            "内壁の床面積あたりの重さ gni",
             &format!("G3·階高/{INNER_WALL_HEIGHT}"),
             format!("{}×{:.3}/{INNER_WALL_HEIGHT}", whole.inner_wall.0, s.height),
             whole.inner_wall.0 * s.height / INNER_WALL_HEIGHT,
@@ -193,7 +193,7 @@ fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut 
             step(
                 "wall",
                 "壁の床面積あたりの重さ gi",
-                "上の4つ(外壁、断熱材、窓、内壁)の合計",
+                "goi + gdi + gwi + gni",
                 format!("{outer:.4} + {insulation:.4} + {window:.4} + {inner:.4}"),
                 sum,
                 format!("{} [kN/m²]", ceil_text(sum, 3)),
