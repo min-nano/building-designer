@@ -79,42 +79,47 @@ pub(crate) fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
     over.map(|g| g.size[1].0).fold(0.0, f64::max)
 }
 
-/// 壁の上に載る横架材のせい。`halves` は両端の柱の、壁に沿う方向の寸法の半分。
+/// 壁の上に載る横架材のせい。`along` は両端の柱の壁に沿う方向の寸法、`across` は直交する方向の寸法。
 ///
-/// 壁に沿う横架材が柱から柱まで架かっていれば、端の柱に載るほかの横架材は、
-/// 柱の面から壁の側へはみ出すものだけを数える。架かっていなければ、どれも数える
-fn beam_depth_over_wall(b: &Building, w: &Wall, halves: [f64; 2]) -> f64 {
+/// 両端の柱の面の間に、平面でかかる横架材を数える。壁と平行なものと、端の柱に載るものだけを見て、
+/// 途中で壁の上の横架材に取り付くものは数えない。壁と平行なものがなければ、端の柱に載るものをすべて数える
+fn beam_depth_over_wall(b: &Building, w: &Wall, along: [f64; 2], across: f64) -> f64 {
     // [壁に沿う位置, 壁に直交する位置]
     let flat = |p: Point| if w.direction == Direction::X { [p.x.0, p.y.0] } else { [p.y.0, p.x.0] };
-    let (mut ends, n) = ([(flat(w.from)[0], halves[0]), (flat(w.to)[0], halves[1])], flat(w.from)[1]);
+    let mut ends = [(flat(w.from)[0], along[0] / 2.0), (flat(w.to)[0], along[1] / 2.0)];
     ends.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // 柱の面から面まで
-    let (low, high) = (ends[0].0 + ends[0].1, ends[1].0 - ends[1].1);
-    // 横架材の平面の形が、壁の芯の線の上で占める範囲。柱の面の間にかかるものだけを返す
-    let span = |m: &Member| {
-        let ([s, p], [t, q]) = (flat(m.from.at), flat(m.to.at));
+    let (low, high, n) = (ends[0].0 + ends[0].1, ends[1].0 - ends[1].1, flat(w.from)[1]);
+    let line = |m: &Member| [flat(m.from.at), flat(m.to.at)];
+    let is_parallel = |m: &Member| (line(m)[0][1] - line(m)[1][1]).abs() < EPS_MM;
+    let on_end = |m: &Member| [w.from, w.to].iter().any(|p| on_segment(*p, m.from.at, m.to.at));
+    // 2つの長方形は、どちらの辺の向きに投影しても重なるときだけ重なる
+    let is_inside = |m: &Member| {
+        let ([[s, p], [t, q]], half) = (line(m), m.size[0].0 / 2.0);
         let length = (t - s).hypot(q - p);
-        let (dx, dy, half) = ((t - s) / length, (q - p) / length, m.size[0].0 / 2.0);
-        // 材軸に沿う位置が 0〜length、直交する位置が ±half に入る範囲を、順に狭める
-        let limits = [(dx, (n - p) * dy, 0.0, length), (-dy, (n - p) * dx, -half, half)];
-        let (from, to) = limits.iter().fold((low, high), |(from, to), &(k, c, min, max)| {
-            if k.abs() < 1e-9 {
-                return if (min..=max).contains(&c) { (from, to) } else { (from, from) };
-            }
-            let (a, b) = (s + (min - c) / k, s + (max - c) / k);
-            (from.max(a.min(b)), to.min(a.max(b)))
-        });
-        (to - from > EPS_MM).then_some((from, to))
+        let (dx, dy) = ((t - s) / length, (q - p) / length);
+        let beam = [(s, p), (t, q)]
+            .map(|(x, y)| [1.0, -1.0].map(|side| [x - side * dy * half, y + side * dx * half]))
+            .concat();
+        let room = [low, high].map(|x| [across, -across].map(|y| [x, n + y / 2.0])).concat();
+        let range = |points: &[[f64; 2]], [x, y]: [f64; 2]| {
+            let at = points.iter().map(|p| p[0] * x + p[1] * y);
+            at.fold([f64::MAX, f64::MIN], |[low, high], v| [low.min(v), high.max(v)])
+        };
+        [[1.0, 0.0], [0.0, 1.0], [dx, dy], [-dy, dx]].into_iter().all(|axis| {
+            let ([a, b], [c, d]) = (range(&beam, axis), range(&room, axis));
+            b.min(d) - a.max(c) > EPS_MM
+        })
     };
-    let on_line = |m: &Member| [m.from.at, m.to.at].iter().all(|p| (flat(*p)[1] - n).abs() < EPS_MM);
-    let along: Vec<&Member> = beams_at(b, w.top.z).filter(|m| on_line(m) && span(m).is_some()).collect();
-    let mut spans: Vec<(f64, f64)> = along.iter().filter_map(|m| span(m)).collect();
-    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let reach = spans.iter().fold(low, |x, &(s, t)| if s < x + EPS_MM { x.max(t) } else { x });
-    let covered = reach > high - EPS_MM;
-    let over_end = |m: &&Member| [w.from, w.to].iter().any(|p| on_segment(*p, m.from.at, m.to.at));
-    let others = beams_at(b, w.top.z).filter(over_end).filter(|m| !covered || span(m).is_some());
-    along.into_iter().chain(others).map(|m| m.size[1].0).fold(0.0, f64::max)
+    // 柱どうしが重なる短い壁では、間に何もかからない
+    let inside: Vec<&Member> = beams_at(b, w.top.z)
+        .filter(|m| low < high && (is_parallel(m) || on_end(m)) && is_inside(m))
+        .collect();
+    let deepest = |beams: Vec<&Member>| beams.iter().map(|m| m.size[1].0).fold(0.0, f64::max);
+    if inside.iter().any(|m| is_parallel(m)) {
+        deepest(inside)
+    } else {
+        deepest(beams_at(b, w.top.z).filter(|m| on_end(m)).collect())
+    }
 }
 
 /// 壁1枚分の枠
@@ -154,7 +159,7 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
     let outward = if inside { normal.map(|v| -v) } else { normal };
     WallFrame {
         inner: [c0[a] / 2.0, w.length().0 - c1[a] / 2.0],
-        z: [w.bottom.z.0, w.top.z.0 - beam_depth_over_wall(b, w, [c0[a] / 2.0, c1[a] / 2.0])],
+        z: [w.bottom.z.0, w.top.z.0 - beam_depth_over_wall(b, w, [c0[a], c1[a]], c0[n].max(c1[n]))],
         along,
         outward,
         column_width: c0[n].max(c1[n]),

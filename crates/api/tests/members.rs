@@ -193,8 +193,8 @@ fn a_wall_needs_height_below_the_beam() {
         assert!(messages(&f).is_empty(), "{spec} {:?}", messages(&f));
         assert!(!ifc(&f, Timestamp { unix_seconds: 0 }).unwrap().contains("(NaN"));
     }
-    // 壁に沿うせい 120 の梁が端から端まで架かれば、端の柱に直交する G5 のせいは関係しない。
-    // 途中までのときと、G5 の幅が柱の面からはみ出すときは、その下に納まる高さが要る
+    // 壁に沿うせい 120 の梁があれば、端の柱に直交する G5 のせいは関係しない。
+    // G5 の幅が柱の面からはみ出すときは、その下に納まる高さが要る
     let beam = |id: &str, from: &str, to: &str| {
         format!(
             r#"{id} = {{ role = "床小梁", from = {from}, to = {to}, alignment = "top", size = [120, 120] }}"#
@@ -207,11 +207,27 @@ fn a_wall_needs_height_below_the_beam() {
     for (beams, width, fits) in [
         (beam("G9", x3, x1), 120, true),
         (jointed, 120, true),
-        (beam("G9", x2, half), 120, false),
+        (beam("G9", x2, half), 120, true),
+        // 柱の外面に寄せた、幅の狭い梁
+        (
+            beam("G9", x3, x1).replace("size = [120, 120]", "offset = [0, 7.5, 0], size = [105, 120]"),
+            120,
+            true,
+        ),
+        // 壁に沿う梁がなければ、端の柱に載る G5 を数える
+        (String::new(), 120, false),
         // 壁の線の上で外へ延びる深い梁は関係しない。斜めに載る梁は、壁の側へはみ出すときだけ数える
         (format!("{}\n{}", beam("G8", x3, x2), deep(x2, r#"["X1", "Y3", "2F梁"]"#)), 120, true),
         (format!("{}\n{}", beam("G9", x3, x1), deep(x2, r#"["X3", "Y5", "2F梁"]"#)), 120, false),
-        (format!("{}\n{}", beam("G9", x3, x1), deep(x2, r#"["X1", "Y5", "2F梁"]"#)), 120, true),
+        (
+            format!(
+                "{}\n{}",
+                beam("G9", x3, x1),
+                deep(x2, r#"["X1", "Y5", "2F梁"]"#).replace("[150,", "[120,")
+            ),
+            120,
+            true,
+        ),
         // 柱の面から面までで書いた梁
         (
             beam(
@@ -234,6 +250,16 @@ fn a_wall_needs_height_below_the_beam() {
         let depth = a.bars.iter().find(|b| b.item == "walls.Q1").map(|b| b.depth);
         assert_eq!(depth, fits.then_some(250.0 - 120.0), "{beams} {width} {:?}", a.diagnostics);
     }
+    // 柱の間に隙間のない短い壁
+    let mut f = low("B", 200.0);
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t.replace(r#"["X3", "Y3""#, r#"["X2", "Y3""#);
+    *t = t.replace(r#"P2 = { role = "柱", "#, r#"P2 = { role = "柱", offset = [100, 0, 0], "#);
+    *t =
+        t.replace(r#"to = ["X2", "Y3"], bottom"#, r#"to = { at = ["X2", "Y3"], offset = [100, 0] }, bottom"#);
+    *t = t.replace("[members]\n", &format!("[members]\n{}\n", deep(x1, x3)));
+    let m = messages(&f);
+    assert!(m.len() == 1 && m[0].contains("せい 390 mm を引くと"), "{m:?}");
     // 上に横架材が載らない腰壁
     let f = low("K", 200.0);
     let wainscot = f["floor-1.toml"].replace(
