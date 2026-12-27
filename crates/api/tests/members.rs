@@ -43,6 +43,30 @@ P3 = { role = "柱", from = { at = ["X4", "Y3", "2F梁"], offset = [0, 0, -300] 
     assert!(text.contains("'EndStorey',$,IFCLABEL('RFL')") && text.contains("'EndStorey',$,IFCLABEL('2FL')"));
 }
 
+/// 柱は床大梁 G5(せい 270)の下で止まる。長さが残らなければ誤りにし、壊れた形を書き出さない
+#[test]
+fn a_column_needs_length_below_the_beam() {
+    let short = |down: f64| {
+        let from = format!(r#"{{ at = ["X3", "Y3", "2F梁"], offset = [0, 0, -{down}] }}"#);
+        with(
+            &format!(
+                r#"P1 = {{ role = "柱", from = {from}, to = ["X3", "Y3", "2F梁"], size = [120, 120] }}"#
+            ),
+            "",
+        )
+    };
+    for down in [200.0, 270.0] {
+        let f = short(down);
+        let m = messages(&f);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!(m[0].starts_with("members.P1: ") && m[0].contains("せい 270 mm 以下"), "{m:?}");
+        assert!(ifc(&f, Timestamp { unix_seconds: 0 }).is_err());
+    }
+    let f = short(300.0);
+    assert_eq!(heights(&analyze(&f), "members.P1"), [TOPS[1] - 300.0, TOPS[1] - 270.0]);
+    assert!(!ifc(&f, Timestamp { unix_seconds: 0 }).unwrap().contains("(NaN"));
+}
+
 #[test]
 fn a_beam_can_be_lowered() {
     let g5 = r#"from = ["X3", "Y1", "2F梁"], to = ["X3", "Y5", "2F梁"]"#;

@@ -81,7 +81,8 @@ function drawEditor() {
 function goto(file: string, line: number) {
   setView('input');
   openFile(file);
-  const rows = (files[file] ?? '').split('\n'), start = rows.slice(0, line - 1).reduce((n, r) => n + r.length + 1, 0);
+  // 欄の中では、改行が CRLF の入力も LF になる。選ぶ位置は欄の文字で数える
+  const rows = text.value.split('\n'), start = rows.slice(0, line - 1).reduce((n, r) => n + r.length + 1, 0);
   text.focus({ preventScroll: true });
   text.setSelectionRange(start, start + (rows[line - 1]?.length ?? 0));
   text.scrollTop = Math.max(0, (line - 6) * parseFloat(getComputedStyle(text).lineHeight));
@@ -327,14 +328,38 @@ text.oninput = () => change({ ...files, [current]: text.value }, true);
 text.onscroll = () => { $('lines').scrollTop = text.scrollTop; };
 $('undo').onclick = () => { const u = undo.pop(); if (u) { files = u.files; recalc(); } };
 $('open').onclick = () => $('files').click();
+/** 選んだファイルを読む。1つでも読めなければ知らせて null を返す */
+async function read(input: HTMLInputElement): Promise<Files | null> {
+  // フォルダで選んだときは、選んだフォルダの中での位置を名前にする。
+  // macOS では濁点などが分かれた名前になることがあるので、import に打つ文字と同じ形にそろえる
+  const name = (f: File) => (f.webkitRelativePath.split('/').slice(1).join('/') || f.name).normalize('NFC');
+  const list = [...(input.files ?? [])].filter((f) => f.name.endsWith('.toml'));
+  try {
+    return Object.fromEntries(await Promise.all(list.map(async (f) => [name(f), await f.text()] as const)));
+  } catch (e) {
+    toast(`ファイルを読めませんでした: ${(e as Error).message}`);
+    return null;
+  } finally { input.value = ''; }
+}
+
 $<HTMLInputElement>('files').onchange = async (e) => {
-  const input = e.target as HTMLInputElement, list = [...(input.files ?? [])];
-  const next = Object.fromEntries(await Promise.all(list.map(async (f) => [f.name, await f.text()] as const)));
-  input.value = '';
+  const next = await read(e.target as HTMLInputElement), first = Object.keys(next ?? {})[0];
+  if (!next || !first) return;
   // project.toml を含まないときは、今の物件に加えるモジュールとして扱う
-  if (!list.length) return;
   change(ENTRY in next ? next : { ...files, ...next });
-  openFile(ENTRY in next ? ENTRY : list[0]!.name);
+  openFile(ENTRY in next ? ENTRY : first);
+};
+// フォルダを選べないブラウザでは出さない
+$('open-folder').hidden = !('webkitdirectory' in HTMLInputElement.prototype);
+$('open-folder').onclick = () => $('folder').click();
+$<HTMLInputElement>('folder').onchange = async (e) => {
+  const input = e.target as HTMLInputElement;
+  if (!input.files?.length) return;
+  const next = await read(input);
+  if (!next) return;
+  if (!(ENTRY in next)) { toast(`選んだフォルダの直下に ${ENTRY} がありません`); return; }
+  change(next);
+  openFile(ENTRY);
 };
 
 function layers() {

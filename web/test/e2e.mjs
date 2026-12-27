@@ -2,9 +2,10 @@
 // 使い方: npm run build のあと node test/e2e.mjs [画像の保存先]
 // 環境変数 COVERAGE を付けて両方を動かすと、カバレッジを web/coverage/lcov.info に書く。
 import assert from 'node:assert/strict';
-import { createReadStream, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { extname } from 'node:path';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -407,6 +408,43 @@ try {
   await page.click('#problems p button');
   assert.equal(await page.textContent('#tabs [aria-selected=true]'), 'project');
 
+  // 改行が CRLF の入力でも、誤りの行をちょうど選ぶ
+  const crlf = good.replace('W2 = { spec = "A", from = ["X4", "Y1"]', 'W2 = { spec = "A", from = ["X9", "Y1"]').replaceAll('\n', '\r\n');
+  await page.setInputFiles('#files', [{ name: 'project.toml', mimeType: 'text/plain', buffer: Buffer.from(crlf) }]);
+  await page.waitForFunction(() => /X9/.test(document.getElementById('problems').textContent));
+  await page.click('#problems button');
+  assert.match(await page.evaluate(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart, t.selectionEnd); }), /^W2 = .*X9.*\}$/);
+  await page.click('#undo');
+
+  // フォルダごと開くと、サブフォルダのファイルもパスを保って読み込む。濁点の分かれた名前でも import と合う。project.toml のないフォルダでは何も変えない
+  const folder = mkdtempSync(`${tmpdir()}/bd-e2e-`);
+  try {
+    cpSync(parts, folder, { recursive: true });
+    mkdirSync(`${folder}/${'パーツ'.normalize('NFD')}`);
+    renameSync(`${folder}/floor-1.toml`, `${folder}/${'パーツ'.normalize('NFD')}/floor-1.toml`);
+    for (const n of readdirSync(folder).filter((n) => n.endsWith('.toml'))) {
+      writeFileSync(`${folder}/${n}`, readFileSync(`${folder}/${n}`, 'utf8').replaceAll('"floor-1.toml"', '"パーツ/floor-1.toml"'));
+    }
+    writeFileSync(`${folder}/memo.txt`, 'メモ');
+    await page.setInputFiles('#folder', folder);
+    await page.waitForFunction(() => 'パーツ/floor-1.toml' in window.app.files());
+    assert.equal(await page.evaluate(() => Object.keys(window.app.files()).length), 6);
+    assert.equal(await page.textContent('#result table'), before);
+    assert.equal(await page.textContent('#tabs [aria-selected=true]'), 'project');
+    await page.setInputFiles('#folder', `${folder}/${'パーツ'.normalize('NFD')}`);
+    await page.waitForFunction(() => /直下に project\.toml がありません/.test(document.getElementById('toast').textContent));
+    assert.equal(await page.evaluate(() => Object.keys(window.app.files()).length), 6);
+    // 読めないファイルがあれば知らせ、何も変えない
+    await page.evaluate(() => { File.prototype.text = () => Promise.reject(new Error('読めない')); });
+    await page.setInputFiles('#folder', folder);
+    await page.waitForFunction(() => /ファイルを読めませんでした: 読めない/.test(document.getElementById('toast').textContent));
+    await page.evaluate(() => { delete File.prototype.text; });
+    await page.evaluate(() => document.getElementById('folder').dispatchEvent(new Event('change')));
+    assert.equal(await page.evaluate(() => Object.keys(window.app.files()).length), 6);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+
   // ファイルを選ばずに閉じたときは、何も変えない
   const names = await page.evaluate(() => Object.keys(window.app.files()));
   await page.evaluate(() => document.getElementById('files').dispatchEvent(new Event('change')));
@@ -446,6 +484,8 @@ try {
   const phone = await open({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true, colorScheme: 'dark' });
   await settle(phone.page);
   await shot(phone.page, 'phone-model');
+  const buttons = await phone.page.locator('.actions button').evaluateAll((list) => list.map((b) => [b.offsetTop, b.scrollWidth <= b.clientWidth]));
+  assert.ok(buttons.every(([top, fits]) => fits && top === buttons[0][0]), '上のボタンは1行に並び、文字がはみ出さない');
   // 指1本で回すと離したあとも滑り、2本で広げると近づく。時刻を添えて、実行機の速さに左右されないようにする
   const cdp = await phone.page.context().newCDPSession(phone.page);
   const area = await phone.page.locator('#canvas').boundingBox();

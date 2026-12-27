@@ -65,7 +65,7 @@ pub fn unit(a: Vec3) -> Vec3 {
 const Z: Vec3 = [0.0, 0.0, 1.0];
 
 /// 高さ `z` に天端をそろえて、柱や壁の上に載る横架材のせい。なければ 0。
-fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
+pub(crate) fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
     let top = |m: &Member| match m.alignment {
         Alignment::Top => m.from.height.z,
         Alignment::Center => m.from.height.z + Mm(m.size[1].0 / 2.0),

@@ -75,7 +75,7 @@ details p{font-size:14px;overflow-wrap:anywhere}details .src{color:var(--sub)}
   #views button{flex:1;border:0;border-radius:0;min-height:44px}
   main{display:block}main>section{height:100%;border:0}
   body[data-view=input] main>:not(#input),body[data-view=model] main>:not(#model),body[data-view=result] main>:not(#result){display:none}
-  header{padding:8px 12px}#name{flex-basis:0}.actions{width:100%}.actions button{flex:1;padding-inline:6px;min-height:44px}
+  header{padding:8px 12px}#name{flex-basis:0}.actions{width:100%;flex-wrap:wrap}.actions button{flex:1 0 auto;padding-inline:5px;min-height:44px}#open-folder span{display:none}
   #text,#lines{font-size:16px!important;line-height:24px!important}
   #result{padding-inline:14px}th,td{padding-inline:6px}
 }
