@@ -224,6 +224,17 @@ impl Dimensions {
         Self { text, row, bubble, held, levels, below, line, total, names, label }
     }
 
+    /// 全体の寸法線を引くか。間隔が1つだけなら、同じ寸法になるので引かない
+    fn has_total(&self) -> bool {
+        self.held.len() > 2
+    }
+
+    /// 位置 `at` の補助線が届く距離。両端は全体の寸法線まで、途中は内側の寸法線まで
+    fn reach(&self, at: f64) -> f64 {
+        let is_end = [self.held.first(), self.held.last()].contains(&Some(&at));
+        if is_end && self.has_total() { self.total } else { self.line }
+    }
+
     /// 段の丸の中心の距離
     fn name(&self, level: usize) -> f64 {
         self.label + level as f64 * (self.bubble + BUBBLE_GAP)
@@ -261,9 +272,9 @@ impl Dimensions {
             Ok(())
         };
         chain(&self.held, self.line, &|i| self.level(self.levels[i]))?;
-        if let [first, _, .., last] = self.held[..] {
+        if let ([first, .., last], true) = (&self.held[..], self.has_total()) {
             let side = if self.below { -0.5 } else { 0.5 };
-            chain(&[first, last], self.total, &|_| self.total + side * self.row)?;
+            chain(&[*first, *last], self.total, &|_| self.total + side * self.row)?;
         }
         Ok(())
     }
@@ -630,11 +641,13 @@ impl Plane {
         // 通り芯にない柱と壁の端にも、基準線と同じように反対側まで補助線を引く。こちらは寸法線で止める
         let off =
             |grid: &[bd_model::GridLine], v: f64| grid.iter().all(|g| (g.position.0 - v).abs() >= EPS_MM);
-        for x in dims_x.held.iter().filter(|x| off(&b.grid_x, **x)).map(|x| left + (x - x0) * k) {
-            c.guide((x, top - OVERRUN), (x, top + height + dims_x.line), labels)?;
+        for at in dims_x.held.iter().filter(|x| off(&b.grid_x, **x)) {
+            let x = left + (at - x0) * k;
+            c.guide((x, top - OVERRUN), (x, top + height + dims_x.reach(*at)), labels)?;
         }
-        for y in dims_y.held.iter().filter(|y| off(&b.grid_y, **y)).map(|y| top + (y1 - y) * k) {
-            c.guide((left + width + OVERRUN, y), (left - dims_y.line, y), labels)?;
+        for at in dims_y.held.iter().filter(|y| off(&b.grid_y, **y)) {
+            let y = top + (y1 - at) * k;
+            c.guide((left + width + OVERRUN, y), (left - dims_y.reach(*at), y), labels)?;
         }
         dims_x.draw(c, |x, away| (left + (x - x0) * k, top + height + away))?;
         dims_y.draw(c, |y, away| (left - away, top + (y1 - y) * k))?;
@@ -981,6 +994,19 @@ mod tests {
         assert_eq!(levels(&[0.0, 120.0, 240.0, 360.0, 480.0, 600.0], 0.01, 6.0), [1, 2, 3, 4, 1]);
         assert!(levels(&[0.0], 0.01, 6.0).is_empty());
         assert_eq!((length_text(910.0), length_text(1212.34)), ("910".into(), "1212.3".into()));
+    }
+
+    #[test]
+    fn guides_at_both_ends_reach_the_total() {
+        let dims = |held: &[f64], below| Dimensions::new(held.to_vec(), &[], 0.01, 1.0, below, 3.5);
+        for below in [true, false] {
+            let d = dims(&[0.0, 910.0, 2730.0], below);
+            assert!(d.total > d.line);
+            assert_eq!([0.0, 910.0, 2730.0].map(|v| d.reach(v)), [d.total, d.line, d.total]);
+            // 全体の寸法線がなければ、その先へ延ばさない
+            let d = dims(&[0.0, 910.0], below);
+            assert_eq!([0.0, 910.0].map(|v| d.reach(v)), [d.line; 2]);
+        }
     }
 
     #[test]
