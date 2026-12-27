@@ -8,6 +8,7 @@ mod diag;
 mod doc;
 pub mod edit;
 pub mod envelope;
+pub mod finish;
 mod geometry;
 mod line;
 mod parse;
@@ -24,7 +25,7 @@ pub use diag::Diagnostic;
 pub use doc::{ENTRY, load, used_files};
 pub use geometry::{Area, Point, Rectangle, Region, area, on_segment};
 pub use line::LineWidth;
-pub use parse::{FLOOR, parse};
+pub use parse::parse;
 pub use source::{LATER_AMENDMENT, Source};
 pub use storey::STOREY_HEIGHTS;
 
@@ -90,7 +91,7 @@ pub struct Building {
     /// 階。低い順。棟に分かれていれば、棟ごとにある
     pub storeys: Vec<Storey>,
     pub floors: Vec<Floor>,
-    /// 外壁、屋根、間仕切壁の面。書かれた順
+    /// 外壁、屋根、内壁、間仕切壁の面。書かれた順
     pub surfaces: Vec<envelope::Face>,
     /// 外皮から決めた屋内と屋外。外皮が書かれていなければ None
     pub enclosure: Option<envelope::Enclosure>,
@@ -147,17 +148,47 @@ pub struct Storey {
     pub lower_layer: usize,
     /// 上の層
     pub upper_layer: usize,
-    pub wind_area: WindArea,
+    /// 入力した見付面積。None なら、面の形から求める
+    pub wind_area: Option<WindArea>,
 }
 
-/// 床1枚
+/// 層の面の役割
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloorRole {
+    /// 屋内の床か小屋梁面。どちらかは、書かずに外皮と層から決める
+    Floor,
+    /// 屋外の床。屋上と、張り出すバルコニー。下が屋内の所は、外皮として屋内を囲む
+    Outdoor,
+}
+
+impl FloorRole {
+    pub const ALL: [Self; 2] = [Self::Floor, Self::Outdoor];
+    /// 入力に書く名前
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Floor => "床",
+            Self::Outdoor => "屋外床",
+        }
+    }
+}
+
+impl Serialize for FloorRole {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.label())
+    }
+}
+
+/// 床、小屋梁面、屋外床の面1枚
 #[derive(Debug, Clone, Serialize)]
 pub struct Floor {
     pub id: String,
+    pub role: FloorRole,
     /// 下にある横架材の天端
     pub height: Height,
     /// 床の外形(閉じる点は書かない)
     pub outline: Vec<Point>,
+    /// 屋外床の、横架材の天端から仕上げ面までの距離。床では None
+    pub thickness: Option<Mm>,
     pub loads: SurfaceLoads,
 }
 

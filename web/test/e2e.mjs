@@ -58,7 +58,7 @@ try {
   await settle(page);
   await shot(page, 'desktop');
   assert.match(await page.textContent('#result h2'), /足りています/);
-  assert.match(await page.textContent('#result table'), /880\.0/);
+  assert.match(await page.textContent('#result table'), /891\.4/);
   // 柱頭と柱脚の接合部。X1 Y5 は通し柱
   assert.match(await page.textContent('#result'), /C4X1 Y5\(出隅\)X 5\.00、Y 1\.00—ぬ\(30\.0 kN\)/);
   assert.match(await page.textContent('#result'), /C27X2 Y5X 0\.65ろ\(3\.4 kN\)へ\(10\.0 kN\)/);
@@ -243,12 +243,12 @@ try {
     .replace('from = ["X5", "Y1"], to = ["X5", "Y2"], bottom = "1F土台"', 'from = ["X5", "Y2"], to = ["X5", "Y4"], bottom = "1F土台"'));
   await page.waitForFunction(() => /柱 C2 の真下に1階の柱がなく/.test(document.getElementById('result').textContent));
 
-  // 外壁と屋根の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上は屋上とみなして前提に書き、外皮がなければ書くように知らせる
+  // 外壁と屋根の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上が屋外なので止め、外皮がなければ書くように知らせる
   const bare = start.slice(0, start.indexOf('# 外壁、屋根、間仕切壁\n'));
-  const wall = (id, [a, b], [c, d], [low, high]) => `${id} = { role = "外壁", dead_load = "外壁", outline = [["${a}", "${b}", "${low}"], ["${c}", "${d}", "${low}"], ["${c}", "${d}", "${high}"], ["${a}", "${b}", "${high}"]] }\n`;
+  const wall = (id, [a, b], [c, d], [low, high]) => `${id} = { role = "外壁", dead_load = "外壁", thickness = 100, outline = [["${a}", "${b}", "${low}"], ["${c}", "${d}", "${low}"], ["${c}", "${d}", "${high}"], ["${a}", "${b}", "${high}"]] }\n`;
   const round = [['X1', 'Y1'], ['X5', 'Y1'], ['X5', 'Y5'], ['X1', 'Y5']];
   const outer = [['1F土台', '2F梁'], ['2F梁', 'RFL']].flatMap((z, i) => round.map((p, k) => wall(`E${i}${k}`, p, round[(k + 1) % 4], z))).join('');
-  const hipped = round.map(([x, y], k) => `R${k}0 = { role = "屋根", dead_load = "瓦屋根", outline = [["${x}", "${y}", "RFL"], ["${round[(k + 1) % 4].join('", "')}", "RFL"], { at = ["X3", "Y3", "RFL"], offset = [0, 0, 728] }] }\n`).join('');
+  const hipped = round.map(([x, y], k) => `R${k}0 = { role = "屋根", dead_load = "瓦屋根", thickness = 100, outline = [["${x}", "${y}", "RFL"], ["${round[(k + 1) % 4].join('", "')}", "RFL"], { at = ["X3", "Y3", "RFL"], offset = [0, 0, 728] }] }\n`).join('');
   await page.fill('#text', `${bare}${outer}${hipped}`);
   await page.waitForFunction(() => /小屋裏の下 13\.25/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#result h2'), /足りています/);
@@ -259,16 +259,29 @@ try {
   const weight = async () => Number((await page.textContent('#step-weight-1 summary')).match(/([\d.]+) \[kN\]/)[1]);
   const unloaded = await weight();
   assert.match(await page.textContent('#result'), /1F、2F には間仕切壁が書かれていない/);
-  await page.fill('#text', `${bare}${outer}${hipped}${wall('P1', ['X1', 'Y3'], ['X5', 'Y3'], ['1F土台', 'RFL']).replaceAll('外壁', '間仕切壁')}`);
+  await page.fill('#text', `${bare}${outer}${hipped}${wall('P1', ['X1', 'Y3'], ['X5', 'Y3'], ['1F土台', 'RFL']).replaceAll('外壁', '間仕切壁').replace('thickness = 100, ', '')}`);
   await page.waitForFunction(() => /1F13\.250\.0010\.19/.test(document.getElementById('result').textContent));
   assert.ok(Math.abs(await weight() - unloaded - 0.3 * 3.64 * (2.7 + 2.8 / 2)) < 0.011); // 1階の下半分は入らない
   assert.equal(await page.evaluate(() => window.app.analysis().panels.filter((p) => p.role === '間仕切壁').length), 1);
   await settle(page);
   await shot(page, 'partition');
   await page.fill('#text', `${bare}${outer}`);
-  await page.waitForFunction(() => /屋上 13\.25/.test(document.getElementById('result').textContent));
-  assert.match(await page.textContent('#result'), /面 RF の 13\.25 m² は、上が屋外なので、屋上とみなしています/);
-  // 屋根を1枚だけ書き忘れたときは、屋上とみなさずに、開いている所を示して止める
+  await page.waitForFunction(() => /屋外\(下は屋内\) 13\.25/.test(document.getElementById('result').textContent));
+  assert.match(await page.textContent('#problems'), /surfaces\.RF.*上が屋外の所が 13\.25 m².*role を屋外床に/);
+  // 屋上なら屋外床と書けば計算でき、図にも描く
+  const terrace = bare.replace('RF = { role = "床", ', 'RF = { role = "屋外床", thickness = 50, ');
+  assert.notEqual(terrace, bare);
+  await page.fill('#text', `${terrace}${outer}`);
+  await page.waitForFunction(() => /屋外床 RF の 13\.25 m² は、屋上とみなしています/.test(document.getElementById('result').textContent));
+  assert.equal(await page.evaluate(() => window.app.analysis().panels.filter((p) => p.role === '屋外床').length), 1);
+  // 表と裏が逆の面は、名前を示して止め、裏の色で描く
+  const flipped = outer.replace(/^(E00 .*outline = \[)(\[.*?\]), (\[.*?\]), (\[.*?\]), (\[.*?\])\]/m, '$1$5, $4, $3, $2]');
+  assert.notEqual(flipped, outer);
+  await page.fill('#text', `${bare}${flipped}${hipped}`);
+  await page.waitForFunction(() => /surfaces\.E00.*表と裏が逆です/.test(document.getElementById('problems').textContent));
+  await settle(page);
+  await shot(page, 'reversed');
+  // 屋根を1枚だけ書き忘れたときは、開いている所を示して止める
   await page.fill('#text', `${bare}${outer}${hipped.replace(/^R00 .*\n/m, '')}`);
   await page.waitForFunction(() => /RF[^R]*13\.25開いている/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#problems'), /surfaces\.RF.*屋外とつながっています/);

@@ -1,6 +1,7 @@
 //! 部材の立体。3D表示と IFC が同じ形を使う。高さは設計GLから測る。
 
-use crate::envelope::{Face, FaceRole, normal};
+use crate::envelope::normal;
+use crate::finish::finished;
 use crate::wall::{Layer, Placement, Role};
 use crate::*;
 
@@ -50,6 +51,9 @@ pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
 }
 pub fn add(a: Vec3, b: Vec3, k: f64) -> Vec3 {
     std::array::from_fn(|i| a[i] + b[i] * k)
+}
+pub fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
@@ -286,7 +290,7 @@ pub fn bars(b: &Building) -> Vec<Bar> {
     out
 }
 
-/// 外壁、屋根、間仕切壁の面の形。厚さはない
+/// 外壁、屋根、屋外床、内壁、間仕切壁の面の形。厚みのある面は、仕上げ面の位置
 #[derive(Debug, Clone, Serialize)]
 pub struct Panel {
     /// 入力での場所(例 "surfaces.S1")
@@ -294,27 +298,33 @@ pub struct Panel {
     #[serde(flatten)]
     pub place: Place,
     pub id: String,
-    pub role: FaceRole,
+    pub role: &'static str,
+    /// 角の位置。表から見て左回り
     pub corners: Vec<Vec3>,
-    /// 三角形に分けたときの、角の番号
+    /// 三角形に分けたときの、角の番号。表から見て左回り
     pub triangles: Vec<[usize; 3]>,
+    /// 角を書いた面の面積。重さに使う
     pub area: SquareMeter,
+    /// 表と裏の区別があるか
+    pub has_sides: bool,
 }
 
 pub fn panels(b: &Building) -> Vec<Panel> {
-    let panel = |f: &Face| {
-        let (item, corners) = (format!("surfaces.{}", f.id), f.corners());
-        Panel {
-            place: b.place(&item),
-            item,
-            id: f.id.clone(),
-            role: f.role,
-            triangles: triangles(&corners),
-            area: SquareMeter(length(normal(&corners)) / 2.0 / 1e6),
-            corners,
-        }
+    let finished = finished(b);
+    let panel = |id: &str, role: &'static str, base: Vec<Vec3>, has_sides: bool| {
+        let item = format!("surfaces.{id}");
+        let surface = finished.iter().find(|f| f.id == id);
+        let area = SquareMeter(length(normal(&base)) / 2.0 / 1e6);
+        let corners = surface.map_or(base, |f| f.surface.clone());
+        let triangles = triangles(&corners);
+        Panel { place: b.place(&item), item, id: id.to_string(), role, triangles, area, corners, has_sides }
     };
-    b.surfaces.iter().map(panel).collect()
+    let faces = b.surfaces.iter().map(|f| panel(&f.id, f.role.label(), f.corners(), f.role.has_sides()));
+    let outdoors = b.floors.iter().filter(|f| f.role == FloorRole::Outdoor).map(|f| {
+        let corners = f.outline.iter().map(|p| [p.x.0, p.y.0, f.height.z.0]).collect();
+        panel(&f.id, f.role.label(), corners, true)
+    });
+    faces.chain(outdoors).collect()
 }
 
 /// 面を三角形に分ける。角の番号の組で返す

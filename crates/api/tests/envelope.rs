@@ -4,14 +4,16 @@
 
 mod common;
 use bd_api::{Analysis, Files, analyze};
-use bd_model::envelope::{Enclosure, FloorUse};
-use common::{at_level, sample};
+use bd_model::envelope::{Enclosure, FaceSpace, FloorUse};
+use bd_model::units::SquareMeter;
+use common::{at_level, oriented, sample, turned};
 use std::fmt::Write;
 
 /// 通りの位置を番号(1〜5)で書いた、面の角 (X, Y, レベル, 高さのずれ)
 type Corner<'a> = (f64, f64, &'a str, f64);
 
 /// 見本の床と外皮を差し替える。通りの間隔は 910 mm なので、番号は小数でもよい
+#[derive(Clone)]
 struct House {
     floors: Vec<(&'static str, &'static str, [f64; 4])>,
     faces: String,
@@ -21,6 +23,8 @@ const FIRST: &str = "1F土台";
 const SECOND: &str = "2F梁";
 const ROOF: &str = "RFL";
 const FULL: [f64; 4] = [1., 1., 5., 5.];
+/// 軒天の荷重(0)を選んだ外壁
+const SOFFIT: &str = "軒天";
 
 impl House {
     fn new(floors: &[(&'static str, &'static str, [f64; 4])]) -> Self {
@@ -32,9 +36,18 @@ impl House {
             format!("{{ at = [\"X1\", \"Y1\", \"{level}\"], offset = [{dx}, {dy}, {z}] }}")
         };
         let outline = corners.iter().map(corner).collect::<Vec<_>>().join(", ");
-        let load = if role == "屋根" { "瓦屋根" } else { role };
-        writeln!(self.faces, "{id} = {{ role = \"{role}\", dead_load = \"{load}\", outline = [{outline}] }}")
-            .unwrap();
+        let load = match role {
+            "屋根" => "瓦屋根",
+            INNER => "間仕切壁",
+            _ => role,
+        };
+        let (role, load) = if role == SOFFIT { ("外壁", SOFFIT) } else { (role, load) };
+        let thickness = if role == PARTITION { "" } else { "thickness = 100, " };
+        writeln!(
+            self.faces,
+            "{id} = {{ role = \"{role}\", dead_load = \"{load}\", {thickness}outline = [{outline}] }}"
+        )
+        .unwrap();
         self
     }
     /// 長方形の範囲を囲む4枚の外壁
@@ -61,8 +74,16 @@ impl House {
             )
         })
     }
-    /// 小屋の上の切妻屋根と妻壁。軒とけらばを 455 mm 出す
+    /// 小屋の上の切妻屋根と妻壁と、屋根の裏の軒天。軒とけらばを 455 mm 出す
     fn gable(self) -> Self {
+        let slope = |y: f64| (ROOF, 910.0 - (y - 3.0).abs() * 455.0);
+        let point = |(x, y): (f64, f64)| (x, y, slope(y).0, slope(y).1);
+        let south = [(0.5, 3.), (1., 3.), (1., 1.), (5., 1.), (5., 3.), (5.5, 3.), (5.5, 0.5), (0.5, 0.5)];
+        let north = south.map(|(x, y)| (6. - x, 6. - y));
+        self.bare_gable().face("S1", SOFFIT, &south.map(point)).face("S2", SOFFIT, &north.map(point))
+    }
+    /// 軒天のない切妻屋根と妻壁
+    fn bare_gable(self) -> Self {
         let (e, rise) = (0.5, 910.0);
         // 勾配は 910 / 1820。軒先は小屋梁の天端より 227.5 mm 下がる
         let slope = |y: f64| (ROOF, rise - (y - 3.0).abs() * 455.0);
@@ -101,7 +122,7 @@ impl House {
             *text = text.replace(&old, &rows);
         }
         f.insert("surfaces.toml".into(), format!("[surfaces]\n{}", self.faces));
-        f
+        oriented(f)
     }
     fn analyze(&self) -> Analysis {
         let a = analyze(&self.files());
@@ -150,7 +171,7 @@ fn a_gabled_house_has_two_storeys_and_an_attic() {
     // 屋根1枚は、軒とけらばの出を含む 5 マス × 2.5 マスに、勾配の伸びを掛けた面積
     let roof = a.panels.iter().find(|p| p.id == "R1").unwrap();
     assert!((roof.area.0 - squares(12.5) * 1.25f64.sqrt()).abs() < 1e-9);
-    assert_eq!((roof.triangles.len(), a.panels.len()), (2, 12));
+    assert_eq!((roof.triangles.len(), a.panels.len()), (2, 14));
 }
 
 /// 2階の南の壁が、床から小屋へ内側に傾く。小屋梁面の外側も、2階の床面積に入る
@@ -196,6 +217,8 @@ fn lean_to() -> House {
     let west = [1., 1., 3., 5.];
     let gable = |y: f64| [(3., y, SECOND, 0.), (5., y, SECOND, 0.), (3., y, SECOND, 800.)];
     let east = [3., 1., 5., 5.];
+    let soffit = [(3., 5.5), (5.5, 5.5), (5.5, 0.5), (3., 0.5), (3., 1.), (5., 1.), (5., 5.), (3., 5.)]
+        .map(|(x, y): (f64, f64)| (x, y, SECOND, 800. - (x - 3.) * 400.));
     House::new(&[("F1", FIRST, FULL), ("F2", SECOND, west), ("LF", SECOND, east), ("RF", ROOF, west)])
         .walls("A", FULL, FIRST, SECOND)
         .walls("B", west, SECOND, ROOF)
@@ -209,6 +232,7 @@ fn lean_to() -> House {
                 (3., 5.5, SECOND, 800.),
             ],
         )
+        .face("LS", SOFFIT, &soffit)
         .face("L1", "外壁", &gable(1.))
         .face("L2", "外壁", &gable(5.))
         .face(
@@ -248,14 +272,34 @@ fn a_terrace_and_a_missing_roof_look_alike() {
     let e = h.judge();
     check(&e, [16., 8.], 0.);
     assert_eq!(uses(&e, "LF"), [(FloorUse::Terrace, 8.)]);
-    // 積載を見込まない屋上もあるので止めず、屋根の書き忘れに気付けるように前提に書く
-    let mut f = h.files();
+    // 床と書いてあれば、屋上のつもりなのか分からないので止める
+    let stop = |h: &House| h.analyze().stops.into_iter().find(|s| s.item == "surfaces.LF").unwrap().message;
+    let message = stop(&h);
+    assert!(message.contains("上が屋外の所が 6.63 m²") && message.contains("role を屋外床に"), "{message}");
+    // 屋根があるのに屋外床と書いても止める
+    let mut f = outdoor(lean_to().files(), "天井断熱", "");
+    let stops = analyze(&f).stops;
+    assert!(
+        stops.iter().any(|s| s.item == "surfaces.LF" && s.message.contains("上が屋内の所が 6.63 m²")),
+        "{stops:?}"
+    );
+    // 1階の床の層には書けない
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t.replace("F1 = { role = \"床\", ", "F1 = { role = \"屋外床\", thickness = 0, ");
+    let stops = analyze(&f).stops;
+    assert!(stops.iter().any(|s| s.item == "surfaces.F1" && s.message.contains("屋外床を書けません")));
+}
+
+/// 面 LF を屋外床にする。`live` は積載の項目
+fn outdoor(mut f: Files, dead: &str, live: &str) -> Files {
     let t = f.get_mut("floor-2.toml").unwrap();
-    *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
-    let a = analyze(&f);
-    let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?}", a.stops));
-    let note = w.assumptions.iter().find(|a| a.starts_with("面 LF の 6.62 m²")).unwrap();
-    assert!(note.contains("屋根の書き忘れなら") && note.contains("固定荷重だけ"), "{note}");
+    let from = "LF = { role = \"床\", dead_load = \"天井断熱\", ";
+    assert!(t.contains(from));
+    *t = t.replace(
+        from,
+        &format!("LF = {{ role = \"屋外床\", dead_load = \"{dead}\", thickness = 100, {live}"),
+    );
+    f
 }
 
 #[test]
@@ -354,7 +398,7 @@ fn mistakes_in_a_face_are_reported() {
     };
     assert!(
         error(r#"Z = { role = "窓", outline = [["X1", "Y1", "RFL"]] }"#)
-            .contains("外壁、屋根、間仕切壁、床 のどれか")
+            .contains("床、屋外床、外壁、屋根、内壁、間仕切壁 のどれか")
     );
     assert!(error(r#"Z = { role = "屋根", outline = "X1" }"#).contains("位置を並べて"));
     assert!(error(r#"Z = { role = "屋根", outline = [["X1", "Y1"]] }"#).contains("のように書いてください"));
@@ -498,9 +542,16 @@ fn every_part_of_the_envelope_is_counted_once() {
         "屋根",
         &[(5., 1., SECOND, -300.), (6., 1., SECOND, -400.), (6., 3., SECOND, -400.), (5., 3., SECOND, -300.)],
     );
+    let porch = porch.face(
+        "PS",
+        SOFFIT,
+        &[(5., 3., SECOND, -300.), (6., 3., SECOND, -400.), (6., 1., SECOND, -400.), (5., 1., SECOND, -300.)],
+    );
     let square = 0.91 * 0.91;
     let (first, second) = (4.0 * 3.64 * 2.8, 4.0 * 3.64 * 2.7);
-    let gable = 3.64 * 0.91;
+    // 屋根の裏の軒天も、屋根と同じ階の小屋裏の外壁に入る
+    let gable = 3.64 * 0.91 + 9.0 * square * 1.25f64.sqrt();
+    let porch_roof = 1.82 * 0.91f64.hypot(0.1);
     let roof = 25.0 * square * 1.25f64.sqrt();
     // 1階の外壁、小屋裏の外壁、屋根、2階の外壁、小屋裏の外壁、屋根
     for (name, house, expected) in [
@@ -508,7 +559,7 @@ fn every_part_of_the_envelope_is_counted_once() {
         ("tall", tall, [first, 0.0, 0.0, second, gable, roof]),
         // 床の裏の面は、その床を支える1階だけに入る
         ("overhang", overhang, [10.92 * 2.8, 8.0 * square, 0.0, second, gable, roof]),
-        ("porch", porch, [first + 0.91 * 2.8, 0.0, 1.82 * 0.91f64.hypot(0.1), second, gable, roof]),
+        ("porch", porch, [first + 0.91 * 2.8, porch_roof, porch_roof, second, gable, roof]),
     ] {
         let a = house.analyze();
         let e = a.building.as_ref().unwrap().enclosure.as_ref().unwrap();
@@ -668,7 +719,7 @@ fn an_open_ceiling_does_not_change_the_gables() {
     let mut h = plain().gable();
     h.floors[2].2 = [1., 1., 5., 3.];
     let e = h.judge();
-    let gable = 3.64 * 0.91;
+    let gable = 3.64 * 0.91 + squares(9.) * 1.25f64.sqrt();
     assert!((e.storeys[1].gable.0 - gable).abs() < 1e-6, "{e:?}");
     assert!((e.storeys[1].wall.0 - 4.0 * 3.64 * 2.7).abs() < 1e-6);
 }
@@ -699,10 +750,12 @@ fn an_open_ceiling_under_a_stepped_roof_layer_does_not_change_the_gables() {
         .replace(r#"beam_level = "RFL""#, r#"beam_level = "RFL", other_beam_levels = ["低い桁"]"#);
     let a = analyze(&f);
     let e = a.building.unwrap_or_else(|| panic!("{:?}", a.diagnostics)).enclosure.unwrap();
-    assert!((e.storeys[1].gable.0 - 3.64 * 0.91).abs() < 1e-6, "{e:?}");
+    let gable = 3.64 * 0.91 + squares(9.) * 1.25f64.sqrt();
+    assert!((e.storeys[1].gable.0 - gable).abs() < 1e-6, "{e:?}");
 }
 
 const PARTITION: &str = "間仕切壁";
+const INNER: &str = "内壁";
 
 /// 平面の線の上の、`bottom` から `top` までの長方形
 fn upright<'a>([a, b, c, d]: [f64; 4], bottom: (&'a str, f64), top: (&'a str, f64)) -> [Corner<'a>; 4] {
@@ -769,7 +822,9 @@ fn partitions_do_not_change_what_is_indoors() {
     }
     // 外壁を間仕切壁と書き間違えれば、閉じていないことに気付く
     let mut h = plain().gable();
-    h.faces = h.faces.replace("B1 = { role = \"外壁\"", "B1 = { role = \"間仕切壁\"");
+    let row = "B1 = { role = \"外壁\", dead_load = \"外壁\", thickness = 100, ";
+    assert!(h.faces.contains(row));
+    h.faces = h.faces.replace(row, "B1 = { role = \"間仕切壁\", dead_load = \"間仕切壁\", ");
     assert!(h.judge().storeys[1].leak.is_some());
     // 間仕切壁だけでは、外皮がないのと同じ
     let mut h = House::new(&plain().floors);
@@ -872,61 +927,54 @@ fn partitions_are_weighed_by_their_area_only_in_the_actual_method() {
     assert_eq!(weights(&divided(), "rectangle"), weights(&plain().gable(), "rectangle"));
 }
 
-/// 屋上とバルコニーの重さを加える。積載は、屋上では省ける。期待値は scripts/hand_calc.py による
+/// 屋上もバルコニーも屋外床と書き、重さを加える。積載は省ける。期待値は scripts/hand_calc.py による
 #[test]
-fn terraces_and_balconies_are_weighed_when_a_live_load_is_chosen() {
+fn outdoor_floors_are_weighed_with_or_without_a_live_load() {
     let west = [1., 1., 3., 5.];
     // 下屋の屋根がなく、1階の部屋の上が空に開いている
-    let mut terrace = lean_to();
-    terrace.faces = terrace.faces.lines().filter(|l| !l.starts_with('L')).map(|l| format!("{l}\n")).collect();
+    let terrace = without_lean_to(lean_to());
     // 1階がなく、2階から外へ出ている
-    let mut balcony = lean_to();
+    let mut balcony = without_lean_to(lean_to());
     balcony.floors[0].2 = west;
-    let keep = |l: &&str| !l.starts_with('L') && !l.starts_with('A');
-    balcony.faces = balcony.faces.lines().filter(keep).map(|l| format!("{l}\n")).collect();
-    let balcony = balcony.walls("A", west, FIRST, SECOND);
+    balcony.faces = balcony.faces.lines().filter(|l| !l.starts_with('A')).map(|l| format!("{l}\n")).collect();
+    let under = [(3., 5., SECOND, 0.), (5., 5., SECOND, 0.), (5., 1., SECOND, 0.), (3., 1., SECOND, 0.)];
+    let balcony = balcony.walls("A", west, FIRST, SECOND).face("U", SOFFIT, &under);
     for (house, use_, name, expected) in [
         (terrace, FloorUse::Terrace, "屋上とみなして", 60.2652951530),
-        (balcony, FloorUse::Outdoor, "バルコニーなどの屋外の床とみなして", 56.8509751530),
+        (balcony, FloorUse::Outdoor, "張り出したバルコニーとみなして", 56.8509751530),
     ] {
-        assert_eq!(uses(&house.judge(), "LF"), [(use_, 8.)]);
-        assert!(name.contains(use_.label()));
-        let mut f = house.files();
-        for name in ["floor-1.toml", "floor-2.toml"] {
-            let t = f.get_mut(name).unwrap();
-            *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
-        }
-        let a = analyze(&f);
-        let is_terrace = use_ == FloorUse::Terrace;
-        let stopped = a.stops.iter().any(|s| s.item == "surfaces.LF" && s.message.contains("0 の積載"));
-        assert_eq!(stopped, !is_terrace, "{:?}", a.stops);
-        let t = f.get_mut("floor-2.toml").unwrap();
-        let from = "LF = { role = \"床\", dead_load = \"天井断熱\", ";
-        assert!(t.contains(from));
-        *t = t.replace(from, "LF = { role = \"床\", dead_load = \"防水モルタル\", live_load = \"居室\", ");
-        let t = f.get_mut("project.toml").unwrap();
-        *t = t.replace("\"瓦屋根\" =", "\"防水モルタル\" = 1.10\n\"瓦屋根\" =");
-        let a = analyze(&f);
-        let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?} {:?}", a.stops, a.diagnostics));
-        let value = |id: &str| w.steps.iter().find(|s| s.id == id).unwrap().value;
-        assert_near(&[value("weight-1"), value("weight-2")], &[expected, 17.4527071530]);
-        assert_near(&[value("area-2")], &[1.82 * 3.64]);
-        assert!(w.assumptions.iter().any(|a| a.contains(name)), "{:?}", w.assumptions);
-        if is_terrace {
-            let mut f = f.clone();
-            let t = f.get_mut("floor-2.toml").unwrap();
-            *t = t.replace(
-                "dead_load = \"防水モルタル\", live_load = \"居室\"",
-                "dead_load = \"防水モルタル\"",
-            );
-            let w = analyze(&f).wall_quantity.unwrap();
-            let v = w.steps.iter().find(|s| s.id == "weight-1").unwrap().value;
-            assert_near(&[v], &[56.2904151530]);
-        }
+        let e = analyze(&outdoor(house.files(), "天井断熱", "")).building.unwrap().enclosure.unwrap();
+        assert_eq!(uses(&e, "LF"), [(use_, 8.)]);
+        let weigh = |live: &str, method: &str| {
+            let mut f = outdoor(house.files(), "防水モルタル", live);
+            for name in ["floor-1.toml", "floor-2.toml"] {
+                let t = f.get_mut(name).unwrap();
+                *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
+            }
+            let t = f.get_mut("project.toml").unwrap();
+            *t = t
+                .replace("\"瓦屋根\" =", "\"防水モルタル\" = 1.10\n\"瓦屋根\" =")
+                .replace("aggregation = \"actual\"", &format!("aggregation = \"{method}\""));
+            let a = analyze(&f);
+            assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+            a
+        };
+        let value = |w: &bd_api::WallQuantity, id: &str| w.steps.iter().find(|s| s.id == id).unwrap().value;
+        let note = |w: &bd_api::WallQuantity| {
+            w.assumptions.iter().find(|a| a.starts_with("屋外床 LF の 6.62 m²")).unwrap().clone()
+        };
+        let a = weigh("live_load = \"居室\", ", "actual");
+        let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?}", a.stops));
+        assert_near(&[value(&w, "weight-1"), value(&w, "weight-2")], &[expected, 17.4527071530]);
+        // 床面積には入れない
+        assert_near(&[value(&w, "area-2")], &[1.82 * 3.64]);
+        assert!(note(&w).contains(name) && !note(&w).contains("固定荷重だけ"), "{}", note(&w));
+        // 積載 0.60 がなければ、その分だけ軽い
+        let w = weigh("", "actual").wall_quantity.unwrap();
+        assert_near(&[value(&w, "weight-1")], &[expected - 1.82 * 3.64 * 0.60]);
+        assert!(note(&w).contains("固定荷重だけ"), "{}", note(&w));
         // 長方形と仮定する集計では、扱いが決まるまで止める
-        let t = f.get_mut("project.toml").unwrap();
-        *t = t.replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
-        let a = analyze(&f);
+        let a = weigh("", "rectangle");
         assert!(
             a.wall_quantity.is_none() && a.stops[0].message.contains("まだ計算できません"),
             "{:?}",
@@ -935,18 +983,138 @@ fn terraces_and_balconies_are_weighed_when_a_live_load_is_chosen() {
     }
 }
 
-/// 上に部屋や小屋裏の張り出した屋外は、部屋の外壁の書き忘れと区別できないので、積載があっても止める
+/// 下屋の屋根と妻壁を除く
+fn without_lean_to(h: House) -> House {
+    without(h, &["L", "LS", "L1", "L2"])
+}
+
+/// 役割で屋外と分かるので、上の階の張り出しの下にある屋外床も計算できる
 #[test]
-fn an_outdoor_floor_under_an_upper_face_stops() {
-    let mut h = lean_to();
-    h.floors[3].2 = FULL;
-    h.faces = h.faces.lines().filter(|l| !l.starts_with('L')).map(|l| format!("{l}\n")).collect();
-    let mut f = h.files();
-    let t = f.get_mut("floor-2.toml").unwrap();
-    *t = t.replace("LF = { role = \"床\", ", "LF = { role = \"床\", live_load = \"居室\", ");
+fn an_outdoor_floor_may_be_under_an_upper_face() {
+    // 1階は西の半分だけ。2階の床の高さで東へ出て、その上を屋根の軒が覆う
+    let west = [1., 1., 3., 5.];
+    let floors =
+        [("F1", FIRST, west), ("F2", SECOND, west), ("LF", SECOND, [3., 1., 5., 5.]), ("RF", ROOF, west)];
+    let flat = [(1., 1., ROOF, 0.), (5., 1., ROOF, 0.), (5., 5., ROOF, 0.), (1., 5., ROOF, 0.)];
+    let h = House::new(&floors)
+        .walls("A", west, FIRST, SECOND)
+        .walls("B", west, SECOND, ROOF)
+        .face("R", "屋根", &flat)
+        .face("RS", SOFFIT, &[(3., 5., ROOF, 0.), (5., 5., ROOF, 0.), (5., 1., ROOF, 0.), (3., 1., ROOF, 0.)])
+        .face(
+            "U",
+            SOFFIT,
+            &[(3., 5., SECOND, 0.), (5., 5., SECOND, 0.), (5., 1., SECOND, 0.), (3., 1., SECOND, 0.)],
+        );
+    let mut f = outdoor(h.files(), "天井断熱", "");
+    for name in ["floor-1.toml", "floor-2.toml"] {
+        let t = f.get_mut(name).unwrap();
+        *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
+    }
     let a = analyze(&f);
-    let stop = a.stops.iter().find(|s| s.item == "surfaces.LF").unwrap();
-    assert!(stop.message.contains("がある屋外の床には、まだ対応していません"), "{}", stop.message);
+    assert!(a.wall_quantity.is_some() && a.stops.is_empty(), "{:?} {:?}", a.diagnostics, a.stops);
+}
+
+/// 外側の面を1枚ずつ裏返すと、その面だけを知らせる。屋内の判定は変わらない
+#[test]
+fn a_face_turned_over_is_pointed_out() {
+    let f = plain().gable().files();
+    let area = |f: &Files| {
+        let e = analyze(f).building.unwrap().enclosure.unwrap();
+        e.storeys.iter().map(|s| s.floor.0).collect::<Vec<_>>()
+    };
+    for id in ["A0", "B1", "R1", "R2", "G1"] {
+        let mut g = f.clone();
+        let t = g.get_mut("surfaces.toml").unwrap();
+        *t = turned(t, id);
+        assert_eq!(area(&g), area(&f));
+        let s = analyze(&g).stops;
+        assert_eq!((s.len(), s[0].item.as_str()), (1, format!("surfaces.{id}").as_str()), "{s:?}");
+        assert!(s[0].message.contains("表と裏が逆です"));
+    }
+    // 張り出しの裏の、下向きの外壁
+    let under = [(3., 1., SECOND, 0.), (5., 1., SECOND, 0.), (5., 5., SECOND, 0.), (3., 5., SECOND, 0.)];
+    let west = [1., 1., 3., 5.];
+    let h = House::new(&[("F1", FIRST, west), ("F2", SECOND, FULL), ("RF", ROOF, FULL)])
+        .walls("A", west, FIRST, SECOND)
+        .walls("B", FULL, SECOND, ROOF)
+        .face("U", "外壁", &under)
+        .gable();
+    let of = |f: &Files, id: &str| analyze(f).stops.into_iter().find(|s| s.item == format!("surfaces.{id}"));
+    let mut f = h.files();
+    assert!(of(&f, "U").is_none());
+    let t = f.get_mut("surfaces.toml").unwrap();
+    *t = turned(t, "U");
+    assert!(of(&f, "U").unwrap().message.contains("表と裏が逆です"));
+    // 裏の面がなければ、外側の面がつながっていない
+    let message = of(&without(h, &["U"]).files(), "F2").unwrap().message;
+    assert!(message.contains("真下が屋外の所が 6.63 m²") && message.contains("軒天"), "{message}");
+}
+
+/// 内壁は、屋内の判定に使わず、表が部屋を向く片面として重さに入れる
+#[test]
+fn inner_faces_are_weighed_one_side_at_a_time() {
+    let base = || plain().gable();
+    let judged = |h: &House| {
+        let e = h.judge();
+        // 内壁の、階ごとの、部屋の中と小屋裏の面積
+        let inner: Vec<f64> = (0..2)
+            .flat_map(|i| {
+                let of = |pick: fn(&FaceSpace) -> &Vec<SquareMeter>| {
+                    let ours = h.faces.lines().zip(&e.faces).filter(|(l, _)| l.contains(INNER));
+                    ours.map(|(_, f)| pick(f)[i].0).sum::<f64>()
+                };
+                [of(|f| &f.rooms), of(|f| &f.tops)]
+            })
+            .collect();
+        (e.storeys.iter().map(|s| [s.floor.0, s.wall.0]).collect::<Vec<_>>(), inner)
+    };
+    let (indoor, none) = judged(&base());
+    assert_near(&none, &[0.; 4]);
+    // 外壁と同じ位置の、天井まで 2.4 m の仕上げ。内側の範囲は外側と違ってよい
+    let lining =
+        |h: House, id: &str| h.face(id, INNER, &upright([1., 1., 5., 1.], (FIRST, 0.), (FIRST, 2400.)));
+    let h = lining(base(), "I");
+    assert!(h.analyze().stops.is_empty(), "{:?}", h.analyze().stops);
+    let (same, inner) = judged(&h);
+    assert_eq!(same, indoor);
+    assert_near(&inner, &[3.64 * 2.4, 0., 0., 0.]);
+    // 向きが逆なら知らせる
+    let mut f = h.files();
+    let t = f.get_mut("surfaces.toml").unwrap();
+    *t = turned(t, "I");
+    let s = analyze(&f).stops;
+    assert_eq!((s.len(), s[0].item.as_str()), (1, "surfaces.I"), "{s:?}");
+    assert!(s[0].message.contains("表と裏が逆です"));
+    // 同じ所に同じ向きで2枚書くと、重なりとして止める
+    assert_eq!(lining(h, "J").judge().overlaps, [["I", "J"].map(String::from)]);
+    // 間仕切壁の代わりに、背中合わせの2枚で書ける。向きが同じなら重なり
+    let line = upright([1., 3., 5., 3.], (FIRST, 0.), (SECOND, 0.));
+    let mut back = line;
+    back.reverse();
+    let two = base().face("I", INNER, &line).face("J", INNER, &back);
+    assert!(two.analyze().stops.is_empty(), "{:?}", two.analyze().stops);
+    assert_near(&judged(&two).1, &[3.64 * 2.8 * 2., 0., 0., 0.]);
+    assert_eq!(base().face("I", INNER, &line).face("J", INNER, &line).judge().overlaps.len(), 1);
+    // 屋根の下の面に沿う、傾いた天井。小屋裏の側に入る
+    let under = |y: f64| 910. - (y - 3.0).abs() * 455.0;
+    let slanted = |(a, b): (f64, f64)| {
+        [(1., a, ROOF, under(a)), (1., b, ROOF, under(b)), (5., b, ROOF, under(b)), (5., a, ROOF, under(a))]
+    };
+    let h = base().face("I", INNER, &slanted((1., 3.))).face("J", INNER, &slanted((3., 5.)));
+    assert!(h.analyze().stops.is_empty(), "{:?}", h.analyze().stops);
+    // 屋根と同じ所で向きが逆なら、範囲でなく向きの誤りとして知らせる
+    let mut f = h.files();
+    let t = f.get_mut("surfaces.toml").unwrap();
+    *t = turned(t, "I");
+    let s = analyze(&f).stops;
+    assert!(s.len() == 1 && s[0].item == "surfaces.I" && s[0].message.contains("表と裏が逆です"), "{s:?}");
+    let (same, inner) = judged(&h);
+    assert_eq!(same, indoor);
+    assert_near(&inner, &[0., 0., 0., squares(16.) * 1.25f64.sqrt()]);
+    // 屋外に出ていれば止める
+    let s = base().face("I", INNER, &upright([1., 3., 6., 3.], (FIRST, 0.), (SECOND, 0.))).analyze().stops;
+    assert!(s.len() == 1 && s[0].message.starts_with("内壁のうち 2.55 m²"), "{s:?}");
 }
 
 /// 階や部屋をまたいで1枚で書いた面は、床の位置と使われ方で区切って集計する。期待値は scripts/hand_calc.py による
@@ -981,12 +1149,6 @@ fn faces_across_storeys_and_rooms_are_divided() {
     h.floors[1].2 = FULL;
     h.floors.remove(2);
     assert_near(&weights(&h), &[62.3870491345, 17.4527071530]);
-    // 2階の床と、上に何もないバルコニー。バルコニーを分けて書いた建物から、荷重を 1.70 でなく 1.21 にした値
-    let west = [1., 1., 3., 5.];
-    h.floors[0].2 = west;
-    h.faces = h.faces.lines().filter(|l| !l.starts_with(['L', 'A'])).map(|l| format!("{l}\n")).collect();
-    let balcony = 1.82 * 3.64 * (1.70 - 1.21);
-    assert_near(&weights(&h.walls("A", west, FIRST, SECOND)), &[56.8509751530 - balcony, 17.4527071530]);
 }
 
 /// 屋根はあるのに妻壁がない小屋裏は、屋上とみなさずに、入れる所を示して止める
@@ -996,11 +1158,186 @@ fn a_missing_gable_is_not_taken_as_a_terrace() {
     assert!(stops(&plain().gable()).is_empty());
     let s = stops(&without(plain().gable(), &["G1"]));
     assert_eq!((s.len(), s[0].item.as_str()), (1, "surfaces.RF"), "{s:?}");
-    assert!(s[0].message.contains("外壁の書き忘れなら") && s[0].message.contains("で屋外とつながっています"));
+    assert!(s[0].message.contains("外壁の書き忘れです") && s[0].message.contains("で屋外とつながっています"));
     // 下屋の横の壁
     let s = stops(&without(lean_to(), &["L1"]));
     assert!(
         s.iter().any(|s| s.item == "surfaces.LF" && s.message.contains("上が屋外の所が 6.63 m²")),
         "{s:?}"
     );
+}
+
+/// 軒とけらばとバルコニーの裏は、同じ所に重ねても、離して側面と囲んでもよい。どちらも屋内にはならない
+#[test]
+fn eaves_and_balconies_need_a_soffit() {
+    let stops = |f: &Files| {
+        let a = analyze(f);
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        a.stops.into_iter().map(|s| (s.item, s.message)).collect::<Vec<_>>()
+    };
+    let bare = plain().bare_gable();
+    let s = stops(&bare.files());
+    assert_eq!(s.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["surfaces.R1", "surfaces.R2"]);
+    // 屋根1枚につき 4.5 マスに、勾配の伸びを掛けた面積
+    assert!(s[0].1.contains("裏が屋外に出ている所が 4.17 m²") && s[0].1.contains("軒天"), "{s:?}");
+    // 屋根と軒天の向きがどちらも上なら、重なり
+    let mut f = plain().gable().files();
+    let t = f.get_mut("surfaces.toml").unwrap();
+    *t = turned(t, "S1");
+    assert!(stops(&f).iter().any(|s| s.1.contains("同じ所で重なって")), "{:?}", stops(&f));
+
+    // 水平な軒天を軒先の高さに張り、破風で妻側を閉じる。軒先では屋根と軒天が接する
+    let eave =
+        |h: House, id: &str, y: [f64; 2]| {
+            let [out, wall] = y;
+            let z = (ROOF, -227.5);
+            let level = |x: f64, y: f64| (x, y, z.0, z.1);
+            // 表が外を向くように、南と北、西と東で逆に回る
+            let side = |x: f64, is_back: bool| {
+                let mut corners = [level(x, out), level(x, wall), (x, wall, ROOF, 0.)];
+                if is_back {
+                    corners.reverse();
+                }
+                corners
+            };
+            let is_south = out < wall;
+            let mut floor = [level(1., out), level(5., out), level(5., wall), level(1., wall)];
+            if is_south {
+                floor.reverse();
+            }
+            h.face(&format!("{id}0"), SOFFIT, &floor)
+                .face(&format!("{id}1"), SOFFIT, &side(1., is_south))
+                .face(&format!("{id}2"), SOFFIT, &side(5., !is_south))
+        };
+    let slope = |y: f64| (ROOF, 910.0 - (y - 3.0).abs() * 455.0);
+    let mut boxed = eave(eave(bare, "S", [0.5, 1.]), "T", [5.5, 5.]);
+    // けらばの裏は、屋根と同じ所に書く
+    for (id, [x0, x1]) in [("K", [0.5, 1.]), ("M", [5., 5.5])] {
+        for (i, [y0, y1]) in [[0.5, 3.], [3., 5.5]].into_iter().enumerate() {
+            let point = |x: f64, y: f64| (x, y, slope(y).0, slope(y).1);
+            let corners = [point(x0, y1), point(x1, y1), point(x1, y0), point(x0, y0)];
+            boxed = boxed.face(&format!("{id}{i}"), SOFFIT, &corners);
+        }
+    }
+    let f = boxed.files();
+    assert_eq!(stops(&f), []);
+    // 軒先の鋭い角で、仕上げ面がとがって伸びない。屋根の厚み 100 を直角に切った分だけ、軒先から出る
+    let ys = analyze(&f).panels.into_iter().flat_map(|p| p.corners).map(|c| c[1]);
+    let (low, high) = ys.fold((0.0, 0.0), |(a, b): (f64, f64), y| (a.min(y), b.max(y)));
+    let out = 455. + 100. * 0.5 / 1.25f64.sqrt();
+    assert_near(&[low, high], &[-out, 3640. + out]);
+    // 軒のふところに接する外壁の内側は、間仕切壁の書き忘れの注意を消さない
+    let lining = [(5., 1., SECOND, 0.), (1., 1., SECOND, 0.), (1., 1., ROOF, 0.), (5., 1., ROOF, 0.)];
+    let lined = boxed.clone().face("I", INNER, &lining).judge();
+    assert!(lined.reversed.is_empty() && !lined.storeys[1].has_partition);
+    let e = boxed.judge();
+    check(&e, [16., 16.], 0.);
+    assert_eq!(uses(&e, "RF"), [(FloorUse::UnderAttic, 16.)]);
+    // 軒天と破風も、屋根と同じ階の小屋裏の外壁に入る。外壁と屋根は変わらない
+    let small = 2. * 0.455 * 0.2275 / 2.;
+    let soffits = squares(4.) + 2. * small + squares(5.) * 1.25f64.sqrt();
+    assert_near(&[e.storeys[1].gable.0, e.storeys[1].wall.0], &[3.64 * 0.91 + soffits, 4. * 3.64 * 2.7]);
+    // 水平な軒天を裏返すと、屋内と接していなくても知らせる
+    let mut g = f.clone();
+    let t = g.get_mut("surfaces.toml").unwrap();
+    *t = turned(t, "S0");
+    let s = stops(&g);
+    assert!(s.len() == 1 && s[0].0 == "surfaces.S0" && s[0].1.contains("表と裏が逆です"), "{s:?}");
+    // 破風がなければ、間が開いている
+    let s = stops(&without(boxed, &["S1"]).files());
+    assert_eq!(s.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["surfaces.R1", "surfaces.S0"], "{s:?}");
+
+    // バルコニー。裏を同じ高さに書くか、300 mm 下げて側面と囲む
+    let west = [1., 1., 3., 5.];
+    let mut h = without_lean_to(lean_to());
+    h.floors[0].2 = west;
+    h.faces = h.faces.lines().filter(|l| !l.starts_with('A')).map(|l| format!("{l}\n")).collect();
+    let h = h.walls("A", west, FIRST, SECOND);
+    let files = |h: &House| {
+        let mut f = outdoor(h.files(), "天井断熱", "");
+        for name in ["floor-1.toml", "floor-2.toml"] {
+            let t = f.get_mut(name).unwrap();
+            *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
+        }
+        f
+    };
+    let s = stops(&files(&h));
+    assert!(s.len() == 1 && s[0].0 == "surfaces.LF", "{s:?}");
+    assert!(s[0].1.contains("真下が屋外の所が 6.63 m²") && s[0].1.contains("軒天"), "{s:?}");
+    let side = |h: House, id: &str, [a, b, c, d]: [f64; 4]| {
+        let corners = [(a, b, SECOND, -300.), (c, d, SECOND, -300.), (c, d, SECOND, 0.), (a, b, SECOND, 0.)];
+        h.face(id, SOFFIT, &corners)
+    };
+    let low =
+        [(3., 5., SECOND, -300.), (5., 5., SECOND, -300.), (5., 1., SECOND, -300.), (3., 1., SECOND, -300.)];
+    let h = side(h.face("U", SOFFIT, &low), "U1", [3., 1., 5., 1.]);
+    let h = side(side(h, "U2", [5., 1., 5., 5.]), "U3", [5., 5., 3., 5.]);
+    let f = files(&h);
+    assert_eq!(stops(&f), []);
+    let e = analyze(&f).building.unwrap().enclosure.unwrap();
+    assert_eq!(uses(&e, "LF"), [(FloorUse::Outdoor, 8.)]);
+    check(&e, [8., 8.], 0.);
+    // 床を支える1階の上に、全部入る
+    assert_near(&[e.storeys[0].gable.0], &[squares(8.) + (2. * 1.82 + 3.64) * 0.3]);
+}
+
+/// 小屋裏が2階の外壁の外へ延びる建物。下が屋外床でも、裏の軒天を書き忘れれば止まる
+#[test]
+fn an_attic_over_the_outside_needs_a_soffit() {
+    let west = [1., 1., 3., 5.];
+    let stops = |f: &Files| {
+        let mut f = f.clone();
+        for name in ["floor-1.toml", "floor-2.toml"] {
+            let t = f.get_mut(name).unwrap();
+            *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
+        }
+        let a = analyze(&f);
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        a.stops.into_iter().map(|s| (s.item, s.message)).collect::<Vec<_>>()
+    };
+    let under = |level| [(3., 5., level, 0.), (5., 5., level, 0.), (5., 1., level, 0.), (3., 1., level, 0.)];
+    let over_terrace = House::new(&[
+        ("F1", FIRST, FULL),
+        ("F2", SECOND, west),
+        ("LF", SECOND, [3., 1., 5., 5.]),
+        ("RF", ROOF, FULL),
+    ])
+    .walls("A", FULL, FIRST, SECOND)
+    .walls("B", west, SECOND, ROOF)
+    .gable();
+    let over_ground = House::new(&[("F1", FIRST, west), ("F2", SECOND, west), ("RF", ROOF, FULL)])
+        .walls("A", west, FIRST, SECOND)
+        .walls("B", west, SECOND, ROOF)
+        .gable();
+    // 真下の下屋の小屋梁面は、下屋の屋根に覆われている
+    let mut over_lean_to = without(lean_to(), &["R", "R1", "R2", "R3"]).gable();
+    over_lean_to.floors[3].2 = FULL;
+    for (h, is_terrace) in [(over_terrace, true), (over_ground, false), (over_lean_to, false)] {
+        let files = |h: &House| if is_terrace { outdoor(h.files(), "天井断熱", "") } else { h.files() };
+        let s = stops(&files(&h));
+        assert!(
+            s.len() == 1 && s[0].0 == "surfaces.RF" && s[0].1.contains("真下が屋外の所が 6.63 m²"),
+            "{s:?}"
+        );
+        assert_eq!(stops(&files(&h.face("U", SOFFIT, &under(ROOF)))), []);
+    }
+    // 1階の天井が、2階の張り出しの下まで出ている。向きは正しいので、範囲の誤りとして知らせる
+    let west_only = House::new(&[("F1", FIRST, west), ("F2", SECOND, FULL), ("RF", ROOF, FULL)])
+        .walls("A", west, FIRST, SECOND)
+        .walls("B", FULL, SECOND, ROOF)
+        .gable()
+        .face("U", SOFFIT, &under(SECOND))
+        .face(
+            "I",
+            INNER,
+            &[(1., 5., SECOND, 0.), (5., 5., SECOND, 0.), (5., 1., SECOND, 0.), (1., 1., SECOND, 0.)],
+        );
+    let s = stops(&west_only.files());
+    assert!(s.iter().any(|s| s.0 == "surfaces.I" && s.1.starts_with("内壁のうち 6.63 m²")), "{s:?}");
+    assert!(s.iter().all(|s| !s.1.contains("表と裏が逆です")), "{s:?}");
+    // 建物の外に書いた天井は、重さを落とさずに止める
+    let ceiling =
+        [(11., 1., ROOF, -300.), (11., 5., ROOF, -300.), (12., 5., ROOF, -300.), (12., 1., ROOF, -300.)];
+    let s = stops(&plain().gable().face("I", INNER, &ceiling).files());
+    assert!(s.len() == 1 && s[0].0 == "surfaces.I" && s[0].1.starts_with("内壁のうち 3.32 m²"), "{s:?}");
 }

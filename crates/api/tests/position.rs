@@ -100,7 +100,10 @@ fn walls_and_floors_can_be_shifted() {
         let judgements = a.wall_quantity.unwrap().judgements;
         judgements.iter().map(|j| (j.required.0, j.existing.0)).collect::<Vec<_>>()
     };
-    assert_eq!(quantities(a), quantities(b));
+    for ((a, b), (c, d)) in quantities(a).into_iter().zip(quantities(b)) {
+        // 見付面積は座標から求めるので、端数の丸めだけが変わる
+        assert!((a - c).abs() < 1e-6 && b == d, "{a} と {c}、{b} と {d}");
+    }
 }
 
 #[test]
