@@ -13,6 +13,7 @@ use std::fmt::Write;
 type Corner<'a> = (f64, f64, &'a str, f64);
 
 /// 見本の床と外皮を差し替える。通りの間隔は 910 mm なので、番号は小数でもよい
+#[derive(Clone)]
 struct House {
     floors: Vec<(&'static str, &'static str, [f64; 4])>,
     faces: String,
@@ -1214,6 +1215,15 @@ fn eaves_and_balconies_need_a_soffit() {
     }
     let f = boxed.files();
     assert_eq!(stops(&f), []);
+    // 軒先の鋭い角で、仕上げ面がとがって伸びない。屋根の厚み 100 を直角に切った分だけ、軒先から出る
+    let ys = analyze(&f).panels.into_iter().flat_map(|p| p.corners).map(|c| c[1]);
+    let (low, high) = ys.fold((0.0, 0.0), |(a, b): (f64, f64), y| (a.min(y), b.max(y)));
+    let out = 455. + 100. * 0.5 / 1.25f64.sqrt();
+    assert_near(&[low, high], &[-out, 3640. + out]);
+    // 軒のふところに接する外壁の内側は、間仕切壁の書き忘れの注意を消さない
+    let lining = [(5., 1., SECOND, 0.), (1., 1., SECOND, 0.), (1., 1., ROOF, 0.), (5., 1., ROOF, 0.)];
+    let lined = boxed.clone().face("I", INNER, &lining).judge();
+    assert!(lined.reversed.is_empty() && !lined.storeys[1].has_partition);
     let e = boxed.judge();
     check(&e, [16., 16.], 0.);
     assert_eq!(uses(&e, "RF"), [(FloorUse::UnderAttic, 16.)]);
@@ -1263,4 +1273,48 @@ fn eaves_and_balconies_need_a_soffit() {
     check(&e, [8., 8.], 0.);
     // 床を支える1階の上に、全部入る
     assert_near(&[e.storeys[0].gable.0], &[squares(8.) + (2. * 1.82 + 3.64) * 0.3]);
+}
+
+/// 小屋裏が2階の外壁の外へ延びる建物。下が屋外床でも、裏の軒天を書き忘れれば止まる
+#[test]
+fn an_attic_over_the_outside_needs_a_soffit() {
+    let west = [1., 1., 3., 5.];
+    let stops = |f: &Files| {
+        let mut f = f.clone();
+        for name in ["floor-1.toml", "floor-2.toml"] {
+            let t = f.get_mut(name).unwrap();
+            *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
+        }
+        let a = analyze(&f);
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        a.stops.into_iter().map(|s| (s.item, s.message)).collect::<Vec<_>>()
+    };
+    let under = |level| [(3., 5., level, 0.), (5., 5., level, 0.), (5., 1., level, 0.), (3., 1., level, 0.)];
+    let over_terrace = House::new(&[
+        ("F1", FIRST, FULL),
+        ("F2", SECOND, west),
+        ("LF", SECOND, [3., 1., 5., 5.]),
+        ("RF", ROOF, FULL),
+    ])
+    .walls("A", FULL, FIRST, SECOND)
+    .walls("B", west, SECOND, ROOF)
+    .gable();
+    let over_ground = House::new(&[("F1", FIRST, west), ("F2", SECOND, west), ("RF", ROOF, FULL)])
+        .walls("A", west, FIRST, SECOND)
+        .walls("B", west, SECOND, ROOF)
+        .gable();
+    for (h, is_terrace) in [(over_terrace, true), (over_ground, false)] {
+        let files = |h: &House| if is_terrace { outdoor(h.files(), "天井断熱", "") } else { h.files() };
+        let s = stops(&files(&h));
+        assert!(
+            s.len() == 1 && s[0].0 == "surfaces.RF" && s[0].1.contains("真下が屋外の所が 6.63 m²"),
+            "{s:?}"
+        );
+        assert_eq!(stops(&files(&h.face("U", SOFFIT, &under(ROOF)))), []);
+    }
+    // 建物の外に書いた天井は、重さを落とさずに止める
+    let ceiling =
+        [(11., 1., ROOF, -300.), (11., 5., ROOF, -300.), (12., 5., ROOF, -300.), (12., 1., ROOF, -300.)];
+    let s = stops(&plain().gable().face("I", INNER, &ceiling).files());
+    assert!(s.len() == 1 && s[0].0 == "surfaces.I" && s[0].1.starts_with("内壁のうち 3.32 m²"), "{s:?}");
 }

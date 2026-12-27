@@ -13,6 +13,9 @@ const NEAR: f64 = crate::envelope::GAP;
 /// 平行とみなす、単位法線のなす角の正弦。これより平行に近い面とは、交わる所が遠くなるので延ばさない
 const PARALLEL: f64 = 0.05;
 
+/// これより鋭い角では、仕上げ面がとがって伸びるので、隣の面と交わる所まで延ばさない。ラジアン
+const ACUTE: f64 = std::f64::consts::FRAC_PI_4;
+
 /// 延ばしてよい長さの、厚み(隣の面と厚い方)に対する比。鋭い角で、仕上げ面がとがって伸びるのを防ぐ
 const MAX_REACH: f64 = 4.0;
 
@@ -126,7 +129,9 @@ fn end(side: &Side, i: usize, all: &[Side]) -> (Plane, f64) {
         // 辺の向きが反対なら、裏どうし、表どうしがつながる
         let is_joined = dot(sub(d, c), along) < 0.0;
         let turn = if turn < 0.0 { turn + std::f64::consts::TAU } else { turn };
-        (overlap > NEAR).then_some((o, (is_joined, overlap.round(), -turn)))
+        // 軒先で屋根と水平な軒天が接するような鋭い縁は、面に直角に切る
+        let is_sharp = is_joined && turn > std::f64::consts::TAU - ACUTE;
+        (overlap > NEAR && !is_sharp).then_some((o, (is_joined, overlap.round(), -turn)))
     });
     let order = |a: (bool, f64, f64), b: (bool, f64, f64)| {
         a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2))
@@ -151,7 +156,15 @@ fn surface(side: &Side, all: &[Side]) -> Vec<Vec3> {
         let plain = add(side.corners[i], side.base.n, side.thickness);
         let [(a, s), (b, t)] = [ends[(i + n - 1) % n], ends[i]];
         // 薄い軒天も、厚い外壁の仕上げ面まで届かせる
-        let reach = side.thickness.max(s).max(t) * MAX_REACH + NEAR;
+        let [to, from] = [i + 1, i + n - 1].map(|k| unit(sub(side.corners[k % n], side.corners[i])));
+        let is_sharp = dot(to, from) > ACUTE.cos();
+        let reach = if is_sharp { side.thickness } else { side.thickness.max(s).max(t) * MAX_REACH } + NEAR;
+        // 辺の途中に書いた角では、両側の縁が同じ平面にある。角の位置で、その平面まで延ばす
+        let b = if length(cross(a.n, b.n)) > PARALLEL {
+            b
+        } else {
+            Plane::through(unit(cross(side.base.n, a.n)), plain)
+        };
         let met = meet([side.surface(), a, b]);
         met.filter(|p| length(sub(*p, plain)) <= reach).unwrap_or(plain)
     };
@@ -228,6 +241,22 @@ mod tests {
         let south = vec![[0., 0., 0.], [4000., 0., 0.], [4000., 0., 3000.], [0., 0., 3000.]];
         let east = vec![[4000., 0., 0.], [4000., 4000., 0.], [4000., 4000., 3000.], [4000., 0., 3000.]];
         [Side::new("A", true, south, 100.0), Side::new("B", true, east, 150.0)]
+    }
+
+    #[test]
+    fn corners_written_along_an_edge_follow_the_edge() {
+        let mut all = corner();
+        let mut corners = all[0].corners.clone();
+        corners.insert(2, [4000., 0., 1000.]);
+        all[0] = Side::new("A", true, corners, 100.0);
+        let expected = [
+            [0., -100., 0.],
+            [4150., -100., 0.],
+            [4150., -100., 1000.],
+            [4150., -100., 3000.],
+            [0., -100., 3000.],
+        ];
+        check(&surface(&all[0], &all), &expected);
     }
 
     #[test]
