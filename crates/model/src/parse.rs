@@ -263,8 +263,8 @@ impl<'a> Names<'a> {
     }
 }
 
-/// 床の面の役割の名前。床か小屋梁面かは、書かずに外皮と層から決める
-pub const FLOOR: &str = "床";
+/// 角を書いた面から仕上げ面までの距離の範囲 mm
+const THICKNESSES: RangeInclusive<f64> = 0.0..=1_000.0;
 
 /// 面1枚。床は層をつくり、ほかの面とは違う検査と計算をするので、読み取った後は分けて持つ
 enum Surface {
@@ -276,20 +276,26 @@ fn read_surface(id: &str, t: &Table, frame: &Frame, names: &seismic::LoadNames) 
     let name = t.string("role");
     let (shift, outline) = (t.shift("offset"), t.ends("outline", frame));
     let role = FaceRole::ALL.into_iter().find(|r| Some(r.label()) == name);
+    let floor_role = FloorRole::ALL.into_iter().find(|r| Some(r.label()) == name);
+    // 仕上げ面の位置は見付面積に影響するので、省かせない
+    let finished = floor_role == Some(FloorRole::Outdoor) || role.is_some_and(FaceRole::has_sides);
+    let thickness = if finished { t.number("thickness", THICKNESSES).map(Mm) } else { None };
     let loads = SurfaceLoads {
         dead: names.dead.chosen_list(t, "dead_load"),
         live: names.live.chosen(t, "live_load"),
     };
-    if name == Some(FLOOR) {
+    if let Some(role) = floor_role {
         let (shift, corners) = (shift?, outline?);
         let (height, outline) = floor_outline(t, frame, &corners)?;
         let outline = outline.into_iter().map(|p| shift.point(p)).collect();
         let height = shift.height(height);
-        return Some(Surface::Floor(Floor { id: id.to_string(), height, outline, loads }));
+        return Some(Surface::Floor(Floor { id: id.to_string(), role, height, outline, thickness, loads }));
     }
     let Some(role) = role else {
         if name.is_some() {
-            let known: Vec<&str> = FaceRole::ALL.map(FaceRole::label).into_iter().chain([FLOOR]).collect();
+            let known: Vec<&str> = (FloorRole::ALL.map(FloorRole::label).into_iter())
+                .chain(FaceRole::ALL.map(FaceRole::label))
+                .collect();
             t.error("role", format!("{} のどれかで書いてください", known.join("、")));
         }
         t.ignore_rest();
@@ -298,7 +304,7 @@ fn read_surface(id: &str, t: &Table, frame: &Frame, names: &seismic::LoadNames) 
     let (shift, outline) = (shift?, outline?);
     let moved = |e: End| End { at: shift.point(e.at), height: shift.height(e.height) };
     let outline = outline.into_iter().map(moved).collect();
-    let face = Face { id: id.to_string(), role, outline, loads };
+    let face = Face { id: id.to_string(), role, outline, thickness, loads };
     if let Some(message) = face.mistake() {
         t.error("outline", message);
         return None;

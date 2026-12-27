@@ -255,7 +255,24 @@ fn wrong_levels_and_storeys() {
             r#"upper_layer = "小屋", floor_level = "2FL""#,
             "知らない項目",
         ),
-        (r#"2F = "#, ", wind_area = { x = 7.6, y = 7.6 }", "", "storeys.2F.wind_area がありません"),
+        (
+            r#"2F = "#,
+            "upper_layer = \"小屋\", wind_area = \"auto\"",
+            "upper_layer = \"小屋\"",
+            "storeys.2F.wind_area がありません",
+        ),
+        (
+            r#"2F = "#,
+            r#"upper_layer = "小屋", wind_area = "auto""#,
+            r#"upper_layer = "小屋", wind_area = "自動""#,
+            "storeys.2F.wind_area",
+        ),
+        (
+            r#"2F = "#,
+            r#"upper_layer = "小屋", wind_area = "auto""#,
+            r#"upper_layer = "小屋", wind_area = { x = 7.6 }"#,
+            "storeys.2F.wind_area.y がありません",
+        ),
     ] {
         one(&edited("frame.toml", from, to), "frame.toml", line, message);
     }
@@ -490,4 +507,34 @@ fn hash_changes_with_any_file() {
     let a = bd_api::input_hash(&sample());
     assert_eq!(a.len(), 64);
     assert_ne!(a, bd_api::input_hash(&edited("roof.toml", "# 小屋の", "# 屋根の")));
+}
+
+/// 厚みは見付面積に影響するので、表と裏のある面では省けない。ない面には書けない
+#[test]
+fn a_thickness_is_asked_only_where_a_face_has_a_finish() {
+    let one = |f: &bd_api::Files, file: &str, message: &str| {
+        let d = analyze(f).diagnostics;
+        assert!(d.len() == 1 && d[0].file == file && d[0].message.contains(message), "{d:?}");
+    };
+    let row = r#"A1 = { role = "外壁", dead_load = "外壁", "#;
+    let with = |t: &str| edited("surfaces.toml", &format!("{row}thickness = 103, "), &format!("{row}{t}"));
+    one(&with(""), "surfaces.toml", "surfaces.A1.thickness がありません");
+    one(&with("thickness = -1, "), "surfaces.toml", "範囲外");
+    one(&with("thickness = 1001, "), "surfaces.toml", "範囲外");
+    assert!(analyze(&with("thickness = 0, ")).diagnostics.is_empty());
+    let p1 = r#"P1 = { role = "間仕切壁", "#;
+    one(
+        &edited("surfaces.toml", p1, &format!("{p1}thickness = 100, ")),
+        "surfaces.toml",
+        "surfaces.P1.thickness: 知らない項目",
+    );
+    let f1 = r#"F1 = { role = "床", "#;
+    let f = edited("floor-1.toml", f1, &format!("{f1}thickness = 100, "));
+    one(&f, "floor-1.toml", "surfaces.F1.thickness: 知らない項目");
+    let f2 = r#"F2 = { role = "床", "#;
+    one(
+        &edited("floor-2.toml", f2, r#"F2 = { role = "屋外床", "#),
+        "floor-2.toml",
+        "surfaces.F2.thickness がありません",
+    );
 }

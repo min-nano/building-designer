@@ -6,10 +6,12 @@
 mod balance;
 mod floor_area;
 mod seismic;
+mod wind;
 
 pub use balance::{BALANCE, Balance, BalanceCheck, BalanceSide, UNCAPPED};
 pub use floor_area::{FloorArea, meters};
 pub use seismic::{SurfaceLoad, number};
+pub use wind::{EXCLUDED_HEIGHT, Projection};
 
 use bd_model::envelope::{FloorSpace, FloorUse};
 use bd_model::seismic::Aggregation;
@@ -17,8 +19,8 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Area, Building, Direction, EPS_MM, GridLine, LATER_AMENDMENT, MemberRole, STOREY_HEIGHTS, Source, Wall,
-    WallCombination, WallSpec,
+    Area, Building, Direction, EPS_MM, FloorRole, GridLine, LATER_AMENDMENT, MemberRole, STOREY_HEIGHTS,
+    Source, Wall, WallCombination, WallSpec, WindArea,
 };
 use serde::Serialize;
 
@@ -49,6 +51,11 @@ const WIND: Source =
     Source {
         title: "昭56建告1100号 第三第二号", checked_on: "2026-12-22", unverified: LATER_AMENDMENT
     };
+/// 面の形から求めた見付面積。告示には、どの面で測るかまでは書かれていない
+pub const PROJECTED: Source = Source {
+    unverified: "令和6年告示第447号までの条文で確認。令和7年告示第976号による改正の内容は未確認。また、見付面積を仕上げ面で測ることと、面の厚みの取り方は、告示に記載が見つからず、独自の解釈",
+    ..WIND
+};
 /// 存在壁量の求め方の根拠
 pub const EXISTING: Source =
     Source { title: "昭56建告1100号 第二", checked_on: "2026-12-22", unverified: LATER_AMENDMENT };
@@ -166,6 +173,8 @@ pub struct WallQuantity {
     pub steps: Vec<Step>,
     /// 1階、2階の床面積に入れた範囲
     pub floor_areas: [FloorArea; 2],
+    /// X方向、Y方向から見た建物の投影と、面の形から求めた見付面積
+    pub projections: [Projection; 2],
     /// 実荷重を拾うときの、面の荷重と面積
     pub surface_loads: Vec<SurfaceLoad>,
     /// 1階、2階に配置した要素。上下端がその場所の階の床と天井にそろうもの
@@ -232,6 +241,11 @@ impl Step {
     fn on(self, storey: usize) -> Step {
         Step { id: format!("{}-{storey}", self.id), storey: Some(storey), ..self }
     }
+}
+
+/// 式に書く見付面積。入力した値は書いたとおりに、求めた値は小数第3位まで切り上げる
+fn area_text(area: SquareMeter, is_given: bool) -> String {
+    if is_given { area.0.to_string() } else { ceil_text(area.0, 3) }
 }
 
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
@@ -328,18 +342,33 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let floor_areas = floor_area::floor_areas(b);
     let (mut steps, seismic) = seismic::required(b, &floor_areas, &surface_loads);
     let mut judgements = Vec::new();
-    for (storey, area) in b.storeys.iter().map(|s| s.wind_area).enumerate() {
-        for direction in [Direction::X, Direction::Y] {
-            let (name, area) = match direction {
-                Direction::X => ("X", area.x),
-                Direction::Y => ("Y", area.y),
-            };
+    let projections = wind::projections(b);
+    for (storey, given) in b.storeys.iter().map(|s| s.wind_area).enumerate() {
+        for found in &projections {
+            let direction = found.direction;
+            let name = if direction == Direction::X { "X" } else { "Y" };
+            let area = wind::area_of(given, found, storey);
+            if given.is_none() {
+                steps.push(step(
+                    format!("wind-area-{}{}", storey + 1, name.to_lowercase()),
+                    format!("{}階{name}方向 見付面積", storey + 1),
+                    "外側の面の仕上げ面までの鉛直投影面積。その階の床面から 1.35 m 以下を除き、上の階を含む",
+                    format!("設計GLから {} [mm] より上", found.bottoms[storey].0),
+                    area.0,
+                    format!("{} [m²]", ceil_text(area.0, 2)),
+                    PROJECTED,
+                ));
+            }
             let wind = WallCm(area.0 * b.wind_wall_quantity_per_area);
             steps.push(step(
                 format!("wind-{}{}", storey + 1, name.to_lowercase()),
                 format!("{}階{name}方向 風圧力に対する必要壁量", storey + 1),
                 "見付面積 × 見付面積に乗じる値",
-                format!("{} [m²] × {} [cm/m²]", area.0, b.wind_wall_quantity_per_area),
+                format!(
+                    "{} [m²] × {} [cm/m²]",
+                    area_text(area, given.is_some()),
+                    b.wind_wall_quantity_per_area
+                ),
                 wind.0,
                 format!("{} [cm]", ceil_text(wind.0, 1)),
                 WIND,
@@ -366,7 +395,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let specs: Vec<&WallSpec> = b.wall_specs.iter().filter(placed).collect();
     let counted = |w: &Wall| walls.iter().flatten().any(|r| r.id == w.id);
     let uncounted: Vec<String> = b.walls.iter().filter(|w| !counted(w)).map(|w| w.id.clone()).collect();
-    let mut assumptions = assumptions(b, &specs, &segments, &uncounted);
+    let mut assumptions = assumptions(b, &specs, &segments, &uncounted, &projections);
     assumptions.extend(balance::assumptions(b, &balances, &floor_areas));
     let specs = specs
         .into_iter()
@@ -380,6 +409,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     Ok(WallQuantity {
         steps,
         floor_areas,
+        projections,
         surface_loads,
         walls,
         uncounted,
@@ -606,7 +636,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     for (storey, what, layer) in &missing {
         let (storey, layer) = (&b.storeys[*storey].name, &b.layers[*layer].name);
         let message = format!(
-            "{storey} の{what}がありません。層 {layer} のレベルで、役割が床の面を surfaces に書いてください"
+            "{storey} の{what}がありません。層 {layer} のレベルで、役割が床(屋外なら屋外床)の面を surfaces に書いてください"
         );
         stops.push((format!("storeys.{storey}"), message));
     }
@@ -657,10 +687,29 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     }
     for (id, area) in &found.partitions_outside {
         let message = format!(
-            "間仕切壁のうち {} m² が、外壁の外、1階の床の下、屋根の上など、屋内でない所にあります。外壁なら role を外壁にし、間仕切壁なら範囲を直してください",
+            "{}のうち {} m² が、外壁の外、1階の床の下、屋根の上など、屋内でない所にあります。外壁なら role を外壁にし、そうでなければ範囲を直してください",
+            b.surfaces.iter().find(|f| f.id == *id).map_or("", |f| f.role.label()),
             ceil_text(area.0, 2)
         );
         stops.push((format!("surfaces.{id}"), message));
+    }
+    for id in &found.reversed {
+        let message = "表と裏が逆です。角は、表(外壁と屋根では屋外、内壁では部屋の中)から見て左回りに並べます。outline の順を逆にしてください";
+        stops.push((on(id), message.into()));
+    }
+    // 外壁などの書き忘れで屋根の裏まで屋外になっているときは、そちらを先に知らせる
+    let open = |f: &FloorSpace| f.open_below.0 + f.area(FloorUse::Terrace).0 + f.area(FloorUse::Outdoor).0;
+    let mut floors = found.floors.iter().zip(&b.floors).filter(|(_, floor)| floor.role == FloorRole::Floor);
+    let is_open = floors.any(|(f, floor)| {
+        let is_first = b.layer_of(floor.height) == Some(b.storeys[0].lower_layer);
+        open(f) - if is_first { f.open_below.0 } else { 0.0 } > 1e-4
+    });
+    for (id, area) in found.bare.iter().filter(|_| !is_open) {
+        let message = format!(
+            "裏が屋外に出ている所が {} m² あります。軒、けらば、ポーチの屋根の裏には、軒天として、下向きの外壁の面を書いてください。屋根と同じ所に書くか、離すなら、鼻隠しや破風も外壁として書いて、間を囲みます",
+            ceil_text(area.0, 2)
+        );
+        stops.push((on(id), message));
     }
     for s in found.storeys.iter().filter(|s| s.has_slanted_edge) {
         let message = format!(
@@ -677,6 +726,12 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         let part = |of| Some(f.area(of)).filter(|a| some(*a));
         let opening =
             f.opening.map(|at| format!("。{}で屋外とつながっています", place(at))).unwrap_or_default();
+        let is_floor = floor.role == FloorRole::Floor;
+        if layer == Some(b.storeys[0].lower_layer) && !is_floor {
+            let message = "1階の床の層には、屋外床を書けません。ポーチなどの屋外の床は、壁量計算では使わないので、書かないでください";
+            stops.push((on(&f.id), message.into()));
+            continue;
+        }
         if layer == Some(b.storeys[0].lower_layer) {
             if let Some(area) = part(FloorUse::UnderAttic) {
                 let message = format!(
@@ -696,54 +751,46 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             }
             continue;
         }
-        let (terrace, outdoor) = (part(FloorUse::Terrace), part(FloorUse::Outdoor));
-        let is_outside = terrace.or(outdoor).is_some();
-        let live = floor.loads.live.is_some();
-        if actual {
+        if actual && is_floor {
+            let live = floor.loads.live.is_some();
             stops.extend(check_live(f, live).into_iter().map(|message| (on(&f.id), message)));
         }
-        if some(f.open_below) {
+        // 囲む面に数えるのは、外壁、屋根、屋外床と1階の床だけ。ほかの床の片側だけが屋外なら、外側の面が足りない
+        if some(f.open_below) && !is_floor {
             let message = format!(
-                "上が小屋裏で、真下が屋外の所が {} あります。下が屋内なら、1階の床か外壁の書き忘れです。軒の出やポーチの屋根なら、床の面から除いて、屋根の面だけを書いてください",
+                "真下が屋外の所が {} あります。バルコニーなどの裏には、軒天として、下向きの外壁の面を書いてください。屋外床と同じ所に書くか、下に離すなら、側面も外壁として書いて、間を囲みます",
+                size(f.open_below)
+            );
+            stops.push((on(&f.id), message));
+        } else if some(f.open_below) {
+            let message = format!(
+                "上が屋内で、真下が屋外の所が {} あります。2階が張り出しているなら、裏(軒天)に、下向きの外壁の面を書いてください。下が屋内なら、1階の床か外壁の書き忘れです。軒の出やポーチの屋根なら、床の面から除いて、屋根と軒天の面を書いてください",
                 size(f.open_below)
             );
             stops.push((on(&f.id), message));
         }
-        // 部屋の外壁の書き忘れと、上に床のあるバルコニーを区別できない
-        let is_under_face = some(f.outside_under_face);
-        // 実荷重の屋上は、積載を見込まない設計もあるので、積載がなくても止めない。バルコニーでは積載を書いてもらう
-        // 上に屋根などがあるのに屋外とつながっていれば、妻壁などの書き忘れと区別できない。部屋の床を含まない面に
-        // 積載が書かれているときだけ、屋上やバルコニーのつもりとみなす
-        let is_meant = if f.opening.is_some() {
-            live && !some(f.wide_area(FloorUse::Floor))
-        } else {
-            live || outdoor.is_none()
-        };
-        if !is_outside || (actual && is_meant && !is_under_face) {
+        if is_floor {
+            let outside = SquareMeter(f.area(FloorUse::Terrace).0 + f.area(FloorUse::Outdoor).0);
+            if some(outside) {
+                let message = format!(
+                    "上が屋外の所が {} あります。屋内なら、屋根か外壁の書き忘れです。屋上やバルコニーなら、その範囲を別の面に分けて、role を屋外床にしてください。軒の出やポーチの屋根なら、床の面から除いて、屋根と軒天の面を書いてください{opening}",
+                    size(outside)
+                );
+                stops.push((on(&f.id), message));
+            }
             continue;
         }
-        let how = if is_under_face {
-            "上に上の層の面(床か小屋梁面)がある屋外の床には、まだ対応していません"
-        } else if actual && f.opening.is_some() {
-            "上に屋根などがある屋上やバルコニーなら、部屋の床とは面を分け、live_load に積載を選んでください。見込まない場合も、0 の積載を作って選びます"
-        } else if actual {
-            "バルコニーなら、live_load に積載を選んでください。見込まない場合も、0 の積載を作って選びます"
-        } else {
-            "屋上やバルコニーの重さは、長方形と仮定する集計では、まだ計算できません"
-        };
-        if let Some(area) = terrace {
+        let indoor = SquareMeter(f.area(FloorUse::Floor).0 + f.area(FloorUse::UnderAttic).0);
+        if some(indoor) {
             let message = format!(
-                "下が屋内で、上が屋外の所が {} あります。屋根か外壁の書き忘れなら、surfaces に書いてください。{how}{opening}",
-                size(area)
+                "屋外床なのに、上が屋内の所が {} あります。屋内の床か小屋梁面なら、role を床にしてください",
+                size(indoor)
             );
             stops.push((on(&f.id), message));
         }
-        if let Some(area) = outdoor {
-            let message = format!(
-                "上も下も屋外の所が {} あります。軒の出やポーチの屋根なら、床の面から除いて、屋根の面だけを書いてください。{how}",
-                size(area)
-            );
-            stops.push((on(&f.id), message));
+        if !actual {
+            let message = "屋外床(屋上とバルコニー)の重さは、長方形と仮定する集計では、まだ計算できません";
+            stops.push((on(&f.id), message.into()));
         }
     }
     if some(found.storeys[0].void) {
@@ -765,7 +812,7 @@ fn check_live(f: &FloorSpace, live: bool) -> Option<String> {
             "2階の床の積載 live_load がありません。2階の部屋の床になる所が {} m² あるので、loads.actual.live の名前を選んで書いてください。下屋の小屋梁面のつもりなら、2階の外壁の位置までにしてください",
             ceil_text(area, 2)
         )),
-        (None, Some(_)) if live && has(FloorUse::Terrace).or(has(FloorUse::Outdoor)).is_none() => Some(
+        (None, Some(_)) if live => Some(
             "上が小屋裏なので、小屋梁面とみなします。小屋裏収納などの積載には、まだ対応していないので、live_load は書けません".into(),
         ),
         _ => None,
@@ -777,11 +824,11 @@ fn assumptions(
     specs: &[&WallSpec],
     segments: &[Vec<Segment>; 2],
     uncounted: &[String],
+    projections: &[Projection; 2],
 ) -> Vec<String> {
     let mut v: Vec<String> = [
         "確かめたのは壁量と壁の配置(四分割法)だけです。柱の小径、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。",
-        "屋内の範囲は、surfaces に書いた外壁と屋根の面で囲まれた所です。床面積は、役割が床の面のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
-        "見付面積は入力値です。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。",
+        "屋内の範囲は、surfaces に書いた外壁、屋根、屋外床の面で囲まれた所です。床面積は、役割が床の面のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",
         "積雪荷重は、地震時の重さに含めていません。",
@@ -789,6 +836,19 @@ fn assumptions(
     ]
     .map(String::from)
     .into();
+    let is_auto = |s: &&bd_model::Storey| s.wind_area.is_none();
+    if b.storeys.iter().any(|s| is_auto(&s)) {
+        v.push("見付面積は、surfaces の外側の面(外壁、屋根、屋外床)を、厚み(thickness)の分だけ表の側へずらした仕上げ面までの形を投影して求めています。面として書いていないもの(太陽光パネル、煙突、格子の手すりなど)は入っていません。1.35 m は、層に書いた床の高さ(floor_level)から測っています。".into());
+    }
+    let given: Vec<_> = b.storeys.iter().enumerate().filter_map(|(i, s)| Some((i, s.wind_area?))).collect();
+    if !given.is_empty() {
+        let text = |(i, a): &(usize, WindArea)| {
+            let [x, y] = [0, 1].map(|k| ceil_text(projections[k].areas[*i].0, 2));
+            format!("{} は X方向 {}、Y方向 {}(形から求めると {x}、{y})", b.storeys[*i].name, a.x.0, a.y.0)
+        };
+        let list: Vec<String> = given.iter().map(text).collect();
+        v.push(format!("見付面積は入力値を使っています。{} [m²]。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。", list.join("、")));
+    }
     if !uncounted.is_empty() {
         v.insert(
             0,

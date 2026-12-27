@@ -5,9 +5,11 @@
 
 mod area;
 mod balance;
+mod projection;
 
 pub use area::area_plan;
 pub use balance::{balance_plan, on_paper};
+pub use projection::projection_plan;
 
 use crate::direction;
 use crate::labels::{self, Rect, Request};

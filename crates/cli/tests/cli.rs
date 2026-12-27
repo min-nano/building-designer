@@ -92,10 +92,10 @@ fn check_tells_what_is_not_supported() {
 fn calc_tells_the_verdict_by_the_exit_code() {
     let o = run(&["calc", SAMPLE]);
     assert_eq!(o.code, 0, "{}", o.err);
-    // 必要 17.6×50、存在 91×2.5×3 + 91×(2.5+2.0)(docs/verification.md)
+    // 必要 17.827×50、存在 91×2.5×3 + 91×(2.5+2.0)(docs/verification.md)
     let first = o.out.lines().nth(1).unwrap();
     let cells: Vec<_> = first.split_whitespace().collect();
-    assert_eq!(cells, ["1", "X", "880.0", "1092.0", "1.24", "OK"]);
+    assert_eq!(cells, ["1", "X", "891.4", "1092.0", "1.22", "OK"]);
 
     // 四分割法の1階Y方向。左 910.0、右 591.5 を、204.4 で割る
     assert!(
@@ -111,13 +111,17 @@ fn calc_tells_the_verdict_by_the_exit_code() {
                 "{id} = {{ spec = \"A\", from = [\"X5\", \"Y4\"], to = [\"X5\", \"Y5\"], bottom = \"1F土台\", top = \"2F梁\", side = \"{side}\" }}\n"
             )
         };
-        let t = t.lines().filter(|l| !l.starts_with("W25 ")).collect::<Vec<_>>().join("\n");
+        let t = t
+            .lines()
+            .filter(|l| !l.starts_with("W21 ") && !l.starts_with("W22 "))
+            .collect::<Vec<_>>()
+            .join("\n");
         t.replace("[walls]\n", &format!("[walls]\n{}{}", wall("P1", "+X"), wall("P2", "-X")))
     });
     let o = run(&["calc", &dir]);
     assert_eq!(o.code, 1, "{}", o.err);
     assert!(o.out.lines().skip(1).take(4).all(|l| l.ends_with("OK")), "{}", o.out);
-    assert!(o.out.lines().any(|l| l.starts_with("2  Y") && l.ends_with("NG")), "{}", o.out);
+    assert!(o.out.lines().any(|l| l.starts_with("2  X") && l.ends_with("NG")), "{}", o.out);
     assert!(o.out.contains("上限 7 をかけない値"), "{}", o.out);
 
     let dir = short("calc-short");

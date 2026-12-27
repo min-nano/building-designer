@@ -9,11 +9,15 @@ export const LAYERS = [
   { name: '通り芯', color: '#8a8d88' },
   { name: '外壁', color: '#c9a58c' },
   { name: '屋根', color: '#7d8fb0' },
+  { name: '屋外床', color: '#8fae7a' },
+  { name: '内壁', color: '#6fb0b8' },
   { name: '間仕切壁', color: '#9c8fc0' },
 ] as const;
 const LAYER_OF = { column: 0, beam: 1, diagonal: 3, panel: 2, brace: 3, device: 3, slab: 2 } as const;
 const GRID = 4;
-const PANEL = { 外壁: 5, 屋根: 6, 間仕切壁: 7 } as const;
+export const PANEL = { 外壁: 5, 屋根: 6, 屋外床: 7, 内壁: 8, 間仕切壁: 9 } as const;
+/** 表と裏のある面の、裏の色 */
+export const BACK = '#c4547a';
 const N = 13; // 箱1つの数値の数: 中心3、半分の寸法3、材軸3、せいの向き3、種類1
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -38,7 +42,7 @@ void main(){float l=.62+.3*max(dot(normalize(vn),normalize(vec3(.45,-.7,.9))),0.
  float line=(1.-smoothstep(.5*w,1.5*w,e))*clamp(t/w/3.,0.,1.)*.55;
  vec3 col=mix(vc,vec3(.85,.2,.1),vs*.8)*l;o=vec4(mix(col,vec3(.08),line),1);}`;
 
-// 外壁、屋根、間仕切壁の面。中の部材が見えるように透かして塗り、輪郭は透かさずに描く
+// 外壁、屋根、屋外床、内壁、間仕切壁の面。中の部材が見えるように透かして塗り、輪郭は透かさずに描く
 const PANEL_VERTEX = `#version 300 es
 layout(location=0)in vec3 p;uniform mat4 V;void main(){gl_Position=V*vec4(p,1);}`;
 const PANEL_FRAGMENT = `#version 300 es
@@ -62,7 +66,7 @@ export class Viewer {
   private panel!: { program: WebGLProgram; array: WebGLVertexArrayObject; buffer: WebGLBuffer; V: WebGLUniformLocation | null; C: WebGLUniformLocation | null };
   private panelData = new Float32Array();
   /** 面の種類ごとの、三角形と輪郭の頂点の範囲 */
-  private parts: { layer: number; fill: [number, number]; line: [number, number] }[] = [];
+  private parts: { layer: number; sides: boolean; fill: [number, number]; line: [number, number] }[] = [];
   private bars: Bar[] = [];
   private hidden = new Set<number>();
   private selected: Bar | null = null;
@@ -141,7 +145,7 @@ export class Viewer {
       for (const f of faces) for (const t of f.triangles) points.push(...t.map((i) => f.corners[i]!));
       const middle = points.length;
       for (const f of faces) f.corners.forEach((c, i) => points.push(c, f.corners[(i + 1) % f.corners.length]!));
-      this.parts.push({ layer, fill: [start, middle - start], line: [middle, points.length - middle] });
+      this.parts.push({ layer, sides: faces.some((p) => p.has_sides), fill: [start, middle - start], line: [middle, points.length - middle] });
     }
     this.panelData = new Float32Array(points.flat().map((v) => v / 1000));
     const s = this.selected;
@@ -315,13 +319,23 @@ export class Viewer {
     gl.bindVertexArray(array);
     gl.uniformMatrix4fv(V, false, m);
     gl.enable(gl.BLEND);
-    gl.disable(gl.CULL_FACE);
     // 奥の面も透けて見えるように、奥行きは比べるだけで書き込まない
     gl.depthMask(false);
     for (const p of this.parts.filter((p) => !this.hidden.has(p.layer))) {
       const [r, g, b] = hex(LAYERS[p.layer]!.color) as Vec3;
       gl.uniform4f(C, r, g, b, 0.4);
-      gl.drawArrays(gl.TRIANGLES, ...p.fill);
+      if (p.sides) {
+        // 表から見える側と、裏から見える側を、違う色で塗る
+        gl.enable(gl.CULL_FACE);
+        gl.drawArrays(gl.TRIANGLES, ...p.fill);
+        gl.cullFace(gl.FRONT);
+        gl.uniform4f(C, ...hex(BACK) as Vec3, 0.28);
+        gl.drawArrays(gl.TRIANGLES, ...p.fill);
+        gl.cullFace(gl.BACK);
+      } else {
+        gl.disable(gl.CULL_FACE);
+        gl.drawArrays(gl.TRIANGLES, ...p.fill);
+      }
       gl.uniform4f(C, r * 0.6, g * 0.6, b * 0.6, 1);
       gl.drawArrays(gl.LINES, ...p.line);
     }

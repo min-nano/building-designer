@@ -179,7 +179,7 @@ pub(crate) fn balances(
 
 /// 検討の前提
 pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::FloorArea; 2]) -> Vec<String> {
-    let mut v = vec!["壁の配置(四分割法)の側端部分は、各階の床の高さでの屋内の範囲(吹抜けを含む)の両端から 1/4 の範囲です。必要壁量は地震力に対するもので、風圧力は見込みません。床面積あたりの必要壁量は、上に2階のない下屋の側端部分でも、建物を一体とみなして階全体の値を使います。偏心率を計算して確かめる方法には対応していません。".to_string()];
+    let mut v = vec!["壁の配置(四分割法)の側端部分は、各階の床の高さでの屋内の範囲(吹抜けを含む)の両端から 1/4 の範囲です。必要壁量は地震力に対するもので、風圧力は見込みません。床面積あたりの必要壁量は、上に2階のない側端部分でも、建物を一体とみなして階全体の値を使います。偏心率を計算して確かめる方法には対応していません。".to_string()];
     let mut on_line = Vec::new();
     for x in balances {
         for side in &x.sides {

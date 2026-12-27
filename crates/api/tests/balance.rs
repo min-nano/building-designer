@@ -56,12 +56,13 @@ fn sample_matches_hand_calculation() {
 fn walls_on_one_side_are_ng() {
     let mut f = sample();
     let t = f.get_mut("floor-2.toml").unwrap();
-    *t = t.lines().filter(|l| !l.starts_with("W25 ")).collect::<Vec<_>>().join("\n");
+    *t =
+        t.lines().filter(|l| !l.starts_with("W21 ") && !l.starts_with("W22 ")).collect::<Vec<_>>().join("\n");
     let w = ok(&f);
     assert!(w.judgements.iter().all(|j| j.ok), "{:?}", w.judgements);
-    let c = &balance(&w, 2, Direction::Y).checks[0];
+    let c = &balance(&w, 2, Direction::X).checks[0];
     assert_eq!((c.ok, c.is_sufficient, c.ratio_text.as_str()), (false, false, "0.00"));
-    assert!(balance(&w, 2, Direction::X).ok && !w.ok);
+    assert!(balance(&w, 2, Direction::Y).ok && !w.ok);
 }
 
 /// 和が 7 を超えれば、上限をかけた値とかけない値の両方で確かめる

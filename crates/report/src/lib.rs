@@ -166,7 +166,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     // 各階の床面積の図を、なるべく同じページに並べる
     writeln!(s, "\n#pagebreak(weak: true)\n= 必要壁量\n")?;
     s.push_str(
-        "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁と屋根)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
+        "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁、屋根、屋外床)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
          太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は屋内で床のない所で、床面積に入れていません。\n\n",
     );
     for i in 0..2 {
@@ -176,9 +176,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     }
     let (wind, seismic): (Vec<&Step>, Vec<&Step>) = w.steps.iter().partition(|x| x.id.starts_with("wind-"));
     seismic_table(s, &seismic)?;
-    for x in wind {
-        step(s, x)?;
-    }
+    wind_quantity(s, b, w, &wind)?;
 
     writeln!(s, "#pagebreak(weak: true)\n= 存在壁量\n")?;
     writeln!(
@@ -356,7 +354,7 @@ fn placement_section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32)
     s.push_str("#pagebreak(weak: true)\n= 壁の配置(四分割法)\n\n");
     s.push_str(&format!(
         "濃い茶色が側端部分の床、黒い一点鎖線が屋内の範囲の端から 1/4 の線です。赤い形は検討する向きの耐力壁、丸囲みの数字は表の符号(図を通した番号)、寸法の単位は [mm] です。\
-         必要壁量は床面積 × #{}(階全体の値)、存在壁量は側端部分にある耐力壁の壁量の合計で、結果は「判定」の表にあります。\n\n",
+         必要壁量は、階全体で求めた #{} に側端部分の床面積を掛けた値、存在壁量は側端部分にある耐力壁の壁量の合計で、結果は「判定」の表にあります。\n\n",
         math("Lw")
     ));
     for (i, x) in w.balances.iter().enumerate() {
@@ -390,6 +388,45 @@ fn floor_area(
         b.report.paper.name,
         text(x.source.title)
     )
+}
+
+/// 風圧力に対する必要壁量。見付面積の図と、階と方向ごとの値の表。
+/// 入力した値を使うときも、確かめられるように、面の形から求めた値を並べる
+fn wind_quantity(s: &mut String, b: &Building, w: &WallQuantity, steps: &[&Step]) -> std::fmt::Result {
+    let (figure, scale) = plan::projection_plan(b, &w.projections);
+    writeln!(
+        s,
+        "#block(breakable: false, width: 100%, above: 1.6em, below: 1.6em)[*風圧力に対する必要壁量* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n\n\
+         必要壁量 = 見付面積 × 見付面積に乗じる値 {} [cm/m²]。見付面積は、外側の面(外壁、屋根、屋外床)の仕上げ面までの形を鉛直な面に投影し、重なる所を1度だけ数えます。\
+         青い範囲が1階、そのうち濃い所が2階の見付面積で、灰色は入れていない所です。図の縮尺は S=1/{scale}({}) です。\n\n{figure}\n",
+        text(bd_wood::PROJECTED.title),
+        b.wind_wall_quantity_per_area,
+        b.report.paper.name
+    )?;
+    writeln!(
+        s,
+        "#table(columns: (auto, auto, 1.5fr, 1fr, 1fr, 1fr), align: (x, y) => if x < 2 {{ center + horizon }} else {{ right + horizon }}, table.header([階], [方向], [数える範囲の下端 \\ (設計GLから) \\[mm\\]], [形から求めた \\ 見付面積 \\[m²\\]], [計算に使う \\ 見付面積 \\[m²\\]], [必要壁量 \\ \\[cm\\]]),"
+    )?;
+    for (i, storey) in b.storeys.iter().enumerate().rev() {
+        for p in &w.projections {
+            let found = bd_wood::ceil_text(p.areas[i].0, 3);
+            let used = match (storey.wind_area, p.direction) {
+                (None, _) => found.clone(),
+                (Some(a), Direction::X) => format!("{}(入力値)", a.x.0),
+                (Some(a), Direction::Y) => format!("{}(入力値)", a.y.0),
+            };
+            let name = direction(p.direction);
+            let id = format!("wind-{}{}", i + 1, name.to_lowercase());
+            let quantity = steps.iter().find(|x| x.id == id).map_or("—", |x| split_unit(&x.result).0);
+            writeln!(
+                s,
+                "[{}階], [{name}], [{}], [{found}], [{used}], [*{quantity}*],",
+                i + 1,
+                bd_wood::number(p.bottoms[i].0)
+            )?;
+        }
+    }
+    writeln!(s, ")]\n")
 }
 
 /// 結果を、値と、かっこ付きの単位に分ける
@@ -471,18 +508,6 @@ fn storey_table(s: &mut String, items: &[&Vec<&Step>]) -> std::fmt::Result {
         writeln!(s)?;
     }
     writeln!(s, ")\n")
-}
-
-fn step(s: &mut String, x: &Step) -> std::fmt::Result {
-    writeln!(
-        s,
-        "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}] \\\n#text(fill: sub)[#{}] \\\n#{} \\\n*#{}*]\n",
-        math(&x.title),
-        text(x.source.title),
-        math(&x.formula),
-        math(&format!("= {}", x.substitution)),
-        text(&format!("= {}", x.result))
-    )
 }
 
 fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt::Result {
@@ -802,7 +827,9 @@ mod tests {
         for (count, is_below) in [(3, false), (35, true)] {
             let mut f = grooved(count);
             let t = f.get_mut("project.toml").unwrap();
-            *t = t.replace("paper = \"A4\"", "paper = \"A4横\"").replace("\"auto\"", "\"1/100\"");
+            *t = t
+                .replace("paper = \"A4\"", "paper = \"A4横\"")
+                .replace("scale = \"auto\"", "scale = \"1/100\"");
             let s = body(&f);
             let below = |l: &str| l.starts_with("#table(") && l.contains("rows: 5.2mm");
             assert_eq!(s.lines().any(below), is_below, "{count}");
@@ -843,6 +870,27 @@ mod tests {
         // 低減も上限もない見本には、どちらの表も出さない
         let plain = body(&sample());
         assert!(!plain.contains("低減後の倍率") && !plain.contains("上限の出所"));
+    }
+
+    /// 見付面積を入力したときも、形から求めた値を並べる
+    #[test]
+    fn a_given_wind_area_is_shown_beside_the_found_one() {
+        let mut f = sample();
+        assert!(!body(&f).contains("(入力値)"));
+        let t = f.get_mut("project.toml").unwrap();
+        let from = r#"upper_layer = "小屋", wind_area = "auto""#;
+        assert_eq!(t.matches(from).count(), 1);
+        *t = t.replace(from, r#"upper_layer = "小屋", wind_area = { x = 7.6, y = 10 }"#);
+        let s = body(&f);
+        for row in [
+            "[2階], [X], [4700], [7.058], [7.6(入力値)], [*380.0*],",
+            "[2階], [Y], [4700], [9.170], [10(入力値)], [*500.0*],",
+            "[1階], [X], [1900], [17.827], [17.827], [*891.4*],",
+        ] {
+            assert!(s.contains(row), "{row}\n{s}");
+        }
+        let (_, warnings) = typeset::typeset(s).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     /// 階が並ぶ表は、1階を下に書く
@@ -895,7 +943,11 @@ mod tests {
         assert!(s.contains(row), "{s}");
         // 2階の壁を片側に寄せ、1階に倍率の和が 7 を超える所を作る
         let t = f.get_mut("project.toml").unwrap();
-        *t = t.lines().filter(|l| !l.starts_with("W25 ")).collect::<Vec<_>>().join("\n");
+        *t = t
+            .lines()
+            .filter(|l| !l.starts_with("W21 ") && !l.starts_with("W22 "))
+            .collect::<Vec<_>>()
+            .join("\n");
         let wall = |id: &str, side: &str| {
             format!(
                 "{id} = {{ spec = \"A\", from = [\"X5\", \"Y4\"], to = [\"X5\", \"Y5\"], bottom = \"1F土台\", top = \"2F梁\", side = \"{side}\" }}\n"
@@ -932,6 +984,8 @@ mod tests {
             "W24 ",
             "W27 ",
             "W28 ",
+            "S1 ",
+            "S2 ",
             "R1 = { role = \"屋根",
             "R2 = { role = \"屋根",
             "G1 = { role = \"外壁",
@@ -972,7 +1026,11 @@ mod tests {
             ("B2", "外壁", "外壁", wall(["X3", "Y1", "X3", "Y5"])),
             ("B3", "外壁", "外壁", wall(["X3", "Y5", "X1", "Y5"])),
         ] {
-            *t += &format!("{id} = {{ role = \"{role}\", dead_load = \"{load}\", outline = {outline} }}\n");
+            // 外皮の面には厚みが要る
+            let thickness = if role == "床" { "" } else { "thickness = 100, " };
+            *t += &format!(
+                "{id} = {{ role = \"{role}\", dead_load = \"{load}\", {thickness}outline = {outline} }}\n"
+            );
         }
         let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
         let w = bd_wood::wall_quantity(&b).unwrap();

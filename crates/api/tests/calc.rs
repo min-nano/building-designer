@@ -39,8 +39,16 @@ fn sample_matches_hand_calculation() {
     assert!(w.ok);
     // 下屋がなければ 0 で、「-0.00」とは書かない
     assert!(w.steps.iter().all(|s| !s.result.starts_with('-')));
-    // 風圧力 17.6×50 が地震力を上回る
-    near(w.judgements[0].required.0, 880.0);
+    // 風圧力が地震力を上回る。見付面積は scripts/hand_calc.py による
+    for (id, area) in [
+        ("wind-area-1x", 17.8267945711),
+        ("wind-area-1y", 19.9386487678),
+        ("wind-area-2x", 7.0579945711),
+        ("wind-area-2y", 9.1698487678),
+    ] {
+        near(value(&w, id), area);
+    }
+    near(w.judgements[0].required.0, 17.8267945711 * 50.0);
 }
 
 const ACTUAL: &str = "aggregation = \"actual\"";
@@ -76,11 +84,12 @@ fn an_overhang_is_added_to_the_first_storey() {
         *t = t.replace(&at_level(SQUARE, level), &at_level(wide, level));
     }
     let mut f = enclosed(f);
+    // 張り出しの裏の、下向きの外壁の重さも入る
     let w = ok(&f);
-    near(value(&w, "weight-1"), 77.240800);
+    near(value(&w, "weight-1"), 79.460108);
     near(value(&w, "weight-2"), 28.7277900);
-    near(value(&w, "seismic-1"), 788.1714285714286);
-    near(value(&w, "seismic-2"), 390.562262537);
+    near(value(&w, "seismic-1"), 810.8174285714285);
+    near(value(&w, "seismic-2"), 393.15782586732934);
     let t = f.get_mut("project.toml").unwrap();
     *t = t.replace(ACTUAL, RECTANGLE);
     let w = ok(&f);
@@ -330,11 +339,15 @@ fn stops_outside_the_supported_range() {
         r#"["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]]"#,
         r#"{ at = ["X5", "Y5", "2F梁"], offset = [0, 910, 0] }, { at = ["X1", "Y5", "2F梁"], offset = [0, 910, 0] }]"#,
     );
-    // 軒が上にかかるので、2階の床と1枚で書いた面では、バルコニーか外壁の位置の間違いか分からない
+    // 部屋の床の外は、バルコニーか、外壁の位置の間違いか分からない
     let a = analyze(&overhang);
     assert!(a.wall_quantity.is_none());
     assert_eq!((a.stops.len(), a.stops[0].item.as_str()), (1, "surfaces.F2"));
-    assert!(a.stops[0].message.contains("部屋の床とは面を分け"), "{}", a.stops[0].message);
+    assert!(
+        a.stops[0].message.contains("その範囲を別の面に分けて、role を屋外床にして"),
+        "{}",
+        a.stops[0].message
+    );
     let overhang = overhang.into_iter().map(|(n, t)| (n, t.replace(ACTUAL, RECTANGLE))).collect();
     let a = analyze(&overhang);
     assert!(a.wall_quantity.is_none());
@@ -386,5 +399,41 @@ F3 = { role = "床", offset = [0, 0, 1200], dead_load = "合板24", live_load = 
         assert!(a.diagnostics.is_empty() && a.wall_quantity.is_none(), "{:?}", a.diagnostics);
         assert_eq!((a.stops.len(), a.stops[0].item.as_str()), (1, item), "{:?}", a.stops);
         assert!(a.stops[0].message.contains(message), "{}", a.stops[0].message);
+    }
+}
+
+/// 見付面積は、入力した値があればそれを使い、形から求めた値を前提に並べる
+#[test]
+fn a_given_wind_area_is_used_and_compared() {
+    let from = "upper_layer = \"小屋\", wind_area = \"auto\"";
+    let f = edited("frame.toml", from, "upper_layer = \"小屋\", wind_area = { x = 7.6, y = 10 }");
+    let w = ok(&f);
+    let wind = |storey: usize| {
+        w.judgements.iter().filter(|j| j.storey == storey).map(|j| j.wind.0).collect::<Vec<_>>()
+    };
+    assert_eq!(wind(2), [380.0, 500.0]);
+    near(wind(1)[0], 17.8267945711 * 50.0);
+    assert!(w.steps.iter().all(|s| s.id != "wind-area-2x"));
+    let note = w.assumptions.iter().find(|a| a.contains("入力値を使っています")).unwrap();
+    assert!(
+        note.contains("2F は X方向 7.6、Y方向 10(形から求めると 7.06、9.17)") && !note.contains("1F"),
+        "{note}"
+    );
+    assert!(ok(&sample()).assumptions.iter().all(|a| !a.contains("入力値を使っています")));
+}
+
+/// 厚みを 0 とすれば、角を書いた面の投影になる。期待値は scripts/hand_calc.py による
+#[test]
+fn the_wind_area_grows_with_the_thickness() {
+    let mut f = sample();
+    let t = f.get_mut("surfaces.toml").unwrap();
+    *t = t
+        .replace("thickness = 103", "thickness = 0")
+        .replace("thickness = 130", "thickness = 0")
+        .replace("thickness = 12,", "thickness = 0,");
+    let w = ok(&f);
+    let areas = w.projections.iter().flat_map(|p| p.areas.iter().map(|a| a.0));
+    for (a, b) in areas.zip([16.32904, 6.13704, 18.4821, 8.2901]) {
+        near(a, b);
     }
 }

@@ -456,7 +456,7 @@ fn towers(offset: i32) -> Files {
         r#""小屋" = { beam_level = "RFL" }"#,
         "\"A小屋\" = { beam_level = \"RFL\" }\n\"B小屋\" = { beam_level = \"B軒\" }",
     );
-    let storey = r#"2F = { lower_layer = "2F床", upper_layer = "小屋", wind_area = { x = 7.6, y = 7.6 } }"#;
+    let storey = r#"2F = { lower_layer = "2F床", upper_layer = "小屋", wind_area = "auto" }"#;
     let of = |tower: &str| {
         storey.replace("2F = ", &format!("{tower}2F = ")).replace("小屋", &format!("{tower}小屋"))
     };

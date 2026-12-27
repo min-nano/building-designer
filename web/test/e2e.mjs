@@ -58,7 +58,7 @@ try {
   await settle(page);
   await shot(page, 'desktop');
   assert.match(await page.textContent('#result h2'), /足りています/);
-  assert.match(await page.textContent('#result table'), /880\.0/);
+  assert.match(await page.textContent('#result table'), /891\.4/);
 
   // 四分割法は、側端部分ごとに1行で、壁率比と判定を添える。1階Y方向は 910.0 と 591.5 cm
   const balance = () => page.locator('#balance tbody tr').evaluateAll((rows) => rows.map((r) => [...r.cells].map((c) => c.textContent)));
@@ -121,11 +121,11 @@ try {
 
   // 壁量が足りていても、壁が片側に寄っていれば知らせる。倍率の和が 7 を超える所は、上限をかけない値でも確かめる
   const extra = ['+X', '-X'].map((side, i) => `P${i} = { spec = "A", from = ["X5", "Y4"], to = ["X5", "Y5"], bottom = "1F土台", top = "2F梁", side = "${side}" }\n`);
-  await page.fill('#text', start.replace(/^W25 .*\n/m, '').replace('[walls]\n', `[walls]\n${extra.join('')}`));
-  assert.deepEqual(await page.locator('#result h2').allTextContents(), ['壁量は足りています', '壁の配置が偏っています(2階Y方向)']);
+  await page.fill('#text', start.replace(/^W2[12] .*\n/gm, '').replace('[walls]\n', `[walls]\n${extra.join('')}`));
+  assert.deepEqual(await page.locator('#result h2').allTextContents(), ['壁量は足りています', '壁の配置が偏っています(2階X方向)']);
   const rows = await balance();
   assert.deepEqual(rows.map((r) => r[0]).filter(Boolean), ['1階 X', '1階 Y', '1階 Y(倍率の上限なし)', '2階 X', '2階 Y']);
-  assert.deepEqual(rows[8].slice(3), ['0.0', '0.00', '0.00', 'NG']);
+  assert.deepEqual(rows.slice(6, 8).map((r) => r.slice(3)), [['455.0', '4.04', '0.00', 'NG'], ['0.0', '0.00', '', '']]);
   await page.fill('#text', start);
 
   // 斜めの部材は、同じ形でも role で呼び名が変わる
@@ -239,12 +239,12 @@ try {
     .replace('[members]\n', '[members]\nZ3 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], size = [120, 120] }\n'));
   assert.match(await page.textContent('#result'), /7\.00\(上限\)/);
 
-  // 外壁と屋根の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上は屋上とみなして前提に書き、外皮がなければ書くように知らせる
+  // 外壁と屋根の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上が屋外なので止め、外皮がなければ書くように知らせる
   const bare = start.slice(0, start.indexOf('# 外壁、屋根、間仕切壁\n'));
-  const wall = (id, [a, b], [c, d], [low, high]) => `${id} = { role = "外壁", dead_load = "外壁", outline = [["${a}", "${b}", "${low}"], ["${c}", "${d}", "${low}"], ["${c}", "${d}", "${high}"], ["${a}", "${b}", "${high}"]] }\n`;
+  const wall = (id, [a, b], [c, d], [low, high]) => `${id} = { role = "外壁", dead_load = "外壁", thickness = 100, outline = [["${a}", "${b}", "${low}"], ["${c}", "${d}", "${low}"], ["${c}", "${d}", "${high}"], ["${a}", "${b}", "${high}"]] }\n`;
   const round = [['X1', 'Y1'], ['X5', 'Y1'], ['X5', 'Y5'], ['X1', 'Y5']];
   const outer = [['1F土台', '2F梁'], ['2F梁', 'RFL']].flatMap((z, i) => round.map((p, k) => wall(`E${i}${k}`, p, round[(k + 1) % 4], z))).join('');
-  const hipped = round.map(([x, y], k) => `R${k}0 = { role = "屋根", dead_load = "瓦屋根", outline = [["${x}", "${y}", "RFL"], ["${round[(k + 1) % 4].join('", "')}", "RFL"], { at = ["X3", "Y3", "RFL"], offset = [0, 0, 728] }] }\n`).join('');
+  const hipped = round.map(([x, y], k) => `R${k}0 = { role = "屋根", dead_load = "瓦屋根", thickness = 100, outline = [["${x}", "${y}", "RFL"], ["${round[(k + 1) % 4].join('", "')}", "RFL"], { at = ["X3", "Y3", "RFL"], offset = [0, 0, 728] }] }\n`).join('');
   await page.fill('#text', `${bare}${outer}${hipped}`);
   await page.waitForFunction(() => /小屋裏の下 13\.25/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#result h2'), /足りています/);
@@ -255,21 +255,34 @@ try {
   const weight = async () => Number((await page.textContent('#step-weight-1 summary')).match(/([\d.]+) \[kN\]/)[1]);
   const unloaded = await weight();
   assert.match(await page.textContent('#result'), /1F、2F には間仕切壁が書かれていない/);
-  await page.fill('#text', `${bare}${outer}${hipped}${wall('P1', ['X1', 'Y3'], ['X5', 'Y3'], ['1F土台', 'RFL']).replaceAll('外壁', '間仕切壁')}`);
+  await page.fill('#text', `${bare}${outer}${hipped}${wall('P1', ['X1', 'Y3'], ['X5', 'Y3'], ['1F土台', 'RFL']).replaceAll('外壁', '間仕切壁').replace('thickness = 100, ', '')}`);
   await page.waitForFunction(() => /1F13\.250\.0010\.19/.test(document.getElementById('result').textContent));
   assert.ok(Math.abs(await weight() - unloaded - 0.3 * 3.64 * (2.7 + 2.8 / 2)) < 0.011); // 1階の下半分は入らない
   assert.equal(await page.evaluate(() => window.app.analysis().panels.filter((p) => p.role === '間仕切壁').length), 1);
   await settle(page);
   await shot(page, 'partition');
   await page.fill('#text', `${bare}${outer}`);
-  await page.waitForFunction(() => /屋上 13\.25/.test(document.getElementById('result').textContent));
-  assert.match(await page.textContent('#result'), /面 RF の 13\.25 m² は、上が屋外なので、屋上とみなしています/);
-  // 屋根を1枚だけ書き忘れたときは、屋上とみなさずに、開いている所を示して止める
+  await page.waitForFunction(() => /屋外\(下は屋内\) 13\.25/.test(document.getElementById('result').textContent));
+  assert.match(await page.textContent('#problems'), /surfaces\.RF.*上が屋外の所が 13\.25 m².*role を屋外床に/);
+  // 屋上なら屋外床と書けば計算でき、図にも描く
+  const terrace = bare.replace('RF = { role = "床", ', 'RF = { role = "屋外床", thickness = 50, ');
+  assert.notEqual(terrace, bare);
+  await page.fill('#text', `${terrace}${outer}`);
+  await page.waitForFunction(() => /屋外床 RF の 13\.25 m² は、屋上とみなしています/.test(document.getElementById('result').textContent));
+  assert.equal(await page.evaluate(() => window.app.analysis().panels.filter((p) => p.role === '屋外床').length), 1);
+  // 表と裏が逆の面は、名前を示して止め、裏の色で描く
+  const flipped = outer.replace(/^(E00 .*outline = \[)(\[.*?\]), (\[.*?\]), (\[.*?\]), (\[.*?\])\]/m, '$1$5, $4, $3, $2]');
+  assert.notEqual(flipped, outer);
+  await page.fill('#text', `${bare}${flipped}${hipped}`);
+  await page.waitForFunction(() => /surfaces\.E00.*表と裏が逆です/.test(document.getElementById('problems').textContent));
+  await settle(page);
+  await shot(page, 'reversed');
+  // 屋根を1枚だけ書き忘れたときは、開いている所を示して止める
   await page.fill('#text', `${bare}${outer}${hipped.replace(/^R00 .*\n/m, '')}`);
   await page.waitForFunction(() => /RF[^R]*13\.25開いている/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#problems'), /surfaces\.RF.*屋外とつながっています/);
   // 東の半分が平屋の建物。1階の必要壁量は、下屋の側端部分でも2階のある側と同じになる。壁量も配置も足りなければ、両方を知らせる
-  const level = (id, role, load, [x0, x1], z) => `${id} = { role = "${role}", dead_load = "${load}", outline = [["${x0}", "Y1", "${z}"], ["${x1}", "Y1", "${z}"], ["${x1}", "Y5", "${z}"], ["${x0}", "Y5", "${z}"]] }\n`;
+  const level = (id, role, load, [x0, x1], z) => `${id} = { role = "${role}", dead_load = "${load}",${role === '床' ? '' : ' thickness = 100,'} outline = [["${x0}", "Y1", "${z}"], ["${x1}", "Y1", "${z}"], ["${x1}", "Y5", "${z}"], ["${x0}", "Y5", "${z}"]] }\n`;
   const [west, east] = [['X1', 'X3'], ['X3', 'X5']];
   const upstairs = [['X1', 'Y1'], ['X3', 'Y1'], ['X3', 'Y5'], ['X1', 'Y5']];
   const leanTo = bare.replace(/^(W2\d|F2|RF) .*\n/gm, '')
