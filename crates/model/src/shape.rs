@@ -65,7 +65,7 @@ pub fn unit(a: Vec3) -> Vec3 {
 const Z: Vec3 = [0.0, 0.0, 1.0];
 
 /// 高さ `z` に天端をそろえて、柱や壁の上に載る横架材のせい。なければ 0。
-fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
+pub(crate) fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
     let top = |m: &Member| match m.alignment {
         Alignment::Top => m.from.height.z,
         Alignment::Center => m.from.height.z + Mm(m.size[1].0 / 2.0),
@@ -227,10 +227,10 @@ pub fn bars(b: &Building) -> Vec<Bar> {
     out
 }
 
-/// 外皮の面の形。厚さはない
+/// 外壁、屋根、間仕切壁の面の形。厚さはない
 #[derive(Debug, Clone, Serialize)]
 pub struct Panel {
-    /// 入力での場所(例 "envelope.S1")
+    /// 入力での場所(例 "surfaces.S1")
     pub item: String,
     #[serde(flatten)]
     pub place: Place,
@@ -244,7 +244,7 @@ pub struct Panel {
 
 pub fn panels(b: &Building) -> Vec<Panel> {
     let panel = |f: &Face| {
-        let (item, corners) = (format!("envelope.{}", f.id), f.corners());
+        let (item, corners) = (format!("surfaces.{}", f.id), f.corners());
         Panel {
             place: b.place(&item),
             item,
@@ -255,7 +255,7 @@ pub fn panels(b: &Building) -> Vec<Panel> {
             corners,
         }
     };
-    b.envelope.iter().map(panel).collect()
+    b.surfaces.iter().map(panel).collect()
 }
 
 /// 面を三角形に分ける。角の番号の組で返す

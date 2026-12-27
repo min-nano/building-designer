@@ -590,8 +590,8 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         return stops;
     }
     let Some(found) = &b.enclosure else {
-        let message = "外皮がありません。屋内の範囲は外皮で決めるので、外壁と屋根のすべての面を envelope に書いてください";
-        stops.push(("envelope".into(), message.into()));
+        let message = "外皮がありません。屋内の範囲は外皮で決めるので、外壁と屋根のすべての面を surfaces に書いてください";
+        stops.push(("surfaces".into(), message.into()));
         return stops;
     };
     let place = |p: bd_model::shape::Vec3| {
@@ -605,7 +605,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
                 let is_floor = at[2] <= b.layer_range(b.storeys[0].lower_layer)[1].0;
                 let hint = if is_floor { "。1階の床の書き忘れなら、土間なども床として floors に書いてください" } else { "" };
                 let message = format!("外皮が閉じていないので、{} が屋外とつながっています。{}に、面のない所があります{hint}", s.name, place(at));
-                ("envelope".into(), message)
+                ("surfaces".into(), message)
             }
             None => (
                 format!("storeys.{}", s.name),
@@ -618,9 +618,16 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     }
     for [a, other] in &found.overlaps {
         let message = format!(
-            "外皮の面 {other} と、同じ所で重なっています。重さを二重に数えるので、どちらかの範囲を直してください"
+            "面 {other} と、同じ所で重なっています。重さを二重に数えるので、どちらかの範囲を直してください"
         );
-        stops.push((format!("envelope.{a}"), message));
+        stops.push((format!("surfaces.{a}"), message));
+    }
+    for (id, area) in &found.partitions_outside {
+        let message = format!(
+            "間仕切壁のうち {} m² が、外壁の外、1階の床の下、屋根の上など、屋内でない所にあります。外壁なら role を外壁にし、間仕切壁なら範囲を直してください",
+            ceil_text(area.0, 2)
+        );
+        stops.push((format!("surfaces.{id}"), message));
     }
     for s in found.storeys.iter().filter(|s| s.has_slanted_edge) {
         let message = format!(
@@ -680,21 +687,21 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         }
         if some(f.open_below) {
             let message = format!(
-                "上が小屋裏で、真下が屋外の所が {} あります。下が屋内なら、1階の床か外壁の書き忘れです。軒の出やポーチの屋根なら、floors から除いて、envelope に屋根の面だけを書いてください",
+                "上が小屋裏で、真下が屋外の所が {} あります。下が屋内なら、1階の床か外壁の書き忘れです。軒の出やポーチの屋根なら、floors から除いて、surfaces に屋根の面だけを書いてください",
                 size(f.open_below)
             );
             stops.push((on(&f.id), message));
         }
         if let Some(area) = part(FloorUse::Terrace) {
             let message = format!(
-                "下が屋内で、上が屋外の所が {} あります。屋根の書き忘れなら、envelope に書いてください。屋上の重さの集計には、まだ対応していません{opening}",
+                "下が屋内で、上が屋外の所が {} あります。屋根の書き忘れなら、surfaces に書いてください。屋上の重さの集計には、まだ対応していません{opening}",
                 size(area)
             );
             stops.push((on(&f.id), message));
         }
         if let Some(area) = part(FloorUse::Outdoor) {
             let message = format!(
-                "上も下も屋外の所が {} あります。軒の出やポーチの屋根なら、floors から除いて、envelope に屋根の面だけを書いてください。バルコニーなど屋外の床の重さの集計には、まだ対応していません",
+                "上も下も屋外の所が {} あります。軒の出やポーチの屋根なら、floors から除いて、surfaces に屋根の面だけを書いてください。バルコニーなど屋外の床の重さの集計には、まだ対応していません",
                 size(area)
             );
             stops.push((on(&f.id), message));
@@ -718,7 +725,7 @@ fn assumptions(
 ) -> Vec<String> {
     let mut v: Vec<String> = [
         "確かめたのは壁量だけです。壁の配置(四分割法)、柱の小径、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。",
-        "屋内の範囲は、envelope に書いた外壁と屋根の面で囲まれた所です。床面積は、floors に書いた床のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
+        "屋内の範囲は、surfaces に書いた外壁と屋根の面で囲まれた所です。床面積は、floors に書いた床のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "見付面積は入力値です。各階の床から 1.35 m 以下を除き、上の階を含めた値かどうかは設計者が確かめてください。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",

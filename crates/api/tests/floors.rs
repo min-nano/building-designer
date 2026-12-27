@@ -48,10 +48,10 @@ fn each_floor_has_its_own_weight() {
     let w = ok(&halves(LOADS, r#"spec = "モルタル", live_load = "書庫", "#));
     assert!(mixed(&w));
     for (id, expected) in [
-        ("weight-1", 91.17731195811591),
-        ("weight-2", 33.50551595811591),
-        ("seismic-1", 930.380734266489),
-        ("seismic-2", 456.8023057196049),
+        ("weight-1", 91.77427195811592),
+        ("weight-2", 33.702075958115906),
+        ("seismic-1", 936.4721628379176),
+        ("seismic-2", 459.5548529808492),
     ] {
         let v = value(&w, id);
         assert!((v - expected).abs() < 1e-6 * expected, "{id}: {v} と {expected}");

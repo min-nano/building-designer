@@ -23,12 +23,12 @@ fn value(w: &WallQuantity, id: &str) -> f64 {
 #[test]
 fn sample_matches_hand_calculation() {
     let w = ok(&sample());
-    near(value(&w, "weight-1"), 77.99395995811591);
-    near(value(&w, "weight-2"), 33.50551595811591);
+    near(value(&w, "weight-1"), 78.5909199581159);
+    near(value(&w, "weight-2"), 33.702075958115906);
     near(value(&w, "ai-1"), 1.0);
-    near(value(&w, "ai-2"), 1.2873324334100742);
-    near(value(&w, "seismic-1"), 795.856734266489);
-    near(value(&w, "seismic-2"), 440.1299733777696);
+    near(value(&w, "ai-2"), 1.2878873823471007);
+    near(value(&w, "seismic-1"), 801.9481628379175);
+    near(value(&w, "seismic-2"), 442.9028406669495);
     let existing: Vec<f64> = w.judgements.iter().map(|j| j.existing.0).collect();
     // 1階X: 91×2.5×3 + 91×(2.5+2)、1階Y: 182×2.5×2 + 91×2.5 + 91×4
     for (a, b) in existing.iter().zip([1092.0, 1501.5, 910.0, 910.0]) {
@@ -77,10 +77,10 @@ fn an_overhang_is_added_to_the_first_storey() {
     }
     let mut f = enclosed(f);
     let w = ok(&f);
-    near(value(&w, "weight-1"), 80.189837);
-    near(value(&w, "weight-2"), 29.787494100000004);
-    near(value(&w, "seismic-1"), 818.2636428571428);
-    near(value(&w, "seismic-2"), 405.0874850982739);
+    near(value(&w, "weight-1"), 75.670777);
+    near(value(&w, "weight-2"), 28.1904441);
+    near(value(&w, "seismic-1"), 772.1507857142858);
+    near(value(&w, "seismic-2"), 383.10827040316644);
     let t = f.get_mut("project.toml").unwrap();
     *t = t.replace(ACTUAL, RECTANGLE);
     let w = ok(&f);
@@ -145,10 +145,10 @@ fn smaller_second_floor() {
     let expect = |f: &bd_api::Files| {
         let w = ok(&enclosed(f.clone()));
         near(value(&w, "area-2"), 48.0);
-        near(value(&w, "weight-1"), 223.89534285714285);
-        near(value(&w, "weight-2"), 69.35603142857143);
-        near(value(&w, "seismic-1"), 2284.6463556851313);
-        near(value(&w, "seismic-2"), 983.5697677910994);
+        near(value(&w, "weight-1"), 206.63819999999998);
+        near(value(&w, "weight-2"), 64.72746);
+        near(value(&w, "seismic-1"), 2108.55306122449);
+        near(value(&w, "seismic-2"), 915.6008176022115);
         assert!(!w.ok);
         // 下屋とみなした面と面積を書く
         assert!(w.assumptions.iter().any(|a| a.contains("2階の部屋とつながっていない 32.00 m² は、下屋")));

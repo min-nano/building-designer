@@ -9,3 +9,9 @@ except for the files listed below.
   Copyright 2014-2021 Adobe, with Reserved Font Name "Source"
   SIL Open Font License 1.1 (see assets/fonts/OFL.txt)
   These fonts are also embedded in the built programs and in the PDFs they write.
+
+The built browser version also contains:
+
+- fflate (https://github.com/101arrowz/fflate)
+  Copyright (c) Arjun Barrett
+  MIT License

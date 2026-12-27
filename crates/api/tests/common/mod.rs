@@ -52,7 +52,7 @@ pub fn enclosed(mut f: Files) -> Files {
     };
     let level = &b.levels[b.floors[0].height.level];
     let (grid_x, grid_y) = (&b.grid_x[0], &b.grid_y[0]);
-    let mut faces = String::from("[envelope]\n");
+    let mut faces = String::from("[surfaces]\n");
     let mut count = 0;
     let mut face = |role: &str, corners: [[f64; 3]; 4]| {
         let corner = |[x, y, z]: [f64; 3]| {
@@ -105,6 +105,6 @@ pub fn enclosed(mut f: Files) -> Files {
             }
         }
     }
-    f.insert("envelope.toml".into(), faces);
+    f.insert("surfaces.toml".into(), faces);
     f
 }

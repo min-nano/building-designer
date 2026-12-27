@@ -92,10 +92,10 @@ fn a_void_keeps_its_roof_and_outer_walls() {
                 ("ceiling-2", 3.64 * 3.64),
                 ("roof-area-2", 3.64 * 3.64),
                 ("wall-area-2", 4.0 * 3.64 * 2.7),
-                ("weight-1", 64.9408032),
-                ("weight-2", 24.7797732),
-                ("seismic-1", 662.661257143),
-                ("seismic-2", 334.865195338),
+                ("weight-1", 61.6993832),
+                ("weight-2", 23.8215432),
+                ("seismic-1", 629.585542857),
+                ("seismic-2", 321.023269554),
             ],
         );
         assert!(w.assumptions.iter().any(|a| a.contains("(吹抜け)が 3.31 m²")), "{:?}", w.assumptions);
@@ -130,10 +130,10 @@ fn walls_around_a_courtyard_are_outer_walls() {
     near(
         &w,
         &[
-            ("weight-1", 81.1000008),
-            ("weight-2", 28.3432968),
-            ("seismic-1", 827.551028571),
-            ("seismic-2", 390.965023679),
+            ("weight-1", 78.1898208),
+            ("weight-2", 27.3850668),
+            ("seismic-1", 797.855314286),
+            ("seismic-2", 377.558981267),
         ],
     );
     // 長方形と仮定する集計は外壁の長さを使わないので、加えていないことを書く
@@ -155,9 +155,9 @@ fn stops_where_faces_do_not_tell_what_a_place_is() {
     one(&faces(&[WHOLE], &[WEST], &[EAST]), "storeys.2F", "2F の床に、屋内の所がありません");
     // 1階の床が、土間などを除いて囲んでいる。どの集計でも、床面積から黙って除かない
     let mut hole = faces(&RING, &[WHOLE], &[WHOLE]);
-    hole.insert("envelope.toml".into(), faces(&[WHOLE], &[WHOLE], &[WHOLE])["envelope.toml"].clone());
+    hole.insert("surfaces.toml".into(), faces(&[WHOLE], &[WHOLE], &[WHOLE])["surfaces.toml"].clone());
     for f in [hole.clone(), rectangle(hole)] {
-        one(&f, "envelope", "1階の床の書き忘れなら");
+        one(&f, "surfaces", "1階の床の書き忘れなら");
     }
 }
 

@@ -43,14 +43,15 @@ export interface WallQuantity {
   steps: Step[]; floor_loads: FloorLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
   sources: Source[]; uncounted: string[]; assumptions: string[]; ok: boolean;
 }
-/** 外皮の面。triangles は corners の番号の組 */
+/** 外壁、屋根、間仕切壁の面。triangles は corners の番号の組 */
 export interface Panel {
-  item: string; file: string; line: number; path: string[]; id: string; role: '外壁' | '屋根';
+  item: string; file: string; line: number; path: string[]; id: string; role: '外壁' | '屋根' | '間仕切壁';
   corners: Vec3[]; triangles: [number, number, number][]; area: number;
 }
 /** 外皮から決めた屋内と屋外 */
 export interface Enclosure {
-  storeys: { name: string; floor: number; void: number }[];
+  /** partition は階の部屋の中、attic_partition はその上の小屋裏にある間仕切壁の面積 */
+  storeys: { name: string; floor: number; void: number; partition: number; attic_partition: number }[];
   floors: { id: string; parts: ['床' | '小屋裏の下' | '屋上' | '屋外', number][]; opening: Vec3 | null }[];
 }
 export interface GridLine { label: string; position: number }

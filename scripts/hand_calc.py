@@ -7,7 +7,9 @@ Rust の出力は読まない。式は docs/sources.md の資料から直接書�
 from math import ceil, sqrt
 
 ROOF, SOLAR, CEILING = 0.74, 0.0, 0.10
-OUTER, INSULATION, WINDOW, INNER = 0.60, 0.07, 0.40, 0.20
+OUTER, INSULATION, WINDOW = 0.60, 0.07, 0.40
+PARTITION = 0.30  # 間仕切壁。壁面あたり。実荷重だけに使う
+INNER = 0.20  # 内壁。床面積あたり。長方形と仮定するときだけに使う
 FLOOR, LIVE = 0.61, 0.60
 SLOPE, OPENING = 1.3, 0.09  # SLOPE(屋根面の面積の比)は、長方形と仮定するときだけに使う
 CO = 0.2
@@ -24,18 +26,22 @@ def actual(
     roof: tuple[float, float],
     ceiling: tuple[float, float],
     gable: tuple[float, float] = (0, 0),
-    heights: tuple[float, float] = (2.8, 2.7),
+    partition: tuple[float, float] = (0, 0),
+    attic: tuple[float, float] = (0, 0),
     h: float = 7.2,
     floor2: float | None = None,
 ) -> dict[str, float]:
     """実荷重の集計。それぞれ (1階, 2階) の順。
 
     floor は床面積、wall は階の部屋を囲む外壁、roof は階(と上の小屋裏)を覆う屋根の勾配なりの面積、
-    ceiling は上に部屋のない天井、gable は階の上の小屋裏を囲む外壁の面積 m²。heights は階高、h は建築物の高さ m。
+    ceiling は上に部屋のない天井、gable は階の上の小屋裏を囲む外壁、partition は階の間仕切壁、attic は階の上の小屋裏の間仕切壁の面積 m²。
+    h は建築物の高さ m。
     floor2 は2階の床と積載の重さの合計 kN で、床ごとに仕様と積載が違うときに与える
     """
-    walls = [shell(wall[i]) + INNER * floor[i] * heights[i] / 2.8 for i in (0, 1)]
-    tops = [roof[i] * (ROOF + SOLAR) + ceiling[i] * CEILING + shell(gable[i]) for i in (0, 1)]
+    walls = [shell(wall[i]) + PARTITION * partition[i] for i in (0, 1)]
+    tops = [
+        roof[i] * (ROOF + SOLAR) + ceiling[i] * CEILING + shell(gable[i]) + PARTITION * attic[i] for i in (0, 1)
+    ]
     w2 = tops[1] + walls[1] / 2
     if floor2 is None:
         floor2 = floor[1] * (FLOOR + LIVE)
@@ -73,21 +79,28 @@ STEEP = sqrt(1 + 0.4**2)  # 4寸勾配の伸び
 # 切妻。棟は X 方向で、軒とけらばの出は 0.455 m。妻壁は底辺 3.64 m、高さ 1.82×0.4 m の三角形が2つ
 SAMPLE = dict(
     floor=(S, S), wall=(E * 2.8, E * 2.7), roof=(0, 4.55 * 4.55 * STEEP), ceiling=(0, S),
-    gable=(0, 3.64 * 1.82 * 0.4),
+    gable=(0, 3.64 * 1.82 * 0.4), partition=(3.64 * 2.8, 3.64 * 2.7),
 )
 print("見本", actual(**SAMPLE))
 # 西半分は自重 0.61、積載 0.60。東半分は自重 1.10、積載 2.10
 print("見本の2階の東半分だけ、床の仕様と積載を変える", actual(**SAMPLE, floor2=S / 2 * 0.61 + S / 2 * 0.60 + S / 2 * 1.10 + S / 2 * 2.10))
-print("以下は、屋根を小屋梁面の高さの陸屋根とする")
+print("見本から間仕切壁を除く", actual(**{**SAMPLE, "partition": (0, 0)}))
+print(
+    "5寸勾配の切妻。棟の下に1階の床から屋根までの間仕切壁と、1階に斜め 45° の間仕切壁",
+    actual(
+        (S, S), (E * 2.8, E * 2.7), (0, 4.55 * 4.55 * sqrt(1.25)), (0, S), gable=(0, 3.64 * 0.91),
+        partition=(3.64 * 2.8 + 0.91 * sqrt(2) * 2.8, 3.64 * 2.7), attic=(0, 3.64 * 0.91),
+    ),
+)
+print("以下は、間仕切壁がなく、屋根を小屋梁面の高さの陸屋根とする")
 print("見本の平面", actual((S, S), (E * 2.8, E * 2.7), (0, S), (0, S)))
 print("1階 10×8、2階 6×8", actual((80, 48), (36 * 2.8, 28 * 2.7), (32, 48), (32, 48)))
 print("2階を東へ 0.91 m 張り出す", actual((S, 4.55 * 3.64), (E * 2.8, 16.38 * 2.7), (0, 4.55 * 3.64), (0, 4.55 * 3.64)))
 print(
     "半分を 1400 mm 上げるスキップフロア。1階は、床下に面する段差の壁も入る",
-    actual((S, S), (E * 2.8 + 3.64 * 1.4, E * 4.078 - E / 2 * 1.4), (0, S), (0, S), heights=(2.8, 4.078), h=8.6),
+    actual((S, S), (E * 2.8 + 3.64 * 1.4, E * 4.078 - E / 2 * 1.4), (0, S), (0, S), h=8.6),
 )
 print("見本の2階の半分を 300 mm 下げる", actual((S, S), (E * 2.8 - E / 2 * 0.3, E * 2.7 + E / 2 * 0.3), (0, S), (0, S)))
-print("同じ。平均を代表の高さとする", actual((S, S), (E * 2.8 - E / 2 * 0.3, E * 2.7 + E / 2 * 0.3), (0, S), (0, S), heights=(2.65, 2.85)))
 print("見本の2階に 1.82×1.82 の吹抜け", actual((S, S - V), (E * 2.8, E * 2.7), (0, S), (0, S)))
 print("同じ吹抜け、長方形と仮定", rectangle(S, S - V))
 RING = E + 4 * 1.82

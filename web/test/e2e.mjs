@@ -6,6 +6,7 @@ import { createReadStream, existsSync, readFileSync, readdirSync } from 'node:fs
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname } from 'node:path';
+import { strToU8, zipSync } from 'fflate';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const dist = `${import.meta.dirname}/../dist`;
@@ -28,7 +29,7 @@ const report = CoverageReport && new CoverageReport({
   outputDir: `${import.meta.dirname}/../coverage`,
   reports: ['lcovonly', 'console-details'],
   entryFilter: (e) => e.url.endsWith('/main.js'),
-  sourceFilter: (path) => !path.includes('/gen/'),
+  sourceFilter: (path) => !path.includes('/gen/') && !path.includes('node_modules/'),
   sourcePath: (path) => `web/${path.slice(path.indexOf('src/'))}`,
 });
 const startCoverage = async (page) => { if (report) await page.coverage.startJSCoverage(); };
@@ -221,19 +222,29 @@ try {
     .replace('[members]\n', '[members]\nZ3 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], size = [120, 120] }\n'));
   assert.match(await page.textContent('#result'), /7\.00\(上限\)/);
 
-  // 外皮の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上は屋上とみなして止め、外皮がなければ書くように知らせる
-  const bare = start.slice(0, start.indexOf('[envelope]'));
+  // 外壁と屋根の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上は屋上とみなして止め、外皮がなければ書くように知らせる
+  const bare = start.slice(0, start.indexOf('[surfaces]'));
   const wall = (id, [a, b], [c, d], [low, high]) => `${id} = { role = "外壁", outline = [["${a}", "${b}", "${low}"], ["${c}", "${d}", "${low}"], ["${c}", "${d}", "${high}"], ["${a}", "${b}", "${high}"]] }\n`;
   const round = [['X1', 'Y1'], ['X5', 'Y1'], ['X5', 'Y5'], ['X1', 'Y5']];
   const outer = [['1F土台', '2F梁'], ['2F梁', 'RFL']].flatMap((z, i) => round.map((p, k) => wall(`E${i}${k}`, p, round[(k + 1) % 4], z))).join('');
   const hipped = round.map(([x, y], k) => `R${k}0 = { role = "屋根", outline = [["${x}", "${y}", "RFL"], ["${round[(k + 1) % 4].join('", "')}", "RFL"], { at = ["X3", "Y3", "RFL"], offset = [0, 0, 728] }] }\n`).join('');
-  await page.fill('#text', `${bare}\n[envelope]\n${outer}${hipped}`);
+  await page.fill('#text', `${bare}\n[surfaces]\n${outer}${hipped}`);
   await page.waitForFunction(() => /小屋裏の下 13\.25/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#result h2'), /足りています/);
   assert.equal(await page.evaluate(() => window.app.analysis().panels.length), 12);
   await settle(page);
   await shot(page, 'envelope');
-  await page.fill('#text', `${bare}\n[envelope]\n${outer}`);
+  // 間仕切壁は、屋内の判定を変えずに、面積と重さに入る
+  const weight = async () => Number((await page.textContent('#step-weight-1 summary')).match(/([\d.]+) \[kN\]/)[1]);
+  const unloaded = await weight();
+  assert.match(await page.textContent('#result'), /1F、2F には間仕切壁が書かれていない/);
+  await page.fill('#text', `${bare}\n[surfaces]\n${outer}${hipped}${wall('P1', ['X1', 'Y3'], ['X5', 'Y3'], ['1F土台', 'RFL']).replace('外壁', '間仕切壁')}`);
+  await page.waitForFunction(() => /1F13\.250\.0010\.19/.test(document.getElementById('result').textContent));
+  assert.ok(Math.abs(await weight() - unloaded - 0.3 * 3.64 * (2.7 + 2.8 / 2)) < 0.011); // 1階の下半分は入らない
+  assert.equal(await page.evaluate(() => window.app.analysis().panels.filter((p) => p.role === '間仕切壁').length), 1);
+  await settle(page);
+  await shot(page, 'partition');
+  await page.fill('#text', `${bare}\n[surfaces]\n${outer}`);
   await page.waitForFunction(() => /屋上 13\.25/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#problems'), /floors\.RF.*上が屋外の所が 13\.25 m²/);
   await page.fill('#text', bare);
@@ -249,10 +260,10 @@ try {
 
   // ドラッグで回し、Shift を押すと動かす
   const middle = [canvas.x + canvas.width / 2, canvas.y + canvas.height / 2];
-  const drag = async (dx, dy) => {
-    await page.mouse.move(...middle);
+  const drag = async (dx, dy, from = middle) => {
+    await page.mouse.move(...from);
     await page.mouse.down();
-    await page.mouse.move(middle[0] + dx, middle[1] + dy, { steps: 4 });
+    await page.mouse.move(from[0] + dx, from[1] + dy, { steps: 4 });
     await page.mouse.up();
   };
   await page.click('button[data-angle=all]');
@@ -263,12 +274,24 @@ try {
   near(turned.y, home.y - 0.6);
   near(turned.p, home.p + 0.24);
   near(turned.d, home.d);
+  // 画面の端にある部材の上から回しても、画面の中心を軸にする
+  const edge = await page.evaluate(() => {
+    const { viewer, analysis } = window.app, c = document.getElementById('canvas');
+    const off = ([x, y]) => Math.hypot(x - c.clientWidth / 2, y - c.clientHeight / 2);
+    return analysis().bars.map((b) => viewer.locate(b)).reduce((a, b) => (off(b) > off(a) ? b : a));
+  });
+  assert.ok(Math.hypot(edge[0] - canvas.width / 2, edge[1] - canvas.height / 2) > 100, `端の部材 ${edge}`);
+  await drag(-60, 20, [canvas.x + edge[0], canvas.y + edge[1]]);
+  const again = await camera(page);
+  near(again.y, turned.y + 0.36);
+  near(again.p, turned.p + 0.12);
+  again.t.forEach((v, i) => near(v, home.t[i]));
   await page.keyboard.down('Shift');
   await drag(100, 0);
   await page.keyboard.up('Shift');
   const panned = await camera(page);
-  assert.deepEqual([panned.y, panned.p, panned.d], [turned.y, turned.p, turned.d]);
-  assert.ok(Math.hypot(...panned.t.map((v, i) => v - turned.t[i])) > 0.1);
+  assert.deepEqual([panned.y, panned.p, panned.d], [again.y, again.p, again.d]);
+  assert.ok(Math.hypot(...panned.t.map((v, i) => v - again.t[i])) > 0.1);
 
   // ホイールは拡大、トラックパッドの2本指は移動、ピンチは拡大。Safari のピンチと回転は gesture で届く
   const wheel = (...events) => page.evaluate((list) => {
@@ -308,6 +331,13 @@ try {
   // 1ページ分の指定でも、1回で動く量には上限がある
   await pause();
   near((await wheel({ deltaY: 1, deltaMode: 2 })).d, moved.d * Math.exp(120 * 0.0022));
+  // マウスの横向きのホイールでも拡大する。機器の種類を決めておけば、小さい値でもマウスとして扱う
+  await pause();
+  const paged = await camera(page);
+  near((await wheel({ deltaX: 3, deltaMode: 1 })).d, paged.d * Math.exp(54 * 0.0022));
+  await page.evaluate(() => { window.app.viewer.wheelDevice = 'mouse'; });
+  near((await wheel(small)).d, paged.d * Math.exp(57 * 0.0022));
+  await page.evaluate(() => { window.app.viewer.wheelDevice = 'auto'; });
 
   // キーで回す・拡大する・選択を外す
   await page.focus('#canvas');
@@ -317,6 +347,8 @@ try {
   const keyed = await camera(page);
   near(keyed.y, unkeyed.y - 13 * 0.006);
   near(keyed.d, unkeyed.d * 0.88);
+  await page.keyboard.press('-');
+  near((await camera(page)).d, keyed.d * 1.14);
 
   // 部材のダブルクリックで近づき、何もない所のダブルクリックで全体に戻る。Esc で選択を外す
   await page.click('button[data-angle=top]');
@@ -407,6 +439,114 @@ try {
   await page.click('#problems p button');
   assert.equal(await page.textContent('#tabs [aria-selected=true]'), 'project');
 
+  // 「開く」で選んだファイルは、拡張子が違っても捨てずに一覧に出す
+  await page.setInputFiles('#files', [{ name: 'WALLS.TOML', mimeType: 'text/plain', buffer: Buffer.from('a = 1\n') }]);
+  await page.waitForFunction(() => 'WALLS.TOML' in window.app.files());
+  await page.click('#undo');
+
+  // 改行が CRLF の入力でも、誤りの行をちょうど選ぶ
+  const crlf = good.replace('W2 = { spec = "A", from = ["X4", "Y1"]', 'W2 = { spec = "A", from = ["X9", "Y1"]').replaceAll('\n', '\r\n');
+  await page.setInputFiles('#files', [{ name: 'project.toml', mimeType: 'text/plain', buffer: Buffer.from(crlf) }]);
+  await page.waitForFunction(() => /X9/.test(document.getElementById('problems').textContent));
+  await page.click('#problems button');
+  assert.match(await page.evaluate(() => { const t = document.getElementById('text'); return t.value.slice(t.selectionStart, t.selectionEnd); }), /^W2 = .*X9.*\}$/);
+  await page.click('#undo');
+
+  // ZIP を開くと、サブフォルダのファイルもパスを保って読み込む
+  const raw = Object.fromEntries(readdirSync(parts).map((n) => [n, readFileSync(`${parts}/${n}`, 'utf8')]));
+  const nfd = 'パーツ'.normalize('NFD');
+  /** 1階をサブフォルダ `dir` に移した物件。import には `written` と書く */
+  const nested = (dir, written = dir) => {
+    const { 'floor-1.toml': floor, ...rest } = raw;
+    return { ...rest, 'project.toml': raw['project.toml'].replace('"floor-1.toml"', `"${written}/floor-1.toml"`), [`${dir}/floor-1.toml`]: floor };
+  };
+  const under = (dir, tree) => Object.fromEntries(Object.entries(tree).map(([n, t]) => [`${dir}/${n}`, t]));
+  const zip = (tree) => Buffer.from(zipSync(Object.fromEntries(Object.entries(tree).map(([n, t]) => [n, typeof t === 'string' ? strToU8(t) : t]))));
+  /** UTF-8 の印を外し、名前のバイトを `rename` で置き換える(長さは同じにする) */
+  const unflag = (buffer, rename = (b) => b) => {
+    const b = Buffer.from(buffer);
+    for (let i = 0; i < b.length - 4; i++) {
+      const [flag, length, at] = { 0x04034b50: [6, 26, 30], 0x02014b50: [8, 28, 46] }[b.readUInt32LE(i)] ?? [];
+      if (!flag) continue;
+      b.writeUInt16LE(b.readUInt16LE(i + flag) & ~2048, i + flag);
+      const name = b.subarray(i + at, i + at + b.readUInt16LE(i + length));
+      rename(Buffer.from(name)).copy(name);
+    }
+    return b;
+  };
+  const choose = (...list) => page.setInputFiles('#files', list.map(([name, buffer]) => ({ name, mimeType: 'application/octet-stream', buffer })));
+  const keys = () => page.evaluate(() => Object.keys(window.app.files()).sort());
+  const opens = async (buffer, floor) => {
+    await page.fill('#text', '');
+    await choose(['物件.zip', buffer]);
+    await page.waitForFunction((name) => window.app.analysis().files.includes(name), floor);
+    assert.equal((await keys()).length, 6);
+    assert.equal(await page.textContent('#result table'), before);
+    assert.equal(await page.textContent('#tabs [aria-selected=true]'), 'project');
+  };
+  await opens(zip(nested('パーツ')), 'パーツ/floor-1.toml');
+  // 1段下に入っていて、macOS の加えるファイルや、関係のないファイルがあってもよい
+  const extras = { '__MACOSX/物件/._project.toml': 'x', '物件/._roof.toml': 'x', '物件/図.png': 'x', '物件/../out.toml': 'x', 'other/walls.toml': 'x' };
+  await opens(zip({ ...under('物件', nested('パーツ')), ...extras }), 'パーツ/floor-1.toml');
+  // 名前が ./ で始まる ZIP
+  await opens(zip(under('.', nested('パーツ'))), 'パーツ/floor-1.toml');
+  // macOS の、印のない UTF-8 で濁点の分かれた名前。import も分かれた形なら、そのまま使う
+  await opens(unflag(zip(nested(nfd, 'パーツ'))), 'パーツ/floor-1.toml');
+  await opens(unflag(zip(nested(nfd))), `${nfd}/floor-1.toml`);
+  await opens(zip(nested(nfd, 'パーツ')), 'パーツ/floor-1.toml'); // 前に開いていた物件の書き方には左右されない
+  // Windows の、Shift_JIS の名前と \ の区切り。「表」は2バイト目が \ と同じ
+  const sjis = (b) => Buffer.from(b.toString('latin1').replace('ZZ/', '\x95\x5c\\'), 'latin1');
+  await opens(unflag(zip(nested('ZZ', '表')), sjis), '表/floor-1.toml');
+
+  // 保存すると ZIP になり、開き直すと同じ入力に戻る。1つのファイルなら project.toml のまま保存する
+  const saveInput = async () => {
+    const [d] = await Promise.all([page.waitForEvent('download'), page.click('#save')]);
+    return [d.suggestedFilename(), readFileSync(await d.path())];
+  };
+  await choose(['WALLS.TOML', Buffer.from('a = 1\n')]); // 計算に使わないファイルも失わない
+  await page.waitForFunction(() => 'WALLS.TOML' in window.app.files());
+  const inputs = await page.evaluate(() => window.app.files());
+  const archive = await saveInput();
+  assert.match(archive[0], /^見本.*\.zip$/);
+  await choose(['project.toml', Buffer.from(good)]);
+  await page.waitForFunction(() => Object.keys(window.app.files()).length === 1);
+  const [single, body] = await saveInput();
+  assert.deepEqual([single, body.toString()], ['project.toml', good]);
+  await choose(archive);
+  await page.waitForFunction(() => Object.keys(window.app.files()).length === 7);
+  assert.deepEqual(await page.evaluate(() => window.app.files()), inputs);
+
+  // 開けない ZIP は理由を示し、今の入力を変えない
+  /** 1つだけ入った ZIP の、目次の1か所を書き換える */
+  const patched = (at, write) => {
+    const b = zip({ 'project.toml': good });
+    write(b, b.indexOf(Buffer.from([0x50, 0x4b, 1, 2])) + at);
+    return b;
+  };
+  const stored = Buffer.from(zipSync({ 'project.toml': strToU8(good) }, { level: 0 }));
+  stored[stored.indexOf('"sample') + 1] ^= 1; // 文字としては読めるまま、1ビットだけ変わった入力
+  for (const [list, reason] of [
+    [[['a.zip', Buffer.from('ZIP ではない')]], /ZIP として読めません/],
+    [[['a.zip', zip({ 'a/walls.toml': 'a = 1' })]], /project\.toml がありません/],
+    [[['a.zip', zip({ ...under('A', raw), ...under('B', raw) })]], /2つ以上あります/],
+    [[['a.zip', zip({ ...raw, 'big.toml': new Uint8Array(10_000_001) })]], /大きすぎます/],
+    [[['a.zip', stored]], /project\.toml を取り出せません/],
+    [[['a.zip', patched(10, (b, i) => b.writeUInt16LE(12, i))]], /取り出せません/],
+    [[['a.zip', patched(8, (b, i) => b.writeUInt16LE(1, i))]], /パスワード/],
+    [[['a.zip', patched(0, (b, i) => b.writeUInt16LE(0, i))]], /ZIP として読めません/],
+    [[['a.zip', zip({ ...raw, 'a/b.toml': '', 'a\\b.toml': '' })]], /同じ名前のファイル a\/b\.toml/],
+    [[['a.zip', zip({ 'project.toml': Uint8Array.of(0x95, 0x5c) })]], /project\.toml は UTF-8/],
+    [[['project.toml', Buffer.from([0x95, 0x5c])]], /project\.toml は UTF-8/],
+    [[['memo.txt', Buffer.from('')]], /memo\.txt は \.toml でも/],
+    [[['a.zip', zip(raw)], ['b.toml', Buffer.from('')]], /1つだけ/],
+  ]) {
+    await page.evaluate(() => { document.getElementById('toast').textContent = ''; });
+    await choose(...list);
+    await page.waitForFunction(() => document.getElementById('toast').textContent);
+    assert.match(await page.textContent('#toast'), reason);
+    assert.deepEqual(await page.evaluate(() => window.app.files()), inputs);
+  }
+
   // ファイルを選ばずに閉じたときは、何も変えない
   const names = await page.evaluate(() => Object.keys(window.app.files()));
   await page.evaluate(() => document.getElementById('files').dispatchEvent(new Event('change')));
@@ -446,6 +586,8 @@ try {
   const phone = await open({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true, colorScheme: 'dark' });
   await settle(phone.page);
   await shot(phone.page, 'phone-model');
+  const buttons = await phone.page.locator('.actions button').evaluateAll((list) => list.map((b) => [b.offsetTop, b.scrollWidth <= b.clientWidth]));
+  assert.ok(buttons.every(([top, fits]) => fits && top === buttons[0][0]), '上のボタンは1行に並び、文字がはみ出さない');
   // 指1本で回すと離したあとも滑り、2本で広げると近づく。時刻を添えて、実行機の速さに左右されないようにする
   const cdp = await phone.page.context().newCDPSession(phone.page);
   const area = await phone.page.locator('#canvas').boundingBox();

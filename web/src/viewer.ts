@@ -9,10 +9,11 @@ export const LAYERS = [
   { name: '通り芯', color: '#8a8d88' },
   { name: '外壁', color: '#c9a58c' },
   { name: '屋根', color: '#7d8fb0' },
+  { name: '間仕切壁', color: '#9c8fc0' },
 ] as const;
 const LAYER_OF = { column: 0, beam: 1, diagonal: 3, panel: 2, brace: 3, device: 3, slab: 2 } as const;
 const GRID = 4;
-const PANEL = { 外壁: 5, 屋根: 6 } as const;
+const PANEL = { 外壁: 5, 屋根: 6, 間仕切壁: 7 } as const;
 const N = 13; // 箱1つの数値の数: 中心3、半分の寸法3、材軸3、せいの向き3、種類1
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -25,7 +26,7 @@ const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) 
 const VERTEX = `#version 300 es
 layout(location=0)in vec3 p;layout(location=1)in vec3 n;
 layout(location=2)in vec3 c;layout(location=3)in vec3 h;layout(location=4)in vec3 ax;layout(location=5)in vec3 az;layout(location=6)in float k;
-uniform mat4 V;uniform vec3 eye;uniform vec2 S;uniform vec3 K[7];uniform float hid[7];
+uniform mat4 V;uniform vec3 eye;uniform vec2 S;uniform vec3 K[${LAYERS.length}];uniform float hid[${LAYERS.length}];
 out vec3 vl;out float vd;flat out vec3 vh,vc;flat out float vs;out vec3 vn;
 void main(){vec3 ay=cross(az,ax);mat3 B=mat3(ax,ay,az);vec3 w=c+B*(p*h);int i=int(k+.5);
  vl=p*h;vh=h;vn=B*n;vd=distance(eye,w);float id=float(gl_InstanceID);vs=id>=S.x&&id<S.y?1.:0.;vc=K[i];
@@ -37,7 +38,7 @@ void main(){float l=.62+.3*max(dot(normalize(vn),normalize(vec3(.45,-.7,.9))),0.
  float line=(1.-smoothstep(.5*w,1.5*w,e))*clamp(t/w/3.,0.,1.)*.55;
  vec3 col=mix(vc,vec3(.85,.2,.1),vs*.8)*l;o=vec4(mix(col,vec3(.08),line),1);}`;
 
-// 外皮の面。中の部材が見えるように透かして塗り、輪郭は透かさずに描く
+// 外壁、屋根、間仕切壁の面。中の部材が見えるように透かして塗り、輪郭は透かさずに描く
 const PANEL_VERTEX = `#version 300 es
 layout(location=0)in vec3 p;uniform mat4 V;void main(){gl_Position=V*vec4(p,1);}`;
 const PANEL_FRAGMENT = `#version 300 es
@@ -75,7 +76,6 @@ export class Viewer {
   private running = false;
   private fly: { a: Camera; b: Camera; t0?: number } | null = null;
   private glide: { v: [number, number]; f: (x: number, y: number) => void; t: number } | null = null;
-  private pivot: Vec3 | null = null;
 
   constructor(private canvas: HTMLCanvasElement, private overlay: HTMLElement) {
     const gl = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' });
@@ -350,16 +350,13 @@ export class Viewer {
     this.cam.d = d1;
     this.cam.t = mix(mix(this.cam.t, r, ((nx * this.W) / this.H) * k), q, ny * k);
   }
-  /** 指やカーソルの下の部材を中心に回す */
+  /** 画面の中心(見ている点)を軸に回す。押した位置では軸を変えない */
   private turn = (dx: number, dy: number) => {
-    const P = this.pivot ?? this.cam.t, a = this.axes(), w = mix(P, this.cam.t, -1), c = [dot(a.r, w), dot(a.q, w), dot(a.d, w)] as const;
     this.cam.y -= dx * 0.006;
     this.cam.p = Math.min(1.5707, Math.max(-0.3, this.cam.p + dy * 0.006));
-    const n = this.axes();
-    this.cam.t = mix(mix(mix(P, n.r, -c[0]), n.q, -c[1]), n.d, -c[2]);
   };
 
-  private pick([nx, ny]: [number, number]): { bar: Bar; point: Vec3 } | null {
+  private pick([nx, ny]: [number, number]): Bar | null {
     const { d, r, q, e } = this.axes(), v = mix(mix(mix([0, 0, 0], d, -1), r, (nx * this.T * this.W) / this.H), q, ny * this.T);
     let best = Infinity, hit: Bar | null = null;
     this.bars.forEach((bar, i) => {
@@ -375,7 +372,7 @@ export class Viewer {
       });
       if (lo <= hi && lo < best) { best = lo; hit = bar; }
     });
-    return hit && { bar: hit, point: mix(e, v, best) };
+    return hit;
   }
 
   private listen() {
@@ -394,7 +391,7 @@ export class Viewer {
       stop();
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button });
       vel = [0, 0]; vt = e.timeStamp;
-      if (touches.size === 1) { moved = gliding ? 99 : 0; wasTwo = false; this.pivot = this.pick(this.at(e))?.point ?? null; } else { moved = 99; wasTwo = true; }
+      if (touches.size === 1) { moved = gliding ? 99 : 0; wasTwo = false; } else { moved = 99; wasTwo = true; }
     });
     cv.addEventListener('pointermove', (e) => {
       const o = touches.get(e.pointerId);
@@ -424,7 +421,7 @@ export class Viewer {
       touches.delete(e.pointerId);
       if (e.type !== 'pointerup') return;
       if (!touches.size && moved <= 6 && !o.button) {
-        const bar = this.pick(this.at(e))?.bar ?? null;
+        const bar = this.pick(this.at(e));
         if (e.timeStamp - tapT < 320 && Math.hypot(e.clientX - tapP[0]!, e.clientY - tapP[1]!) < 30) { tapT = 0; this.focus(bar); }
         else { tapT = e.timeStamp; tapP = [e.clientX, e.clientY]; }
         this.select(bar);
@@ -459,7 +456,7 @@ export class Viewer {
       if (e.ctrlKey) { this.zoom(Math.exp(limit(e.deltaY * k, 40) * 0.012), this.at(e)); this.draw(); return; }
       const g = this.wheelDevice === 'auto' ? guess(e) : this.wheelDevice;
       wheelT = e.timeStamp; seen = g;
-      if (g === 'pad' && e.altKey) { this.pivot = null; this.turn(-e.deltaX, -e.deltaY); }
+      if (g === 'pad' && e.altKey) this.turn(-e.deltaX, -e.deltaY);
       else if (g === 'pad') this.pan(-e.deltaX * k, -e.deltaY * k);
       else this.zoom(Math.exp(limit((e.deltaY || e.deltaX) * k, 120) * 0.0022), this.at(e));
       this.draw();
@@ -480,7 +477,7 @@ export class Viewer {
     gesture('gestureend', () => { last = null; });
     cv.addEventListener('keydown', (e) => {
       const step = ({ ArrowLeft: [-13, 0], ArrowRight: [13, 0], ArrowUp: [0, 10], ArrowDown: [0, -10] } as Record<string, [number, number]>)[e.key];
-      if (step) { e.preventDefault(); this.pivot = null; this.turn(...step); }
+      if (step) { e.preventDefault(); this.turn(...step); }
       else if (e.key === '+' || e.key === '-') this.zoom(e.key === '+' ? 0.88 : 1.14, [0, 0]);
       else if (e.key === 'Escape') { this.select(null); this.onSelect(null); }
       this.draw();
