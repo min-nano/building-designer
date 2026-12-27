@@ -42,7 +42,7 @@ inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m の�
 floor = 0.61               # G4 床の自重。床面積あたり
 live = 0.60                # P1 積載(地震用)。床面積あたり
 
-# 床の仕様と積載。floors の spec と live_load で、床ごとに選ぶ。actual だけで使う。重さは床面積あたり
+# 床の仕様と積載。surfaces の床の spec と live_load で、床ごとに選ぶ。actual だけで使う。重さは床面積あたり
 [floor_specs]
 "合板24" = { weight = 0.61 }   # weight は床の自重 G4
 

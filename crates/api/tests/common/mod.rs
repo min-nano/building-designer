@@ -20,6 +20,12 @@ pub fn edited(file: &str, from: &str, to: &str) -> Files {
     f
 }
 
+/// `[X通り, Y通り]` の並びに、床のレベルを書き足す
+#[allow(dead_code)]
+pub fn at_level(outline: &str, level: &str) -> String {
+    outline.replace("\"]", &format!("\", \"{level}\"]"))
+}
+
 /// 床と小屋梁面に合わせて、鉛直な外壁と陸屋根の外皮を書き直す。
 /// 平面を床の角で区切った升ごとに、いちばん下の床からいちばん上の面までを屋内とし、その境に面を置く。
 /// 上に面のない1階の床は、屋外になる

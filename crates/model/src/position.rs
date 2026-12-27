@@ -316,12 +316,6 @@ impl<'a> Table<'a> {
         self.found(key, frame.height(name, offset))
     }
 
-    /// レベルの名前だけを書く項目
-    pub fn level(&self, key: &str, frame: &Frame) -> Option<usize> {
-        let name = self.string(key)?;
-        self.found(key, frame.level(name))
-    }
-
     pub fn point(&self, key: &str, frame: &Frame) -> Option<Point> {
         let (names, offset) = self.anchor(key, &POINT)?;
         self.found(key, frame.point(names, offset))
@@ -359,25 +353,6 @@ impl<'a> Table<'a> {
                 None
             });
             Some(End { at: at?, height: height? })
-        };
-        array.iter().enumerate().map(read).collect()
-    }
-
-    /// 平面の位置の並び
-    pub fn points(&self, key: &str, frame: &Frame) -> Option<Vec<Point>> {
-        let Some(array) = self.required(key)?.as_array() else {
-            self.error(key, "[[\"X1\", \"Y1\"], [\"X5\", \"Y1\"], …] のように位置を並べてください");
-            return None;
-        };
-        let read = |(i, value): (usize, &'a Value)| {
-            let (names, offset) = match self.element(key, i, value) {
-                Some(t) => POINT.shifted(&t)?,
-                None => (POINT.names(self, key, value)?, [0.0; 2]),
-            };
-            frame.point(names, offset).unwrap_or_else(|m| {
-                self.error_at(key, value.span(), m);
-                None
-            })
         };
         array.iter().enumerate().map(read).collect()
     }

@@ -1,5 +1,5 @@
-[floors]
-F2 = { level = "2F梁", spec = "合板24", live_load = "居室", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
+[surfaces]
+F2 = { role = "床", spec = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }
 
 # 四隅の通し柱は floor-1.toml に書いてある
 [members]

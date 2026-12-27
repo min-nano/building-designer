@@ -10,7 +10,7 @@
 use crate::geometry::{edges, inside};
 use crate::shape::{Vec3, cross, length, sub};
 use crate::units::{Mm, SquareMeter};
-use crate::{Area, Building, End, Floor, Point, area};
+use crate::{Area, Building, Choice, End, Floor, Point, area};
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -54,6 +54,8 @@ pub struct Face {
     pub role: FaceRole,
     /// 角の位置(閉じる点は書かない)
     pub outline: Vec<End>,
+    /// 面に載せる積載。まだ集計しないので、実荷重の壁量計算は止める
+    pub live_load: Option<Choice>,
 }
 
 impl Face {

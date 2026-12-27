@@ -223,12 +223,12 @@ try {
   assert.match(await page.textContent('#result'), /7\.00\(上限\)/);
 
   // 外壁と屋根の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上は屋上とみなして止め、外皮がなければ書くように知らせる
-  const bare = start.slice(0, start.indexOf('[surfaces]'));
+  const bare = start.slice(0, start.indexOf('# 外壁、屋根、間仕切壁\n'));
   const wall = (id, [a, b], [c, d], [low, high]) => `${id} = { role = "外壁", outline = [["${a}", "${b}", "${low}"], ["${c}", "${d}", "${low}"], ["${c}", "${d}", "${high}"], ["${a}", "${b}", "${high}"]] }\n`;
   const round = [['X1', 'Y1'], ['X5', 'Y1'], ['X5', 'Y5'], ['X1', 'Y5']];
   const outer = [['1F土台', '2F梁'], ['2F梁', 'RFL']].flatMap((z, i) => round.map((p, k) => wall(`E${i}${k}`, p, round[(k + 1) % 4], z))).join('');
   const hipped = round.map(([x, y], k) => `R${k}0 = { role = "屋根", outline = [["${x}", "${y}", "RFL"], ["${round[(k + 1) % 4].join('", "')}", "RFL"], { at = ["X3", "Y3", "RFL"], offset = [0, 0, 728] }] }\n`).join('');
-  await page.fill('#text', `${bare}\n[surfaces]\n${outer}${hipped}`);
+  await page.fill('#text', `${bare}${outer}${hipped}`);
   await page.waitForFunction(() => /小屋裏の下 13\.25/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#result h2'), /足りています/);
   assert.equal(await page.evaluate(() => window.app.analysis().panels.length), 12);
@@ -238,15 +238,15 @@ try {
   const weight = async () => Number((await page.textContent('#step-weight-1 summary')).match(/([\d.]+) \[kN\]/)[1]);
   const unloaded = await weight();
   assert.match(await page.textContent('#result'), /1F、2F には間仕切壁が書かれていない/);
-  await page.fill('#text', `${bare}\n[surfaces]\n${outer}${hipped}${wall('P1', ['X1', 'Y3'], ['X5', 'Y3'], ['1F土台', 'RFL']).replace('外壁', '間仕切壁')}`);
+  await page.fill('#text', `${bare}${outer}${hipped}${wall('P1', ['X1', 'Y3'], ['X5', 'Y3'], ['1F土台', 'RFL']).replace('外壁', '間仕切壁')}`);
   await page.waitForFunction(() => /1F13\.250\.0010\.19/.test(document.getElementById('result').textContent));
   assert.ok(Math.abs(await weight() - unloaded - 0.3 * 3.64 * (2.7 + 2.8 / 2)) < 0.011); // 1階の下半分は入らない
   assert.equal(await page.evaluate(() => window.app.analysis().panels.filter((p) => p.role === '間仕切壁').length), 1);
   await settle(page);
   await shot(page, 'partition');
-  await page.fill('#text', `${bare}\n[surfaces]\n${outer}`);
+  await page.fill('#text', `${bare}${outer}`);
   await page.waitForFunction(() => /屋上 13\.25/.test(document.getElementById('result').textContent));
-  assert.match(await page.textContent('#problems'), /floors\.RF.*上が屋外の所が 13\.25 m²/);
+  assert.match(await page.textContent('#problems'), /surfaces\.RF.*上が屋外の所が 13\.25 m²/);
   await page.fill('#text', bare);
   await page.waitForFunction(() => !/外皮による/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#problems'), /外皮がありません/);
@@ -572,8 +572,8 @@ try {
   assert.ok(saved[0] === ifc.name && saved[1] > 10_000, String(saved));
 
   // 仕様と積載を同じファイルから取り込む床があれば、一緒に変わることを示す
-  const whole = '[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]', row = stock.match(/^F2 = .*$/m)[0];
-  const half = (id, a, b) => row.replace('F2 =', `${id} =`).replace('spec = "合板24", live_load = "居室"', 'import = "loads.toml"').replace(whole, whole.replaceAll('X1', a).replaceAll('X5', b));
+  const row = stock.match(/^F2 = .*$/m)[0];
+  const half = (id, a, b) => row.replace('F2 =', `${id} =`).replace('spec = "合板24", live_load = "居室"', 'import = "loads.toml"').replace(/outline.*/, (outline) => outline.replace(/X1|X5/g, (x) => (x === 'X1' ? a : b)));
   const shared = { 'project.toml': stock.replace(row, `${half('F2', 'X1', 'X3')}\n${half('F3', 'X3', 'X5')}`), 'loads.toml': 'spec = "合板24"\nlive_load = "居室"\n' };
   await page.setInputFiles('#files', Object.entries(shared).map(([name, text]) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) })));
   await page.waitForSelector('.shared');

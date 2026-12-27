@@ -1,6 +1,6 @@
 # 小屋梁面。外壁の線で囲む
-[floors]
-RF = { level = "RFL", outline = [["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]] }
+[surfaces]
+RF = { role = "床", outline = [["X1", "Y1", "RFL"], ["X5", "Y1", "RFL"], ["X5", "Y5", "RFL"], ["X1", "Y5", "RFL"]] }
 
 # 小屋の横架材
 [members]
