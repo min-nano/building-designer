@@ -1103,6 +1103,12 @@ fn inner_faces_are_weighed_one_side_at_a_time() {
     };
     let h = base().face("I", INNER, &slanted((1., 3.))).face("J", INNER, &slanted((3., 5.)));
     assert!(h.analyze().stops.is_empty(), "{:?}", h.analyze().stops);
+    // 屋根と同じ所で向きが逆なら、範囲でなく向きの誤りとして知らせる
+    let mut f = h.files();
+    let t = f.get_mut("surfaces.toml").unwrap();
+    *t = turned(t, "I");
+    let s = analyze(&f).stops;
+    assert!(s.len() == 1 && s[0].item == "surfaces.I" && s[0].message.contains("表と裏が逆です"), "{s:?}");
     let (same, inner) = judged(&h);
     assert_eq!(same, indoor);
     assert_near(&inner, &[0., 0., 0., squares(16.) * 1.25f64.sqrt()]);

@@ -1165,7 +1165,19 @@ impl Model {
                         && (o.at(center) - sheet.at(center)).abs() <= GAP
                 });
                 if !sheet.solid && outside[sides[0]].is_some() {
-                    faces[face].bare.0 += area;
+                    // 屋根や床に接する内壁では、その向こう側が屋内なら、表と裏が逆
+                    let stack = self.of_cell[space.cell].clone();
+                    let touches = |s: Option<usize>| {
+                        s.is_some_and(|s| (self.sheets[s].at(center) - sheet.at(center)).abs() <= GAP)
+                    };
+                    let behind = if sheet.is_up {
+                        (stack.start..=i).rev().find(|&k| !touches(self.spaces[k].below))
+                    } else {
+                        (i + 1..stack.end).find(|&k| !touches(self.spaces[k].above))
+                    };
+                    let is_reversed = behind.is_some_and(|k| outside[k].is_none());
+                    let found = &mut faces[face];
+                    (if is_reversed { &mut found.reversed } else { &mut found.bare }).0 += area;
                 }
                 if sheet.solid && !is_copy {
                     match sides.map(|i| outside[i].is_some()) {
