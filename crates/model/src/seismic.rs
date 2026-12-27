@@ -9,8 +9,8 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Aggregation {
-    /// 外壁の面積を、入力した外形と階高から求める
-    Outline,
+    /// 実荷重。外壁と屋根の重さを外皮の面の面積から、床と積載の重さを床ごとの面積から求める
+    Actual,
     /// 平面を決まった大きさの長方形とみなす。公開されている表計算ツールの方法
     Rectangle,
 }
@@ -32,7 +32,7 @@ pub struct Loads {
 #[derive(Debug, Clone)]
 pub enum Weights {
     /// 実荷重。床と積載は、床ごとに選ぶので [`crate::FloorSpec`] と [`crate::LiveLoad`] にある
-    Outline(PartWeights),
+    Actual(PartWeights),
     Rectangle(RectangleWeights),
 }
 
@@ -76,27 +76,27 @@ impl Loads {
     pub(crate) fn read(t: &Table) -> Option<Self> {
         const KEY: &str = "aggregation";
         let aggregation = t.string(KEY).and_then(|text| match text {
-            "outline" => Some(Aggregation::Outline),
+            "actual" => Some(Aggregation::Actual),
             "rectangle" => Some(Aggregation::Rectangle),
             _ => {
-                t.error(KEY, "\"outline\"(建物の外形から)か \"rectangle\"(長方形と仮定)で書いてください");
+                t.error(KEY, "\"actual\"(実荷重)か \"rectangle\"(長方形と仮定)で書いてください");
                 None
             }
         });
-        let [outline, rectangle] = ["outline", "rectangle"].map(|key| t.optional_table(key));
+        let [actual, rectangle] = ["actual", "rectangle"].map(|key| t.optional_table(key));
         let mut written = Vec::new();
-        written.extend(outline.is_some().then_some(Aggregation::Outline));
+        written.extend(actual.is_some().then_some(Aggregation::Actual));
         written.extend(rectangle.is_some().then_some(Aggregation::Rectangle));
         // 使わない方の表も、誤りは確かめる
-        let outline = outline.and_then(|t| {
+        let actual = actual.and_then(|t| {
             let parts = PartWeights::read(&t);
             t.finish();
-            parts.map(Weights::Outline)
+            parts.map(Weights::Actual)
         });
         let rectangle = rectangle.and_then(|t| RectangleWeights::read(&t).map(Weights::Rectangle));
         let aggregation = aggregation?;
         let (weights, table) = match aggregation {
-            Aggregation::Outline => (outline, "outline"),
+            Aggregation::Actual => (actual, "actual"),
             Aggregation::Rectangle => (rectangle, "rectangle"),
         };
         if !written.contains(&aggregation) && !t.is_broken() {

@@ -1,6 +1,6 @@
 //! 地震力に対する必要壁量。部位の面積あたりの重さを階ごとに集計して求める。
 //!
-//! 集計の仕方は2つ。建物の外形から求めるときは、外壁と屋根の重さを外皮の面の面積から求め、途中の値を丸めない。
+//! 集計の仕方は2つ。実荷重を拾うときは、外壁と屋根の重さを外皮の面の面積から求め、途中の値を丸めない。
 //! 長方形と仮定するときは、床面積だけを使い、表計算ツールと同じ段で切り上げる。
 
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
@@ -359,7 +359,7 @@ fn calculate(
         ));
     }
     let [w1, w2] = match weights {
-        Weights::Outline(l) => weights_by_envelope(l, floors, storeys, &mut steps),
+        Weights::Actual(l) => weights_by_envelope(l, floors, storeys, &mut steps),
         Weights::Rectangle(l) => weights_by_floor(l, storeys, &mut steps),
     };
 
@@ -454,7 +454,7 @@ fn sizes(b: &Building) -> [Storey; 2] {
 pub(crate) fn required(b: &Building, floors: &[FloorLoad]) -> (Vec<Step>, [WallCm; 2]) {
     let storeys = sizes(b);
     let height = match b.loads.aggregation {
-        Aggregation::Outline => b.height.0,
+        Aggregation::Actual => b.height.0,
         Aggregation::Rectangle => b.stack_height().0 / 1000.0,
     };
     let (steps, required) =
@@ -467,7 +467,7 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
     let mut v =
         vec!["荷重と開口の比は入力値です。仕様や形に合う値かどうかは設計者が確かめてください。".to_string()];
     v.push(match b.loads.aggregation {
-        Aggregation::Outline => {
+        Aggregation::Actual => {
             "外壁と屋根の重さは、envelope に書いた面の、勾配なりの面積から求めています。階の部屋を囲む外壁の重さは上下の階に半分ずつ、妻壁など小屋梁面の高さより上の外壁の重さは、その小屋裏を支える階にすべて入れています。面の種類は、重さの違い(外壁か屋根か)にだけ使っています。".into()
         }
         Aggregation::Rectangle => {
@@ -492,9 +492,9 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
     if has_void(&sizes(b)[1]) {
         let area = found.storeys[1].void.0;
         let weights = match b.loads.aggregation {
-            Aggregation::Outline => "2階の床面積に入れず、まわりの外壁と上の屋根の重さは加えています。",
+            Aggregation::Actual => "2階の床面積に入れず、まわりの外壁と上の屋根の重さは加えています。",
             Aggregation::Rectangle => {
-                "2階の屋根と外壁の重さを床面積だけから求める、表計算ツールと同じ式なので、吹抜けの分の外壁と屋根の重さが抜けて、必要壁量が小さく出ます。加えて求めるときは、建物の外形から集計する方法(outline)を使ってください。"
+                "2階の屋根と外壁の重さを床面積だけから求める、表計算ツールと同じ式なので、吹抜けの分の外壁と屋根の重さが抜けて、必要壁量が小さく出ます。加えて求めるときは、実荷重を拾う方法(actual)を使ってください。"
             }
         };
         v.push(format!("2階の屋内に、床のない所(吹抜け)が {area:.2} m² あります。{weights}吹抜けのまわりの床が力を伝えられるかと、2階分の高さの柱と壁は確かめていません。"));

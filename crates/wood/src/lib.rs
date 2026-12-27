@@ -658,7 +658,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             chosen.iter().filter(|(_, c)| c.is_some() != is_floor).map(|(key, _)| *key).collect();
         // 屋外の床は、書いてあってもなくても、下で止める
         let outdoor = part(FloorUse::Terrace).or(part(FloorUse::Outdoor)).is_some() || some(f.open_below);
-        if b.loads.aggregation == Aggregation::Outline && !keys.is_empty() && (is_floor || !outdoor) {
+        if b.loads.aggregation == Aggregation::Actual && !keys.is_empty() && (is_floor || !outdoor) {
             let keys = keys.join(" と ");
             let message = if let Some(area) = room {
                 format!(

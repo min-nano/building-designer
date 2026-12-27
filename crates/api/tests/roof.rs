@@ -46,7 +46,7 @@ fn faces(first: &[&str], second: &[&str], roof: &[&str]) -> Files {
 
 fn rectangle(mut f: Files) -> Files {
     let t = f.get_mut("project.toml").unwrap();
-    *t = t.replace(r#"aggregation = "outline""#, r#"aggregation = "rectangle""#);
+    *t = t.replace(r#"aggregation = "actual""#, r#"aggregation = "rectangle""#);
     f
 }
 

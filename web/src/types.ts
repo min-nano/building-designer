@@ -80,4 +80,4 @@ export interface Analysis {
   building: Building | null; bars: Bar[]; panels: Panel[]; wall_quantity: WallQuantity | null;
 }
 
-export type Aggregation = 'outline' | 'rectangle';
+export type Aggregation = 'actual' | 'rectangle';

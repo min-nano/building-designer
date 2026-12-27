@@ -23,8 +23,8 @@ fn points_at_the_wrong_line() {
     for (file, from, to, message) in [
         (
             "project.toml",
-            "[loads.outline]\nopening_ratio = 0.09       # 外壁の面積に対する開口の比\nroof = 0.74",
-            "[loads.outline]\nopening_ratio = 0.09\nrooof = 0.74",
+            "[loads.actual]\nopening_ratio = 0.09       # 外壁の面積に対する開口の比\nroof = 0.74",
+            "[loads.actual]\nopening_ratio = 0.09\nrooof = 0.74",
             "",
         ),
         ("project.toml", "standard_shear_coefficient = 0.2 ", "standard_shear_coefficient = 2.0 ", "範囲外"),
@@ -156,8 +156,8 @@ fn points_at_the_wrong_line() {
             // つづりの間違いは「知らない項目」と「足りない項目」の2件になる
             let a = analyze(&f);
             let m: Vec<_> = a.diagnostics.iter().map(|d| d.message.as_str()).collect();
-            assert!(m.iter().any(|m| m.contains("loads.outline.roof がありません")), "{m:?}");
-            assert!(m.iter().any(|m| m.contains("loads.outline.rooof") && m.contains("知らない")), "{m:?}");
+            assert!(m.iter().any(|m| m.contains("loads.actual.roof がありません")), "{m:?}");
+            assert!(m.iter().any(|m| m.contains("loads.actual.rooof") && m.contains("知らない")), "{m:?}");
         } else {
             let key = to.split([' ', '=']).next().unwrap();
             one(
@@ -306,7 +306,7 @@ fn wrong_wall_specs() {
 #[test]
 fn wrong_loads() {
     for (from, to, line, message) in [
-        (r#"aggregation = "outline""#, r#"aggregation = "actual""#, "aggregation", "rectangle"),
+        (r#"aggregation = "actual""#, r#"aggregation = "outline""#, "aggregation", "rectangle"),
         ("roof_area_ratio = 1.3", "roof_area_ratio = 0.9", "roof_area_ratio", "範囲外"),
         ("opening_ratio = 0.09", "opening_ratio = 9", "opening_ratio", "範囲外"),
         // N/m² で書いた間違い

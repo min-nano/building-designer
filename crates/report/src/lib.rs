@@ -184,7 +184,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
 /// 重さと、その集計の条件
 fn load_rows(weights: &Weights) -> Vec<(&'static str, String)> {
     let (aggregation, l, whole) = match weights {
-        Weights::Outline(l) => ("建物の外形から", l, None),
+        Weights::Actual(l) => ("実荷重", l, None),
         Weights::Rectangle(r) => ("長方形と仮定", &r.parts, Some(r)),
     };
     let mut rows = vec![("重さの集計", aggregation.to_string())];
@@ -557,10 +557,10 @@ mod tests {
     #[test]
     fn tells_how_the_weights_are_added() {
         let mut f = sample();
-        assert!(body(&f).contains("建物の外形から") && !body(&f).contains("長方形と仮定"));
+        assert!(body(&f).contains("実荷重") && !body(&f).contains("長方形と仮定"));
         let t = f.get_mut("project.toml").unwrap();
-        *t = t.replace("aggregation = \"outline\"", "aggregation = \"rectangle\"");
-        assert!(body(&f).contains("長方形と仮定") && !body(&f).contains("建物の外形から"));
+        *t = t.replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
+        assert!(body(&f).contains("長方形と仮定") && !body(&f).contains("実荷重"));
     }
 
     #[test]

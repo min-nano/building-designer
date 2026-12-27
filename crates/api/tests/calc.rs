@@ -41,13 +41,13 @@ fn sample_matches_hand_calculation() {
     near(w.judgements[0].required.0, 880.0);
 }
 
-const OUTLINE: &str = "aggregation = \"outline\"";
+const ACTUAL: &str = "aggregation = \"actual\"";
 const RECTANGLE: &str = "aggregation = \"rectangle\"";
 
 /// 期待値は、実物の表計算ツールに見本の値(屋根はツールの割増済みの 1000 N/m²)を入れた結果と床面積の積
 #[test]
 fn sample_matches_the_published_tool() {
-    let mut f = edited("project.toml", OUTLINE, RECTANGLE);
+    let mut f = edited("project.toml", ACTUAL, RECTANGLE);
     let t = f.get_mut("project.toml").unwrap();
     *t = t.replace("roof_area_ratio = 1.3", "roof_area_ratio = 1.0").replace("roof = 0.74", "roof = 1.00");
     let w = ok(&f);
@@ -82,7 +82,7 @@ fn an_overhang_is_added_to_the_first_storey() {
     near(value(&w, "seismic-1"), 818.2636428571428);
     near(value(&w, "seismic-2"), 405.0874850982739);
     let t = f.get_mut("project.toml").unwrap();
-    *t = t.replace(OUTLINE, RECTANGLE);
+    *t = t.replace(ACTUAL, RECTANGLE);
     let w = ok(&f);
     near(value(&w, "area-2"), 4.55 * 3.64);
     assert!(w.assumptions.iter().any(|a| a.contains("張り出しとみなして")));

@@ -82,7 +82,7 @@ fn near(w: &WallQuantity, id: &str, expected: f64) {
 }
 
 fn rectangle(mut f: Files) -> Files {
-    replace(&mut f, "project.toml", r#"aggregation = "outline""#, r#"aggregation = "rectangle""#);
+    replace(&mut f, "project.toml", r#"aggregation = "actual""#, r#"aggregation = "rectangle""#);
     f
 }
 
@@ -155,7 +155,7 @@ fn the_representative_levels_set_the_storey_height() {
         }
     }
     assert!(!ok(&sample()).assumptions.iter().any(|a| a.contains("層の代表の高さ")));
-    // 小屋の代表の高さを下げれば、固有周期に使う高さも下がる。外形から求めるときは、建築物の高さだけによる
+    // 小屋の代表の高さを下げれば、固有周期に使う高さも下がる。実荷重では、建築物の高さだけによる
     let mut f = sample();
     replace(
         &mut f,

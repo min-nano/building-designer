@@ -171,13 +171,13 @@ try {
   await page.fill('#text', start);
 
   // 重さの集計の仕方を選ぶと、入力の1項目だけが変わり、計算し直す
-  assert.equal(await page.inputValue('#aggregation'), 'outline');
+  assert.equal(await page.inputValue('#aggregation'), 'actual');
   await page.selectOption('#aggregation', 'rectangle');
-  assert.equal(await page.inputValue('#text'), start.replace('aggregation = "outline"', 'aggregation = "rectangle"'));
+  assert.equal(await page.inputValue('#text'), start.replace('aggregation = "actual"', 'aggregation = "rectangle"'));
   assert.match(await page.textContent('#step-lw-1 summary'), /床面積あたりの必要壁量 Lw1\d+ \[cm\/m²\]/);
   await shot(page, 'rectangle');
   assert.equal(await page.locator('#spec-F2').count(), 0); // 床ごとの仕様と積載は使わない
-  await page.selectOption('#aggregation', 'outline');
+  await page.selectOption('#aggregation', 'actual');
   assert.equal(await page.inputValue('#text'), start);
 
   // 重さの表がない集計の仕方は選べず、足りない表を示す
@@ -187,10 +187,10 @@ try {
   await page.fill('#text', start);
 
   // 切り替えた先で計算が止まっても、元の集計の仕方に戻せる
-  const unchosen = start.replace('spec = "合板24", live_load = "居室", ', '').replace('aggregation = "outline"', 'aggregation = "rectangle"');
+  const unchosen = start.replace('spec = "合板24", live_load = "居室", ', '').replace('aggregation = "actual"', 'aggregation = "rectangle"');
   await page.fill('#text', unchosen);
   assert.match(await page.textContent('#result h2'), /壁量は足りています/);
-  await page.selectOption('#aggregation', 'outline');
+  await page.selectOption('#aggregation', 'actual');
   assert.match(await page.textContent('#result h2'), /計算していません/);
   await page.selectOption('#aggregation', 'rectangle');
   assert.equal(await page.inputValue('#text'), unchosen);

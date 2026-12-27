@@ -149,7 +149,7 @@ function drawMember() {
 // ---- 重さの集計の仕方 ----
 function loadAggregation(): HTMLElement {
   const { aggregation: now, written } = analysis.building!.loads, place = analysis.aggregation_place!;
-  const options: [Aggregation, string][] = [['outline', '建物の外形から'], ['rectangle', '長方形と仮定(表計算ツールの方法)']];
+  const options: [Aggregation, string][] = [['actual', '実荷重(外皮と床の実際の面積から)'], ['rectangle', '長方形と仮定(表計算ツールの方法)']];
   const select = el('select', { id: 'aggregation' }, ...options.map(([value, name]) => {
     const ready = written.includes(value);
     return el('option', { value, selected: value === now, disabled: !ready }, ready ? name : `${name}。[loads.${value}] に重さがありません`);

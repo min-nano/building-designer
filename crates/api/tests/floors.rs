@@ -148,7 +148,7 @@ fn a_choice_knows_where_it_is_written() {
 fn one_input_serves_both_aggregations() {
     let rectangle = |mut f: Files| {
         let t = f.get_mut("project.toml").unwrap();
-        *t = t.replace("aggregation = \"outline\"", "aggregation = \"rectangle\"");
+        *t = t.replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
         f
     };
     let plain = ok(&rectangle(sample()));
@@ -177,10 +177,10 @@ fn a_table_is_needed_only_for_the_chosen_aggregation() {
         let start = t.find(&format!("[loads.{table}]\n")).unwrap();
         let end = start + t[start..].find("\n\n").unwrap();
         t.replace_range(start..end, "");
-        *t = t.replace("aggregation = \"outline\"", &format!("aggregation = \"{chosen}\""));
+        *t = t.replace("aggregation = \"actual\"", &format!("aggregation = \"{chosen}\""));
         analyze(&f)
     };
-    for (table, other) in [("outline", "rectangle"), ("rectangle", "outline")] {
+    for (table, other) in [("actual", "rectangle"), ("rectangle", "actual")] {
         let a = without(table, other);
         assert!(a.diagnostics.is_empty() && a.wall_quantity.is_some(), "{:?}", a.diagnostics);
         let d = without(table, table).diagnostics;
