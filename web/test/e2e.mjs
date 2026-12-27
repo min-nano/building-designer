@@ -442,6 +442,10 @@ try {
     await page.setInputFiles('#folder', folder);
     await page.waitForFunction((name) => window.app.analysis().files.includes(name), `${'パーツ'.normalize('NFD')}/floor-1.toml`);
     assert.equal(await page.textContent('#result table'), before);
+    // 前に開いていた物件の書き方には左右されない
+    writeFileSync(`${folder}/project.toml`, entry);
+    await page.setInputFiles('#folder', folder);
+    await page.waitForFunction(() => window.app.analysis().files.includes('パーツ/floor-1.toml'));
     await page.setInputFiles('#folder', `${folder}/${'パーツ'.normalize('NFD')}`);
     await page.waitForFunction(() => /直下に project\.toml がありません/.test(document.getElementById('toast').textContent));
     assert.equal(await page.evaluate(() => Object.keys(window.app.files()).length), 6);

@@ -335,7 +335,8 @@ async function read(input: HTMLInputElement): Promise<Files | null> {
   try {
     const read = await Promise.all(list.map(async (f) => [f.webkitRelativePath.split('/').slice(1).join('/') || f.name, await f.text()] as const));
     // macOS では濁点などが分かれた名前になることがある。その形で import に書かれていなければ、ふつうに打つ文字の形にそろえる
-    const texts = [...read.map(([, body]) => body), ...Object.values(files)];
+    // project.toml を含むときは今の物件と入れ替わるので、今の物件の書き方は見ない
+    const texts = [...read.map(([, body]) => body), ...(read.some(([name]) => name === ENTRY) ? [] : Object.values(files))];
     return Object.fromEntries(read.map(([name, body]) => [texts.some((t) => t.includes(name)) ? name : name.normalize('NFC'), body]));
   } catch (e) {
     toast(`ファイルを読めませんでした: ${(e as Error).message}`);
