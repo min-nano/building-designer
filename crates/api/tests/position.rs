@@ -182,4 +182,25 @@ fn wrong_offsets_are_reported() {
     let a = analyze(&f);
     assert_eq!(a.diagnostics.len(), 1, "{:?}", a.diagnostics);
     assert!(a.diagnostics[0].message.starts_with("surfaces.F2.outline[0].offset: "));
+    // 壁の端のずれは、高さのない2つ
+    let w1 = r#"W1 = { spec = "A", from = ["X1", "Y1"], "#;
+    let shifted = r#"W1 = { spec = "A", from = { at = ["X1", "Y1"], offset = [455, 0, 0] }, "#;
+    let a = analyze(&edited("floor-1.toml", w1, shifted));
+    assert_eq!(a.diagnostics.len(), 1, "{:?}", a.diagnostics);
+    assert!(a.diagnostics[0].message.contains("from.offset: [455, 0] のように X、Y"), "{:?}", a.diagnostics);
+    // 位置を、並びでなく見出しの付いた表で書く
+    let mut f = sample();
+    *f.get_mut("floor-2.toml").unwrap() += r#"
+[members.G9]
+role = "床大梁"
+alignment = "top"
+size = [120, 120]
+to = ["X3", "Y5", "2F梁"]
+[members.G9.from.at]
+x = "X3"
+"#;
+    let a = analyze(&f);
+    assert_eq!(a.diagnostics.len(), 1, "{:?}", a.diagnostics);
+    assert!(a.diagnostics[0].message.starts_with("members.G9.from.at: "), "{:?}", a.diagnostics);
+    assert!(a.diagnostics[0].message.contains("のように書いてください"), "{:?}", a.diagnostics);
 }
