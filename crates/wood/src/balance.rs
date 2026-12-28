@@ -162,7 +162,8 @@ pub(crate) fn balances(
                 let cover = cover(&half);
                 let within: Region = [cover.as_slice()].into_iter().collect();
                 let parts = Area::of([&floor, &within], |[a, b]| a && b).rectangles();
-                let area = SquareMeter(parts.iter().map(|r| r.area().0).sum());
+                // 床がないときに、負の 0 にしない
+                let area = SquareMeter(parts.iter().fold(0.0, |sum, r| sum + r.area().0));
                 // 2階の外壁の、数 mm のずれの分は、2階がかかっているとみなさない
                 let upstairs = Area::of([&b.indoor(1), &within], |[a, b]| a && b).rectangles();
                 let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > GAP);

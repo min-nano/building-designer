@@ -178,6 +178,8 @@ fn a_side_without_a_floor_is_ng_with_a_reason() {
     // 端は吹抜けを含む屋内の範囲から測る
     near(x.sides[0].half.at.0, 910.0);
     assert!(x.sides[0].parts.is_empty() && !x.ok && !w.ok);
+    // 計算書で -0.00 と書かれないように、負の 0 にしない
+    assert_eq!([x.sides[0].area.0, x.sides[0].required.0].map(|v| v.to_string()), ["0", "0"]);
     assert_eq!((x.checks[0].sufficiency[0], x.checks[0].ratio), (None, None));
     assert!(w.assumptions.iter().any(|a| a.starts_with("2階の左 の側端部分には床がなく")));
 }

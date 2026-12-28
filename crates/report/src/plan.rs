@@ -9,7 +9,7 @@ mod balance;
 mod projection;
 
 pub use area::area_plan;
-pub use balance::{balance_areas, balance_plan, on_paper};
+pub use balance::{balance_plan, balance_required, on_paper, per_area_text};
 pub use projection::projection_plan;
 
 use crate::direction;

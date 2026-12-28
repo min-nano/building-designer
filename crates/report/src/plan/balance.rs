@@ -1,4 +1,4 @@
-//! 壁の配置(四分割法)の図の中身と、側端部分の床面積の表。割り付けは存在壁量の図と同じ。
+//! 壁の配置(四分割法)の図の中身と、側端部分の必要壁量の表。割り付けは存在壁量の図と同じ。
 //! 値は [`bd_wood::Balance`] のもので、ここでは計算しない。
 
 use super::area::{DIVISION, label, mark};
@@ -20,8 +20,6 @@ pub(super) const REST: &str = "#f4f4f4";
 const QUARTER: Pen = Pen(LineWidth::Medium, "#000000", Dash::Chain);
 /// 1/4 の線が、平面の端から寸法線の側へ出る長さ mm
 const MARK_GAP: f64 = 3.0;
-/// 床面積の表どうしの間 mm
-const GAP: f64 = 8.0;
 
 /// 紙の上の並び。平面図で上から、左から
 pub fn on_paper(x: &Balance) -> [&BalanceSide; 2] {
@@ -149,39 +147,96 @@ pub(super) fn quarters(c: &mut Canvas, content: &Content, plane: &Plane, labels:
     Ok(())
 }
 
-/// 側端部分の床面積の表。X方向とY方向を左右に並べる
-pub fn balance_areas(w: &WallQuantity, storey: usize) -> String {
-    let tables = of_storey(w, storey).iter().map(|x| {
-        let row = |side: &BalanceSide| {
-            let mut rows: Vec<[String; 4]> = parts(w, storey)
-                .filter(|(_, other, ..)| std::ptr::eq(*other, side))
-                .map(|(_, _, r, mark)| {
-                    let [x, y] = r.size().map(meters);
-                    [String::new(), mark, format!("{x} × {y}"), format!("{:.4}", r.area().0)]
-                })
-                .collect();
-            if rows.len() != 1 {
-                let name = if rows.is_empty() { "床なし" } else { "合計" };
-                rows.push([String::new(), String::new(), name.into(), format!("{:.4}", side.area.0)]);
-            }
-            rows[0][0] = side.name.into();
-            rows
-        };
-        let rows: Vec<[String; 4]> = on_paper(x).into_iter().flat_map(row).collect();
-        table(x.direction, &rows)
+/// 側端部分の必要壁量の表。行を左から、床面積 × Lw = 必要壁量 と読めるように並べる。
+/// 長方形が2つ以上の側端部分は、合計の行で掛ける
+pub fn balance_required(w: &WallQuantity, storey: usize) -> String {
+    let line = format!("{}mm + rgb(\"{}\")", LEADER.0.mm(), LEADER.1);
+    let heads = REQUIRED.map(|lines| {
+        let lines: Vec<String> = lines.iter().map(|t| typeset::math(t)).collect();
+        format!("strong(text(size: {SMALL_TEXT}pt, {}))", lines.join(" + linebreak() + "))
     });
-    let tables: Vec<String> = tables.collect();
-    format!("#grid(columns: {}, column-gutter: {GAP}mm, {})\n", tables.len(), tables.join(", "))
+    let mut cells = Vec::new();
+    for x in of_storey(w, storey) {
+        let sides = on_paper(x).map(|side| rows(w, storey, side));
+        cells.push(format!(
+            "table.cell(rowspan: {}, fill: rgb(\"{}\"), {})",
+            sides.iter().map(Vec::len).sum::<usize>(),
+            side_floor(x.direction),
+            plain(TEXT, &format!("{}方向", direction(x.direction)))
+        ));
+        for (side, rows) in on_paper(x).into_iter().zip(sides) {
+            cells.push(format!("table.cell(rowspan: {}, {})", rows.len(), plain(TEXT, side.name)));
+            cells.extend(rows.into_iter().flatten());
+        }
+    }
+    format!(
+        "#table(columns: {}, inset: (x: 2mm, y: 1.2mm), align: (x, y) => (if x in (4, 8) {{ right }} else if x in (5, 6, 7) {{ center }} else {{ left }}) + horizon, stroke: (x, y) => if y > 0 {{ (bottom: {line}) }},\ntable.header({}),\n{})\n",
+        REQUIRED.len(),
+        heads.join(", "),
+        cells.join(", ")
+    )
 }
 
-fn table(d: Direction, rows: &[[String; 4]]) -> String {
-    let line = format!("{}mm + rgb(\"{}\")", LEADER.0.mm(), LEADER.1);
-    let heads =
-        [format!("{}方向", direction(d)), "符号".into(), "幅 [m] × 奥行 [m]".into(), "面積 [m²]".into()];
-    let strong = heads.map(|t| format!("strong({})", plain(SMALL_TEXT, &t))).join(", ");
-    let cells = rows.iter().flatten().map(|t| plain(TEXT, t)).collect::<Vec<_>>().join(", ");
-    format!(
-        "table(columns: 4, inset: (x: 2mm, y: 1.2mm), align: (left + horizon, left + horizon, left + horizon, right + horizon), stroke: (x, y) => if y > 0 {{ (bottom: {line}) }}, fill: (x, y) => if y == 0 and x == 0 {{ rgb(\"{}\") }},\ntable.header({strong}), {cells})",
-        side_floor(d)
-    )
+/// 必要壁量の表の見出し。床面積から右は、式として読める。2つ並べたものは、2行に分けて書く
+const REQUIRED: [&[&str]; 9] = [
+    &["方向"],
+    &["側端部分"],
+    &["符号"],
+    &["幅 [m] × 奥行 [m]"],
+    &["床面積 [m²]"],
+    &["×"],
+    &["床面積あたりの必要壁量", "Lw [cm/m²]"],
+    &["="],
+    &["必要壁量 [cm]"],
+];
+/// 平屋とみなして求めた値に添える文字と、値との間 mm
+const ONE_STOREY: &str = "平屋";
+const NOTE_GAP: f64 = 1.2;
+
+/// 必要壁量の表に書く、床面積あたりの必要壁量。表の数字で掛け算を確かめられるように、ほかの表より細かく、小数第4位まで書く。
+/// 小数第2位までで言い切れる値(表計算ツールと同じ式では整数)は、ほかの表と同じに書く
+pub fn per_area_text(v: f64) -> String {
+    let long = ceil_text(v, 4);
+    match long.strip_suffix("00") {
+        Some(short) => short.to_string(),
+        None => long,
+    }
+}
+
+/// 側端部分1つの行。符号から右の欄を、行ごとに並べる
+fn rows(w: &WallQuantity, storey: usize, side: &BalanceSide) -> Vec<Vec<String>> {
+    let empty = || "[]".to_string();
+    let area = |v: f64| plain(TEXT, &format!("{v:.4}"));
+    let required = format!("strong({})", plain(TEXT, &ceil_text(side.required.0, 1)));
+    if side.parts.is_empty() {
+        // 掛ける床がないので、式にしない
+        let name = plain(TEXT, "床なし");
+        return vec![vec![empty(), name, area(side.area.0), empty(), empty(), empty(), required]];
+    }
+    let per_area = plain(TEXT, &per_area_text(side.per_area));
+    let per_area = if side.is_one_storey {
+        // 値を欄の中央から動かさないように、見えない同じ文字を反対側に置く
+        let note = plain(SMALL_TEXT, ONE_STOREY);
+        format!("{note} + h({NOTE_GAP}mm) + {per_area} + h({NOTE_GAP}mm) + hide({note})")
+    } else {
+        per_area
+    };
+    let product = [plain(TEXT, "×"), per_area, plain(TEXT, "="), required];
+    let own = parts(w, storey).filter(|(_, other, ..)| std::ptr::eq(*other, side));
+    let mut rows: Vec<Vec<String>> = own
+        .map(|(_, _, r, mark)| {
+            let [x, y] = r.size().map(meters);
+            vec![plain(TEXT, &mark), plain(TEXT, &format!("{x} × {y}")), area(r.area().0)]
+        })
+        .collect();
+    if let [only] = rows.as_mut_slice() {
+        only.extend(product);
+        return rows;
+    }
+    for row in &mut rows {
+        row.extend(std::iter::repeat_with(empty).take(product.len()));
+    }
+    let total = format!("table.cell(colspan: 2, align: right + horizon, {})", plain(TEXT, "合計"));
+    rows.push([total, area(side.area.0)].into_iter().chain(product).collect());
+    rows
 }
