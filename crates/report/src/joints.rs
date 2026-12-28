@@ -11,27 +11,10 @@ fn symbol(c: Option<Connection>) -> &'static str {
     c.map_or("—", |c| c.symbol.unwrap_or("超"))
 }
 
-/// 図に書く端
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Shown {
-    /// 柱頭と柱脚
-    Both,
-    Head,
-    Foot,
-}
-
-/// 柱頭と柱脚の符号を並べるときの区切り
-pub(crate) const PAIR: char = '/';
-
-/// 図に書く符号。柱頭と柱脚の両方なら「柱頭/柱脚」と並べ、同じなら1つだけにする
-pub(crate) fn ends(c: &ColumnJoint, shown: Shown) -> String {
+/// 図に書く、柱頭と柱脚の符号。同じなら1つだけにする
+pub(crate) fn ends(c: &ColumnJoint) -> String {
     let [head, foot] = [c.head, c.foot].map(symbol);
-    match shown {
-        Shown::Head => head.into(),
-        Shown::Foot => foot.into(),
-        Shown::Both if head == foot => head.into(),
-        Shown::Both => format!("{head}{PAIR}{foot}"),
-    }
+    if head == foot { head.into() } else { format!("{head}/{foot}") }
 }
 
 /// 「判定」の章に書くまとめ
@@ -101,24 +84,14 @@ pub(crate) fn section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32
     }
     writeln!(s, "]\n")?;
 
-    let plans = plan::joint_plans(b, w, scale);
     s.push_str(
-        "図の柱のそばの文字が、必要な接合方法の符号です。「ろ/へ」のように2つ並ぶ所は、柱頭/柱脚の順です。通し柱は、継ぎ目のない側を — と書きます。",
+        "図の柱のそばの文字が、必要な接合方法の符号です。「ろ/へ」のように2つ並ぶ所は、柱頭/柱脚の順です。通し柱は、継ぎ目のない側を — と書きます。\n\n",
     );
-    if plans.iter().any(|(_, shown, _)| *shown != Shown::Both) {
-        s.push_str("2つ並べた符号を柱のそばに書き切れない階は、柱頭の図と柱脚の図に分けています。");
-    }
-    s.push_str("\n\n");
     methods(s, joints)?;
-    for (storey, shown, figure) in plans {
-        let end = match shown {
-            Shown::Both => "",
-            Shown::Head => " 柱頭",
-            Shown::Foot => " 柱脚",
-        };
+    for (storey, figure) in plan::joint_plans(b, w, scale) {
         writeln!(
             s,
-            "#block(breakable: false)[*{}階{end}* #h(2mm) S=1/{scale}({}) #v(1mm) #{figure}]\n",
+            "#block(breakable: false)[*{}階* #h(2mm) S=1/{scale}({}) #v(1mm) #{figure}]\n",
             storey + 1,
             b.report.paper.name,
         )?;

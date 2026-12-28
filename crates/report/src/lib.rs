@@ -732,28 +732,17 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], siz
         assert!(message[0].contains("1/20") && message[0].contains("1/50"), "{message:?}");
     }
 
-    /// 2つ並べた符号を柱のそばに書き切れない縮尺では、接合部の図を柱頭と柱脚に分ける
+    /// 小さい縮尺でも、柱頭と柱脚の符号を1つの図に並べて書く
     #[test]
-    fn joints_are_drawn_for_each_end_at_small_scales() {
-        let at = |scale: &str| {
+    fn both_ends_share_one_figure_at_small_scales() {
+        for scale in ["1/200", "1/500"] {
             let mut f = sample();
             let t = f.get_mut("project.toml").unwrap();
             *t = t.replace("scale = \"auto\"", &format!("scale = \"{scale}\""));
-            body(&f)
-        };
-        let label = |t: &str| format!("text(size: 7pt, \"{t}\")");
-        let whole = at("auto");
-        let s = whole.split("= 柱頭・柱脚の接合部").nth(1).unwrap();
-        assert!(s.contains("[*2階* ") && s.contains(&label("ろ/へ")) && !s.contains("分けています"));
-
-        let whole = at("1/200");
-        let s = whole.split("= 柱頭・柱脚の接合部").nth(1).unwrap();
-        assert!(s.contains("[*2階 柱頭* ") && s.contains("[*2階 柱脚* ") && s.contains("[*1階* "), "{s}");
-        // 2階の符号は1文字ずつ。1階で2つ並ぶのは通し柱だけなので、そのまま書く
-        assert!(s.contains("分けています") && !s.contains(&label("ろ/へ")));
-        assert!(s.contains(&label("へ")) && s.contains(&label("—/ぬ")));
-        // 文字が柱の間に入らない縮尺でも、警告なく組める
-        for whole in [whole, at("1/500")] {
+            let whole = body(&f);
+            let s = whole.split("= 柱頭・柱脚の接合部").nth(1).unwrap();
+            assert_eq!(s.matches(&format!("S={scale}")).count(), 2);
+            assert!(s.contains("text(size: 7pt, \"ろ/へ\")") && s.contains("text(size: 7pt, \"—/ぬ\")"));
             let (_, warnings) = typeset::typeset(whole).unwrap();
             assert!(warnings.is_empty(), "{warnings:?}");
         }
