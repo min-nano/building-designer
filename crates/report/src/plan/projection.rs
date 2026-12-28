@@ -1,7 +1,11 @@
 //! 見付面積の図。X方向とY方向から見た建物の投影を並べる。値は [`bd_wood::Projection`] のもので、ここでは計算しない。
 
 use super::*;
+use bd_model::Level;
 use bd_wood::Projection;
+
+mod reference;
+use reference::{clear_spot, offsets, outline};
 
 /// 数えない所、1階だけで数える所、1階と2階の両方で数える所の色
 const COLORS: [&str; 3] = ["#eeeeee", "#d3e5f5", "#a3c9e8"];
@@ -9,12 +13,22 @@ const COLORS: [&str; 3] = ["#eeeeee", "#d3e5f5", "#a3c9e8"];
 const OUTLINE: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
 /// 見付面積に入れる、いちばん低い高さ
 const LIMIT: Pen = Pen(LineWidth::Medium, "#1f5f99", Dash::DoubleChain);
+/// 外形の基準線。通り芯や垂木の下端など、面の角を書いた線
+const REFERENCE: Pen = Pen(LineWidth::Fine, "#000000", Dash::Chain);
+/// 各階の床の高さ。塗りの上でも読める範囲で薄くする
+const FLOOR_LINE: Pen = Pen(LineWidth::ExtraFine, "#888888", Dash::Chain);
 const GROUND: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
+/// 厚みの寸法線。塗りと輪郭の上に引くので、平面図より濃くする
+const DIMENSION: Pen = Pen(LineWidth::ExtraFine, "#000000", Dash::Solid);
+/// 仕上げ面から外へ延ばす寸法線の長さ mm
+const LEAD: f64 = 1.2;
 /// 図の高さの限度と、2つの図の間 mm
 const TALLEST: f64 = 90.0;
 const BETWEEN: f64 = 6.0;
 /// 図の下端から通り名の丸の中心まで mm
 const NAME: f64 = 5.0;
+/// 図の上端の空き mm。屋根の厚みの文字が入る
+const HEAD: f64 = 4.5;
 
 /// 投影の範囲。横の小さい方と大きい方、いちばん高い所。下端は設計GLか、それより低い面の端
 struct Extent {
@@ -39,6 +53,21 @@ fn limit_text(storey: usize) -> String {
     format!("{}階の床 +{}", storey + 1, bd_wood::EXCLUDED_HEIGHT)
 }
 
+/// 階の床になる層の高さ。小屋の高さは含めない
+fn floors(b: &Building) -> Vec<Level> {
+    let heights = || b.storeys.iter().map(|s| &b.layers[s.lower_layer]).filter_map(|l| l.floor_level);
+    b.storey_levels().into_iter().filter(|l| heights().any(|h| h.same(l.z))).collect()
+}
+
+/// 図の右の余白と、そのうち床の高さの名前に使う幅。厚みの文字と重ならないように、別の欄にする
+fn side(p: &Projection, floors: &[Level]) -> [f64; 2] {
+    let widest =
+        |texts: &mut dyn Iterator<Item = String>| texts.map(|t| text_width(MIN_TEXT, &t)).fold(0.0, f64::max);
+    let offsets = widest(&mut p.faces.iter().filter_map(|f| f.offset).map(|[x, z]| length_text(x.hypot(z))));
+    let names = widest(&mut floors.iter().map(|l| l.name.clone()));
+    [LEAD + offsets + OVERRUN + names, names]
+}
+
 /// 2方向の図を横に並べたものと、縮尺の分母。用紙に収まる、いちばん大きい縮尺を選ぶ
 pub fn projection_plan(b: &Building, projections: &[Projection; 2]) -> (String, u32) {
     let grids =
@@ -47,7 +76,9 @@ pub fn projection_plan(b: &Building, projections: &[Projection; 2]) -> (String, 
     let margin = (0..b.storeys.len())
         .map(|i| typeset::width(MIN_TEXT, false, &limit_text(i)) + 1.5)
         .fold(0.0, f64::max);
-    let room = b.report.paper.size[0] - 2.0 * MARGIN[0] - BETWEEN - 2.0 * (margin + OVERRUN);
+    let floors = floors(b);
+    let sides = projections.each_ref().map(|p| side(p, &floors));
+    let room = b.report.paper.size[0] - 2.0 * MARGIN[0] - BETWEEN - 2.0 * margin - sides[0][0] - sides[1][0];
     let fits = |scale: &u32| {
         let k = 1.0 / f64::from(*scale);
         extents.iter().map(|e| (e.high - e.low) * k).sum::<f64>() <= room
@@ -57,7 +88,8 @@ pub fn projection_plan(b: &Building, projections: &[Projection; 2]) -> (String, 
     let figures = [0, 1].map(|i| {
         let mut s = String::new();
         // String への書き込みは失敗しない
-        let _ = draw(&mut s, &projections[i], grids[i], &extents[i], margin, 1.0 / f64::from(scale));
+        let frame = Sheet { margin, side: sides[i], k: 1.0 / f64::from(scale) };
+        let _ = draw(&mut s, &projections[i], grids[i], &floors, &extents[i], &frame);
         let from = direction(projections[i].direction);
         format!("[#h({margin:.3}mm) {from}方向の風を受ける面 #v(1mm) #{s}]")
     });
@@ -66,17 +98,25 @@ pub fn projection_plan(b: &Building, projections: &[Projection; 2]) -> (String, 
     (both, scale)
 }
 
+/// 紙の上の、左右の余白 mm と縮尺
+struct Sheet {
+    margin: f64,
+    /// 右の余白と、そのうち床の高さの名前の幅
+    side: [f64; 2],
+    k: f64,
+}
+
 fn draw(
     s: &mut String,
     p: &Projection,
     grid: &[bd_model::GridLine],
+    floors: &[Level],
     extent: &Extent,
-    margin: f64,
-    k: f64,
+    &Sheet { margin, side: [side, names], k }: &Sheet,
 ) -> Result {
     let Extent { low, high, bottom, top } = *extent;
-    let at = |[x, z]: [f64; 2]| (margin + (x - low) * k, OVERRUN + (top - z) * k);
-    let right = margin + (high - low) * k + OVERRUN;
+    let at = |[x, z]: [f64; 2]| (margin + (x - low) * k, HEAD + (top - z) * k);
+    let right = margin + (high - low) * k + side;
     let base = at([low, bottom]).1;
     // 狭い通りの名前は、外側の段へ送る
     let longest = grid.iter().map(|g| typeset::width(MIN_TEXT, false, &g.label)).fold(0.0, f64::max);
@@ -97,11 +137,50 @@ fn draw(
         }
     }
     c.line((margin, at([low, 0.0]).1), (right, at([low, 0.0]).1), GROUND)?;
-    for (i, z) in p.bottoms.iter().enumerate() {
-        let y = at([low, z.0]).1;
-        c.line((0.0, y), (right, y), LIMIT)?;
-        let center = (margin / 2.0, y - DIMENSION_LINE / 2.0);
-        c.cell(center, [margin, DIMENSION_LINE], "left", false, &plain(MIN_TEXT, &limit_text(i)))?;
+    for z in p.bottoms.iter().map(|z| at([low, z.0]).1) {
+        c.line((0.0, z), (right, z), LIMIT)?;
+    }
+    for z in floors.iter().map(|l| at([low, l.z.0]).1) {
+        c.line((margin, z), (right, z), FLOOR_LINE)?;
+    }
+    for [a, b] in outline(&p.faces) {
+        c.line(at(a), at(b), REFERENCE)?;
+    }
+    // 線の上の文字。左に数える範囲の下端、右に床の高さの名前
+    let mut taken: Vec<Label> = Vec::new();
+    let limits =
+        p.bottoms.iter().enumerate().map(|(i, z)| (z.0, limit_text(i), margin / 2.0, margin, "left"));
+    let floors = floors.iter().map(|l| (l.z.0, l.name.clone(), right - names / 2.0, names, "right"));
+    for (z, text, x, width, align) in limits.chain(floors) {
+        let y = at([low, z]).1;
+        let (center, size) = ((x, y - DIMENSION_LINE / 2.0), [width, DIMENSION_LINE]);
+        c.cell(center, size, align, false, &plain(MIN_TEXT, &text))?;
+        // 厚みの文字は、線そのものも避ける
+        taken.extend([(center, size, text), ((right / 2.0, y), [right, 0.0], String::new())]);
+    }
+    let shape: Vec<Vec<At>> = p.polygons.iter().map(|q| q.iter().map(|v| at(*v)).collect()).collect();
+    for o in offsets(p) {
+        let [x, z] = o.offset;
+        let thickness = x.hypot(z);
+        let text = length_text(thickness);
+        let size = [text_width(MIN_TEXT, &text), DIMENSION_LINE];
+        // 仕上げ面から文字の中心まで。寸法線は文字の手前まで延ばす
+        let (u, v) = (x / thickness, -z / thickness);
+        let reach = LEAD + (u.abs() * size[0] + v.abs() * size[1]) / 2.0;
+        let out = |(px, py): At, d: f64| (px + u * d, py + v * d);
+        // 軒先のように狭い所では、文字を片側へ寄せる。上下に引く寸法線なら左右、左右なら上下
+        let shift = if v.abs() > u.abs() { (size[0] / 2.0, 0.0) } else { (0.0, size[1] / 2.0) };
+        let center = |from: At, side: f64| {
+            let (px, py) = out(from, thickness * k + reach);
+            (px + shift.0 * side, py + shift.1 * side)
+        };
+        let spots = |side: f64| o.spots.iter().map(|q| at(*q)).map(move |from| (from, center(from, side)));
+        let (from, center) = clear_spot([0.0, 1.0, -1.0].into_iter().flat_map(spots), size, &shape, &taken);
+        c.line(from, out(from, thickness * k + LEAD), DIMENSION)?;
+        c.dot(from)?;
+        c.dot(out(from, thickness * k))?;
+        c.cell(center, size, "center", false, &plain(MIN_TEXT, &text))?;
+        taken.push((center, size, text));
     }
     for (g, level) in grid.iter().zip(&levels) {
         let x = at([g.position.0, 0.0]).0;

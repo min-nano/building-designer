@@ -29,6 +29,8 @@ pub struct Finished {
     pub base: Vec<Vec3>,
     /// 仕上げ面。`base` と同じ順
     pub surface: Vec<Vec3>,
+    /// 角を書いた面から仕上げ面までの、面に直角な向きの厚み
+    pub offset: Vec3,
 }
 
 /// 平面。`n` は単位法線で、n・p = d
@@ -197,7 +199,8 @@ pub fn finished(b: &Building) -> Vec<Finished> {
     let all: Vec<Side> = faces.chain(outdoors).collect();
     let finish = |s: &Side| {
         let [base, surface] = [0, 1].map(|k| corners(s, &all).iter().map(|c| c[k]).collect());
-        Finished { id: s.id.clone(), is_outer: s.is_outer, base, surface }
+        let offset = s.base.n.map(|k| k * s.thickness);
+        Finished { id: s.id.clone(), is_outer: s.is_outer, base, surface, offset }
     };
     all.iter().map(finish).collect()
 }

@@ -22,10 +22,21 @@ pub struct Projection {
     /// 投影した面。重なりがある。横の位置は通りの座標のまま
     #[serde(skip)]
     pub polygons: Vec<Vec<Point>>,
+    /// 外側の面の、角を書いた位置
+    #[serde(skip)]
+    pub faces: Vec<ProjectedFace>,
     /// 1階、2階の、数える部分のいちばん低い高さ
     pub bottoms: Vec<Mm>,
     /// 1階、2階の見付面積
     pub areas: Vec<SquareMeter>,
+}
+
+/// 角を書いた面の投影
+#[derive(Debug, Clone)]
+pub struct ProjectedFace {
+    pub base: Vec<Point>,
+    /// 真横から見えて線になる面の、線から仕上げ面までの向きと厚み
+    pub offset: Option<Point>,
 }
 
 /// 面の形から求めた見付面積。X方向、Y方向の順
@@ -41,8 +52,9 @@ pub(crate) fn projections(b: &Building) -> [Projection; 2] {
         let across = if direction == Direction::X { 1 } else { 0 };
         let flat = |p: [f64; 3]| [p[across], p[2]];
         let polygons: Vec<Vec<Point>> = solids.iter().flat_map(|s| shadow(s, flat)).collect();
+        let faces = solids.iter().map(|s| face(s, flat, 1 - across)).collect();
         let areas = bottoms.iter().map(|z| SquareMeter(union_above(&polygons, *z) / 1e6)).collect();
-        Projection { direction, polygons, bottoms: bottoms.iter().map(|z| Mm(*z)).collect(), areas }
+        Projection { direction, polygons, faces, bottoms: bottoms.iter().map(|z| Mm(*z)).collect(), areas }
     })
 }
 
@@ -52,6 +64,15 @@ pub(crate) fn area_of(given: Option<WindArea>, found: &Projection, storey: usize
         Direction::X => a.x,
         Direction::Y => a.y,
     })
+}
+
+/// `depth` は見る方向の軸
+fn face(s: &Finished, flat: impl Fn([f64; 3]) -> Point, depth: usize) -> ProjectedFace {
+    let offset = flat(s.offset);
+    let size = offset[0].hypot(offset[1]);
+    // 角を mm に丸めて書いた面のわずかな傾きは、真横とみなす
+    let is_edge_on = size > 0.0 && s.offset[depth].abs() < size * 2e-3;
+    ProjectedFace { base: s.base.iter().map(|p| flat(*p)).collect(), offset: is_edge_on.then_some(offset) }
 }
 
 /// 立体を囲む面の投影。線にしか見えないものは除く
