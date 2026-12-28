@@ -29,6 +29,10 @@ const TALLEST: f64 = 90.0;
 const BETWEEN: f64 = 6.0;
 /// 図の下端から通り名の丸の中心まで mm
 const NAME: f64 = 5.0;
+/// 高さの線を指す▼の幅と高さ mm
+const MARK: [f64; 2] = [1.6, 1.4];
+/// ▼と名前の間を合わせた幅 mm
+const MARK_ROOM: f64 = 2.0;
 /// 図の上端の空き mm。屋根の厚みの文字が入る
 const HEAD: f64 = 4.5;
 
@@ -50,15 +54,20 @@ impl Extent {
     }
 }
 
-/// 高さを示す文字
-fn limit_text(storey: usize) -> String {
-    format!("{}階の床 +{}", storey + 1, bd_wood::EXCLUDED_HEIGHT)
-}
-
 /// 階の床になる層の高さ。小屋の高さは含めない
 fn floors(b: &Building) -> Vec<Level> {
     let heights = || b.storeys.iter().map(|s| &b.layers[s.lower_layer]).filter_map(|l| l.floor_level);
     b.storey_levels().into_iter().filter(|l| heights().any(|h| h.same(l.z))).collect()
+}
+
+/// 高さを示す線の名前。数える範囲の下端は、その階の床の高さの名前から「2FL +1350」のように書く
+fn level_names(p: &Projection, floors: &[Level]) -> Vec<(f64, String)> {
+    let excluded = bd_wood::EXCLUDED_HEIGHT;
+    let limits = p.bottoms.iter().filter_map(|z| {
+        let floor = floors.iter().find(|l| (l.z.0 + excluded - z.0).abs() < 0.01)?;
+        Some((z.0, format!("{} +{excluded}", floor.name)))
+    });
+    limits.chain(floors.iter().map(|l| (l.z.0, l.name.clone()))).collect()
 }
 
 /// 図の右の余白。厚みの文字が入る
@@ -73,8 +82,9 @@ pub fn projection_plan(b: &Building, projections: &[Projection; 2]) -> (String, 
         projections.each_ref().map(|p| if p.direction == Direction::X { &b.grid_y } else { &b.grid_x });
     let extents = [0, 1].map(|i| Extent::new(&projections[i], grids[i]));
     let floors = floors(b);
-    let names = (0..b.storeys.len()).map(limit_text).chain(floors.iter().map(|l| l.name.clone()));
-    let margin = names.map(|t| typeset::width(MIN_TEXT, false, &t) + 1.5).fold(0.0, f64::max);
+    let names = projections.iter().flat_map(|p| level_names(p, &floors));
+    let margin =
+        names.map(|(_, t)| MARK_ROOM + typeset::width(MIN_TEXT, false, &t) + 1.5).fold(0.0, f64::max);
     let sides = projections.each_ref().map(side);
     let room = b.report.paper.size[0] - 2.0 * MARGIN[0] - BETWEEN - 2.0 * margin - sides[0] - sides[1];
     let fits = |scale: &u32| {
@@ -143,13 +153,14 @@ fn draw(
     for [a, b] in outline(p) {
         c.line(at(a), at(b), REFERENCE)?;
     }
-    // 線の左端の上に書く、数える範囲の下端と床の高さの名前
+    // 線の左端の上に、▼と名前を書く
     let mut taken: Vec<Label> = Vec::new();
-    let limits = p.bottoms.iter().enumerate().map(|(i, z)| (z.0, limit_text(i)));
-    for (z, text) in limits.chain(floors.iter().map(|l| (l.z.0, l.name.clone()))) {
+    for (z, text) in level_names(p, floors) {
         let y = at([low, z]).1;
         let size = [text_width(MIN_TEXT, &text), DIMENSION_LINE];
-        let center = (size[0] / 2.0, y - DIMENSION_LINE / 2.0);
+        let [w, h] = MARK;
+        c.fill(&[(0.0, y - h), (w, y - h), (w / 2.0, y)], "#000000")?;
+        let center = (MARK_ROOM + size[0] / 2.0, y - DIMENSION_LINE / 2.0);
         c.cell(center, size, "left", false, &plain(MIN_TEXT, &text))?;
         // 厚みの文字は、線そのものも避ける
         taken.extend([(center, size, text), ((right / 2.0, y), [right, 0.0], String::new())]);
