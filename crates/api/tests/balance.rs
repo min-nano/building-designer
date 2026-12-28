@@ -47,9 +47,9 @@ fn sample_matches_hand_calculation() {
         assert_eq!(x.checks.len(), 1);
         is(&x.checks[0], sufficiency, ratio);
     }
-    let names = |d| balance(&w, 1, d).sides.each_ref().map(|s| (s.name, s.lines[0].0.clone()));
-    assert_eq!(names(Direction::X), [("下", "Y1".into()), ("上", "Y5".into())]);
-    assert_eq!(names(Direction::Y), [("左", "X1".into()), ("右", "X5".into())]);
+    let names = |d| balance(&w, 1, d).sides.each_ref().map(|s| (s.name.clone(), s.lines[0].0.clone()));
+    assert_eq!(names(Direction::X), [("Y1側".into(), "Y1".into()), ("Y5側".into(), "Y5".into())]);
+    assert_eq!(names(Direction::Y), [("X1側".into(), "X1".into()), ("X5側".into(), "X5".into())]);
 }
 
 /// 壁量は足りていても、片側に寄っていれば NG にする
@@ -162,6 +162,9 @@ fn a_side_is_one_storey_only_without_any_floor_upstairs() {
         let upstairs = balance(&w, 2, Direction::Y).sides.each_ref().map(|s| s.half.at.0);
         near(upstairs[0], x / 4.0);
         near(upstairs[1], x * 0.75);
+        // 端が通りの上になくても、一番近い通りの名前を借りる
+        let names = balance(&w, 2, Direction::Y).sides.each_ref().map(|s| s.name.clone());
+        assert_eq!(names, ["X1側", if x < 2275.0 { "X3側" } else { "X4側" }]);
     }
 }
 
@@ -181,5 +184,5 @@ fn a_side_without_a_floor_is_ng_with_a_reason() {
     // 計算書で -0.00 と書かれないように、負の 0 にしない
     assert_eq!([x.sides[0].area.0, x.sides[0].required.0].map(|v| v.to_string()), ["0", "0"]);
     assert_eq!((x.checks[0].sufficiency[0], x.checks[0].ratio), (None, None));
-    assert!(w.assumptions.iter().any(|a| a.starts_with("2階の左 の側端部分には床がなく")));
+    assert!(w.assumptions.iter().any(|a| a.starts_with("2階 X1側 の側端部分には床がなく")));
 }

@@ -68,11 +68,13 @@ const VERDICT_GAP: f64 = 1.5;
 /// 集計表の1行の高さと、行の上下の余白
 const LINE: f64 = 3.1;
 const PADDING: f64 = 1.3;
+/// 見出しの行の高さ
+const HEADER: f64 = LINE + PADDING;
 /// 通りと通りの間の空き(約0.7行分)。平面の長さに収まらなくても狭めず、はみ出させる
 const SPACING: f64 = 2.2;
 /// 合計欄(合計、必要壁量、壁量充足率)の1行の高さ
 const TOTAL_LINE: f64 = 3.9;
-/// 合計欄と、次の側端部分の最初の行の間
+/// 側端部分ごとの集計どうしの、狭めない空き
 const GROUP_GAP: f64 = 4.0;
 /// 最後の行の下線と合計欄の間。文字どうしの空きが、見出しと最初の行の間と同じになる値
 const TOTAL_GAP: f64 = 1.67;
@@ -178,6 +180,8 @@ fn row_height(l: &WallLine) -> f64 {
 
 /// 集計表の中身。側端部分のように分けて合計するときは、組を並べる
 struct Group<'w> {
+    /// 組の中心を合わせる位置(実際の寸法)。なければ、行だけを平面の中央に置く
+    center: Option<f64>,
     /// 通りごとの行。紙の上の並びの順
     lines: Vec<&'w WallLine>,
     totals: Vec<Total>,
@@ -216,7 +220,7 @@ impl<'w> Content<'w> {
     fn existing(b: &Building, w: &'w WallQuantity, storey: usize) -> Self {
         let group = |d| {
             let totals = judgement(w, storey, d).map(totals).into_iter().flatten().collect();
-            vec![Group { lines: lines_on_paper(w, storey, d), totals }]
+            vec![Group { center: None, lines: lines_on_paper(w, storey, d), totals }]
         };
         Self {
             storey,
@@ -246,39 +250,78 @@ fn lines_on_paper(w: &WallQuantity, storey: usize, d: Direction) -> Vec<&WallLin
 
 /// 並べた行と合計欄の中心の位置。平面の左上を原点とする
 struct Stack {
+    /// 行のある組ごとの見出し
+    heads: Vec<f64>,
     lines: Vec<f64>,
     totals: Vec<f64>,
-    /// 最初の行の始まりと、最後の合計欄の終わり
+    /// 最初の見出しの始まりと、最後の合計欄の終わり
     start: f64,
     end: f64,
 }
 
-/// 行と合計欄を並べる。1つの表に見えるように、通りの位置によらず平面の中央にまとめる
-fn stack(length: f64, groups: &[Group]) -> Stack {
-    let mut at = 0.0;
-    let mut out = Stack { lines: Vec::new(), totals: Vec::new(), start: 0.0, end: 0.0 };
-    // 組が1つなら、合計欄を除いた行だけを中央に置く
-    let mut middle = 0.0;
-    for (i, g) in groups.iter().enumerate() {
-        at += if i > 0 { GROUP_GAP } else { 0.0 };
+/// 行と合計欄を並べる。組の中では、1つの表に見えるように、通りの位置によらずまとめる。
+/// `to` は、実際の位置を紙の上の位置に直す
+fn stack(length: f64, groups: &[Group], to: &dyn Fn(f64) -> f64) -> Stack {
+    // 組ごとの、始まりから測った行と合計欄の位置、望む始まり、長さ
+    let mut parts = Vec::new();
+    let (mut starts, mut lengths) = (Vec::new(), Vec::new());
+    for g in groups {
+        let mut at = if g.lines.is_empty() { 0.0 } else { HEADER };
+        let first = at;
+        let mut lines = Vec::new();
         for (k, l) in g.lines.iter().enumerate() {
             let h = row_height(l);
             at += if k > 0 { SPACING } else { 0.0 };
-            out.lines.push(at + h / 2.0);
+            lines.push(at + h / 2.0);
             at += h;
         }
-        middle = at / 2.0;
-        let h = TOTAL_LINE * g.totals.len() as f64;
+        let middle = (first + at) / 2.0;
         at += if g.lines.is_empty() { 0.0 } else { TOTAL_GAP };
-        out.totals.push(at + h / 2.0);
+        let h = TOTAL_LINE * g.totals.len() as f64;
+        parts.push((lines, at + h / 2.0));
         at += h;
+        starts.push(g.center.map_or(length / 2.0 - middle, |v| to(v) - at / 2.0));
+        lengths.push(at);
     }
-    let shift = length / 2.0 - if groups.len() > 1 { at / 2.0 } else { middle };
-    for v in out.lines.iter_mut().chain(&mut out.totals).chain([&mut out.start]) {
-        *v += shift;
+    let starts = spread(&starts, &lengths, GROUP_GAP);
+    let mut out = Stack {
+        heads: Vec::new(),
+        lines: Vec::new(),
+        totals: Vec::new(),
+        start: starts.first().copied().unwrap_or(0.0),
+        end: starts.last().zip(lengths.last()).map_or(0.0, |(a, b)| a + b),
+    };
+    for ((lines, total), start) in parts.into_iter().zip(starts) {
+        if !lines.is_empty() {
+            out.heads.push(start + HEADER / 2.0);
+        }
+        out.lines.extend(lines.into_iter().map(|v| v + start));
+        out.totals.push(total + start);
     }
-    out.end = at + shift;
     out
+}
+
+/// 並びの順を保ち、`gap` より近づかないように始まりの位置をずらす。ずらすのは近すぎる所だけで、両側へ同じだけ分ける
+fn spread(starts: &[f64], lengths: &[f64], gap: f64) -> Vec<f64> {
+    // 前にあるものの長さと空きを引けば、始まりが小さくならないように平均でまとめるだけになる
+    let mut before = 0.0;
+    let mut offsets = Vec::new();
+    // まとめたものの、位置の合計と数
+    let mut merged: Vec<(f64, usize)> = Vec::new();
+    for (start, length) in starts.iter().zip(lengths) {
+        offsets.push(before);
+        merged.push((start - before, 1));
+        before += length + gap;
+        while let [.., (a, m), (b, n)] = merged[..] {
+            if a / m as f64 <= b / n as f64 {
+                break;
+            }
+            merged.truncate(merged.len() - 2);
+            merged.push((a + b, m + n));
+        }
+    }
+    let placed = merged.into_iter().flat_map(|(sum, n)| std::iter::repeat_n(sum / n as f64, n));
+    placed.zip(offsets).map(|(v, before)| v + before).collect()
 }
 
 /// 引き出し線の斜めの部分の幅。`ends` は通りと、つなぐ行の下線の位置
@@ -838,13 +881,12 @@ impl Layout {
 
         // 平面の左上を原点として行の位置を決め、あとで全体をずらす
         let place = |groups: &[Group], length: f64, to: &dyn Fn(f64) -> f64| {
-            let stack = stack(length, groups);
+            let stack = stack(length, groups, to);
             let lines = groups.iter().flat_map(|g| &g.lines);
             let ends = lines.zip(&stack.lines).map(|(l, c)| (to(l.position.0), c + row_height(l) / 2.0));
             let bend = bend(ends);
             (stack, bend)
         };
-        let header = LINE + PADDING;
         let (columns, bend_above) = place(&content.columns, width, &|v| (v - x0) * k);
         let (rows, bend_beside) = place(&content.rows, height, &|v| (y1 - v) * k);
 
@@ -857,11 +899,11 @@ impl Layout {
         let [held_x, held_y] = content.held.clone();
         let dims_y = Dimensions::new(held_y, &b.grid_y, k, fit, false, margin(Direction::Y));
         let dims_x = Dimensions::new(held_x, &b.grid_x, k, fit, true, margin(Direction::X));
-        let left = dims_y.end().max(header - columns.start);
+        let left = dims_y.end().max(-columns.start);
         let bottom = dims_x.end();
         let right = left + width + STUB[0] + bend_beside + STUB[1];
         // 右の集計表の見出しは平面より上に出るので、上の集計表をその分だけ離す
-        let gap_above = (STUB[0] + bend_above + STUB[1]).max(header - rows.start + CLEAR);
+        let gap_above = (STUB[0] + bend_above + STUB[1]).max(CLEAR - rows.start);
         let beside = Frame {
             start: right,
             reach: right - left - width,
@@ -1053,11 +1095,11 @@ fn table(
     if stack.lines.is_empty() {
         return Ok(());
     }
-    let header = LINE + PADDING;
-    let top = shift(stack.start);
     let [name, length, quantity] = HEADS.map(|t| format!("strong({})", plain(SMALL_TEXT, t)));
     let heads = [("left", name), ("left", length), ("right", quantity)];
-    c.row(f, top - header / 2.0, header, heads)?;
+    for v in &stack.heads {
+        c.row(f, shift(*v), HEADER, heads.clone())?;
+    }
     for (l, center) in groups.iter().flat_map(|g| &g.lines).zip(&stack.lines) {
         let (v, h) = (shift(*center), row_height(l));
         // 倍率ごとに1行使い、通り名は最初の行、小計は最後の行にそろえる
@@ -1139,7 +1181,9 @@ mod tests {
     }
 
     fn group(lines: Vec<&WallLine>, totals: usize) -> Group<'_> {
-        Group { lines, totals: (0..totals).map(|_| Total::new("必要壁量", "1.0")).collect() }
+        Group {
+            center: None, lines, totals: (0..totals).map(|_| Total::new("必要壁量", "1.0")).collect()
+        }
     }
 
     fn assert_near(found: &[f64], expected: &[f64]) {
@@ -1154,29 +1198,40 @@ mod tests {
         let rows = [group(vec![&l; 3], 3)];
         // 平面が短くても空きは変えず、両側へ同じだけはみ出す
         for (length, centers) in [(40.0, [13.4, 20.0, 26.6]), (10.0, [-1.6, 5.0, 11.6])] {
-            let s = stack(length, &rows);
+            let s = stack(length, &rows, &|v| v);
             assert_near(&s.lines, &centers);
             let end = centers[2] + 2.2 + TOTAL_GAP + 3.0 * TOTAL_LINE;
-            assert_near(&[s.start, s.end], &[centers[0] - 2.2, end]);
+            assert_near(&[s.start, s.end], &[centers[0] - 2.2 - HEADER, end]);
         }
-        assert!(stack(20.0, &[group(vec![], 0)]).lines.is_empty());
+        assert!(stack(20.0, &[group(vec![], 0)], &|v| v).lines.is_empty());
     }
 
-    /// 側端部分ごとに分けた集計は、合計欄も含めた全体を中央に置き、行と合計欄を重ねない
+    /// 側端部分ごとの集計は、見出しと合計欄も含めて、それぞれの側端部分の中央に置く
     #[test]
-    fn groups_are_stacked_with_their_totals() {
+    fn groups_are_placed_beside_their_sides() {
         let l = line("Y1", 2.5, 91.0);
-        let s = stack(50.0, &[group(vec![&l; 2], 3), group(vec![], 3), group(vec![], 1)]);
-        assert_near(&[s.start + s.end], &[50.0]);
-        let edges = [
-            s.lines[1] + 2.2 + TOTAL_GAP,
-            s.totals[0] - 1.5 * TOTAL_LINE,
-            s.totals[0] + 1.5 * TOTAL_LINE + GROUP_GAP,
-            s.totals[1] - 1.5 * TOTAL_LINE,
-            s.totals[1] + 1.5 * TOTAL_LINE + GROUP_GAP,
-            s.totals[2] - 0.5 * TOTAL_LINE,
-        ];
-        assert_near(&[edges[0], edges[2], edges[4]], &[edges[1], edges[3], edges[5]]);
+        let near = |at: f64, g: Group<'static>| Group { center: Some(at), ..g };
+        let l: &'static WallLine = Box::leak(Box::new(l));
+        let groups = |at: [f64; 3]| {
+            [near(at[0], group(vec![l], 3)), near(at[1], group(vec![], 1)), near(at[2], group(vec![l; 2], 3))]
+        };
+        let heights = [4.4, 11.0].map(|h| HEADER + h + TOTAL_GAP + 3.0 * TOTAL_LINE);
+        let s = stack(100.0, &groups([10.0, 50.0, 90.0]), &|v| v);
+        assert_near(
+            &[s.start + heights[0] / 2.0, s.totals[1], s.end - heights[1] / 2.0],
+            &[10.0, 50.0, 90.0],
+        );
+        assert_near(&s.heads, &[s.start + HEADER / 2.0, s.end - heights[1] + HEADER / 2.0]);
+        // 平面が小さければ、重ならないだけの空きを保って両側へ分ける
+        let s = stack(20.0, &groups([5.0, 10.0, 15.0]), &|v| v);
+        assert_near(
+            &[s.end - s.start, s.totals[1] - s.start],
+            &[
+                heights[0] + heights[1] + TOTAL_LINE + 2.0 * GROUP_GAP,
+                heights[0] + GROUP_GAP + TOTAL_LINE / 2.0,
+            ],
+        );
+        assert_near(&spread(&[0.0, 1.0, 50.0], &[10.0, 10.0, 10.0], 4.0), &[-6.5, 7.5, 50.0]);
     }
 
     #[test]
@@ -1240,7 +1295,7 @@ mod tests {
             sufficiency_text: "1.24".into(),
             ok: true,
         };
-        let wide = fields(&[Group { lines: vec![&short], totals: totals(&j).into() }]);
+        let wide = fields(&[Group { center: None, lines: vec![&short], totals: totals(&j).into() }]);
         assert!(wide[0] + wide[1] >= typeset::width(TEXT, true, "X方向の存在壁量合計") + 2.0 * SIDE);
         assert!(wide[2] >= typeset::width(TEXT, true, "1234567.8") + 2.0 * SIDE);
     }

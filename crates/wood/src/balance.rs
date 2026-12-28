@@ -1,10 +1,10 @@
 //! 壁の配置の検討(四分割法)。階と方向ごとに、両端 1/4 の側端部分の壁量充足率と壁率比を求める。
 
 use crate::seismic::{OneStorey, one_storey};
-use crate::{MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text};
+use crate::{MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label};
 use bd_model::envelope::GAP;
 use bd_model::units::{Mm, SquareMeter, WallCm};
-use bd_model::{Area, Building, Direction, EPS_MM, Half, Point, Rectangle, Region, Source};
+use bd_model::{Area, Building, Direction, EPS_MM, GridLine, Half, Point, Rectangle, Region, Source};
 use serde::Serialize;
 
 /// 側端部分の取り方と、壁率比の判定の根拠。令和7年告示第976号までを反映した法令集の条文で、第四に改正がないことを確かめた
@@ -26,8 +26,8 @@ const FAR: f64 = 1e7;
 /// 側端部分1つ
 #[derive(Debug, Clone, Serialize)]
 pub struct BalanceSide {
-    /// 平面図での位置。上、下、左、右
-    pub name: &'static str,
+    /// 端に一番近い通りの名前を借りた呼び方。X1側、Y5側 など
+    pub name: String,
     /// 端から 1/4 の線と、この部分のある側
     pub half: Half,
     /// 床のある範囲を分けた長方形。平面図で上から、左から
@@ -72,9 +72,9 @@ pub struct BalanceCheck {
 pub struct Balance {
     /// 1 か 2
     pub storey: usize,
-    /// 壁の向き。X方向の壁は平面の上下の、Y方向の壁は左右の側端部分を比べる
+    /// 壁の向き。X方向の壁は Y方向の両端の、Y方向の壁は X方向の両端の側端部分を比べる
     pub direction: Direction,
-    /// 座標の小さい側(下か左)、大きい側(上か右)の順
+    /// 座標の小さい側、大きい側の順
     pub sides: [BalanceSide; 2],
     /// 倍率の和が 7 を超える壁が側端部分にあれば、上限をかけた値とかけない値の2つ
     pub checks: Vec<BalanceCheck>,
@@ -90,6 +90,19 @@ fn halves(b: &Building, storey: usize, direction: Direction) -> [Half; 2] {
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
     let quarter = (high - low) / 4.0;
     [Half { by_x, at: Mm(low + quarter), upper: false }, Half { by_x, at: Mm(high - quarter), upper: true }]
+}
+
+/// 側端部分の呼び方。`ends` は屋内の範囲の両端。その端に一番近い通りの名前を借りる。両側で同じ通りになるときだけ、通りからのずれも書いて見分ける
+fn side_names(grid: &[GridLine], ends: [f64; 2]) -> [String; 2] {
+    let away = |v: f64| move |g: &&GridLine| (g.position.0 - v).abs();
+    let nearest = ends.map(|v| {
+        let line = grid.iter().min_by(|a, b| away(v)(a).total_cmp(&away(v)(b)));
+        line.map_or("", |g| g.label.as_str())
+    });
+    if nearest[0] == nearest[1] {
+        return ends.map(|v| format!("{}側", line_label(grid, Mm(v))));
+    }
+    nearest.map(|t| format!("{t}側"))
 }
 
 /// 平面の片側を覆う多角形
@@ -152,13 +165,14 @@ pub(crate) fn balances(
         let per_area = |s: &&Step| s.id == format!("lw-{}", storey + 1);
         let per_area = whole.iter().find(per_area).map_or(0.0, |s| s.value);
         for direction in [Direction::X, Direction::Y] {
-            let (axis, names) = match direction {
-                Direction::X => ("X", ["下", "上"]),
-                Direction::Y => ("Y", ["左", "右"]),
-            };
+            let axis = if direction == Direction::X { "X" } else { "Y" };
             let halves = halves(b, storey, direction);
+            let [low, high] = halves.map(|h| h.at.0);
+            let quarter = (high - low) / 2.0;
+            let grid = if direction == Direction::Y { &b.grid_x } else { &b.grid_y };
+            let names = side_names(grid, [low - quarter, high + quarter]);
             let sides = [0, 1].map(|i| {
-                let (half, name) = (halves[i], names[i]);
+                let (half, name) = (halves[i], names[i].clone());
                 let cover = cover(&half);
                 let within: Region = [cover.as_slice()].into_iter().collect();
                 let parts = Area::of([&floor, &within], |[a, b]| a && b).rectangles();
@@ -241,7 +255,7 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::Fl
     }
     let empty: Vec<String> = (balances.iter())
         .flat_map(|x| x.sides.iter().filter(|s| s.required.0 <= 0.0).map(move |s| (x, s)))
-        .map(|(x, s)| format!("{}階の{}", x.storey, s.name))
+        .map(|(x, s)| format!("{}階 {}", x.storey, s.name))
         .collect();
     if !empty.is_empty() {
         v.push(format!(
@@ -279,6 +293,15 @@ mod tests {
             assert!((c.ratio.unwrap_or_default() - ratio).abs() <= 0.0101, "{c:?}");
             assert!(c.ok && c.is_sufficient);
         }
+    }
+
+    /// 通りの少ない平面で両側が同じ通りに近くても、呼び方で見分けられる
+    #[test]
+    fn sides_borrow_the_nearest_grid_line() {
+        let line = |label: &str, v| GridLine { label: label.into(), position: Mm(v) };
+        let grid = [line("い", 0.0), line("ろ", 3640.0)];
+        assert_eq!(side_names(&grid, [-100.0, 3000.0]), ["い側", "ろ側"]);
+        assert_eq!(side_names(&grid, [0.0, 1500.0]), ["い側", "い+1500側"]);
     }
 
     #[test]

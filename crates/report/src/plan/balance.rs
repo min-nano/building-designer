@@ -77,21 +77,30 @@ pub(super) fn content(w: &WallQuantity, storey: usize) -> Content<'_> {
     }
 }
 
-/// 側端部分ごとの集計と、最後に壁率比。倍率の上限をかけた値で書く
+/// 側端部分ごとの集計と、その間に壁率比。集計は側端部分の中央に合わせる。倍率の上限をかけた値で書く
 fn groups<'w>(x: &Balance, lines: &[&'w WallLine]) -> Vec<Group<'w>> {
     let Some(c) = x.checks.first() else { return Vec::new() };
+    let [low, high] = x.sides.each_ref().map(|s| s.half.at.0);
+    // 端から 1/4 の幅の半分
+    let half = (high - low) / 4.0;
     let side = |side: &BalanceSide| {
         let i = usize::from(side.half.upper);
         let totals = vec![
-            Total::new(format!("側端部分({})の存在壁量", side.name), floor_text(c.existing[i].0, 1)),
+            Total::new(format!("{}の存在壁量", side.name), floor_text(c.existing[i].0, 1)),
             Total::new("必要壁量", ceil_text(side.required.0, 1)),
             Total::new("壁量充足率", &c.sufficiency_text[i]),
         ];
-        Group { lines: lines.iter().filter(|l| side.holds(l.position)).copied().collect(), totals }
+        let center = Some(side.half.at.0 + if side.half.upper { half } else { -half });
+        Group { center, lines: lines.iter().filter(|l| side.holds(l.position)).copied().collect(), totals }
     };
     let ratio = Total::new(format!("{}方向の壁率比", direction(x.direction)), &c.ratio_text);
-    let ratio = Group { lines: Vec::new(), totals: vec![Total { verdict: Some(c.ok), ..ratio }] };
-    on_paper(x).map(side).into_iter().chain([ratio]).collect()
+    let ratio = Group {
+        center: Some((low + high) / 2.0),
+        lines: Vec::new(),
+        totals: vec![Total { verdict: Some(c.ok), ..ratio }],
+    };
+    let [first, second] = on_paper(x).map(side);
+    vec![first, ratio, second]
 }
 
 /// 側端部分の床の符号。長方形の中央に置き、壁や柱(`fixed`)か、別の側端部分の符号と重なれば、側端部分に沿ってずらす
@@ -147,7 +156,7 @@ pub(super) fn quarters(c: &mut Canvas, content: &Content, plane: &Plane, labels:
     Ok(())
 }
 
-/// 側端部分の必要壁量の表。行を左から、床面積 × Lw = 必要壁量 と読めるように並べる。
+/// 側端部分の必要壁量の表。行を左から、(幅 × 奥行 = 床面積) × Lw = 必要壁量 と読めるように並べる。
 /// 長方形が2つ以上の側端部分は、合計の行で掛ける
 pub fn balance_required(w: &WallQuantity, storey: usize) -> String {
     let line = format!("{}mm + rgb(\"{}\")", LEADER.0.mm(), LEADER.1);
@@ -165,25 +174,26 @@ pub fn balance_required(w: &WallQuantity, storey: usize) -> String {
             plain(TEXT, &format!("{}方向", direction(x.direction)))
         ));
         for (side, rows) in on_paper(x).into_iter().zip(sides) {
-            cells.push(format!("table.cell(rowspan: {}, {})", rows.len(), plain(TEXT, side.name)));
+            cells.push(format!("table.cell(rowspan: {}, {})", rows.len(), plain(TEXT, &side.name)));
             cells.extend(rows.into_iter().flatten());
         }
     }
     format!(
-        "#table(columns: {}, inset: (x: 2mm, y: 1.2mm), align: (x, y) => (if x in (4, 8) {{ right }} else if x in (5, 6, 7) {{ center }} else {{ left }}) + horizon, stroke: (x, y) => if y > 0 {{ (bottom: {line}) }},\ntable.header({}),\n{})\n",
+        "#table(columns: {}, inset: (x, y) => (left: if x in (4, 5) {{ 0.6mm }} else {{ 2mm }}, right: if x in (3, 4) {{ 0.6mm }} else {{ 2mm }}, y: 1.2mm), align: (x, y) => (if x in (3, 5, 9) {{ right }} else if x in (4, 6, 7, 8) {{ center }} else {{ left }}) + horizon, stroke: (x, y) => if y > 0 {{ (bottom: {line}) }},\ntable.header({}),\n{})\n",
         REQUIRED.len(),
         heads.join(", "),
         cells.join(", ")
     )
 }
 
-/// 必要壁量の表の見出し。床面積から右は、式として読める。2つ並べたものは、2行に分けて書く
-const REQUIRED: [&[&str]; 9] = [
+/// 必要壁量の表の見出し。幅から右は、式として読める。括弧の中は間を詰めて、ひとまとまりに見せる。2つ並べたものは、2行に分けて書く
+const REQUIRED: [&[&str]; 10] = [
     &["方向"],
     &["側端部分"],
     &["符号"],
-    &["幅 [m] × 奥行 [m]"],
-    &["床面積 [m²]"],
+    &["(幅 [m] × 奥行 [m]"],
+    &["="],
+    &["床面積 [m²])"],
     &["×"],
     &["床面積あたりの必要壁量", "Lw [cm/m²]"],
     &["="],
@@ -206,12 +216,18 @@ pub fn per_area_text(v: f64) -> String {
 /// 側端部分1つの行。符号から右の欄を、行ごとに並べる
 fn rows(w: &WallQuantity, storey: usize, side: &BalanceSide) -> Vec<Vec<String>> {
     let empty = || "[]".to_string();
-    let area = |v: f64| plain(TEXT, &format!("{v:.4}"));
+    // 掛ける床面積だけを括弧で囲む。囲まない行にも見えない括弧を置き、数字をそろえる
+    let bracket = |t: &str, shown: bool| {
+        let t = plain(TEXT, t);
+        if shown { t } else { format!("hide({t})") }
+    };
+    let area = |v: f64, shown: bool| format!("{} + {}", plain(TEXT, &format!("{v:.4}")), bracket(")", shown));
+    let size = |t: &str, shown: bool| format!("{} + {}", bracket("(", shown), plain(TEXT, t));
     let required = format!("strong({})", plain(TEXT, &ceil_text(side.required.0, 1)));
     if side.parts.is_empty() {
         // 掛ける床がないので、式にしない
-        let name = plain(TEXT, "床なし");
-        return vec![vec![empty(), name, area(side.area.0), empty(), empty(), empty(), required]];
+        let (name, area) = (size("床なし", false), area(side.area.0, false));
+        return vec![vec![empty(), name, empty(), area, empty(), empty(), empty(), required]];
     }
     let per_area = plain(TEXT, &per_area_text(side.per_area));
     let per_area = if side.is_one_storey {
@@ -223,20 +239,22 @@ fn rows(w: &WallQuantity, storey: usize, side: &BalanceSide) -> Vec<Vec<String>>
     };
     let product = [plain(TEXT, "×"), per_area, plain(TEXT, "="), required];
     let own = parts(w, storey).filter(|(_, other, ..)| std::ptr::eq(*other, side));
+    let only = side.parts.len() == 1;
     let mut rows: Vec<Vec<String>> = own
         .map(|(_, _, r, mark)| {
             let [x, y] = r.size().map(meters);
-            vec![plain(TEXT, &mark), plain(TEXT, &format!("{x} × {y}")), area(r.area().0)]
+            let sides = size(&format!("{x} × {y}"), only);
+            vec![plain(TEXT, &mark), sides, plain(TEXT, "="), area(r.area().0, only)]
         })
         .collect();
-    if let [only] = rows.as_mut_slice() {
-        only.extend(product);
+    if let [row] = rows.as_mut_slice() {
+        row.extend(product);
         return rows;
     }
     for row in &mut rows {
         row.extend(std::iter::repeat_with(empty).take(product.len()));
     }
-    let total = format!("table.cell(colspan: 2, align: right + horizon, {})", plain(TEXT, "合計"));
-    rows.push([total, area(side.area.0)].into_iter().chain(product).collect());
+    let total = format!("table.cell(colspan: 2, align: right + horizon, {})", size("合計", true));
+    rows.push([total, plain(TEXT, "="), area(side.area.0, true)].into_iter().chain(product).collect());
     rows
 }

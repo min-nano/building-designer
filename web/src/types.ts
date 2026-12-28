@@ -41,7 +41,8 @@ export interface Judgement {
 }
 /** 平面の端から 1/4 の側端部分 */
 export interface BalanceSide {
-  name: '上' | '下' | '左' | '右'; area: number; is_one_storey: boolean; per_area: number; required: number;
+  /** 端に一番近い通りの名前を借りた呼び方。X1側 など */
+  name: string; area: number; is_one_storey: boolean; per_area: number; required: number;
 }
 /** 値の組は sides の順 */
 export interface BalanceCheck {
