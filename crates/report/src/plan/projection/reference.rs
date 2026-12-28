@@ -94,15 +94,27 @@ fn exposed_at(s: Segment, offset: Point, polygons: &[&[Point]]) -> impl Iterator
     exposed(s.map(|q| add(q, offset, 1.0)), polygons).into_iter().map(move |r| r.map(|t| add(s[0], u, t)))
 }
 
-/// 角を書いた面の投影を合わせた、外形の線。軒の出のように、線にしか見えない面も含む
-pub fn outline(faces: &[ProjectedFace]) -> Vec<Segment> {
-    let polygons: Vec<&[Point]> = faces.iter().map(|f| &f.base[..]).collect();
-    let sides = |s: Segment| {
-        let (_, [x, y]) = along(s);
-        [[-y * BESIDE, x * BESIDE], [y * BESIDE, -x * BESIDE]].map(|side| (s, side))
+/// 線分の左右へ `distance` だけ離れる向き
+fn sides(s: Segment, distance: f64) -> [Point; 2] {
+    let (_, [x, y]) = along(s);
+    [[-y * distance, x * distance], [y * distance, -x * distance]]
+}
+
+/// 角を書いた面の投影を合わせた、外形の線。軒の出のように、線にしか見えない面も含む。
+/// けらばのように仕上げ面の輪郭と同じ所は、輪郭の線が読めるように除く
+pub fn outline(p: &Projection) -> Vec<Segment> {
+    let bases: Vec<&[Point]> = p.faces.iter().map(|f| &f.base[..]).collect();
+    let finished: Vec<&[Point]> = p.polygons.iter().map(|q| &q[..]).collect();
+    let parts = p.faces.iter().flat_map(edges).flat_map(|s| sides(s, BESIDE).map(|side| (s, side)));
+    let lines = merged(parts.flat_map(|(s, side)| exposed_at(s, side, &bases)).collect()).concat();
+    let inside = |s: Segment| {
+        let (length, u) = along(s);
+        let mut edge: Vec<Range> =
+            sides(s, 1.0).iter().flat_map(|d| exposed(s.map(|q| add(q, *d, 1.0)), &finished)).collect();
+        edge.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        without(0.0, length, &edge).into_iter().map(move |r| r.map(|t| add(s[0], u, t)))
     };
-    let parts = faces.iter().flat_map(edges).flat_map(sides);
-    merged(parts.flat_map(|(s, side)| exposed_at(s, side, &polygons)).collect()).concat()
+    lines.into_iter().flat_map(inside).collect()
 }
 
 /// 厚みを1度書く線
@@ -180,6 +192,10 @@ mod tests {
     fn face(base: Vec<Point>, offset: Option<Point>) -> ProjectedFace {
         ProjectedFace { base, offset }
     }
+    fn projection(polygons: Vec<Vec<Point>>, faces: Vec<ProjectedFace>) -> Projection {
+        let direction = bd_model::Direction::X;
+        Projection { direction, polygons, faces, bottoms: Vec::new(), areas: Vec::new() }
+    }
     /// 端の座標を整数に丸め、向きと順をそろえる
     fn rounded(segments: Vec<Segment>) -> Vec<[[i64; 2]; 2]> {
         let mut out: Vec<_> = segments.iter().map(|s| s.map(|p| p.map(|v| v.round() as i64))).collect();
@@ -196,13 +212,16 @@ mod tests {
         let roof = vec![[-500., 6000.], [4500., 6000.], [4500., 6000.], [-500., 6000.]];
         let faces =
             [rect(0., 0., 4000., 3000.), rect(0., 3010., 4000., 2990.), roof].map(|base| face(base, None));
+        // 仕上げ面は、右の壁だけが基準線と同じ位置にある
+        let p =
+            projection(vec![rect(-600., -100., 4600., 6200.), rect(3900., 5900., 700., 200.)], faces.into());
         let expected = [
             [[-500, 6000], [4500, 6000]],
             [[0, 0], [0, 6000]],
             [[0, 0], [4000, 0]],
-            [[4000, 0], [4000, 6000]],
+            [[4000, 5900], [4000, 6000]],
         ];
-        assert_eq!(rounded(outline(&faces)), expected);
+        assert_eq!(rounded(outline(&p)), expected);
     }
 
     #[test]
@@ -217,13 +236,7 @@ mod tests {
             face(rect(0., 0., 5000., 3000.), None),
         ];
         let polygons = vec![rect(-100., 0., 5250., 3000.), rect(-100., 3000., 4100., 3000.)];
-        let p = Projection {
-            direction: bd_model::Direction::X,
-            polygons,
-            faces,
-            bottoms: Vec::new(),
-            areas: Vec::new(),
-        };
+        let p = projection(polygons, faces);
         let found: Vec<(Point, Point)> = offsets(&p).iter().map(|o| (o.offset, o.spots[0])).collect();
         assert_eq!(found, [([-100., 0.], [0., 3000.]), ([150., 0.], [5000., 1500.])]);
     }

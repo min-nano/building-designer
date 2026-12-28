@@ -323,7 +323,7 @@ fn wind_quantity(s: &mut String, b: &Building, w: &WallQuantity, steps: &[&Step]
         "#block(breakable: false, width: 100%, above: 1.6em, below: 1.6em)[*風圧力に対する必要壁量* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n\n\
          必要壁量 = 見付面積 × 見付面積に乗じる値 {} [cm/m²]。見付面積は、外側の面(外壁、屋根、屋外床)の仕上げ面までの形を鉛直な面に投影し、重なる所を1度だけ数えます。\
          青い範囲が1階、そのうち濃い所が2階の見付面積で、灰色は入れていない所です。\
-         黒い一点鎖線は面の角を書いた線(通り芯、垂木の下端など)で、添えた数値はそこから仕上げ面までの厚み \\[mm\\] です。薄い一点鎖線は各階の床の高さです。図の縮尺は S=1/{scale}({}) です。\n\n{figure}\n",
+         輪郭に沿う一点鎖線は面の角を書いた線(通り芯、垂木の下端など)で、添えた数値はそこから仕上げ面までの厚み \\[mm\\] です。左端に名前のある水平な一点鎖線は各階の床の高さです。図の縮尺は S=1/{scale}({}) です。\n\n{figure}\n",
         text(bd_wood::PROJECTED.title),
         b.wind_wall_quantity_per_area,
         b.report.paper.name

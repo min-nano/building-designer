@@ -13,10 +13,12 @@ const COLORS: [&str; 3] = ["#eeeeee", "#d3e5f5", "#a3c9e8"];
 const OUTLINE: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
 /// 見付面積に入れる、いちばん低い高さ
 const LIMIT: Pen = Pen(LineWidth::Medium, "#1f5f99", Dash::DoubleChain);
+/// 外形の基準線と各階の床の高さの色。塗りの上でも読める範囲で薄くする
+const PALE: &str = "#888888";
 /// 外形の基準線。通り芯や垂木の下端など、面の角を書いた線
-const REFERENCE: Pen = Pen(LineWidth::Fine, "#000000", Dash::Chain);
-/// 各階の床の高さ。塗りの上でも読める範囲で薄くする
-const FLOOR_LINE: Pen = Pen(LineWidth::ExtraFine, "#888888", Dash::Chain);
+const REFERENCE: Pen = Pen(LineWidth::Fine, PALE, Dash::Chain);
+/// 各階の床の高さ
+const FLOOR_LINE: Pen = Pen(LineWidth::ExtraFine, PALE, Dash::Chain);
 const GROUND: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
 /// 厚みの寸法線。塗りと輪郭の上に引くので、平面図より濃くする
 const DIMENSION: Pen = Pen(LineWidth::ExtraFine, "#000000", Dash::Solid);
@@ -59,13 +61,10 @@ fn floors(b: &Building) -> Vec<Level> {
     b.storey_levels().into_iter().filter(|l| heights().any(|h| h.same(l.z))).collect()
 }
 
-/// 図の右の余白と、そのうち床の高さの名前に使う幅。厚みの文字と重ならないように、別の欄にする
-fn side(p: &Projection, floors: &[Level]) -> [f64; 2] {
-    let widest =
-        |texts: &mut dyn Iterator<Item = String>| texts.map(|t| text_width(MIN_TEXT, &t)).fold(0.0, f64::max);
-    let offsets = widest(&mut p.faces.iter().filter_map(|f| f.offset).map(|[x, z]| length_text(x.hypot(z))));
-    let names = widest(&mut floors.iter().map(|l| l.name.clone()));
-    [LEAD + offsets + OVERRUN + names, names]
+/// 図の右の余白。厚みの文字が入る
+fn side(p: &Projection) -> f64 {
+    let offsets = p.faces.iter().filter_map(|f| f.offset).map(|[x, z]| length_text(x.hypot(z)));
+    LEAD + offsets.map(|t| text_width(MIN_TEXT, &t)).fold(0.0, f64::max) + OVERRUN
 }
 
 /// 2方向の図を横に並べたものと、縮尺の分母。用紙に収まる、いちばん大きい縮尺を選ぶ
@@ -73,12 +72,11 @@ pub fn projection_plan(b: &Building, projections: &[Projection; 2]) -> (String, 
     let grids =
         projections.each_ref().map(|p| if p.direction == Direction::X { &b.grid_y } else { &b.grid_x });
     let extents = [0, 1].map(|i| Extent::new(&projections[i], grids[i]));
-    let margin = (0..b.storeys.len())
-        .map(|i| typeset::width(MIN_TEXT, false, &limit_text(i)) + 1.5)
-        .fold(0.0, f64::max);
     let floors = floors(b);
-    let sides = projections.each_ref().map(|p| side(p, &floors));
-    let room = b.report.paper.size[0] - 2.0 * MARGIN[0] - BETWEEN - 2.0 * margin - sides[0][0] - sides[1][0];
+    let names = (0..b.storeys.len()).map(limit_text).chain(floors.iter().map(|l| l.name.clone()));
+    let margin = names.map(|t| typeset::width(MIN_TEXT, false, &t) + 1.5).fold(0.0, f64::max);
+    let sides = projections.each_ref().map(side);
+    let room = b.report.paper.size[0] - 2.0 * MARGIN[0] - BETWEEN - 2.0 * margin - sides[0] - sides[1];
     let fits = |scale: &u32| {
         let k = 1.0 / f64::from(*scale);
         extents.iter().map(|e| (e.high - e.low) * k).sum::<f64>() <= room
@@ -101,8 +99,7 @@ pub fn projection_plan(b: &Building, projections: &[Projection; 2]) -> (String, 
 /// 紙の上の、左右の余白 mm と縮尺
 struct Sheet {
     margin: f64,
-    /// 右の余白と、そのうち床の高さの名前の幅
-    side: [f64; 2],
+    side: f64,
     k: f64,
 }
 
@@ -112,7 +109,7 @@ fn draw(
     grid: &[bd_model::GridLine],
     floors: &[Level],
     extent: &Extent,
-    &Sheet { margin, side: [side, names], k }: &Sheet,
+    &Sheet { margin, side, k }: &Sheet,
 ) -> Result {
     let Extent { low, high, bottom, top } = *extent;
     let at = |[x, z]: [f64; 2]| (margin + (x - low) * k, HEAD + (top - z) * k);
@@ -141,20 +138,19 @@ fn draw(
         c.line((0.0, z), (right, z), LIMIT)?;
     }
     for z in floors.iter().map(|l| at([low, l.z.0]).1) {
-        c.line((margin, z), (right, z), FLOOR_LINE)?;
+        c.line((0.0, z), (right, z), FLOOR_LINE)?;
     }
-    for [a, b] in outline(&p.faces) {
+    for [a, b] in outline(p) {
         c.line(at(a), at(b), REFERENCE)?;
     }
-    // 線の上の文字。左に数える範囲の下端、右に床の高さの名前
+    // 線の左端の上に書く、数える範囲の下端と床の高さの名前
     let mut taken: Vec<Label> = Vec::new();
-    let limits =
-        p.bottoms.iter().enumerate().map(|(i, z)| (z.0, limit_text(i), margin / 2.0, margin, "left"));
-    let floors = floors.iter().map(|l| (l.z.0, l.name.clone(), right - names / 2.0, names, "right"));
-    for (z, text, x, width, align) in limits.chain(floors) {
+    let limits = p.bottoms.iter().enumerate().map(|(i, z)| (z.0, limit_text(i)));
+    for (z, text) in limits.chain(floors.iter().map(|l| (l.z.0, l.name.clone()))) {
         let y = at([low, z]).1;
-        let (center, size) = ((x, y - DIMENSION_LINE / 2.0), [width, DIMENSION_LINE]);
-        c.cell(center, size, align, false, &plain(MIN_TEXT, &text))?;
+        let size = [text_width(MIN_TEXT, &text), DIMENSION_LINE];
+        let center = (size[0] / 2.0, y - DIMENSION_LINE / 2.0);
+        c.cell(center, size, "left", false, &plain(MIN_TEXT, &text))?;
         // 厚みの文字は、線そのものも避ける
         taken.extend([(center, size, text), ((right / 2.0, y), [right, 0.0], String::new())]);
     }
