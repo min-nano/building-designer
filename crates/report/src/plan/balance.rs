@@ -6,8 +6,14 @@ use super::*;
 use bd_model::Rectangle;
 use bd_wood::{BalanceSide, meters};
 
-/// 側端部分の床の色。X方向とY方向の側端部分が重なる隅は、透かして濃く見せる
-const SIDE_FLOOR: &str = "#d2ae6a80";
+/// 側端部分の床の色。X方向を緑、Y方向を青とし、重なる隅は透かして両方の色を混ぜる
+fn side_floor(direction: Direction) -> &'static str {
+    match direction {
+        Direction::X => "#8fcf7a5c",
+        Direction::Y => "#7ab4ec5c",
+    }
+}
+
 /// どの側端部分にも入らない床の色
 pub(super) const REST: &str = "#f4f4f4";
 /// 端から 1/4 の線
@@ -114,8 +120,8 @@ pub(super) fn marks(content: &Content, plane: &Plane, fit: f64, fixed: &[Rect]) 
 /// 側端部分の床
 pub(super) fn floors(c: &mut Canvas, content: &Content, plane: &Plane) -> Result {
     let corners = |r: &Rectangle| r.corners().map(|p| plane.at(p));
-    for (_, r, _) in &content.marks {
-        c.fill(&corners(r), SIDE_FLOOR)?;
+    for (direction, r, _) in &content.marks {
+        c.fill(&corners(r), side_floor(*direction))?;
     }
     // 1つだけなら、色と 1/4 の線で範囲が分かる
     for side in content.balances.iter().flat_map(|x| &x.sides).filter(|s| s.parts.len() > 1) {
@@ -162,18 +168,20 @@ pub fn balance_areas(w: &WallQuantity, storey: usize) -> String {
             rows
         };
         let rows: Vec<[String; 4]> = on_paper(x).into_iter().flat_map(row).collect();
-        table(direction(x.direction), &rows)
+        table(x.direction, &rows)
     });
     let tables: Vec<String> = tables.collect();
     format!("#grid(columns: {}, column-gutter: {GAP}mm, {})\n", tables.len(), tables.join(", "))
 }
 
-fn table(direction: &str, rows: &[[String; 4]]) -> String {
+fn table(d: Direction, rows: &[[String; 4]]) -> String {
     let line = format!("{}mm + rgb(\"{}\")", LEADER.0.mm(), LEADER.1);
-    let heads = [format!("{direction}方向"), "符号".into(), "幅 [m] × 奥行 [m]".into(), "面積 [m²]".into()];
+    let heads =
+        [format!("{}方向", direction(d)), "符号".into(), "幅 [m] × 奥行 [m]".into(), "面積 [m²]".into()];
     let strong = heads.map(|t| format!("strong({})", plain(SMALL_TEXT, &t))).join(", ");
     let cells = rows.iter().flatten().map(|t| plain(TEXT, t)).collect::<Vec<_>>().join(", ");
     format!(
-        "table(columns: 4, inset: (x: 2mm, y: 1.2mm), align: (left + horizon, left + horizon, left + horizon, right + horizon), stroke: (x, y) => if y > 0 {{ (bottom: {line}) }},\ntable.header({strong}), {cells})"
+        "table(columns: 4, inset: (x: 2mm, y: 1.2mm), align: (left + horizon, left + horizon, left + horizon, right + horizon), stroke: (x, y) => if y > 0 {{ (bottom: {line}) }}, fill: (x, y) => if y == 0 and x == 0 {{ rgb(\"{}\") }},\ntable.header({strong}), {cells})",
+        side_floor(d)
     )
 }
