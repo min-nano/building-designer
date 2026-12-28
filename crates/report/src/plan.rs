@@ -8,7 +8,7 @@ mod joint;
 mod projection;
 
 pub use area::area_plan;
-pub use joint::joint_plan;
+pub use joint::joint_plans;
 pub use projection::projection_plan;
 
 use crate::direction;
