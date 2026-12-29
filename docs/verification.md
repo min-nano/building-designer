@@ -2,7 +2,7 @@
 
 ## 計算
 
-[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs) の期待値にしています。
+[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs)、[crates/api/tests/columns.rs](../crates/api/tests/columns.rs) の期待値にしています。
 
 外壁、屋根、間仕切壁の面積は、寸法から手で起こした式で求め、Rust の分け方は使いません。
 
@@ -46,6 +46,23 @@
 
 長方形と仮定する集計は、実物の表計算ツール(在来軸組工法用 ver1.2、2階建て)と照合しました。屋根・外壁・太陽光・断熱材の重さ、床面積、階高、Co を変えた 60 通りをツールに入れ、LibreOffice で計算し直した結果を [crates/wood/tests/spreadsheet.csv](../crates/wood/tests/spreadsheet.csv) に置いています。床面積あたりの必要壁量はすべて同じで、各階が負担する重さの差は、1階の床面積あたり 10⁻⁹ kN/m² 未満です。60 通りには、2階の床面積が1階より大きい場合も含みます。吹抜けのある建物は、吹抜けを除いた床面積だけを使う同じ式です。
 
+### 柱の小径
+
+| 見本の柱(架構用の積載 1.30 kN/m²、すぎ無等級、負担する床面積 5 m²) | 告示の算定式 mm | 座屈の理論式 mm |
+|---|---|---|
+| 1階、せい 240 mm の胴差の下(l = 2560) | 128.411 | 105.950 |
+| 1階、せい 180 mm の胴差の下(l = 2620) | 128.673 | 107.132 |
+| 2階(l = 2520) | 91.117 | 84.332 |
+| 1階、l = 2560、長方形と仮定する集計 | 108.626 | 95.972 |
+| 1階、l = 2620、長方形と仮定する集計 | 109.341 | 97.216 |
+| 2階、l = 2520、長方形と仮定する集計 | 82.000 | 74.374 |
+
+座屈の理論式の検算は、必要な小径の式を使いません。1辺を決めたときに支えられる荷重を座屈の低減から求め、荷重がちょうど釣り合う1辺を二分法で探します。ツールの式は係数を丸めてあるので、差は 0.01% までを許します。
+
+長方形と仮定する集計と座屈の理論式は、実物の表計算ツール(在来軸組工法用 ver1.2、2階建て)とも照合しました。屋根・外壁・太陽光の重さ、階高、圧縮の基準強度を変えた 30 通りをツールに入れ、LibreOffice で計算し直した結果を [crates/wood/tests/columns.csv](../crates/wood/tests/columns.csv) に置いています。外周の柱の荷重の差は 10⁻⁹ kN/m² 未満で、1階と2階の必要な小径は、すぎ無等級の値も、選んだ基準強度の値も、mm の単位まですべて同じです。ツールの l は階高から決まった寸法を引いた値なので、照合でも同じ l を使いました。
+
+告示の算定式を、公的な計算例とは照合していません。
+
 ## 外皮による屋内の判定
 
 [crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs) が、切妻、寄棟、傾いた外壁、下屋、吹抜け、中庭、ポーチ、バルコニー、屋上、書き忘れた外壁、端数の丸めによるすき間について、床と吹抜けの面積を手計算の値と比べます。外壁と屋根の面積を階に分けた値も手計算と比べ、合計が面の面積の合計と同じ(抜けも重なりもない)ことを確かめます。軒、けらば、バルコニーの裏の軒天は、屋根や床と同じ所に書いても、下に離して側面と囲んでも、部屋にも小屋裏にもならないことと、書いていなければ止まることを確かめます。外側の面を裏返すと、屋内の判定は変わらず、その面だけを知らせることも確かめます。内壁と間仕切壁は、階と小屋裏に分けた面積を手計算と比べ、書いても屋内の判定と外皮の面積が変わらないことを確かめます。傾いた外壁では、床の高さで外壁の内側にある所をすべて床面積に入れます。天井の低い部分の扱いは、法令や取扱基準で確かめていません。
@@ -56,7 +73,7 @@
 
 ## 画面
 
-[web/test/e2e.mjs](../web/test/e2e.mjs) が、Chromium で、計算結果の表示、3Dでの部材の選択と寸法の変更、誤りの表示、IFC と PDF の書き出し、スマートフォンの幅での表示を確かめます。3Dの操作(マウス、ホイール、キー、タッチ)と、書き出しの失敗、3Dや保存を使えない環境での動きも、ブラウザで作ったイベントで確かめます。Safari と、実機のタッチ操作は確かめていません。
+[web/test/e2e.mjs](../web/test/e2e.mjs) が、Chromium で、計算結果と柱の小径の表示、3Dでの部材の選択と寸法の変更、誤りの表示、IFC と PDF の書き出し、スマートフォンの幅での表示を確かめます。3Dの操作(マウス、ホイール、キー、タッチ)と、書き出しの失敗、3Dや保存を使えない環境での動きも、ブラウザで作ったイベントで確かめます。Safari と、実機のタッチ操作は確かめていません。
 
 ## テストカバレッジ
 

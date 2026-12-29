@@ -3,13 +3,13 @@ F2 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["
 
 # 四隅の通し柱は floor-1.toml に書いてある
 [members]
-C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2", "Y1", "RFL"], size = [120, 120] }
-C26 = { role = "柱", from = ["X4", "Y1", "2F梁"], to = ["X4", "Y1", "RFL"], size = [120, 120] }
-C27 = { role = "柱", from = ["X2", "Y5", "2F梁"], to = ["X2", "Y5", "RFL"], size = [120, 120] }
-C28 = { role = "柱", from = ["X4", "Y5", "2F梁"], to = ["X4", "Y5", "RFL"], size = [120, 120] }
-C29 = { role = "柱", from = ["X1", "Y3", "2F梁"], to = ["X1", "Y3", "RFL"], size = [120, 120] }
-C30 = { role = "柱", from = ["X5", "Y2", "2F梁"], to = ["X5", "Y2", "RFL"], size = [120, 120] }
-C31 = { role = "柱", from = ["X5", "Y4", "2F梁"], to = ["X5", "Y4", "RFL"], size = [120, 120] }
+C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2", "Y1", "RFL"], size = [120, 120], material = "すぎ無等級" }
+C26 = { role = "柱", from = ["X4", "Y1", "2F梁"], to = ["X4", "Y1", "RFL"], size = [120, 120], material = "すぎ無等級" }
+C27 = { role = "柱", from = ["X2", "Y5", "2F梁"], to = ["X2", "Y5", "RFL"], size = [120, 120], material = "すぎ無等級" }
+C28 = { role = "柱", from = ["X4", "Y5", "2F梁"], to = ["X4", "Y5", "RFL"], size = [120, 120], material = "すぎ無等級" }
+C29 = { role = "柱", from = ["X1", "Y3", "2F梁"], to = ["X1", "Y3", "RFL"], size = [120, 120], material = "すぎ無等級" }
+C30 = { role = "柱", from = ["X5", "Y2", "2F梁"], to = ["X5", "Y2", "RFL"], size = [120, 120], material = "すぎ無等級" }
+C31 = { role = "柱", from = ["X5", "Y4", "2F梁"], to = ["X5", "Y4", "RFL"], size = [120, 120], material = "すぎ無等級" }
 G1 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y1", "2F梁"], alignment = "top", size = [120, 240] }
 G2 = { role = "胴差", from = ["X5", "Y1", "2F梁"], to = ["X5", "Y5", "2F梁"], alignment = "top", size = [120, 180] }
 G3 = { role = "胴差", from = ["X1", "Y5", "2F梁"], to = ["X5", "Y5", "2F梁"], alignment = "top", size = [120, 240] }

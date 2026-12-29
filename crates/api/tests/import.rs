@@ -62,7 +62,7 @@ fn any_section_can_be_a_module() {
 fn one_module_can_be_used_twice_and_added_to() {
     // どの柱も同じ役割と断面を読み込み、それぞれの表に位置を書く
     let one = read("sample-2x2");
-    let (role, size) = ("role = \"柱\", ", ", size = [120, 120] }");
+    let (role, size) = ("role = \"柱\", ", ", size = [120, 120], material = \"すぎ無等級\" }");
     let rows = one["project.toml"].lines().map(|line| {
         if line.contains(role) {
             assert!(line.contains(size), "{line}");
@@ -73,7 +73,10 @@ fn one_module_can_be_used_twice_and_added_to() {
     });
     let text = rows.collect::<Vec<_>>().join("\n");
     assert!(text.matches("column.toml").count() > 1);
-    let f = files(&[("project.toml", &text), ("column.toml", "role = \"柱\"\nsize = [120, 120]\n")]);
+    let f = files(&[
+        ("project.toml", &text),
+        ("column.toml", "role = \"柱\"\nsize = [120, 120]\nmaterial = \"すぎ無等級\"\n"),
+    ]);
     assert_eq!(result(&f), result(&one));
 }
 

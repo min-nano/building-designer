@@ -1,4 +1,4 @@
-"""Rust とは別に書いた、地震力に対する必要壁量の検算。
+"""Rust とは別に書いた、地震力に対する必要壁量と、柱の小径の検算。
 
 Rust の出力は読まない。式は docs/sources.md の資料から直接書き起こした。
 重さは床面積あたりに直さず、部位ごとの面積に掛けて合計する。
@@ -159,3 +159,43 @@ def projected(z0: float, wall: float = 0.103, roof: float = 0.130, soffit: float
 print("見本の見付面積 1階 (X, Y)", projected(0.55 + 1.35))
 print("見本の見付面積 2階 (X, Y)", projected(3.35 + 1.35))
 print("厚みを 0 としたとき 1階、2階", projected(0.55 + 1.35, 0, 0, 0), projected(3.35 + 1.35, 0, 0, 0))
+
+
+FRAME_LIVE = 1.30  # 架構用の積載
+
+
+def capacity(d: float, l: float, strength: float) -> float:
+    """1辺 d mm の正方形の柱が、長期に支えられる荷重 N。必要な小径の式は使わず、座屈の低減から直接求める"""
+    slenderness = sqrt(12) * l / d
+    if slenderness <= 30:
+        eta = 1.0
+    elif slenderness <= 100:
+        eta = 1.3 - 0.01 * slenderness
+    else:
+        eta = 3000 / slenderness**2
+    return 1.1 / 3 * eta * strength * d * d
+
+
+def smallest(load: float, l: float, strength: float) -> float:
+    """荷重 N を支えられる、いちばん小さい正方形の1辺 mm。二分法"""
+    low, high = 1.0, 1000.0
+    for _ in range(100):
+        middle = (low + high) / 2
+        low, high = (low, middle) if capacity(middle, l, strength) >= load else (middle, high)
+    return high
+
+
+def column(name: str, wd: tuple[float, float], lengths: tuple[tuple[float, ...], ...]) -> None:
+    """wd は床面積あたりの荷重 N/m²、lengths は横架材の間の距離 mm。どちらも (1階, 2階)"""
+    print(name, "床面積あたりの荷重 N/m²", wd)
+    for i, storey in enumerate(lengths):
+        for l in storey:
+            print(f"  {i + 1}階 l={l}: 告示の算定式 {(0.027 + 22.5 * wd[i] / l**2) * l}、座屈の理論式 {smallest(wd[i] * 5, l, 17.7)}")
+
+
+# 見本の柱。1階は、せい 240 と 180 の胴差の下まで。角ではせいの小さい 180 で測る。2階は、せい 180 の軒桁と小屋梁の下まで
+LENGTHS = ((2800 - 240, 2800 - 180), (2700 - 180,))
+v = actual(**SAMPLE, floor2=S * (FLOOR + FRAME_LIVE))
+column("見本の柱", (v["Σw1 kN"] / S * 1000, v["Σw2 kN"] / S * 1000), LENGTHS)
+v = rectangle(S, S)  # 積載だけを架構用に替える
+column("見本の柱、長方形と仮定", ((v["Σw1 kN"] / S - LIVE + FRAME_LIVE) * 1000, v["Σw2 kN"] / S * 1000), LENGTHS)

@@ -1,5 +1,6 @@
 //! 計算書PDF。計算過程([`bd_wood::Step`])をそのまま組版する。ここでは計算しない。
 
+mod columns;
 mod labels;
 mod plan;
 mod typeset;
@@ -98,7 +99,8 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     };
     writeln!(
         s,
-        "{head}この計算書が確かめたのは壁量だけです。 \\\n壁量充足率 = 存在壁量 ÷ 必要壁量で、1.00 以上を OK とします。\n"
+        "{head}この計算書が確かめたのは{}だけです。 \\\n壁量充足率 = 存在壁量 ÷ 必要壁量で、1.00 以上を OK とします。\n",
+        if w.columns.is_some() { "壁量と柱の小径" } else { "壁量" }
     )?;
     writeln!(
         s,
@@ -113,6 +115,9 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         judgement(s, j)?;
     }
     writeln!(s, ")\n")?;
+    if let Some(columns) = &w.columns {
+        columns::summary(s, columns)?;
+    }
 
     writeln!(s, "= 建物の概要と入力値\n")?;
     let h = |i| (b.storey_height(i).0 * 100.0).round() / 100.0;
@@ -129,6 +134,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         ("見付面積に乗じる値", format!("{} [cm/m²]", b.wind_wall_quantity_per_area)),
     ];
     rows.extend(load_rows(&b.loads.weights));
+    rows.extend(w.columns.as_ref().and_then(|_| columns::frame_live(b)));
     writeln!(s, "#columns(2, gutter: 6mm)[")?;
     for (i, half) in rows.chunks(rows.len().div_ceil(2)).enumerate() {
         if i > 0 {
@@ -150,11 +156,16 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     }
 
     writeln!(s, "= 前提と、この版で確かめていないこと\n")?;
-    for a in &w.assumptions {
+    let of_columns = w.columns.iter().flat_map(|c| &c.assumptions);
+    for a in w.assumptions.iter().chain(of_columns) {
         writeln!(s, "- #{}", text(a))?;
     }
     for (note, titles) in unverified(w.steps.iter().map(|x| (x.source, x.source.title))) {
         writeln!(s, "- #{}", text(&format!("必要壁量の根拠({}): {note}。", titles.join("、"))))?;
+    }
+
+    for note in w.columns.iter().flat_map(columns::notes) {
+        writeln!(s, "- #{}", text(&note))?;
     }
 
     // 各階の床面積の図を、なるべく同じページに並べる
@@ -189,6 +200,9 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         )?;
     }
     corrections(s, w)?;
+    if let Some(columns) = &w.columns {
+        columns::section(s, b, columns)?;
+    }
     writeln!(s, "= 作成に使ったプログラムと入力\n")?;
     writeln!(s, "- みんなの建築設計 {version}(行列計算は使っていません)")?;
     writeln!(s, "- 入力ファイルの SHA-256: #{}", text(&spaced(meta.input_hash)))
@@ -214,7 +228,7 @@ fn load_rows(loads: &Weights) -> Vec<(&'static str, String)> {
         ("窓 D4(開口面)", l.window),
         ("内壁 G3(床面積)", l.inner_wall),
         ("床 G4(床面積)", l.floor),
-        ("積載 P1(床面積)", l.live),
+        ("積載(地震用)P1(床面積)", l.live),
     ];
     rows.extend(weights.map(|(name, v)| (name, format!("{} [kN/m²]", v.0))));
     rows
@@ -236,10 +250,19 @@ fn surface_loads(s: &mut String, w: &WallQuantity, loads: &ActualLoads) -> std::
         writeln!(s, "[#{}], [{}],", text(&d.id), kn(d.weight))?;
     }
     writeln!(s, ")], [")?;
-    writeln!(s, "#table(columns: (1fr, auto), align: (left, right),")?;
-    writeln!(s, "table.header([積載], [地震用 \\[kN/m²\\]]),")?;
+    let has_frame = w.columns.is_some();
+    let (more, header) = if has_frame { (", auto", ", [架構用 \\[kN/m²\\]]") } else { ("", "") };
+    writeln!(
+        s,
+        "#table(columns: (1fr, auto{more}), align: (x, _) => if x == 0 {{ left }} else {{ right }},"
+    )?;
+    writeln!(s, "table.header([積載], [地震用 \\[kN/m²\\]]{header}),")?;
     for l in loads.live.iter().filter(|l| w.surface_loads.iter().any(|x| x.live.as_ref() == Some(&l.id))) {
-        writeln!(s, "[#{}], [{}],", text(&l.id), kn(l.seismic))?;
+        write!(s, "[#{}], [{}],", text(&l.id), kn(l.seismic))?;
+        if has_frame {
+            write!(s, " [{}],", l.frame.map_or("—".into(), kn))?;
+        }
+        writeln!(s)?;
     }
     writeln!(s, ")])\n")?;
     writeln!(
@@ -359,10 +382,8 @@ fn split_unit(result: &str) -> (&str, &str) {
     result.split_once(' ').unwrap_or((result, ""))
 }
 
-/// 地震力に対する必要壁量。階を行に、項目を欄に並べた値の表と、式の一覧に分け、式は1度だけ書く。
-/// 行の数は決まっていて、どちらもA4横の1ページに収まるので、ページをまたがせない
-fn seismic_table(s: &mut String, steps: &[&Step]) -> std::fmt::Result {
-    // 階だけが違う段の集まり。階によらない段は1つだけになる
+/// 階だけが違う段の集まり。階によらない段は1つだけになる
+fn storey_items<'a>(steps: impl IntoIterator<Item = &'a Step>) -> Vec<Vec<&'a Step>> {
     let mut items: Vec<Vec<&Step>> = Vec::new();
     for x in steps {
         match items.iter_mut().find(|r| r[0].title == x.title) {
@@ -370,6 +391,13 @@ fn seismic_table(s: &mut String, steps: &[&Step]) -> std::fmt::Result {
             None => items.push(vec![x]),
         }
     }
+    items
+}
+
+/// 地震力に対する必要壁量。階を行に、項目を欄に並べた値の表と、式の一覧に分け、式は1度だけ書く。
+/// 行の数は決まっていて、どちらもA4横の1ページに収まるので、ページをまたがせない
+fn seismic_table(s: &mut String, steps: &[&Step]) -> std::fmt::Result {
+    let items = storey_items(steps.iter().copied());
     let by_surfaces = steps.iter().any(|x| x.id.starts_with("top-"));
     let inputs = if by_surfaces { " g、Co と面の面積" } else { " G1、D1、Co など" };
     let note = math(&format!(
@@ -427,7 +455,7 @@ fn storey_table(s: &mut String, items: &[&Vec<&Step>]) -> std::fmt::Result {
         for item in items {
             let value = item.iter().find(|x| x.storey == Some(storey));
             let value = text(value.map_or("—", |x| split_unit(&x.result).0));
-            let is_answer = item[0].id.starts_with("seismic-");
+            let is_answer = ["seismic-", "load-"].iter().any(|id| item[0].id.starts_with(id));
             write!(s, "{}, ", if is_answer { format!("[*#{value}*]") } else { format!("[#{value}]") })?;
         }
         writeln!(s)?;
@@ -876,6 +904,72 @@ mod tests {
         let s = body(&f);
         assert!(s.contains("存在壁量が不足する階・方向があります。"));
         assert!(!s.contains("各方向とも、存在壁量が必要壁量以上です。"));
+    }
+
+    /// 柱の小径の章。見本を書き換えて組版し、警告がないことも確かめる
+    fn column_section(edits: &[(&str, &str)]) -> (String, String) {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        for (from, to) in edits {
+            assert_eq!(t.matches(from).count(), 1, "{from}");
+            *t = t.replace(from, to);
+        }
+        let whole = body(&f);
+        let (_, warnings) = typeset::typeset(whole.clone()).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let (before, section) = whole.split_once("= 柱の小径\n").unwrap();
+        (before.into(), section.into())
+    }
+
+    #[test]
+    fn columns_are_grouped_by_what_was_checked() {
+        let (before, s) = column_section(&[]);
+        assert!(before.contains("柱の小径は、すべての柱で足りています"));
+        assert!(before.contains("壁量と柱の小径だけです") && before.contains("[0.6], [1.3],"));
+        assert!(s.contains("[*#\"2585\"*]"), "{s}");
+        assert!(s.contains("[2620]") && s.contains("[*107.2*]") && s.contains("すぎ無等級"));
+        assert!(s.contains("4 本: #\"X2 Y5、X4 Y5、X2 Y1、X4 Y1\"") && s.contains("OK(面材)"));
+        // 部材の id は図にないので書かない
+        assert!(!s.contains("C5") && !s.contains("NG"));
+        assert!(s.find("*2階*").unwrap() < s.find("*1階*").unwrap());
+    }
+
+    #[test]
+    fn short_and_unknown_columns_stand_out() {
+        let (before, s) = column_section(&[("method = \"buckling\"", "method = \"formula\"")]);
+        assert!(before.contains("1階に、小径が足りない柱が 8 本あります"), "{before}");
+        assert!(s.contains("告示の算定式") && s.contains("NG") && !s.contains("すぎ無等級"));
+
+        let (before, s) = column_section(&[
+            ("aggregation = \"actual\"  ", "aggregation = \"rectangle\""),
+            (
+                "to = [\"X5\", \"Y2\", \"2F梁\"], size = [120, 120], material = \"すぎ無等級\"",
+                "to = [\"X5\", \"Y2\", \"2F梁\"], size = [120, 120]",
+            ),
+            (
+                "to = [\"X2\", \"Y5\", \"2F梁\"], size = [120, 120]",
+                "to = [\"X2\", \"Y5\", \"2F梁\"], size = [105, 150]",
+            ),
+        ]);
+        assert!(before.contains("確かめられない所が 1 か所あります"));
+        assert!(before.contains("P\" + std.sub") && s.contains("(みなし 125.4)"));
+        assert!(s.contains("X5 Y2 の柱。木材の名前 material がありません"));
+
+        // 荷重が決まらなければ、表を書かずに理由だけを書く
+        let (_, s) = column_section(&[(", frame = 1.30", "")]);
+        assert!(s.contains("架構用の積載 frame がありません") && !s.contains("柱の位置"));
+    }
+
+    #[test]
+    fn a_report_without_the_column_method_says_so() {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let (head, rest) = t.split_once("[column_size]").unwrap();
+        *t = format!("{head}{}", &rest[rest.find("# 木材").unwrap()..]);
+        let s = body(&f);
+        assert!(
+            !s.contains("= 柱の小径\n") && s.contains("確かめたのは壁量だけです") && !s.contains("架構用")
+        );
     }
 
     #[test]

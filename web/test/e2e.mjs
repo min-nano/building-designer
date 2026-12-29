@@ -197,6 +197,26 @@ try {
   assert.equal(await page.inputValue('#text'), unchosen);
   await page.fill('#text', start);
 
+  // 柱の小径。求め方を切り替えると、入力のその値だけが変わる
+  assert.match(await page.textContent('#columns'), /足りています/);
+  assert.match(await page.textContent('#result'), /C5X2 Y12560\.0106\.0X120\.074\.0OK\(面材\)/);
+  assert.equal(await page.inputValue('#column-method'), 'buckling');
+  await page.selectOption('#column-method', 'formula');
+  assert.equal(await page.inputValue('#text'), start.replace('method = "buckling"', 'method = "formula"'));
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'column-method');
+  assert.match(await page.textContent('#columns'), /足りないか/);
+  assert.match(await page.textContent('#result'), /C5X2 Y12560\.0128\.5.*Y120\.074\.0NG/);
+  await page.locator('#column-method').scrollIntoViewIfNeeded();
+  await shot(page, 'columns');
+  await page.fill('#text', start.replace(', frame = 1.30', ''));
+  assert.match(await page.textContent('#result'), /column_size: .*架構用の積載 frame がありません/);
+  await page.fill('#text', start.replace('to = ["X2", "Y1", "2F梁"], size = [120, 120]', 'to = ["X2", "Y1", "2F梁"], size = [105, 150]'));
+  assert.match(await page.textContent('#result'), /150\.0\(みなし 125\.4\)/);
+  await page.fill('#text', start.replace(/\[column_size\][^[]*/, ''));
+  assert.equal(await page.locator('#columns').count(), 0);
+  assert.match(await page.textContent('#result'), /column_size がないので計算していません/);
+  await page.fill('#text', start);
+
   // 面の荷重を選び直すと、その面の行だけが変わり、計算し直す
   const stock = start.replace('"瓦屋根" =', '"太陽光" = 0.15\n"モルタル" = 1.10\n"瓦屋根" =').replace('"居室" =', '"書庫" = { seismic = 2.10 }\n"居室" =')
     .replace(/(R1 = \{ role = "屋根", dead_load = )"瓦屋根"/, '$1["瓦屋根", "モルタル"]');

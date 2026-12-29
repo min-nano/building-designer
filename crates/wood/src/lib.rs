@@ -3,10 +3,12 @@
 //! 計算の各段は [`Step`] に式・代入・結果・根拠として残し、計算書と画面の両方が同じ記録を使う。
 //! 途中の値は丸めない(重さの集計で長方形と仮定するときの必要壁量を除く)。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
 
+mod columns;
 mod floor_area;
 mod seismic;
 mod wind;
 
+pub use columns::{ColumnCheck, Columns, Rule, SizeCheck};
 pub use floor_area::{FloorArea, meters};
 pub use seismic::{SurfaceLoad, number};
 pub use wind::{EXCLUDED_HEIGHT, ProjectedFace, Projection};
@@ -17,8 +19,8 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Area, Building, Direction, EPS_MM, FloorRole, GridLine, LATER_AMENDMENT, MemberRole, STOREY_HEIGHTS,
-    Source, Wall, WallCombination, WallSpec, WindArea,
+    Area, Building, Direction, EPS_MM, FloorRole, GridLine, LATER_AMENDMENT, MemberRole, Point,
+    STOREY_HEIGHTS, Source, Wall, WallCombination, WallSpec, WindArea,
 };
 use serde::Serialize;
 
@@ -186,6 +188,8 @@ pub struct WallQuantity {
     /// 1階、2階の、通りごとの集計。位置の小さい順
     pub lines: [Vec<WallLine>; 2],
     pub judgements: Vec<Judgement>,
+    /// 柱の小径の検討。求め方が入力になければ None。壁量の判定(`ok`)には入れない
+    pub columns: Option<Columns>,
     /// 使った根拠(重複なし)
     pub sources: Vec<Source>,
     /// 計算の前提と、この版が確かめないこと
@@ -383,9 +387,10 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let placed = |s: &&WallSpec| walls.iter().flatten().any(|w| w.symbol == s.id);
     let specs: Vec<&WallSpec> = b.wall_specs.iter().filter(placed).collect();
     let lines = [0, 1].map(|storey| wall_lines(&segments[storey]));
+    let columns = columns::columns(b, &surface_loads);
     let counted = |w: &Wall| walls.iter().flatten().any(|r| r.id == w.id);
     let uncounted: Vec<String> = b.walls.iter().filter(|w| !counted(w)).map(|w| w.id.clone()).collect();
-    let assumptions = assumptions(b, &specs, &segments, &uncounted, &projections);
+    let assumptions = assumptions(b, &specs, &segments, &uncounted, &projections, columns.as_ref());
     let specs = specs
         .into_iter()
         .map(|s| SpecRow {
@@ -406,6 +411,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         specs,
         lines,
         judgements,
+        columns,
         sources,
         assumptions,
         ok,
@@ -566,6 +572,11 @@ fn wall_lines(segments: &[Segment]) -> Vec<WallLine> {
         l.groups.sort_by(|a, b| b.multiplier.total_cmp(&a.multiplier));
     }
     lines
+}
+
+/// 平面の位置を、X通りとY通りの名前で表す
+pub fn position_name(b: &Building, at: Point) -> [String; 2] {
+    [line_label(&b.grid_x, at.x), line_label(&b.grid_y, at.y)]
 }
 
 /// 位置を通りの名前で表す。ずれていれば、手前の通り(なければ最初の通り)からの mm を付ける。
@@ -813,9 +824,14 @@ fn assumptions(
     segments: &[Vec<Segment>; 2],
     uncounted: &[String],
     projections: &[Projection; 2],
+    columns: Option<&Columns>,
 ) -> Vec<String> {
     let mut v: Vec<String> = [
-        "確かめたのは壁量だけです。壁の配置(四分割法)、柱の小径、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。",
+        if columns.is_some() {
+            "確かめたのは壁量と柱の小径だけです。壁の配置(四分割法)、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。"
+        } else {
+            "確かめたのは壁量だけです。柱の小径は、入力に column_size がないので計算していません。壁の配置(四分割法)、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。"
+        },
         "屋内の範囲は、surfaces に書いた外壁、屋根、屋外床の面で囲まれた所です。床面積は、役割が床の面のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",

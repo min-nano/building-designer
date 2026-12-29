@@ -39,8 +39,22 @@ export interface Judgement {
   storey: number; direction: 'x' | 'y'; seismic: number; wind: number; required: number; existing: number;
   sufficiency: number | null; sufficiency_text: string; ok: boolean;
 }
+/** 柱1本の、1つの階の小径の検討。長さは mm */
+export interface ColumnCheck {
+  column: string; at: [string, string]; length: number; material: [string, number] | null; required: number;
+  /** effective_size は必要な小径と比べる大きさ。is_braced なら、面材の耐力壁が付くので、必要な小径の検討を要しない */
+  checks: { direction: 'x' | 'y'; size: number; effective_size: number; is_braced: boolean; slenderness: number; ok: boolean }[]; ok: boolean;
+}
+export type ColumnMethod = 'formula' | 'buckling';
+/** 柱の小径の検討 */
+export interface Columns {
+  method: ColumnMethod; load_area: number | null; steps: Step[]; rules: { symbol: string; formula: string; source: Source }[];
+  storeys: [ColumnCheck[], ColumnCheck[]]; undecided: Stop[]; assumptions: string[]; ok: boolean;
+}
 export interface WallQuantity {
   steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
+  /** 求め方が入力に書かれていなければ null */
+  columns: Columns | null;
   sources: Source[]; uncounted: string[]; assumptions: string[]; ok: boolean;
 }
 /** 外壁、屋根、屋外床、内壁、間仕切壁の面。厚みのある面の corners は仕上げ面の位置。triangles は corners の番号の組で、表から見て左回り */
@@ -84,6 +98,8 @@ export interface Analysis {
   report_place: { file: string; path: string[] } | null;
   /** 重さの集計の仕方が書かれた場所 */
   aggregation_place: { file: string; path: string[] } | null;
+  /** 柱の小径の求め方が書かれた場所。書かれていなければ null */
+  column_method_place: { file: string; path: string[] } | null;
   /** 面の id と、荷重が書かれた場所 */
   load_places: Record<string, { dead: Place[]; live: Place | null }>;
   building: Building | null; bars: Bar[]; panels: Panel[]; wall_quantity: WallQuantity | null;

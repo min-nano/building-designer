@@ -42,6 +42,10 @@ impl<'a> Table<'a> {
         self.number(key, 0.0..=20.0).map(KnPerM2)
     }
 
+    pub fn optional_weight(&self, key: &str) -> Option<KnPerM2> {
+        if self.has(key) { self.weight(key) } else { None }
+    }
+
     /// 寸法 [a, b]
     pub fn size(&self, key: &str, range: RangeInclusive<f64>) -> Option<[Mm; 2]> {
         let array = self.required(key)?.as_array();
@@ -113,6 +117,8 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let tables = ["surfaces", "members", "walls"].map(|key| root.optional_table(key));
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
+    let materials = root.optional_table("materials");
+    let column_sizing = root.optional_table("column_size").map(|t| column::ColumnSizing::read(&t));
     let report = match root.optional_table("report") {
         Some(t) => report::ReportSetup::read(&t),
         None => Some(report::ReportSetup::default()),
@@ -137,7 +143,10 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
             Surface::Face(f) => faces.push(f),
         }
     }
-    let members = members.map_or_else(Vec::new, |t| t.rows(&mut places, |id, m| read_member(id, m, &frame)));
+    let material_names = Names::new("materials", materials.as_ref(), root.is_broken());
+    let materials = materials.map_or_else(Vec::new, |t| t.rows(&mut places, column::Material::read));
+    let members = members
+        .map_or_else(Vec::new, |t| t.rows(&mut places, |id, m| read_member(id, m, &frame, &material_names)));
     let walls =
         walls.map_or_else(Vec::new, |t| t.rows(&mut places, |id, w| read_wall(id, w, &frame, &specs)));
     let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, loads) = project?;
@@ -166,6 +175,9 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         grid_y,
         wall_specs: specs.list.into_iter().filter_map(|(_, s)| s).collect(),
         wall_combinations,
+        materials,
+        // 読めなかったときは、誤りとして止まる
+        column_sizing: column_sizing.flatten(),
         floors,
         surfaces: faces,
         enclosure: None,
@@ -457,7 +469,7 @@ fn read_combination(id: &str, t: &Table, specs: &Specs) -> Option<WallCombinatio
     Some(WallCombination { id: id.to_string(), specs: slots, max: max? })
 }
 
-fn read_member(id: &str, m: &Table, frame: &Frame) -> Option<Member> {
+fn read_member(id: &str, m: &Table, frame: &Frame, materials: &Names) -> Option<Member> {
     let role = m.string("role").and_then(|name| {
         let role = MemberRole::ALL.into_iter().find(|r| r.label() == name);
         if role.is_none() {
@@ -469,6 +481,7 @@ fn read_member(id: &str, m: &Table, frame: &Frame) -> Option<Member> {
     let shift = m.shift("offset");
     let (from, to) = (m.end("from", frame), m.end("to", frame));
     let size = m.size("size", 15.0..=1_000.0);
+    let material = materials.chosen(m, "material");
     let alignment = m.optional_string("alignment");
     let (shift, from, to) = (shift?, from?, to?);
     let [from, to] = [from, to].map(|e| End { at: shift.point(e.at), height: shift.height(e.height) });
@@ -499,7 +512,7 @@ fn read_member(id: &str, m: &Table, frame: &Frame) -> Option<Member> {
             return None;
         }
     };
-    Some(Member { id: id.to_string(), role: role?, from, to, alignment, size: size? })
+    Some(Member { id: id.to_string(), role: role?, from, to, alignment, size: size?, material })
 }
 
 fn read_wall(id: &str, w: &Table, frame: &Frame, specs: &Specs) -> Option<Wall> {

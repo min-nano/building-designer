@@ -94,9 +94,21 @@ fn run(command: Command) -> Result<ExitCode> {
                         if j.ok { "OK" } else { "NG" }
                     );
                 }
-                println!("確かめたのは壁量だけです。前提は計算書を見てください。");
+                let checked = match &w.columns {
+                    Some(c) if c.ok => {
+                        "柱の小径は、すべての柱で足りています。\n確かめたのは壁量と柱の小径だけです。"
+                    }
+                    Some(_) => {
+                        "柱の小径が足りないか、確かめられない柱があります。\n確かめたのは壁量と柱の小径だけです。"
+                    }
+                    None => {
+                        "確かめたのは壁量だけです。柱の小径は、入力に column_size がないので計算していません。"
+                    }
+                };
+                println!("{checked}柱ごとの結果と前提は計算書を見てください。");
             }
-            Ok(if w.ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
+            let ok = w.ok && w.columns.as_ref().is_none_or(|c| c.ok);
+            Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }
         Command::Export { format, dir, output } => {
             let files = read(&dir)?;

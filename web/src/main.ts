@@ -1,6 +1,6 @@
 import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Bar, Files, Place } from './types';
+import type { Aggregation, Analysis, Bar, ColumnMethod, Columns, Files, Place, Step } from './types';
 import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -256,6 +256,41 @@ function enclosure(): Node[] {
   ];
 }
 
+const stepDetails = (s: Step, id: string, open: Set<string>) => el('details', { id, open: open.has(id) },
+  el('summary', {}, s.storey ? `${s.storey}階 ${s.title}` : s.title, el('b', {}, s.result)),
+  el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
+  el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`));
+
+/** 柱の小径の求め方。書き方は「重さの集計」と同じ */
+function columnMethod(now: ColumnMethod): HTMLElement {
+  const place = analysis.column_method_place!;
+  const options: [ColumnMethod, string][] = [['formula', '告示の算定式'], ['buckling', '座屈の理論式(表計算ツールの方法)']];
+  const select = el('select', { id: 'column-method' }, ...options.map(([value, name]) => el('option', { value, selected: value === now }, name))) as HTMLSelectElement;
+  select.onchange = () => {
+    change({ ...files, [place.file]: engine.setValue(files[place.file]!, place.path, JSON.stringify(select.value)) });
+    document.getElementById('column-method')?.focus();
+  };
+  return el('div', { className: 'size' }, el('label', {}, '必要な小径の求め方', select));
+}
+
+/** 柱の小径 */
+function columnTables(c: Columns, open: Set<string>): Node[] {
+  const verdict = (k: Columns['storeys'][0][0]['checks'][0]) =>
+    el('span', { className: k.ok ? 'ok' : 'ng' }, !k.ok ? 'NG' : k.is_braced ? 'OK(面材)' : 'OK');
+  return [
+    el('h3', {}, '柱の小径'),
+    columnMethod(c.method),
+    ...c.undecided.map((u) => el('p', { className: 'ng' }, `${u.item}: ${u.message}`)),
+    ...c.steps.map((s) => stepDetails(s, `column-${s.id}`, open)),
+    ...c.rules.map((r) => el('p', {}, `${r.symbol} = ${r.formula}`, el('br'), el('span', { className: 'src' }, `根拠: ${r.source.title}`))),
+    el('p', {}, '「面材」は、面材の耐力壁がその向きに付くので、必要な小径の検討を要しない向きです。'),
+    ...[1, 0].flatMap((i) => (c.storeys[i]!.length ? [table([`${i + 1}階の柱`, '位置', 'l [mm]', '必要な小径 [mm]', '方向', '寸法 [mm]', '有効細長比', '判定'],
+      c.storeys[i]!.flatMap((x) => x.checks.map((k) => [
+        x.column, x.at.join(' '), down(x.length), up(x.required), k.direction.toUpperCase(),
+        down(k.size) + (k.effective_size < k.size - 0.01 ? `(みなし ${down(k.effective_size)})` : ''), up(k.slenderness), verdict(k)]))), el('br')] : [])),
+  ];
+}
+
 function drawResult() {
   const w = analysis.wall_quantity, box = $('result');
   if (!w) {
@@ -269,7 +304,10 @@ function drawResult() {
   const ng = w.judgements.filter((j) => !j.ok);
   const nodes: Node[] = [
     el('h2', { className: w.ok ? 'ok' : 'ng' }, w.ok ? '壁量は足りています' : `壁量が足りません(${ng.map((j) => `${j.storey}階${j.direction.toUpperCase()}方向`).join('、')})`),
-    el('p', {}, '確かめたのは壁量だけです。壁の配置や柱、接合部、基礎は計算していません。'),
+    el('p', {}, w.columns ? '確かめたのは壁量と柱の小径だけです。壁の配置や接合部、基礎は計算していません。'
+      : '確かめたのは壁量だけです。柱の小径は、入力に column_size がないので計算していません。壁の配置や接合部、基礎も計算していません。'),
+    ...(w.columns ? [el('p', { id: 'columns', className: w.columns.ok ? 'ok' : 'ng' }, w.columns.ok ? '柱の小径は足りています。'
+      : '柱の小径が足りないか、確かめられない柱があります。下の「柱の小径」を見てください。')] : []),
     loadAggregation(),
     reportSetup(),
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
@@ -279,18 +317,16 @@ function drawResult() {
     ...(w.surface_loads.length ? [el('details', { id: 'surface-loads', open: open.has('surface-loads') },
       el('summary', {}, '面ごとの荷重'), table(['面', '固定荷重', '積載(地震用)', '地震力に入れる重さ [kN/m²]'], loadRows()), ...sharedChoices())] : []),
     el('h3', {}, '必要壁量の計算過程'),
-    ...w.steps.map((s) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
-      el('summary', {}, s.storey ? `${s.storey}階 ${s.title}` : s.title, el('b', {}, s.result)),
-      el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
-      el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`))),
+    ...w.steps.map((s) => stepDetails(s, `step-${s.id}`, open)),
     el('h3', {}, '存在壁量'),
     table(['符号', '仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier.toFixed(2)])), el('br'),
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
       r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),
+    ...(w.columns ? columnTables(w.columns, open) : []),
     ...enclosure(),
     el('h3', {}, '前提と、確かめていないこと'),
-    el('ul', {}, ...w.assumptions.map((a) => el('li', {}, a))),
+    el('ul', {}, ...[...w.assumptions, ...(w.columns?.assumptions ?? [])].map((a) => el('li', {}, a))),
   ];
   box.replaceChildren(...nodes);
 }

@@ -4,6 +4,7 @@
 //! 「ファイル名 → 本文」の組で受け取る。ファイルを読む処理はここに置かない
 //! (ブラウザでも同じ処理を使うため)。
 
+pub mod column;
 mod diag;
 mod doc;
 pub mod edit;
@@ -98,6 +99,10 @@ pub struct Building {
     /// 壁の仕様。書かれた順
     pub wall_specs: Vec<WallSpec>,
     pub wall_combinations: Vec<WallCombination>,
+    /// 木材。書かれた順
+    pub materials: Vec<column::Material>,
+    /// 柱の小径の求め方。書かれていなければ、柱の小径は計算しない
+    pub column_sizing: Option<column::ColumnSizing>,
     /// 柱、斜材、横架材。書かれた順
     pub members: Vec<Member>,
     pub walls: Vec<Wall>,
@@ -261,6 +266,8 @@ pub struct Member {
     pub alignment: Alignment,
     /// 鉛直な部材は X方向とY方向の寸法、ほかは水平な幅と、それに直交するせい
     pub size: [Mm; 2],
+    /// [`column::Material`] の id。書かれていなければ None
+    pub material: Option<Choice>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -537,6 +544,11 @@ impl Building {
             |layer| self.leads(upper, layer),
         );
         from && to
+    }
+    /// 階にかかる、鉛直な柱。通し柱は、かかるすべての階に入る
+    pub fn storey_columns(&self, storey: usize) -> impl Iterator<Item = &Member> {
+        let columns = self.members.iter().filter(|m| m.role == MemberRole::Column && m.is_vertical());
+        columns.filter(move |m| self.passes(m, storey))
     }
     /// 平面図に描く柱の位置と、X方向とY方向の寸法。傾いた柱は、その階でいちばん低い所で表す
     pub fn columns_on_plan(&self, storey: usize) -> impl Iterator<Item = (Point, [Mm; 2])> {
