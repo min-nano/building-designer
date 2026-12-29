@@ -7,6 +7,7 @@ mod balance;
 mod columns;
 mod floor_area;
 mod joints;
+mod load_area;
 mod seismic;
 mod wind;
 
@@ -14,6 +15,7 @@ pub use balance::{BALANCE, Balance, BalanceCheck, BalanceSide, UNCAPPED};
 pub use columns::{ColumnCheck, Columns, Rule, SizeCheck};
 pub use floor_area::{FloorArea, meters};
 pub use joints::{Check, ColumnJoint, Connection, End, Joints, METHODS, Method, Side, Term, Undecided};
+pub use load_area::{LoadAreas, LoadCell};
 pub use seismic::{SurfaceLoad, number};
 pub use wind::{EXCLUDED_HEIGHT, ProjectedFace, Projection};
 

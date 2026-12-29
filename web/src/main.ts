@@ -258,7 +258,7 @@ const stepDetails = (s: Step, id: string, open: Set<string>, part = '') => el('d
   el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
   el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`));
 
-/** 柱の小径の求め方。書き方は「重さの集計」と同じ */
+/** 柱の小径の確かめ方。書き方は「重さの集計」と同じ */
 function columnMethod(now: ColumnMethod): HTMLElement {
   const place = analysis.column_method_place!;
   const options: [ColumnMethod, string][] = [['formula', '告示の算定式'], ['buckling', '座屈の理論式(表計算ツールの方法)']];
@@ -267,24 +267,27 @@ function columnMethod(now: ColumnMethod): HTMLElement {
     change({ ...files, [place.file]: engine.setValue(files[place.file]!, place.path, JSON.stringify(select.value)) });
     document.getElementById('column-method')?.focus();
   };
-  return el('div', { className: 'size' }, el('label', {}, '必要な小径の求め方', select));
+  return el('div', { className: 'size' }, el('label', {}, '小径の確かめ方', select));
 }
 
 /** 柱の小径 */
 function columnTables(c: Columns, open: Set<string>): Node[] {
   const verdict = (k: Columns['storeys'][0][0]['checks'][0]) =>
     el('span', { className: k.ok ? 'ok' : 'ng' }, !k.ok ? 'NG' : k.is_braced ? 'OK(面材)' : 'OK');
+  // 負担する面積は切り上げ、負担できる面積は切り捨てる
+  const areaUp = (v: number) => (Math.ceil(v * 100 - 1e-6) / 100).toFixed(2);
+  const areaDown = (v: number) => (Math.floor(v * 100 + 1e-6) / 100).toFixed(2);
   return [
     el('h3', {}, '柱の小径'),
     columnMethod(c.method),
     ...c.undecided.map((u) => el('p', { className: 'ng' }, `${u.item}: ${u.message}`)),
     ...c.steps.map((s) => stepDetails(s, `column-${s.id}`, open)),
     ...c.rules.map((r) => el('p', {}, `${r.symbol} = ${r.formula}`, el('br'), el('span', { className: 'src' }, `根拠: ${r.source.title}`))),
-    el('p', {}, '「面材」は、面材の耐力壁がその向きに付くので、必要な小径の検討を要しない向きです。'),
-    ...[1, 0].flatMap((i) => (c.storeys[i]!.length ? [table([`${i + 1}階の柱`, '位置', 'l [mm]', '必要な小径 [mm]', '方向', '寸法 [mm]', '有効細長比', '判定'],
+    el('p', {}, '「面材」は、面材の耐力壁がその向きに付くので、小径の検討を要しない向きです。' + (c.storeys.flat().some((x) => x.is_outer === false) ? '(内部)は、外壁に面しない柱です。外壁の重さを除いた荷重 Wni で確かめます。' : '')),
+    ...[1, 0].flatMap((i) => (c.storeys[i]!.length ? [table([`${i + 1}階の柱`, '位置', 'l [mm]', c.method === 'formula' ? '必要な小径 [mm]' : '負担する床面積 [m²]', '方向', '寸法 [mm]', '有効細長比', ...(c.method === 'formula' ? [] : ['負担できる床面積 [m²]']), '判定'],
       c.storeys[i]!.flatMap((x) => x.checks.map((k) => [
-        x.column, x.at.join(' '), down(x.length), up(x.required), k.direction.toUpperCase(),
-        down(k.size) + (k.effective_size < k.size - 0.01 ? `(みなし ${down(k.effective_size)})` : ''), up(k.slenderness), verdict(k)]))), el('br')] : [])),
+        x.column, x.at.join(' ') + (x.is_outer === false ? '(内部)' : ''), down(x.length), x.required === null ? areaUp(x.load_area!) : up(x.required),
+        k.direction.toUpperCase(), down(k.size), up(k.slenderness), ...(k.allowable === null ? [] : [areaDown(k.allowable)]), verdict(k)]))), el('br')] : [])),
   ];
 }
 

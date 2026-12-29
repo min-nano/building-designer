@@ -15,12 +15,22 @@ pub enum ColumnMethod {
     Buckling,
 }
 
+/// 柱が負担する床面積の決め方
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LoadArea {
+    /// 階の床を、いちばん近い柱に割り振って、柱ごとに求める
+    Nearest,
+    /// どの柱も同じ面積と仮定する
+    Fixed(SquareMeter),
+}
+
 /// 入力の `[column_size]`
 #[derive(Debug, Clone, Serialize)]
 pub struct ColumnSizing {
     pub method: ColumnMethod,
-    /// 柱1本が負担する床面積。座屈の理論式だけで使う。書いておけば、`method` だけで切り替えられる
-    pub load_area: Option<SquareMeter>,
+    /// 柱が負担する床面積。座屈の理論式だけで使う。書いておけば、`method` だけで切り替えられる
+    pub load_area: Option<LoadArea>,
     /// `method` が書かれた場所
     #[serde(skip)]
     pub method_place: Place,
@@ -39,10 +49,21 @@ impl ColumnSizing {
             }
         });
         let is_needed = method == Some(ColumnMethod::Buckling) || t.has(AREA);
-        let load_area = if is_needed { Some(t.number(AREA, 0.1..=100.0).map(SquareMeter)?) } else { None };
+        let load_area = if is_needed { Some(load_area(t, AREA)?) } else { None };
         t.finish();
         Some(Self { method: method?, load_area, method_place: t.place_of(METHOD) })
     }
+}
+
+fn load_area(t: &Table, key: &str) -> Option<LoadArea> {
+    if !t.required(key)?.is_str() {
+        return t.number(key, 0.1..=100.0).map(|v| LoadArea::Fixed(SquareMeter(v)));
+    }
+    if t.string(key)? == "nearest" {
+        return Some(LoadArea::Nearest);
+    }
+    t.error(key, "\"nearest\"(いちばん近い柱に割り振る)か、面積 m² の数で書いてください");
+    None
 }
 
 /// 木材。柱から名前で選ぶ

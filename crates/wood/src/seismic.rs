@@ -167,6 +167,8 @@ pub(crate) struct FloorWeights {
     pub roof: f64,
     /// 1階、2階の壁 gi
     pub walls: [f64; 2],
+    /// 壁 gi のうち内壁の分 gni
+    pub inner_walls: [f64; 2],
 }
 
 /// 屋根と壁の、床面積あたりの重さ。長方形と仮定するとき
@@ -188,7 +190,7 @@ pub(crate) fn weights_per_floor_area(
     ));
     let [x, y] = PLAN;
     let up = |v: f64| round_up(v, WALL_UNIT);
-    let walls = [0, 1].map(|i| {
+    let sums = [0, 1].map(|i| {
         let (n, s) = (i + 1, storeys[i]);
         let (perimeter, area) = (2.0 * (x + y), x * y);
         let ratio = perimeter * s.height / area;
@@ -240,14 +242,14 @@ pub(crate) fn weights_per_floor_area(
             )
             .on(n),
         );
-        sum
+        [sum, inner]
     });
-    FloorWeights { roof, walls }
+    FloorWeights { roof, walls: sums.map(|[v, _]| v), inner_walls: sums.map(|[_, v]| v) }
 }
 
 /// 1階、2階が地震時に負担する重さ。床面積に、床面積あたりの重さを掛ける。長方形と仮定するとき
 fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut Vec<Step>) -> [f64; 2] {
-    let FloorWeights { roof, walls } = weights_per_floor_area(whole, storeys, steps);
+    let FloorWeights { roof, walls, .. } = weights_per_floor_area(whole, storeys, steps);
     // 2階の床面積を使う重さの集計だけが、吹抜けの扱いによる
     let source = if has_void(&storeys[1]) { Source { unverified: VOID_BY_FLOOR, ..TOOL } } else { TOOL };
     let [a1, a2] = storeys.map(|s| s.area);

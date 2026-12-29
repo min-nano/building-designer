@@ -233,7 +233,7 @@ try {
 
   // 柱の小径。求め方を切り替えると、入力のその値だけが変わる
   assert.match(await page.textContent('#columns'), /足りています/);
-  assert.match(await page.textContent('#result'), /C5X2 Y12560\.0106\.0X120\.074\.0OK\(面材\)/);
+  assert.match(await page.textContent('#result'), /C5X2 Y12560\.01\.71X120\.074\.07\.77OK\(面材\)/);
   assert.equal(await page.inputValue('#column-method'), 'buckling');
   await page.selectOption('#column-method', 'formula');
   assert.equal(await page.inputValue('#text'), start.replace('method = "buckling"', 'method = "formula"'));
@@ -244,8 +244,9 @@ try {
   await shot(page, 'columns');
   await page.fill('#text', start.replace(', frame = 1.30', ''));
   assert.match(await page.textContent('#result'), /column_size: .*架構用の積載 frame がありません/);
-  await page.fill('#text', start.replace('[sections]\n', '[sections]\n"平" = { shape = "rectangle", width = 105, depth = 150 }\n').replace('to = ["X2", "Y1", "2F梁"], section = "120x120"', 'to = ["X2", "Y1", "2F梁"], section = "平"'));
-  assert.match(await page.textContent('#result'), /150\.0\(みなし 125\.4\)/);
+  // 床を割り振らずに、どの柱も同じ面積と仮定する
+  await page.fill('#text', start.replace('load_area = "nearest"', 'load_area = 5.0'));
+  assert.match(await page.textContent('#result'), /C5X2 Y12560\.05\.00X120\.074\.07\.77OK\(面材\)/);
   await page.fill('#text', start.replace(/\[column_size\][^[]*/, ''));
   assert.equal(await page.locator('#columns').count(), 0);
   assert.match(await page.textContent('#result'), /column_size がないので計算していません/);

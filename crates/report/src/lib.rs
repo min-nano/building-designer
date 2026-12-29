@@ -217,7 +217,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     corrections(s, w)?;
     placement_section(s, b, w, scale);
     if let Some(columns) = &w.columns {
-        columns::section(s, b, columns)?;
+        columns::section(s, b, columns, scale)?;
     }
     joints::section(s, b, w, scale)?;
     writeln!(s, "= 作成に使ったプログラムと入力\n")?;
@@ -806,7 +806,7 @@ mod tests {
     fn typesets_without_warnings() {
         let (doc, warnings) = typeset::typeset(body(&sample())).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert!((2..=15).contains(&doc.pages().len()));
+        assert!((2..=16).contains(&doc.pages().len()));
     }
 
     #[test]
@@ -924,8 +924,8 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
             .replace("[sections]\n", "[sections]\n\"丸太\" = { shape = \"circle\", diameter = 120 }\n");
         let after = body(&f);
         let posts = |s: &str| s.matches("mm, fill: white, stroke:").count();
-        // 存在壁量の図、四分割法の図、接合部の図に1つずつ
-        assert_eq!(posts(&after), posts(&before) + 3);
+        // 存在壁量の図、四分割法の図、負担する床面積の図、接合部の図に1つずつ
+        assert_eq!(posts(&after), posts(&before) + 4);
         assert!(before.contains("対角線入りの四角が柱") && after.contains("対角線入りの四角と丸が柱"));
         let (_, warnings) = typeset::typeset(after).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -1272,7 +1272,15 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         assert!(before.contains("柱の小径は、すべての柱で足りています"));
         assert!(before.contains("壁量、壁の配置、柱の小径と、柱頭") && before.contains("[0.6], [1.3],"));
         assert!(s.contains("[*#\"2585\"*]"), "{s}");
-        assert!(s.contains("[2620]") && s.contains("[*107.2*]") && s.contains("すぎ無等級"));
+        assert!(
+            s.contains("[2620]")
+                && s.contains("[*2.42*]")
+                && s.contains("[7.53]")
+                && s.contains("すぎ無等級")
+        );
+        // 柱ごとの面積は図に書く。外周の柱だけなので、区分の説明と内部の柱の荷重は出さない
+        assert_eq!(s.matches("\"1.71\"").count(), 4, "{s}");
+        assert!(s.contains("どの柱も外周の柱") && !s.contains("濃い茶色"));
         assert!(s.contains("4 本: #\"X2 Y5、X4 Y5、X2 Y1、X4 Y1\"") && s.contains("OK(面材)"));
         // 部材の id は図にないので書かない
         assert!(!s.contains("C5") && !s.contains("NG"));
@@ -1305,8 +1313,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
             ),
         ]);
         assert!(before.contains("確かめられない所が 1 か所あります"));
-        assert!(before.contains("P\" + std.sub") && s.contains("(みなし 125.4)"));
-        assert!(s.contains("φ150") && s.contains("(みなし 129.9)"));
+        assert!(before.contains("P\" + std.sub") && s.contains("[105×150]") && s.contains("φ150"));
         assert!(s.contains("X5 Y2 の柱。木材の名前 material がありません"));
 
         // 荷重が決まらなければ、表を書かずに理由だけを書く

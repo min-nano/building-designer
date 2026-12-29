@@ -8,6 +8,7 @@ use bd_wood::{ColumnCheck, Columns};
 use common::{edited, sample};
 
 const BUCKLING: &str = "method = \"buckling\"";
+const NEAREST: &str = "load_area = \"nearest\"";
 const FORMULA: &str = "method = \"formula\"";
 
 /// どれか1つのファイルに1か所だけある文字を書き換える
@@ -42,12 +43,11 @@ fn sample_matches_hand_calculation() {
     let rectangle = [4494.857142857143, 1563.4285714285718];
     // 1階の柱はせい 240 の胴差の下まで、角の通し柱はせい 180 の胴差の下まで。2階はせい 180 の下まで
     let places = [(1, "C5", 2560.0), (1, "C1", 2620.0), (2, "C1", 2520.0)];
-    // 理論式の係数はツールに合わせて丸めてあるので、低減の表から求めた検算とは 0.01% まで違う
-    for (method, aggregation, loads, required, tolerance) in [
-        (FORMULA, "actual", actual, [128.41024893963802, 128.6724569791883, 91.11624233812172], 1e-9),
-        (BUCKLING, "actual", actual, [105.9494011417771, 107.13177081722921, 84.33199484750635], 1e-4),
-        (FORMULA, "rectangle", rectangle, [108.62558035714287, 109.34087241003273, 81.99918367346937], 1e-9),
-        (BUCKLING, "rectangle", rectangle, [95.97194288646573, 97.21566671434618, 74.37313804909854], 1e-4),
+    for (method, aggregation, loads, expected) in [
+        (FORMULA, "actual", actual, [128.41024893963802, 128.6724569791883, 91.11624233812172]),
+        (BUCKLING, "actual", actual, [7.771822428145544, 7.531868924693539, 20.702790767946126]),
+        (FORMULA, "rectangle", rectangle, [108.62558035714287, 109.34087241003273, 81.99918367346937]),
+        (BUCKLING, "rectangle", rectangle, [11.664004991540317, 11.303881109673705, 34.22425179092273]),
     ] {
         let f = edited("project.toml", BUCKLING, method);
         let c =
@@ -55,17 +55,85 @@ fn sample_matches_hand_calculation() {
         for (i, wd) in loads.into_iter().enumerate() {
             near(load(&c, i + 1), wd, 1e-9);
         }
-        for ((storey, id, l), size) in places.into_iter().zip(required) {
+        for ((storey, id, l), value) in places.into_iter().zip(expected) {
             let x = find(&c, storey, id);
             near(x.length.0, l, 1e-12);
-            near(x.required.0, size, tolerance);
+            // 算定式では必要な小径、理論式では負担できる床面積
+            assert_eq!(
+                (x.required.is_some(), x.load_area.is_some()),
+                (method == FORMULA, method == BUCKLING)
+            );
+            near(x.required.map(|v| v.0).or(x.checks[0].allowable.map(|v| v.0)).unwrap(), value, 1e-9);
             near(x.checks[0].slenderness, 12f64.sqrt() * l / 120.0, 1e-12);
         }
         assert_eq!(c.storeys.each_ref().map(Vec::len), [11, 11]);
         // 小さい建物は床面積あたりの外壁が重く、実荷重と告示の算定式では 120 角で足りない
         assert_eq!(c.ok, (method, aggregation) != (FORMULA, "actual"));
-        assert_eq!(c.load_area.is_some(), method == BUCKLING);
+        assert_eq!(c.load_areas.is_some(), method == BUCKLING);
     }
+}
+
+/// 床は、いちばん近い柱に割り振る。期待値は、帯に分けて足した検算
+#[test]
+fn floors_are_shared_by_the_nearest_columns() {
+    let c = columns(&sample());
+    let area = |c: &Columns, storey, id: &str| find(c, storey, id).load_area.unwrap().0;
+    let expected = [
+        ("C1", 0.41405),
+        ("C2", 0.207025),
+        ("C5", 1.707956),
+        ("C6", 1.542336333333),
+        ("C9", 2.411841583333),
+        ("C10", 1.547511875),
+    ];
+    for (id, value) in expected {
+        near(area(&c, 1, id), value, 1e-6);
+    }
+    for areas in c.load_areas.as_ref().unwrap() {
+        near(areas.area.0, 13.2496, 1e-12);
+        near(areas.cells.iter().map(|x| x.area.0).sum::<f64>(), 13.2496, 1e-12);
+        assert!(areas.cells.iter().all(|x| x.is_outer));
+    }
+    // 外周の柱だけなので、内部の柱の荷重は求めない
+    assert!(!c.steps.iter().any(|s| s.id.starts_with("load-inner")));
+    assert!(!c.assumptions.iter().any(|a| a.contains("実際に支える外壁より軽い")));
+
+    // 中央に柱を足す。外壁の重さを除いた荷重で確かめる
+    let posts = [("1F土台", "2F梁"), ("2F梁", "RFL")].map(|(from, to)| {
+        format!("C9{to} = {{ role = \"柱\", from = [\"X3\", \"Y3\", \"{from}\"], to = [\"X3\", \"Y3\", \"{to}\"], section = \"120x120\", material = \"すぎ無等級\" }}")
+    });
+    let rows = posts.join("\n").replace("C92F梁", "C91").replace("C9RFL", "C92");
+    let c = columns(&change(sample(), "\nC29 = ", &format!("\n{rows}\nC29 = ")));
+    assert!(c.undecided.is_empty(), "{:?}", c.undecided);
+    for (storey, id, wd) in [(1, "C91", 3593.231449561942), (2, "C92", 1456.5830979135906)] {
+        let x = find(&c, storey, id);
+        near(x.load_area.unwrap().0, 3.381408, 1e-6);
+        assert_eq!(x.is_outer, Some(false));
+        let step = c.steps.iter().find(|s| s.id == format!("load-inner-{storey}")).unwrap();
+        near(step.value, wd, 1e-9);
+        // 外周の柱の荷重でなく、内部の柱の荷重で割る
+        let k = &x.checks[0];
+        let most = 1.1 / 3.0 * (1.3 - 0.01 * k.slenderness) * 17.7 * 14_400.0 / wd;
+        near(k.allowable.unwrap().0, most, 1e-9);
+    }
+    assert!(c.assumptions.iter().any(|a| a.contains("実際に支える外壁より軽い")));
+
+    // どの柱も同じ面積と仮定すれば、割り振らない
+    let c = columns(&edited("project.toml", NEAREST, "load_area = 5.0"));
+    assert!(c.ok && c.load_areas.is_none() && c.load_area.unwrap().0 == 5.0);
+    assert!(area(&c, 1, "C1") == 5.0 && find(&c, 1, "C1").is_outer.is_none());
+    assert!(!columns(&edited("project.toml", NEAREST, "load_area = 7.6")).ok);
+}
+
+/// 屋内の範囲の外にある柱には、割り振らずに知らせる
+#[test]
+fn a_column_outside_the_floor_is_told() {
+    let f = change(sample(), "X5 = 3640", "X5 = 3640, X6 = 4550");
+    let row = "C99 = { role = \"柱\", from = [\"X6\", \"Y2\", \"1F土台\"], to = [\"X6\", \"Y2\", \"2F梁\"], section = \"120x120\", material = \"すぎ無等級\" }\nD99 = { role = \"胴差\", from = [\"X5\", \"Y2\", \"2F梁\"], to = [\"X6\", \"Y2\", \"2F梁\"], alignment = \"top\", section = \"120x180\" }";
+    let c = columns(&change(f, "\nC29 = ", &format!("\n{row}\nC29 = ")));
+    assert!(!c.ok && c.undecided.len() == 1, "{:?}", c.undecided);
+    assert!(c.undecided[0].item == "members.C99" && c.undecided[0].message.contains("屋内の範囲の外"));
+    near(find(&c, 1, "C10").load_area.unwrap().0, 1.547511875, 1e-6);
 }
 
 #[test]
@@ -109,14 +177,13 @@ fn rectangle(x: u32, y: u32) -> String {
     format!(r#"{{ shape = "rectangle", width = {x}, depth = {y} }}"#)
 }
 
-/// 円は、囲む正方形でなく、同じ断面二次半径の正方形とみなす
+/// 円は、断面積と断面二次半径から直接求める。算定式の小径は直径
 #[test]
 fn a_round_column_is_weaker_than_its_square() {
     let round = |f, diameter: u32| {
         let shape = format!(r#"{{ shape = "circle", diameter = {diameter} }}"#);
         columns(&resized(f, r#"to = ["X1", "Y1", "RFL"]"#, &shape))
     };
-    // 120 角なら足りるが、直径 120 は 103.9 角とみなすので、どちらの向きも 107.1 に足りない
     // 面材をやめて、筋かいだけにする
     let mut f = sample();
     let t = f.get_mut("floor-1.toml").unwrap();
@@ -125,23 +192,26 @@ fn a_round_column_is_weaker_than_its_square() {
         let brace = row.replace("spec = \"A\"", "spec = \"B\", foot = \"to\"");
         *t = t.replace(&row, &brace.replace(&format!(", side = \"{side}\""), ""));
     }
-    for (diameter, ok) in [(120, false), (123, false), (124, true)] {
-        let c = columns_of_c1(&round(f.clone(), diameter));
+    let given = change(f.clone(), NEAREST, "load_area = 2.4");
+    for (diameter, area, ok) in [(103, 2.3229584693682517, false), (104, 2.4144927394348397, true)] {
+        let c = columns_of_c1(&round(given.clone(), diameter));
         for k in c.checks {
             near(k.size.0, f64::from(diameter), 1e-12);
-            near(k.effective_size.0, 0.75f64.sqrt() * f64::from(diameter), 1e-12);
+            near(k.allowable.unwrap().0, area, 1e-9);
             near(k.slenderness, 4.0 * 2620.0 / f64::from(diameter), 1e-12);
             assert!(!k.is_braced && k.ok == ok, "{diameter}");
         }
     }
-    assert!(round(sample(), 120).assumptions.iter().any(|a| a.contains("0.866 倍")));
     // 直径 69 は 151.9 で、面材があっても細長い
     assert!(!columns_of_c1(&round(sample(), 69)).ok && columns_of_c1(&round(sample(), 70)).ok);
 
-    // 告示の算定式では、小径をどの寸法とするか決められないので止める。通し柱でも1度だけ知らせる
-    let c = round(change(sample(), BUCKLING, FORMULA), 120);
-    assert!(c.undecided.len() == 1 && !c.ok, "{:?}", c.undecided);
-    assert!(c.undecided[0].item == "members.C1" && c.undecided[0].message.contains("断面が円"));
+    // 告示の算定式では、直径を必要な小径 128.7 と比べる
+    let f = change(f, BUCKLING, FORMULA);
+    for (diameter, ok) in [(128, false), (129, true)] {
+        let c = columns_of_c1(&round(f.clone(), diameter));
+        near(c.required.unwrap().0, 128.6724569791883, 1e-9);
+        assert!(c.checks.iter().all(|k| k.ok == ok), "{diameter}");
+    }
 }
 
 fn columns_of_c1(c: &Columns) -> ColumnCheck {
@@ -158,16 +228,13 @@ fn slenderness_is_checked_even_behind_a_board() {
     assert!(find(&c, 2, "C1").ok);
 }
 
+/// 長方形は、向きごとに実際の断面二次半径で求める。正方形に置き換えない
 #[test]
-fn a_flat_column_does_not_gain_from_its_long_side() {
-    // Y方向にだけ検討がいる柱。90×130 の断面積は 108.2 角と同じ
-    let flat = |x, y| columns(&resized(sample(), r#"to = ["X2", "Y1", "2F梁"]"#, &rectangle(x, y)));
-    let c = flat(90, 130);
-    let y = &find(&c, 1, "C5").checks[1];
-    near(y.effective_size.0, (90.0f64 * 130.0).sqrt(), 1e-12);
-    assert!(y.ok && c.assumptions.iter().any(|a| a.contains("断面積も断面二次半径も")));
-    // 60×150 は 94.9 角と同じで、150 でも足りない
-    assert!(!find(&flat(60, 150), 1, "C5").checks[1].ok);
+fn a_flat_column_is_checked_in_each_direction() {
+    let c = columns(&resized(sample(), r#"to = ["X2", "Y1", "2F梁"]"#, &rectangle(90, 130)));
+    let x = &find(&c, 1, "C5").checks;
+    near(x[0].allowable.unwrap().0, 3.5418096829784425, 1e-9);
+    near(x[1].allowable.unwrap().0, 6.954481732073596, 1e-9);
 }
 
 #[test]
@@ -271,18 +338,19 @@ fn a_void_is_told_with_the_rectangle() {
 fn wrong_inputs_are_named() {
     for (from, to, message) in [
         (BUCKLING, "method = \"tool\"", "\"formula\"(告示の算定式)か"),
-        ("load_area = 5.0", "", "load_area がありません"),
-        ("load_area = 5.0", "load_area = 0", "範囲外です"),
+        (NEAREST, "", "load_area がありません"),
+        (NEAREST, "load_area = \"tool\"", "\"nearest\"(いちばん近い柱に割り振る)か"),
+        (NEAREST, "load_area = 0", "範囲外です"),
         ("compressive_strength = 17.7", "compressive_strength = 17700", "範囲外です"),
         ("\"すぎ無等級\" = {", "\"ひのき\" = {", "\"すぎ無等級\" が materials にありません"),
         ("frame = 1.30", "frame = 1300", "範囲外です"),
-        ("load_area = 5.0", "load_area = 5.0\nspecies = \"すぎ\"", "species"),
+        (NEAREST, "load_area = 5.0\nspecies = \"すぎ\"", "species"),
     ] {
         let a = analyze(&edited("project.toml", from, to));
         assert!(a.diagnostics.iter().any(|d| d.message.contains(message)), "{to}: {:?}", a.diagnostics);
     }
     // 使わない負担面積は、算定式なら省ける
-    let f = edited("project.toml", "load_area = 5.0", "");
+    let f = edited("project.toml", NEAREST, "");
     assert!(analyze(&change(f, BUCKLING, FORMULA)).diagnostics.is_empty());
 }
 

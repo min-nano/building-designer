@@ -45,9 +45,11 @@ export interface Judgement {
 }
 /** 柱1本の、1つの階の小径の検討。長さは mm */
 export interface ColumnCheck {
-  column: string; at: [string, string]; length: number; material: [string, number] | null; required: number;
-  /** effective_size は必要な小径と比べる大きさ。is_braced なら、面材の耐力壁が付くので、必要な小径の検討を要しない */
-  checks: { direction: 'x' | 'y'; size: number; effective_size: number; is_braced: boolean; slenderness: number; ok: boolean }[]; ok: boolean;
+  column: string; at: [string, string]; length: number; material: [string, number] | null; required: number | null;
+  /** 負担する床面積 m²。外周の柱かは、床を柱ごとに割り振ったときだけ */
+  load_area: number | null; is_outer: boolean | null;
+  /** allowable は負担できる床面積 m²。is_braced なら、面材の耐力壁が付くので、小径の検討を要しない */
+  checks: { direction: 'x' | 'y'; size: number; is_braced: boolean; slenderness: number; allowable: number | null; ok: boolean }[]; ok: boolean;
 }
 export type ColumnMethod = 'formula' | 'buckling';
 /** 柱の小径の検討 */

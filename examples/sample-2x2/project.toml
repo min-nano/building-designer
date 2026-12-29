@@ -47,7 +47,7 @@ frame_live = 1.30          # P2 架構用の積載。床面積あたり。柱の
 # 柱の小径の検討(施行令第43条、平12建告1349号)。表ごと省くと、柱の小径は計算しない
 [column_size]
 method = "buckling"        # formula は告示の算定式、buckling は座屈の理論式(表計算ツールの方法)
-load_area = 5.0            # 柱1本が負担する床面積 m²。buckling だけで使う
+load_area = "nearest"      # 柱が負担する床面積。いちばん近い柱に割り振る。5.0 のように書けば、どの柱も 5 m² と仮定する。buckling だけで使う
 
 # 木材。柱の material で選ぶ。buckling だけで使う
 [materials]

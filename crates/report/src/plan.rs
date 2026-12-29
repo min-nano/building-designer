@@ -7,12 +7,14 @@
 mod area;
 mod balance;
 mod joint;
+mod load_area;
 mod projection;
 mod sides;
 
 pub use area::area_plan;
 pub use balance::{balance_plan, on_paper};
 pub use joint::joint_plans;
+pub use load_area::load_area_plans;
 pub use projection::projection_plan;
 pub use sides::{per_area_text, required, side_area_plan};
 
