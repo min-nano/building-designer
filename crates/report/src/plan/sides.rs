@@ -12,19 +12,6 @@ const DIVISION: Pen = Pen(LineWidth::Fine, "#000000", Dash::Solid);
 const ROW: f64 = 5.2;
 /// 床面積の表の見出し
 const AREA_HEAD: [&str; 5] = ["方向", "側端部分", "符号", "幅 [m] × 奥行 [m]", "面積 [m²]"];
-/// 必要壁量の表の見出し。演算記号の欄は空ける。2つ並べたものは、2行に分けて書く
-const REQUIRED_HEAD: [&[&str]; 9] = [
-    &["階"],
-    &["方向"],
-    &["側端部分"],
-    &["符号"],
-    &["床面積 [m²]"],
-    &[],
-    &["単位面積あたりの必要壁量", "Lw [cm/m²]"],
-    &[],
-    &["必要壁量 [cm]"],
-];
-
 /// 側端部分を分けた長方形と、符号。番号は各階の床面積の図の続きで、図を通して振る。紙の上の並びの順
 fn parts(
     w: &WallQuantity,
@@ -181,44 +168,69 @@ fn area_table(w: &WallQuantity, storey: usize) -> (String, [f64; 2]) {
     (table, [widths.iter().sum(), (count + 1) as f64 * ROW])
 }
 
-/// 側端部分の必要壁量の表。行を左から、床面積 × Lw = 必要壁量 と読めるように並べる。ほかの表と同じに、上の階を上に書く
+/// 側端部分の必要壁量の値の表。建物全体の値の表と同じに、上の階を上に書く。平屋とみなした重さの欄は、あるときだけ足す
 pub fn side_required(w: &WallQuantity) -> String {
-    let heads = REQUIRED_HEAD.map(|lines| {
-        if lines.is_empty() {
-            return "[]".to_string();
-        }
-        let lines: Vec<String> = lines.iter().map(|t| typeset::math(t)).collect();
-        format!("strong(text(size: {SMALL_TEXT}pt, {}))", lines.join(" + linebreak() + "))
-    });
+    let weight = |x: &Balance, side: &BalanceSide| {
+        // 段の id は、壁の向きと、小さい側か大きい側か
+        let axis = if x.direction == Direction::X { "x" } else { "y" };
+        let id = format!("one-storey-weight-{axis}{}", if side.half.upper { 2 } else { 1 });
+        let step = w.balance_steps.iter().find(|s| side.is_one_storey && s.id == id);
+        step.map(|s| ceil_text(s.value, 2))
+    };
+    let has_weights = w.balance_steps.iter().any(|s| s.id.starts_with("one-storey-weight-"));
+    let mut heads = vec![
+        ["階", ""],
+        ["方向", ""],
+        ["側端部分", ""],
+        ["符号", ""],
+        ["床面積 A", "[m²]"],
+        ["平屋として負担する重さ Σw", "[kN]"],
+        ["単位面積あたりの必要壁量 Lw", "[cm/m²]"],
+        ["必要壁量", "[cm]"],
+    ];
+    if !has_weights {
+        heads.remove(5);
+    }
+    let heads: Vec<String> = heads
+        .iter()
+        .map(|[name, unit]| match *unit {
+            "" => format!("[{name}]"),
+            // 単位の途中では折り返さない
+            unit => format!("[#{} #box({})]", typeset::math(name), text(unit)),
+        })
+        .collect();
     let mut cells = Vec::new();
     for storey in [1, 0] {
         let here = of_storey(w, storey);
-        let name = plain(TEXT, &format!("{}階", storey + 1));
-        cells.push(format!("table.cell(rowspan: {}, {name})", 2 * here.len()));
+        cells.push(format!("table.cell(rowspan: {})[{}階]", 2 * here.len(), storey + 1));
         for x in here {
-            cells.push(direction_cell(x.direction, 2));
+            cells.push(format!(
+                "table.cell(rowspan: 2, fill: rgb(\"{}\"))[{}方向]",
+                side_floor(x.direction),
+                direction(x.direction)
+            ));
             for side in on_paper(x) {
                 let marks: Vec<String> = own(w, storey, side).into_iter().map(|(_, mark)| mark).collect();
                 let marks = if marks.is_empty() { "床なし".to_string() } else { marks.join("+") };
-                let required = format!("strong({})", plain(TEXT, &ceil_text(side.required.0, 1)));
-                cells.extend([&side.name, &marks, &format!("{:.4}", side.area.0)].map(|t| plain(TEXT, t)));
-                // 床がなければ、掛けるものがないので式にしない
-                if side.parts.is_empty() {
-                    cells.extend(["[]".to_string(), "[]".to_string(), "[]".to_string()]);
-                } else {
-                    cells.extend(["×", &per_area_text(side.per_area), "="].map(|t| plain(TEXT, t)));
+                cells.extend([side.name.clone(), marks, format!("{:.4}", side.area.0)].map(|t| cell(&t)));
+                if has_weights {
+                    cells.push(cell(weight(x, side).as_deref().unwrap_or("—")));
                 }
-                cells.push(required);
+                cells.push(cell(&per_area_text(side.per_area)));
+                cells.push(format!("[*#{}*]", text(&ceil_text(side.required.0, 1))));
             }
         }
     }
     format!(
-        "#table(columns: {}, inset: (x: 2.5mm, y: 1.2mm), align: (x, y) => (if x in (4, 8) {{ right }} else {{ center }}) + horizon, stroke: (x, y) => if y > 0 {{ (bottom: {}) }},\ntable.header({}),\n{})\n",
-        REQUIRED_HEAD.len(),
-        line(),
+        "#table(columns: (auto, auto, auto, auto, ..(1fr,) * {}), align: (x, y) => if x < 4 or y == 0 {{ center + horizon }} else {{ right + horizon }},\ntable.header({}),\n{})\n",
+        heads.len() - 4,
         heads.join(", "),
         cells.join(", ")
     )
+}
+
+fn cell(t: &str) -> String {
+    format!("[#{}]", text(t))
 }
 
 /// 必要壁量の表に書く、単位面積あたりの必要壁量。表の数字で掛け算を確かめられるように、ほかの表より細かく、小数第4位まで書く。
