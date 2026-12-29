@@ -1,4 +1,4 @@
-//! 木造の仕様規定の計算。この版は2階建ての壁量計算と、壁の配置の検討(四分割法)を行う。
+//! 木造の仕様規定の計算。この版は2階建てと3階建ての壁量計算と、壁の配置の検討(四分割法)を行う。
 //!
 //! 計算の各段は [`Step`] に式・代入・結果・根拠として残し、計算書と画面の両方が同じ記録を使う。
 //! 途中の値は丸めない(重さの集計で長方形と仮定するときの必要壁量を除く)。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
@@ -12,7 +12,7 @@ mod wind;
 pub use balance::{BALANCE, Balance, BalanceCheck, BalanceSide, UNCAPPED};
 pub use floor_area::{FloorArea, meters};
 pub use joints::{Check, ColumnJoint, Connection, End, Joints, METHODS, Method, Side, Term, Undecided};
-pub use seismic::{SurfaceLoad, number};
+pub use seismic::{SurfaceLoad, number, storeys_name};
 pub use wind::{EXCLUDED_HEIGHT, ProjectedFace, Projection};
 
 use bd_model::envelope::{FloorSpace, FloorUse};
@@ -73,6 +73,8 @@ pub struct Step {
     pub id: String,
     /// 階ごとに同じ式で求める段の、階(1から)。題名と式は階によらず同じで、計算書では1つの行にまとめる
     pub storey: Option<usize>,
+    /// 建物より階数の少ない側端部分に使う段の、みなす階数。建物全体の段なら None
+    pub as_storeys: Option<usize>,
     pub title: String,
     pub formula: String,
     pub substitution: String,
@@ -173,26 +175,26 @@ pub struct Judgement {
 pub struct WallQuantity {
     /// 荷重から必要壁量までの計算過程
     pub steps: Vec<Step>,
-    /// 1階、2階の床面積に入れた範囲
-    pub floor_areas: [FloorArea; 2],
+    /// 1階からの階ごとの、床面積に入れた範囲
+    pub floor_areas: Vec<FloorArea>,
     /// X方向、Y方向から見た建物の投影と、面の形から求めた見付面積
     pub projections: [Projection; 2],
     /// 実荷重を拾うときの、面の荷重と面積
     pub surface_loads: Vec<SurfaceLoad>,
-    /// 1階、2階に配置した要素。上下端がその場所の階の床と天井にそろうもの
-    pub walls: [Vec<WallRow>; 2],
+    /// 1階からの階ごとに配置した要素。上下端がその場所の階の床と天井にそろうもの
+    pub walls: Vec<Vec<WallRow>>,
     /// 階の途中で終わるか階をまたぐので、存在壁量に算入していない壁の id
     pub uncounted: Vec<String>,
-    /// 1階、2階の、要素の重なりが同じ区間
-    pub segments: [Vec<Segment>; 2],
+    /// 1階からの階ごとの、要素の重なりが同じ区間
+    pub segments: Vec<Vec<Segment>>,
     /// 使った壁の仕様。入力に書かれた順
     pub specs: Vec<SpecRow>,
-    /// 1階、2階の、通りごとの集計。位置の小さい順
-    pub lines: [Vec<WallLine>; 2],
+    /// 1階からの階ごとの、通りごとの集計。位置の小さい順
+    pub lines: Vec<Vec<WallLine>>,
     pub judgements: Vec<Judgement>,
     /// 階と方向ごとの壁の配置の検討(四分割法)
     pub balances: Vec<Balance>,
-    /// 平屋とみなした側端部分の必要壁量の計算過程
+    /// 建物より階数の少ない側端部分の必要壁量の計算過程
     pub balance_steps: Vec<Step>,
     /// 柱頭・柱脚の接合部。壁量の判定(`ok`)には入れない
     pub joints: Joints,
@@ -239,13 +241,19 @@ fn step(
     source: Source,
 ) -> Step {
     let (id, title, formula) = (id.into(), title.into(), formula.into());
-    Step { id, storey: None, title, formula, substitution, value, result, source }
+    Step { id, storey: None, as_storeys: None, title, formula, substitution, value, result, source }
 }
 
 impl Step {
     /// 階ごとに同じ式で求める段にする。`id` には階を付ける
     fn on(self, storey: usize) -> Step {
         Step { id: format!("{}-{storey}", self.id), storey: Some(storey), ..self }
+    }
+
+    /// `storeys` 階建てとみなす側端部分に使う段にする。`id` には、階より先に、みなす階数を付ける
+    fn on_lower(self, storeys: usize, storey: usize) -> Step {
+        let id = format!("side-{}-{storeys}", self.id);
+        Step { id, as_storeys: Some(storeys), ..self }.on(storey)
     }
 }
 
@@ -273,13 +281,18 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         let message = "上の階が棟に分かれた建物の壁量計算には、まだ対応していません(棟ごとの集計が要るため)";
         return Err(vec![stop("storeys".into(), message.into())]);
     }
-    if b.storeys.len() != 2 {
-        let message = format!("{}階建てです。この版の壁量計算は2階建てだけに対応しています", b.storeys.len());
+    let count = b.storeys.len();
+    if !(2..=3).contains(&count) {
+        let message = format!("{count}階建てです。この版の壁量計算は2階建てと3階建てだけに対応しています");
         return Err(vec![stop("storeys".into(), message)]);
+    }
+    if count == 3 && b.loads.aggregation == Aggregation::Rectangle {
+        let message = "3階建てです。長方形と仮定する集計は2階建てだけに対応しています。aggregation を actual にしてください";
+        return Err(vec![stop("loads".into(), message.into())]);
     }
     stops.extend(check_floors(b).into_iter().map(|(item, message)| stop(item, message)));
     // 段差の境界では、低い床から高い床までのように、階高と言えない高さの壁も、層と層の間になる
-    for w in (0..2).flat_map(|i| b.storey_walls(i)) {
+    for w in (0..count).flat_map(|i| b.storey_walls(i)) {
         let height = w.top.z.0 - w.bottom.z.0;
         if !STOREY_HEIGHTS.contains(&height) {
             stops.push(stop(
@@ -290,25 +303,26 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     }
     // 屋外の壁を数えると、床面積と重さから除いた所の壁で、必要壁量を満たすことになる
     if stops.is_empty() {
-        for (i, name) in [(0, "1階"), (1, "2階")] {
+        for i in 0..count {
             let indoor = b.indoor(i);
             for w in b.storey_walls(i).filter(|w| !indoor.is_beside(w.from, w.to)) {
                 stops.push(stop(
                     format!("walls.{}", w.id),
                     format!(
-                        "{name}の屋内の範囲に接していない部分があるので、耐力壁として数えられるか決められません。外皮、床、小屋梁面の書き方を確かめてください"
+                        "{}階の屋内の範囲に接していない部分があるので、耐力壁として数えられるか決められません。外皮、床、小屋梁面の書き方を確かめてください",
+                        i + 1
                     ),
                 ));
             }
         }
     }
     // 半階ずれた段差の境界では、1階の壁と2階の壁が、同じ線の上で高さも重なりうる
-    for upper in b.storey_walls(1) {
-        if let Some(lower) = b.storey_walls(0).find(|w| w.overlaps(upper)) {
+    for (n, upper) in (1..count).flat_map(|n| b.storey_walls(n).map(move |w| (n, w))) {
+        if let Some(lower) = b.storey_walls(n - 1).find(|w| w.overlaps(upper)) {
             stops.push(stop(
                 format!("walls.{}", upper.id),
                 format!(
-                    "1階の壁 {} と、同じ位置で高さも重なっています。段差の境界の壁を、両方の階で数えてよいか決められません",
+                    "{n}階の壁 {} と、同じ位置で高さも重なっています。段差の境界の壁を、両方の階で数えてよいか決められません",
                     lower.id
                 ),
             ));
@@ -318,7 +332,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         return Err(stops);
     }
     let mut used = Vec::new();
-    let walls = [0, 1].map(|storey| {
+    let rows = |storey: usize| {
         let row = |w: &Wall| {
             let row = wall_row(b, w)?;
             used.extend(b.wall_spec(&w.spec).map(|s| s.element.source()));
@@ -326,9 +340,10 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             Some(row)
         };
         b.storey_walls(storey).filter_map(row).collect::<Vec<_>>()
-    });
+    };
+    let walls: Vec<Vec<WallRow>> = (0..count).map(rows).collect();
 
-    let mut segments: [Vec<Segment>; 2] = Default::default();
+    let mut segments: Vec<Vec<Segment>> = vec![Vec::new(); count];
     for (storey, out) in segments.iter_mut().enumerate() {
         match find_segments(b, storey, &walls[storey]) {
             Ok(v) => *out = v,
@@ -384,7 +399,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             judgements.push(judge(storey, direction, seismic[storey], wind, existing));
         }
     }
-    let lines = [0, 1].map(|storey| wall_lines(&segments[storey]));
+    let lines: Vec<Vec<WallLine>> = segments.iter().map(|s| wall_lines(s)).collect();
     let (balances, balance_steps) = balance::balances(b, &steps, &segments, &lines);
     if balances.iter().any(|x| x.checks.len() > 1) {
         used.push(UNCAPPED);
@@ -638,9 +653,9 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         let message = "どの層にもない高さの床(小屋裏など)の面積と重さは、まだ計算できません。段差のある床や下屋の小屋梁面なら、その高さに名前を付けて layers に入れてください";
         stops.push((on(&f.id), message.into()));
     }
-    let top = b.storeys[1].upper_layer;
-    let layers =
-        [(0, "床", b.storeys[0].lower_layer), (1, "床", b.storeys[1].lower_layer), (1, "小屋梁面", top)];
+    let last = b.storeys.len() - 1;
+    let floors = b.storeys.iter().enumerate().map(|(i, s)| (i, "床", s.lower_layer));
+    let layers: Vec<_> = floors.chain([(last, "小屋梁面", b.storeys[last].upper_layer)]).collect();
     let missing: Vec<_> = layers.iter().filter(|(_, _, layer)| b.layer_region(*layer).is_empty()).collect();
     for (storey, what, layer) in &missing {
         let (storey, layer) = (&b.storeys[*storey].name, &b.layers[*layer].name);
@@ -762,7 +777,8 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         }
         if actual && is_floor {
             let live = floor.loads.live.is_some();
-            stops.extend(check_live(f, live).into_iter().map(|message| (on(&f.id), message)));
+            let n = b.storeys.iter().position(|s| Some(s.lower_layer) == layer).unwrap_or(last) + 1;
+            stops.extend(check_live(f, live, n).into_iter().map(|message| (on(&f.id), message)));
         }
         // 囲む面に数えるのは、外壁、屋根、屋外床と1階の床だけ。ほかの床の片側だけが屋外なら、外側の面が足りない
         if some(f.open_below) && !is_floor {
@@ -814,11 +830,11 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
 
 /// 実荷重を拾うときに、1階の床より上の面 `f` の積載を決められない理由。`live` は積載を選んでいるか。
 /// 部屋の床と小屋梁面にまたがる面は、使われ方で区切って集計する
-fn check_live(f: &FloorSpace, live: bool) -> Option<String> {
+fn check_live(f: &FloorSpace, live: bool, storey: usize) -> Option<String> {
     let has = |of| Some(f.wide_area(of).0).filter(|a| *a > 1e-4);
     match (has(FloorUse::Floor), has(FloorUse::UnderAttic)) {
         (Some(area), _) if !live => Some(format!(
-            "2階の床の積載 live_load がありません。2階の部屋の床になる所が {} m² あるので、loads.actual.live の名前を選んで書いてください。下屋の小屋梁面のつもりなら、2階の外壁の位置までにしてください",
+            "{storey}階の床の積載 live_load がありません。{storey}階の部屋の床になる所が {} m² あるので、loads.actual.live の名前を選んで書いてください。下屋の小屋梁面のつもりなら、{storey}階の外壁の位置までにしてください",
             ceil_text(area, 2)
         )),
         (None, Some(_)) if live => Some(
@@ -831,12 +847,17 @@ fn check_live(f: &FloorSpace, live: bool) -> Option<String> {
 fn assumptions(
     b: &Building,
     specs: &[&WallSpec],
-    segments: &[Vec<Segment>; 2],
+    segments: &[Vec<Segment>],
     uncounted: &[String],
     projections: &[Projection; 2],
 ) -> Vec<String> {
+    let checked = if b.storeys.len() == 2 {
+        "確かめたのは壁量、壁の配置(四分割法)と、N値計算法で求めた柱頭・柱脚の接合部だけです。柱の小径、筋かい端部の接合部、基礎、横架材は、この版では計算していません。"
+    } else {
+        "確かめたのは壁量と、壁の配置(四分割法)だけです。柱の小径、柱頭・柱脚と筋かい端部の接合部、基礎、横架材は、この版では計算していません。"
+    };
     let mut v: Vec<String> = [
-        "確かめたのは壁量、壁の配置(四分割法)と、N値計算法で求めた柱頭・柱脚の接合部だけです。柱の小径、筋かい端部の接合部、基礎、横架材は、この版では計算していません。",
+        checked,
         "屋内の範囲は、surfaces に書いた外壁、屋根、屋外床の面で囲まれた所です。床面積は、役割が床の面のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",
@@ -867,7 +888,7 @@ fn assumptions(
             ),
         );
     }
-    let unknown: Vec<&str> = (0..2)
+    let unknown: Vec<&str> = (0..b.storeys.len())
         .flat_map(|i| b.storey_walls(i).filter(move |w| b.fits(w, i).is_none()))
         .map(|w| w.id.as_str())
         .collect();
@@ -901,11 +922,18 @@ fn assumptions(
             on_round.join("、")
         ));
     }
+    if b.storeys.len() > 2 {
+        v.insert(0, "3階建ての木造建築物には、壁量計算と四分割法のほかに、許容応力度計算などの構造計算が必要です。この計算書はそれに代わりません。".into());
+    }
     v.extend(seismic::assumptions(b));
-    let overhang = Area::of([&b.indoor(1), &b.indoor(0)], |[here, below]| here && !below);
-    if !overhang.is_empty() {
+    for n in 1..b.storeys.len() {
+        let overhang = Area::of([&b.indoor(n), &b.indoor(n - 1)], |[here, below]| here && !below);
+        if overhang.is_empty() {
+            continue;
+        }
         v.push(format!(
-            "2階の屋内のうち {:.2} m² は、真下が屋外なので、1階の外側への張り出しとみなしています。張り出しを支える部材は確かめていません。",
+            "{}階の屋内のうち {:.2} m² は、真下が屋外なので、{n}階の外側への張り出しとみなしています。張り出しを支える部材は確かめていません。",
+            n + 1,
             overhang.area().0
         ));
     }

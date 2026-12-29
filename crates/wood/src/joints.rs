@@ -192,6 +192,8 @@ pub struct Joints {
     /// 1階、2階の、耐力壁の付く柱と、耐力壁の付く2階の柱を受ける1階の柱
     pub columns: [Vec<ColumnJoint>; 2],
     pub undecided: Vec<Undecided>,
+    /// 計算できない建物なら、その理由。このとき、ほかの欄は空
+    pub unsupported: Option<&'static str>,
     /// undecided のために `columns` に入れなかった1階の柱
     pub unresolved: Vec<Unresolved>,
     pub sources: Vec<Source>,
@@ -530,7 +532,21 @@ fn suspects(
     (under, nearest(on_line.into_iter(), along))
 }
 
-pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
+/// 2階建てのほかで、N値を求めない理由
+const TWO_STOREYS_ONLY: &str = "この版のN値計算法は2階建てだけに対応しているので、柱頭・柱脚の接合部は計算していません。3階建てでは、構造計算で求めた引抜き力で、別に検討してください。";
+
+pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>]) -> Joints {
+    if b.storeys.len() != 2 {
+        return Joints {
+            columns: Default::default(),
+            undecided: Vec::new(),
+            unsupported: Some(TWO_STOREYS_ONLY),
+            unresolved: Vec::new(),
+            sources: Vec::new(),
+            assumptions: Vec::new(),
+            ok: false,
+        };
+    }
     let walls = [0, 1].map(|i| b.storey_walls(i).zip(&rows[i]).collect::<Vec<_>>());
     let posts = [0, 1].map(|i| posts(b, i));
     const BOTH: [Direction; 2] = [Direction::X, Direction::Y];
@@ -689,7 +705,15 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
         sources.push(CORRECTION);
     }
     sources.push(CONNECTION);
-    Joints { assumptions: assumptions(b, &columns, &posts), columns, undecided, unresolved, sources, ok }
+    Joints {
+        assumptions: assumptions(b, &columns, &posts),
+        columns,
+        undecided,
+        unsupported: None,
+        unresolved,
+        sources,
+        ok,
+    }
 }
 
 /// 壁の付かない柱なら None。柱頭と柱脚は、この階だけで決めた値にしておく

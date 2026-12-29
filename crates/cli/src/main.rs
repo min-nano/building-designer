@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "building-designer", version, about = "みんなの建築設計 — 木造2階建ての壁量計算")]
+#[command(name = "building-designer", version, about = "みんなの建築設計 — 木造2・3階建ての壁量計算")]
 struct Args {
     #[command(subcommand)]
     command: Command,
@@ -110,13 +110,20 @@ fn run(command: Command) -> Result<ExitCode> {
                         );
                     }
                 }
-                let joints = if w.joints.ok {
+                let joints = if let Some(reason) = w.joints.unsupported {
+                    reason
+                } else if w.joints.ok {
                     "柱頭・柱脚の接合方法は、すべて告示の表から選べました。"
                 } else {
                     "柱頭・柱脚の接合方法に、告示の表から選べない所があります。"
                 };
-                println!("{joints}柱ごとの結果と前提は計算書を見てください。");
-                println!("確かめたのは壁量、壁の配置と、柱頭・柱脚の接合部だけです。");
+                println!("{joints}結果の詳細と前提は計算書を見てください。");
+                let checked = if w.joints.unsupported.is_some() {
+                    "壁量と壁の配置"
+                } else {
+                    "壁量、壁の配置と、柱頭・柱脚の接合部"
+                };
+                println!("確かめたのは{checked}だけです。");
             }
             Ok(if w.ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }

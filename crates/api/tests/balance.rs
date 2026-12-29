@@ -42,7 +42,7 @@ fn sample_matches_hand_calculation() {
         for side in &x.sides {
             near(side.area.0, 0.91 * 3.64);
             near(side.required.0, required);
-            assert!(!side.is_one_storey);
+            assert_eq!(side.as_storeys, None);
         }
         assert_eq!(x.checks.len(), 1);
         is(&x.checks[0], sufficiency, ratio);
@@ -154,7 +154,7 @@ fn partly_upstairs(x: f64) -> Files {
 fn a_side_is_one_storey_only_without_any_floor_upstairs() {
     for (x, one_storey) in [(2000.0, true), (2730.5, true), (2780.0, false)] {
         let w = ok(&partly_upstairs(x));
-        let sides = |d| balance(&w, 1, d).sides.each_ref().map(|s| s.is_one_storey);
+        let sides = |d| balance(&w, 1, d).sides.each_ref().map(|s| s.as_storeys == Some(1));
         assert_eq!(sides(Direction::Y), [false, one_storey], "{x}");
         assert_eq!(sides(Direction::X), [false, false], "{x}");
         assert_eq!(w.balance_steps.len(), if one_storey { 6 } else { 0 }, "{x}");

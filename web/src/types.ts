@@ -21,6 +21,8 @@ export interface Source { title: string; checked_on: string; unverified: string 
 export interface Step {
   /** 階ごとに同じ式で求める段の、階(1から)。題名には階が入らない */
   storey: number | null;
+  /** 建物より階数の少ない側端部分に使う段の、みなす階数 */
+  as_storeys: number | null;
   id: string; title: string; formula: string; substitution: string; value: number; result: string; source: Source;
 }
 /** 使った壁の仕様 */
@@ -46,7 +48,7 @@ export interface Judgement {
 /** 平面の端から 1/4 の側端部分 */
 export interface BalanceSide {
   /** 端に一番近い通りの名前を借りた呼び方。X1側 など */
-  name: string; area: number; is_one_storey: boolean; per_area: number; required: number;
+  name: string; area: number; as_storeys: number | null; per_area: number; required: number;
 }
 /** 値の組は sides の順 */
 export interface BalanceCheck {
@@ -64,10 +66,10 @@ export interface ColumnJoint {
   checks: { direction: 'x' | 'y'; n: number }[]; n: number; head: Connection | null; foot: Connection | null; is_foot_undecided: boolean;
 }
 /** N値計算法で求めた、柱頭と柱脚の接合部 */
-export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: Stop[]; unresolved: { columns: string[]; at: [string, string] }[]; sources: Source[]; assumptions: string[]; ok: boolean }
+export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: Stop[]; /** 計算できない建物なら、その理由 */ unsupported: string | null; unresolved: { columns: string[]; at: [string, string] }[]; sources: Source[]; assumptions: string[]; ok: boolean }
 export interface WallQuantity {
   balances: Balance[]; balance_steps: Step[];
-  steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
+  steps: Step[]; surface_loads: SurfaceLoad[]; walls: WallRow[][]; segments: Segment[][]; specs: WallSpec[]; lines: WallLine[][]; judgements: Judgement[];
   sources: Source[]; uncounted: string[]; assumptions: string[]; joints: Joints; ok: boolean;
 }
 /** 外壁、屋根、屋外床、内壁、間仕切壁の面。厚みのある面の corners は仕上げ面の位置。triangles は corners の番号の組で、表から見て左回り */

@@ -27,6 +27,9 @@ pub(crate) fn ends(c: &ColumnJoint) -> String {
 
 /// 「判定」の章に書くまとめ
 pub(crate) fn summary(s: &mut String, joints: &Joints) -> Result {
+    if let Some(reason) = joints.unsupported {
+        return writeln!(s, "#text(fill: ng)[*#{}*]\n", text(reason));
+    }
     let over = joints.columns.iter().flatten().filter(|c| is_over(c)).count();
     if joints.ok {
         return writeln!(
@@ -54,6 +57,10 @@ fn is_over(c: &ColumnJoint) -> bool {
 
 pub(crate) fn section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> Result {
     let joints = &w.joints;
+    // 計算していない理由は「判定」の章に書いてある
+    if joints.unsupported.is_some() {
+        return Ok(());
+    }
     writeln!(s, "#pagebreak(weak: true)\n= 柱頭・柱脚の接合部(N値計算法)\n")?;
     let checks = || joints.columns.iter().flatten().flat_map(|c| &c.checks);
     let has_ratio = checks().any(|c| std::iter::once(&c.term).chain(&c.upper).any(|t| t.height_ratio != 1.0));

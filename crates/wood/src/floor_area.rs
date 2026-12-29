@@ -37,8 +37,8 @@ pub fn meters(v: Mm) -> String {
     format!("{:.digits$}", v.0 / 1000.0)
 }
 
-pub(crate) fn floor_areas(b: &Building) -> [FloorArea; 2] {
-    [0, 1].map(|storey| {
+pub(crate) fn floor_areas(b: &Building) -> Vec<FloorArea> {
+    let one = |storey: usize| {
         let found = b.enclosure.as_ref().map(|e| &e.storeys[storey]);
         let parts = found.map(|s| s.floor_parts.clone()).unwrap_or_default();
         let area = found.map(|s| s.floor).unwrap_or_default();
@@ -56,5 +56,6 @@ pub(crate) fn floor_areas(b: &Building) -> [FloorArea; 2] {
             voids: voids.unwrap_or_default(),
             parts,
         }
-    })
+    };
+    (0..b.storeys.len()).map(one).collect()
 }

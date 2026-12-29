@@ -258,14 +258,15 @@ function balanceRows(b: Balance): (string | Node)[][] {
   const order: (0 | 1)[] = b.direction === 'x' ? [1, 0] : [0, 1];
   return b.checks.flatMap((c) => order.map((i, row) => [
     row ? '' : `${b.storey}階 ${b.direction.toUpperCase()}${c.is_uncapped ? '(倍率の上限なし)' : ''}`,
-    b.sides[i].name + (b.sides[i].is_one_storey ? '(平屋の値)' : ''),
+    b.sides[i].name + (b.sides[i].as_storeys === null ? '' : b.sides[i].as_storeys === 1 ? '(平屋の値)' : `(${b.sides[i].as_storeys}階建ての値)`),
     up(b.sides[i].required), down(c.existing[i]), c.sufficiency_text[i],
     ...(row ? ['', ''] : [c.ratio_text, el('span', { className: c.ok ? 'ok' : 'ng' }, c.ok ? 'OK' : 'NG')]),
   ]));
 }
 
 /** 柱頭と柱脚の接合部。式と途中の値は計算書に書く */
-function jointTables({ columns, undecided }: Joints): Node[] {
+function jointTables({ columns, undecided, unsupported }: Joints): Node[] {
+  if (unsupported) return [];
   const n = (v: number) => (Math.ceil(v * 100 - 1e-6) / 100).toFixed(2);
   const end = (c: Connection | null) => (!c ? '—' : c.symbol ? `${c.symbol}(${c.strength.toFixed(1)} kN)`
     : el('span', { className: 'ng' }, `表の範囲を超える(${up(c.strength)} kN)`));
@@ -296,8 +297,8 @@ function drawResult() {
   const nodes: Node[] = [
     el('h2', { className: short ? 'ng' : 'ok' }, short ? `壁量が足りません(${short})` : '壁量は足りています'),
     ...(unbalanced ? [el('h2', { className: 'ng' }, `壁の配置が偏っています(${unbalanced})`)] : []),
-    el('p', {}, '確かめたのは壁量、壁の配置(四分割法)と、柱頭・柱脚の接合部だけです。柱の小径や基礎は計算していません。'),
-    ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
+    el('p', {}, `確かめたのは${w.joints.unsupported ? '壁量と、壁の配置(四分割法)' : '壁量、壁の配置(四分割法)と、柱頭・柱脚の接合部'}だけです。柱の小径や基礎は計算していません。`),
+    ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, w.joints.unsupported ?? '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
     loadAggregation(),
     reportSetup(),
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
@@ -309,8 +310,8 @@ function drawResult() {
     ...(w.surface_loads.length ? [el('details', { id: 'surface-loads', open: open.has('surface-loads') },
       el('summary', {}, '面ごとの荷重'), table(['面', '固定荷重', '積載(地震用)', '地震力に入れる重さ [kN/m²]'], loadRows()), ...sharedChoices())] : []),
     el('h3', {}, '必要壁量の計算過程'),
-    ...[...w.steps.map((s) => ({ s, part: '' })), ...w.balance_steps.map((s) => ({ s, part: '平屋建ての部分 ' }))].map(({ s, part }) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
-      el('summary', {}, part + (s.storey ? `${s.storey}階 ` : '') + s.title, el('b', {}, s.result)),
+    ...[...w.steps, ...w.balance_steps].map((s) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
+      el('summary', {}, (s.as_storeys ? `${s.as_storeys === 1 ? '平屋' : `${s.as_storeys}階`}建ての部分 ` : '') + (s.storey ? `${s.storey}階 ` : '') + s.title, el('b', {}, s.result)),
       el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
       el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`))),
     el('h3', {}, '存在壁量'),

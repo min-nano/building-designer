@@ -1,0 +1,173 @@
+//! 3階建ての壁量計算と四分割法。期待値は、Rust とは別に書いた検算(scripts/hand_calc.py)による。
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+use bd_api::{Direction, Files, WallQuantity, analyze};
+use common::read;
+
+fn three() -> Files {
+    read("sample-three-storeys")
+}
+
+fn ok(f: &Files) -> WallQuantity {
+    let a = analyze(f);
+    assert!(a.diagnostics.is_empty() && a.stops.is_empty(), "{:?} {:?}", a.diagnostics, a.stops);
+    a.wall_quantity.unwrap()
+}
+
+fn near(found: f64, expected: f64) {
+    assert!((found - expected).abs() < 1e-5, "{found} と {expected}");
+}
+
+/// 見本の入力の1か所を書き換える
+fn edited(from: &str, to: &str) -> Files {
+    let mut f = three();
+    let t = f.get_mut("project.toml").unwrap();
+    assert_eq!(t.matches(from).count(), 1, "{from}");
+    *t = t.replace(from, to);
+    f
+}
+
+/// 建物全体の値と、2階建ての部分、平屋建ての部分の値
+#[test]
+fn sample_matches_hand_calculation() {
+    let w = ok(&three());
+    assert!(w.ok);
+    let value = |id: &str| w.steps.iter().chain(&w.balance_steps).find(|s| s.id == id).unwrap().value;
+    for (suffix, whole, weight, ai, lw) in [
+        ("3", true, 16.179072, 1.666799, 41.537271),
+        ("2", true, 50.688456, 1.244539, 64.777999),
+        ("1", true, 93.777684, 1.0, 72.222191),
+        ("2-2", false, 21.443968, 1.418415, 31.233333),
+        ("2-1", false, 64.533196, 1.0, 49.699765),
+        ("1-1", false, 26.315744, 1.0, 20.266876),
+    ] {
+        let id = |kind: &str| format!("{}{kind}-{suffix}", if whole { "" } else { "side-" });
+        near(value(&id("weight")), weight);
+        near(value(&id("ai")), ai);
+        near(value(&id("lw")), lw);
+    }
+    let required = |storey| w.judgements.iter().find(|j| j.storey == storey).unwrap().seismic.0;
+    near(required(1), 956.915143);
+    near(required(2), 643.711933);
+    near(required(3), 275.176113);
+}
+
+/// 東の端は、3階、2階まで、1階だけと、階ごとに上にかかる階が違う
+#[test]
+fn each_side_uses_the_storeys_above_it() {
+    let w = ok(&three());
+    for (storey, as_storeys, required, sufficiency) in [
+        (1, [None, Some(1)], [239.228786, 67.132], [3.80389, 17.621998]),
+        (2, [None, Some(2)], [160.927983, 77.59297], [5.654703, 5.863933]),
+        (3, [None, None], [68.794028, 68.794028], [13.227892, 6.613946]),
+    ] {
+        let of = |d| w.balances.iter().find(|x| x.storey == storey && x.direction == d).unwrap();
+        let x = of(Direction::Y);
+        assert_eq!(x.sides.each_ref().map(|s| s.as_storeys), as_storeys);
+        for i in [0, 1] {
+            near(x.sides[i].required.0, required[i]);
+            near(x.checks[0].sufficiency[i].unwrap(), sufficiency[i]);
+        }
+        // Y1側とY5側は、どの階でも西の半分に3階がかかる
+        assert_eq!(of(Direction::X).sides.each_ref().map(|s| s.as_storeys), [None, None]);
+    }
+}
+
+/// 確かめていないことを、結果と一緒に示す
+#[test]
+fn what_is_not_checked_is_told() {
+    let w = ok(&three());
+    assert!(w.assumptions[0].contains("構造計算が必要です"));
+    assert!(w.assumptions.iter().any(|a| a.starts_with("確かめたのは壁量と、壁の配置(四分割法)だけです")));
+    assert!(w.assumptions.iter().any(|a| a.contains("3階がかからない側端部分は")));
+    // 接合部は計算せず、理由を示す。選べたとも書かない
+    assert!(w.joints.unsupported.is_some_and(|t| t.contains("2階建てだけ")) && !w.joints.ok);
+    assert!(w.joints.columns.iter().all(Vec::is_empty));
+}
+
+/// 3階の床の一部をなくすと、3階の吹抜けになる。3階の壁を、床の外に書けば止まる
+#[test]
+fn the_third_storey_is_checked_like_the_second() {
+    let mut f = three();
+    let t = f.get_mut("project.toml").unwrap();
+    let line = t.lines().find(|l| l.starts_with("F3 = ")).unwrap().to_string();
+    *t = t.replace(&line, &line.replace("\"Y5\"", "\"Y4\""));
+    let w = ok(&f);
+    assert!(w.assumptions.iter().any(|a| a.starts_with("3階の屋内に、床のない所(吹抜け)が 1.66 m²")));
+
+    let wall = r#"to = ["X2", "Y1"], bottom = "3F梁""#;
+    let mut f = edited(wall, r#"to = ["X4", "Y1"], bottom = "3F梁""#);
+    let column =
+        r#"MX = { role = "柱", from = ["X4", "Y1", "3F梁"], to = ["X4", "Y1", "RFL"], section = "120x120" }"#;
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace("[members]\n", &format!("[members]\n{column}\n"));
+    let a = analyze(&f);
+    let outside = |s: &bd_api::Stop| s.message.starts_with("3階の屋内の範囲に接していない部分がある");
+    assert!(a.stops.iter().any(outside), "{:?} {:?}", a.diagnostics, a.stops);
+}
+
+/// 3階が下屋の上へ張り出していても、間が屋外なら下屋の天井にはならない。小屋梁面の書き忘れを知らせる
+#[test]
+fn a_third_storey_over_a_lean_to_does_not_hide_a_missing_ceiling() {
+    let mut f = three();
+    let t = f.get_mut("project.toml").unwrap();
+    let lines = t.lines().filter(|l| !["C1 ", "C2 ", "R2 "].iter().any(|id| l.starts_with(id)));
+    let widened = |l: &str| {
+        let is_third = ["F3 ", "C3 ", "R3 ", "A31", "A32", "A33", "P3 "].iter().any(|id| l.starts_with(id));
+        if is_third { l.replace("\"X3\"", "\"X5\"") } else { l.to_string() }
+    };
+    let mut text = lines.map(widened).collect::<Vec<_>>().join("\n");
+    // 張り出しの裏の軒天
+    text += "\nS1 = { role = \"外壁\", dead_load = \"外壁\", thickness = 12, outline = [[\"X4\", \"Y1\", \"3F梁\"], [\"X4\", \"Y5\", \"3F梁\"], [\"X5\", \"Y5\", \"3F梁\"], [\"X5\", \"Y1\", \"3F梁\"]] }\n";
+    *t = text;
+    let w = ok(&f);
+    let missing = |a: &&String| a.contains("上に小屋梁面が書かれていない");
+    let found: Vec<&String> = w.assumptions.iter().filter(missing).collect();
+    assert!(found.len() == 1 && found[0].starts_with("1F の屋内のうち 3.31 m²"), "{found:?}");
+}
+
+#[test]
+fn unsupported_buildings_are_stopped() {
+    // 長方形と仮定する集計は、2階建て用の表計算ツールの式なので使わない
+    let rectangle = r#"aggregation = "rectangle"
+[loads.rectangle]
+roof_area_ratio = 1.3
+opening_ratio = 0.09
+roof = 0.74
+solar = 0.0
+ceiling_insulation = 0.1
+outer_wall = 0.6
+wall_insulation = 0.07
+window = 0.4
+inner_wall = 0.2
+floor = 0.61
+live = 0.6
+"#;
+    let a = analyze(&edited("aggregation = \"actual\"", rectangle));
+    assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+    assert!(a.wall_quantity.is_none());
+    assert_eq!(a.stops.iter().map(|s| s.item.as_str()).collect::<Vec<_>>(), ["loads"]);
+
+    // 4階建て。小屋の上に、もう1つ階を書く
+    let mut f = edited("height = 9.0 ", "height = 12.0 ");
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace("RFL = {", "4FL = { height = 11600 }\nRFL = {");
+    *t = t.replace(
+        "\"小屋\" = { beam_level = \"RFL\" }",
+        "\"小屋\" = { beam_level = \"RFL\", floor_level = \"RFL\" }\n\"塔屋\" = { beam_level = \"4FL\" }",
+    );
+    let third = "3F = { lower_layer = \"3F床\", upper_layer = \"小屋\", wind_area = \"auto\" }";
+    *t = t.replace(
+        third,
+        &format!("{third}\n4F = {{ lower_layer = \"小屋\", upper_layer = \"塔屋\", wind_area = \"auto\" }}"),
+    );
+    let a = analyze(&f);
+    assert!(
+        a.stops.iter().any(|s| s.message.starts_with("4階建てです")),
+        "{:?} {:?}",
+        a.diagnostics,
+        a.stops
+    );
+}

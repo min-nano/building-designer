@@ -33,14 +33,15 @@ fn own_parts<'w>(w: &'w WallQuantity, storey: usize, side: &BalanceSide) -> Vec<
 /// 縮尺 1/`scale` の側端部分の床面積の図と表。置き方と返すものは [`super::area_plan`] と同じ
 pub fn side_area_plan(b: &Building, w: &WallQuantity, storey: usize, scale: u32) -> [String; 2] {
     // 寸法は、床を分けた長方形の端と、端から 1/4 の線を押さえる
-    let ends = [0, 1].map(|i| {
+    let ends = |i: usize| {
         let mut ends = balance::held(of_storey(w, i));
         for (r, all) in w.floor_areas[i].parts.iter().flat_map(|r| [(r, 0), (r, 1)]) {
             ends[all].extend([r.low, r.high].map(|p| if all == 0 { p.x.0 } else { p.y.0 }));
         }
         ends.map(in_order)
-    });
-    let (plane, size) = plane(b, ends, storey, scale);
+    };
+    let ends: Vec<_> = (0..w.floor_areas.len()).map(ends).collect();
+    let (plane, size) = plane(b, &ends, storey, scale);
     let mut figure = String::new();
     // String への書き込みは失敗しない
     let _ = draw(&mut figure, b, w, storey, &plane, size);
@@ -316,7 +317,7 @@ mod tests {
             };
             side.parts = vec![Rectangle { low, high: p }, Rectangle { low: q, high }];
         }
-        let (plane, _) = plane(&b, Default::default(), 0, 50);
+        let (plane, _) = plane(&b, &[Default::default(), Default::default()], 0, 50);
         let marks = marks(&w, 0, &plane).iter().map(|(c, s, _)| Rect::around(*c, *s)).collect();
         let on_page = |p: Point, q: Point| Rect::between(plane.at(p), plane.at(q));
         let floors = parts(&w, 0).map(|(_, _, r, _)| on_page(r.low, r.high)).collect();

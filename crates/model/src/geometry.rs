@@ -99,6 +99,11 @@ impl Cells {
 }
 
 impl Region<'_> {
+    /// 2つを合わせた範囲
+    pub fn joined(mut self, other: Self) -> Self {
+        self.0.extend(other.0);
+        self
+    }
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

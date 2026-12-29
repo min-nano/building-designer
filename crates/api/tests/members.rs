@@ -282,9 +282,9 @@ fn a_wall_needs_height_below_the_beam() {
     assert!(messages(&low("A", 200.0)).is_empty());
 }
 
-/// 3階建てでは、通し柱が何階までかを区別できる。壁量計算は対応していないと知らせる
+/// 3階建てでは、通し柱が何階までかを区別できる。この入力には3階の面がないので、壁量計算は止まる
 #[test]
-fn three_storeys_are_read_but_not_calculated() {
+fn through_columns_are_told_apart_in_three_storeys() {
     let mut f = sample();
     let p = f.get_mut("project.toml").unwrap();
     *p = p.replace("height = 7.2 ", "height = 10.2 ");
@@ -308,7 +308,7 @@ fn three_storeys_are_read_but_not_calculated() {
     assert_eq!(heights(&a, "members.C1")[1], 6022.0 - 180.0);
     assert_eq!(heights(&a, "members.C2")[1], 8800.0);
     assert!(a.wall_quantity.is_none());
-    assert!(a.stops[0].message.contains("3階建て"), "{:?}", a.stops);
+    assert!(a.stops[0].message.contains("3F の小屋梁面がありません"), "{:?}", a.stops);
 }
 
 /// 見本の1階のファイルに書き足した線材の、軸の両端
