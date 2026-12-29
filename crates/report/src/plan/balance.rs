@@ -37,7 +37,7 @@ fn of_storey(w: &WallQuantity, storey: usize) -> &[Balance] {
     w.balances.chunk_by(|a, b| a.storey == b.storey).nth(storey).unwrap_or_default()
 }
 
-/// 側端部分を分けた長方形と、図を通した番号の符号。紙の上の並びの順
+/// 側端部分を分けた長方形と、符号。番号は各階の床面積の図の続きで、図を通して振る。紙の上の並びの順
 fn parts(
     w: &WallQuantity,
     storey: usize,
@@ -45,7 +45,9 @@ fn parts(
     let all = w.balances.iter().flat_map(|x| {
         on_paper(x).into_iter().flat_map(move |side| side.parts.iter().map(move |r| (x, side, r)))
     });
-    let marked = all.enumerate().map(|(i, (x, side, r))| (x, side, r, mark(i)));
+    // 階全体の床を分けた長方形と、同じ番号にしない
+    let first: usize = w.floor_areas.iter().map(|a| a.parts.len()).sum();
+    let marked = all.enumerate().map(move |(i, (x, side, r))| (x, side, r, mark(first + i)));
     marked.filter(move |(x, ..)| x.storey == storey + 1)
 }
 
