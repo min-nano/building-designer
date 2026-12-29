@@ -143,7 +143,7 @@ fn draw(
             c.fill(&polygon.into_iter().map(at).collect::<Vec<_>>(), color)?;
         }
     }
-    c.line((margin, at([low, 0.0]).1), (right, at([low, 0.0]).1), GROUND)?;
+    c.line((0.0, at([low, 0.0]).1), (right, at([low, 0.0]).1), GROUND)?;
     for z in p.bottoms.iter().map(|z| at([low, z.0]).1) {
         c.line((0.0, z), (right, z), LIMIT)?;
     }
