@@ -188,7 +188,7 @@ pub(crate) fn balances(
                         OneStorey {
                             half,
                             name: format!("1階{axis}方向 側端部分({name})"),
-                            key: format!("{}{}", axis.to_lowercase(), if half.upper { 2 } else { 1 }),
+                            key: format!("1{}{}", axis.to_lowercase(), if half.upper { 2 } else { 1 }),
                             area: area.0,
                         },
                     ));

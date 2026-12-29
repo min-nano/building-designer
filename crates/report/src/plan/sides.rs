@@ -27,7 +27,7 @@ fn parts(
 }
 
 /// 側端部分1つの長方形と符号
-fn own<'w>(w: &'w WallQuantity, storey: usize, side: &BalanceSide) -> Vec<(&'w Rectangle, String)> {
+fn own_parts<'w>(w: &'w WallQuantity, storey: usize, side: &BalanceSide) -> Vec<(&'w Rectangle, String)> {
     let here = parts(w, storey).filter(|(_, other, ..)| std::ptr::eq(*other, side));
     here.map(|(_, _, r, mark)| (r, mark)).collect()
 }
@@ -133,7 +133,7 @@ fn area_table(w: &WallQuantity, storey: usize) -> (String, [f64; 2]) {
         fit(0, &format!("{}方向", direction(x.direction)));
         let mut rows = Vec::new();
         for side in on_paper(x) {
-            let own = own(w, storey, side);
+            let own = own_parts(w, storey, side);
             let mut lines: Vec<[String; 3]> = own
                 .iter()
                 .map(|(r, mark)| {
@@ -168,54 +168,90 @@ fn area_table(w: &WallQuantity, storey: usize) -> (String, [f64; 2]) {
     (table, [widths.iter().sum(), (count + 1) as f64 * ROW])
 }
 
-/// 側端部分の必要壁量の値の表。建物全体の値の表と同じに、上の階を上に書く。平屋とみなした重さの欄は、あるときだけ足す
+/// 側端部分の計算の段の id に付く文字。階、壁の向き、小さい側か大きい側か
+fn side_key(x: &Balance, side: &BalanceSide) -> String {
+    let axis = if x.direction == Direction::X { "x" } else { "y" };
+    format!("{}{axis}{}", x.storey, if side.half.upper { 2 } else { 1 })
+}
+
+/// 同じ呼び方の側端部分を、階をまたいでまとめたもの。紙の上の並びの順で、階は上から
+fn blocks(w: &WallQuantity, d: Direction) -> Vec<Vec<(&Balance, &BalanceSide)>> {
+    let here = w.balances.iter().filter(|x| x.direction == d);
+    let mut all: Vec<Vec<(&Balance, &BalanceSide)>> = Vec::new();
+    for (x, side) in here.rev().flat_map(|x| on_paper(x).map(|side| (x, side))) {
+        let same = |b: &&mut Vec<(&Balance, &BalanceSide)>| {
+            b[0].1.name == side.name && b[0].1.half.upper == side.half.upper
+        };
+        match all.iter_mut().find(same) {
+            Some(b) => b.push((x, side)),
+            None => all.push(vec![(x, side)]),
+        }
+    }
+    // 上の階が引っ込んでいると、同じ側に呼び方の違う側端部分ができる
+    let at = |b: &[(&Balance, &BalanceSide)]| b.last().map_or(0.0, |(_, side)| side.half.at.0);
+    all.sort_by(|a, b| at(a).total_cmp(&at(b)));
+    if d == Direction::X {
+        all.reverse();
+    }
+    all
+}
+
+/// 側端部分の必要壁量の値の表。側端部分ごとにまとめ、建物全体の値の表と同じに、上の階を上に書く。
+/// 建物より階数の少ない側端部分があれば、その重さの欄を足す
 pub fn side_required(w: &WallQuantity) -> String {
-    let weight = |x: &Balance, side: &BalanceSide| {
-        // 段の id は、壁の向きと、小さい側か大きい側か
-        let axis = if x.direction == Direction::X { "x" } else { "y" };
-        let id = format!("one-storey-weight-{axis}{}", if side.half.upper { 2 } else { 1 });
-        let step = w.balance_steps.iter().find(|s| side.is_one_storey && s.id == id);
-        step.map(|s| ceil_text(s.value, 2))
+    // 側端部分だけの値がなければ、その階の値。重さは範囲が違って床面積と合わないので、書かない
+    let value = |id: &str, x: &Balance, side: &BalanceSide| {
+        let own = format!("side-{id}-{}", side_key(x, side));
+        let whole = format!("{id}-{}", x.storey);
+        let step = w.balance_steps.iter().find(|s| s.id == own);
+        let step = step.or_else(|| w.steps.iter().find(|s| id != "weight" && s.id == whole));
+        cell(step.map_or("—", |s| s.result.split(' ').next().unwrap_or_default()))
     };
-    let has_weights = w.balance_steps.iter().any(|s| s.id.starts_with("one-storey-weight-"));
     let mut heads = vec![
-        ["階", ""],
         ["方向", ""],
         ["側端部分", ""],
+        ["階", ""],
         ["符号", ""],
         ["床面積 A", "[m²]"],
-        ["平屋として負担する重さ Σw", "[kN]"],
-        ["単位面積あたりの必要壁量 Lw", "[cm/m²]"],
+        ["地震時に負担する重さ Σwi", "[kN]"],
+        ["重さの比 αi", ""],
+        ["層せん断力分布係数 Ai", ""],
+        ["単位面積あたりの必要壁量 Lwi", "[cm/m²]"],
         ["必要壁量", "[cm]"],
     ];
+    let has_weights = w.balance_steps.iter().any(|s| s.id.starts_with("side-weight-"));
     if !has_weights {
         heads.remove(5);
     }
     let heads: Vec<String> = heads
         .iter()
         .map(|[name, unit]| match *unit {
-            "" => format!("[{name}]"),
+            "" => format!("[#{}]", typeset::math(name)),
             // 単位の途中では折り返さない
             unit => format!("[#{} #box({})]", typeset::math(name), text(unit)),
         })
         .collect();
     let mut cells = Vec::new();
-    for storey in [1, 0] {
-        let here = of_storey(w, storey);
-        cells.push(format!("table.cell(rowspan: {})[{}階]", 2 * here.len(), storey + 1));
-        for x in here {
-            cells.push(format!(
-                "table.cell(rowspan: 2, fill: rgb(\"{}\"))[{}方向]",
-                side_floor(x.direction),
-                direction(x.direction)
-            ));
-            for side in on_paper(x) {
-                let marks: Vec<String> = own(w, storey, side).into_iter().map(|(_, mark)| mark).collect();
+    for d in [Direction::X, Direction::Y] {
+        let blocks = blocks(w, d);
+        cells.push(format!(
+            "table.cell(rowspan: {}, fill: rgb(\"{}\"))[{}方向]",
+            blocks.iter().map(Vec::len).sum::<usize>(),
+            side_floor(d),
+            direction(d)
+        ));
+        for block in blocks {
+            cells.push(format!("table.cell(rowspan: {})[#{}]", block.len(), text(&block[0].1.name)));
+            for (x, side) in block {
+                let marks: Vec<String> =
+                    own_parts(w, x.storey - 1, side).into_iter().map(|(_, mark)| mark).collect();
                 let marks = if marks.is_empty() { "床なし".to_string() } else { marks.join("+") };
-                cells.extend([side.name.clone(), marks, format!("{:.4}", side.area.0)].map(|t| cell(&t)));
+                cells.push(format!("[{}階]", x.storey));
+                cells.extend([marks, format!("{:.4}", side.area.0)].map(|t| cell(&t)));
                 if has_weights {
-                    cells.push(cell(weight(x, side).as_deref().unwrap_or("—")));
+                    cells.push(value("weight", x, side));
                 }
+                cells.extend(["alpha", "ai"].map(|id| value(id, x, side)));
                 cells.push(cell(&per_area_text(side.per_area)));
                 cells.push(format!("[*#{}*]", text(&ceil_text(side.required.0, 1))));
             }

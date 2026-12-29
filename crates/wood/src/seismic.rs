@@ -324,8 +324,8 @@ fn one_storey_rectangle(co: f64, whole: &[Step]) -> Step {
     let exact = co * (roof + 0.5 * wall) / KN_PER_WALL_CM;
     let lw = round_up(exact, 1.0);
     step(
-        "one-storey-lw",
-        "平屋とみなす側端部分の、単位面積あたりの必要壁量 Lw",
+        "side-lw",
+        "平屋とみなす側端部分の、単位面積あたりの必要壁量 Lwi",
         "Ai·Co·(gr + 0.5·g1)/0.0196 を整数に切り上げ。平屋なので Ai = 1",
         format!("1×{co}×({roof:.3} + 0.5×{wall:.3})/0.0196 = {exact:.3}"),
         lw,
@@ -345,6 +345,7 @@ pub(crate) fn one_storey(b: &Building, sides: &[OneStorey], whole: &[Step]) -> (
         let lw = one_storey_rectangle(co, whole);
         return (vec![lw.value; sides.len()], vec![lw]);
     }
+    let period = whole.iter().find(|s| s.id == "period").map_or(0.0, |s| s.value);
     let halves: Vec<Half> = sides.iter().map(|s| s.half).collect();
     let mut found = Vec::new();
     for (side, enclosure) in sides.iter().zip(enclosures_within(b, &halves)) {
@@ -359,20 +360,41 @@ pub(crate) fn one_storey(b: &Building, sides: &[OneStorey], whole: &[Step]) -> (
         let ((top, top_text), (wall, wall_text)) = (sum(|l| l.tops[0].0), sum(|l| l.rooms[0].0));
         let weight = top + 0.5 * wall;
         steps.push(step(
-            format!("one-storey-weight-{}", side.key),
-            format!("{} 平屋として負担する重さ Σw", side.name),
+            format!("side-weight-{}", side.key),
+            format!("{} 平屋として負担する重さ Σwi", side.name),
             "Σ g·(「階の上」の面積) + 0.5·Σ g·(「階の壁」の面積)。側端部分の範囲にある、1階の面だけ",
             format!("({top_text}) + 0.5×({wall_text})"),
             weight,
             format!("{} [kN]", ceil_text(weight, 2)),
             ONE_STOREY_FACES,
         ));
-        let lw = co * weight / (KN_PER_WALL_CM * side.area);
+        // 平屋では、いちばん下の階がいちばん上の階なので、どちらも 1 になる
+        let alpha = 1.0;
         steps.push(step(
-            format!("one-storey-lw-{}", side.key),
-            format!("{} 単位面積あたりの必要壁量 Lw", side.name),
-            "Ai·Co·Σw/(0.0196·床面積)。平屋なので Ai = 1",
-            format!("1×{co}×{weight:.3}/(0.0196×{:.3})", side.area),
+            format!("side-alpha-{}", side.key),
+            format!("{} 重さの比 αi", side.name),
+            "Σwi/Σw1",
+            format!("{weight:.3}/{weight:.3}"),
+            alpha,
+            format!("{alpha:.4}"),
+            ONE_STOREY_FACES,
+        ));
+        let ai = ai(alpha, period);
+        steps.push(step(
+            format!("side-ai-{}", side.key),
+            format!("{} 層せん断力分布係数 Ai", side.name),
+            "1 + (1/√αi − αi)·2T/(1+3T)",
+            format!("1 + (1/√{alpha:.4} − {alpha:.4})×2×{period:.3}/(1+3×{period:.3})"),
+            ai,
+            ceil_text(ai, 3),
+            ONE_STOREY_FACES,
+        ));
+        let lw = ai * co * weight / (KN_PER_WALL_CM * side.area);
+        steps.push(step(
+            format!("side-lw-{}", side.key),
+            format!("{} 単位面積あたりの必要壁量 Lwi", side.name),
+            "Ai·Co·Σwi/(0.0196·A)、A = 側端部分の床面積",
+            format!("{ai:.4}×{co}×{weight:.3}/(0.0196×{:.3})", side.area),
             lw,
             format!("{} [cm/m²]", ceil_text(lw, 2)),
             ONE_STOREY_FACES,

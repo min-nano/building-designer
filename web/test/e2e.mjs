@@ -292,7 +292,7 @@ try {
   await page.fill('#text', leanTo);
   await page.waitForFunction(() => /平屋の値/.test(document.getElementById('balance')?.textContent));
   assert.deepEqual((await balance()).map((r) => r[1]), ['Y5側', 'Y1側', 'X1側', 'X5側(平屋の値)', 'Y5側', 'Y1側', 'X1側', 'X3側']);
-  assert.equal(await page.locator('#step-one-storey-lw-y2').count(), 1);
+  assert.equal(await page.locator('#step-side-lw-1y2').count(), 1);
   assert.deepEqual(await page.locator('#result h2').allTextContents(), ['壁量が足りません(2階X方向、2階Y方向)', '壁の配置が偏っています(2階X方向、2階Y方向)']);
   await page.fill('#text', bare);
   await page.waitForFunction(() => !/外皮による/.test(document.getElementById('result').textContent));
