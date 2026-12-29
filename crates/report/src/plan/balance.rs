@@ -161,6 +161,9 @@ pub(super) fn quarters(c: &mut Canvas, content: &Content, plane: &Plane, labels:
 pub fn balance_required(w: &WallQuantity, storey: usize) -> String {
     let line = format!("{}mm + rgb(\"{}\")", LEADER.0.mm(), LEADER.1);
     let heads = REQUIRED.map(|lines| {
+        if lines.is_empty() {
+            return "[]".to_string();
+        }
         let lines: Vec<String> = lines.iter().map(|t| typeset::math(t)).collect();
         format!("strong(text(size: {SMALL_TEXT}pt, {}))", lines.join(" + linebreak() + "))
     });
@@ -179,29 +182,33 @@ pub fn balance_required(w: &WallQuantity, storey: usize) -> String {
         }
     }
     format!(
-        "#table(columns: {}, inset: (x, y) => (left: if x in (4, 5) {{ 0.6mm }} else {{ 2mm }}, right: if x in (3, 4) {{ 0.6mm }} else {{ 2mm }}, y: 1.2mm), align: (x, y) => (if x in (3, 5, 9) {{ right }} else if x in (4, 6, 7, 8) {{ center }} else {{ left }}) + horizon, stroke: (x, y) => if y > 0 {{ (bottom: {line}) }},\ntable.header({}),\n{})\n",
+        "#table(columns: {}, inset: (x, y) => (left: if x in (4, 5, 6, 7) {{ 0.6mm }} else {{ 2mm }}, right: if x in (3, 4, 5, 6) {{ 0.6mm }} else {{ 2mm }}, y: 1.2mm), align: (x, y) => (if x in (3, 5, 7, 11) {{ right }} else if x in (4, 6, 8, 9, 10) {{ center }} else {{ left }}) + horizon, stroke: (x, y) => if y > 0 {{ (bottom: {line}) }},\ntable.header({}),\n{})\n",
         REQUIRED.len(),
         heads.join(", "),
         cells.join(", ")
     )
 }
 
-/// 必要壁量の表の見出し。幅から右は、式として読める。括弧の中は間を詰めて、ひとまとまりに見せる。2つ並べたものは、2行に分けて書く
-const REQUIRED: [&[&str]; 10] = [
+/// 必要壁量の表の見出し。記号の欄は空ける。2つ並べたものは、2行に分けて書く
+const REQUIRED: [&[&str]; 12] = [
     &["方向"],
     &["側端部分"],
     &["符号"],
-    &["(幅 [m] × 奥行 [m]"],
-    &["="],
-    &["床面積 [m²])"],
-    &["×"],
+    &["幅 [m]"],
+    &[],
+    &["奥行 [m]"],
+    &[],
+    &["床面積 [m²]"],
+    &[],
     &["床面積あたりの必要壁量", "Lw [cm/m²]"],
-    &["="],
+    &[],
     &["必要壁量 [cm]"],
 ];
 /// 平屋とみなして求めた値に添える文字と、値との間 mm
 const ONE_STOREY: &str = "平屋";
 const NOTE_GAP: f64 = 1.2;
+/// 括弧と、中の数字との間 mm
+const BRACKET_GAP: f64 = 0.8;
 
 /// 必要壁量の表に書く、床面積あたりの必要壁量。表の数字で掛け算を確かめられるように、ほかの表より細かく、小数第4位まで書く。
 /// 小数第2位までで言い切れる値(表計算ツールと同じ式では整数)は、ほかの表と同じに書く
@@ -221,13 +228,16 @@ fn rows(w: &WallQuantity, storey: usize, side: &BalanceSide) -> Vec<Vec<String>>
         let t = plain(TEXT, t);
         if shown { t } else { format!("hide({t})") }
     };
-    let area = |v: f64, shown: bool| format!("{} + {}", plain(TEXT, &format!("{v:.4}")), bracket(")", shown));
-    let size = |t: &str, shown: bool| format!("{} + {}", bracket("(", shown), plain(TEXT, t));
+    let area = |v: f64, shown: bool| {
+        format!("{} + h({BRACKET_GAP}mm) + {}", plain(TEXT, &format!("{v:.4}")), bracket(")", shown))
+    };
+    let size =
+        |t: &str, shown: bool| format!("{} + h({BRACKET_GAP}mm) + {}", bracket("(", shown), plain(TEXT, t));
     let required = format!("strong({})", plain(TEXT, &ceil_text(side.required.0, 1)));
     if side.parts.is_empty() {
         // 掛ける床がないので、式にしない
-        let (name, area) = (size("床なし", false), area(side.area.0, false));
-        return vec![vec![empty(), name, empty(), area, empty(), empty(), empty(), required]];
+        let name = format!("table.cell(colspan: 4, align: right + horizon, {})", plain(TEXT, "床なし"));
+        return vec![vec![name, empty(), area(side.area.0, false), empty(), empty(), empty(), required]];
     }
     let per_area = plain(TEXT, &per_area_text(side.per_area));
     let per_area = if side.is_one_storey {
@@ -243,8 +253,8 @@ fn rows(w: &WallQuantity, storey: usize, side: &BalanceSide) -> Vec<Vec<String>>
     let mut rows: Vec<Vec<String>> = own
         .map(|(_, _, r, mark)| {
             let [x, y] = r.size().map(meters);
-            let sides = size(&format!("{x} × {y}"), only);
-            vec![plain(TEXT, &mark), sides, plain(TEXT, "="), area(r.area().0, only)]
+            let [times, equals] = ["×", "="].map(|t| plain(TEXT, t));
+            vec![plain(TEXT, &mark), size(&x, only), times, plain(TEXT, &y), equals, area(r.area().0, only)]
         })
         .collect();
     if let [row] = rows.as_mut_slice() {
@@ -254,7 +264,7 @@ fn rows(w: &WallQuantity, storey: usize, side: &BalanceSide) -> Vec<Vec<String>>
     for row in &mut rows {
         row.extend(std::iter::repeat_with(empty).take(product.len()));
     }
-    let total = format!("table.cell(colspan: 2, align: right + horizon, {})", size("合計", true));
+    let total = format!("table.cell(colspan: 4, align: right + horizon, {})", size("合計", true));
     rows.push([total, plain(TEXT, "="), area(side.area.0, true)].into_iter().chain(product).collect());
     rows
 }

@@ -1017,7 +1017,7 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
-    /// 側端部分の必要壁量は、見出しも行も、(幅 × 奥行 = 床面積) × Lw = 必要壁量 と読めるように書く
+    /// 側端部分の必要壁量は、行を、(幅 × 奥行 = 床面積) × Lw = 必要壁量 と読めるように書く。見出しに記号は書かない
     #[test]
     fn the_requirement_of_a_side_reads_as_a_product() {
         let mut f = sample();
@@ -1027,7 +1027,7 @@ mod tests {
             [0, 1].map(|i| words(&plan::balance_required(&w, i)))
         };
         let [first, second] = tables(&f);
-        let heads = "方向 側端部分 符号 (幅 [m] × 奥行 [m] = 床面積 [m²]) × 床面積あたりの必要壁量 L w  [cm/m²] = 必要壁量 [cm] ";
+        let heads = "方向 側端部分 符号 幅 [m] 奥行 [m] 床面積 [m²] 床面積あたりの必要壁量 L w  [cm/m²] 必要壁量 [cm] ";
         let rows = "X方向 Y5側 ① ( 3.640 × 0.910 = 3.3124 ) × 61.6930 = 204.4 Y1側 ② ( 3.640 × 0.910 = 3.3124 ) × 61.6930 = 204.4 \
                     Y方向 X1側 ③ ( 0.910 × 3.640 = 3.3124 ) × 61.6930 = 204.4 X5側 ④ ( 0.910 × 3.640 = 3.3124 ) × 61.6930 = 204.4";
         assert_eq!(first, format!("{heads}{rows}"));
