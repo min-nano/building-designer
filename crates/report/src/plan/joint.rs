@@ -30,7 +30,7 @@ const FARTHER: f64 = 0.75;
 const CORNER: f64 = 0.1;
 /// 柱のそばの置き場所。柱からの向き(右と下が正)、余分に離すか、好みの順(小さいほど先)。
 /// 柱の真上、真下、右、左、外壁の形をよけた先、柱の角の先の順に試す
-const SPOTS: [([i8; 2], bool, f64); 12] = [
+const SPOTS: [([i8; 2], bool, f64); 16] = [
     ([0, -1], false, 0.0),
     ([0, 1], false, 0.3),
     ([1, 0], false, 0.6),
@@ -43,10 +43,16 @@ const SPOTS: [([i8; 2], bool, f64); 12] = [
     ([-1, -1], false, 1.6),
     ([1, 1], false, 1.7),
     ([-1, 1], false, 1.8),
+    ([1, -1], true, 1.9),
+    ([-1, -1], true, 2.0),
+    ([1, 1], true, 2.1),
+    ([-1, 1], true, 2.2),
 ];
 /// 平面の縁の柱で、外側の置き場所を先にする分と、内側を後にする分
 const OUTWARD: f64 = 3.0;
 const INWARD: f64 = 1.0;
+/// 隅柱で、斜め外側の置き場所を先にする分
+const DIAGONAL: f64 = 6.0;
 /// 柱のそばへ寄せた文字どうしの間 mm。これより近いと、隣の文字とつながって見える
 const APART: f64 = 0.5;
 /// 柱のそばへ寄せる文字のために、平面のまわりに足す幅 mm
@@ -225,11 +231,15 @@ impl Beside {
         let half = [(right - left) / 2.0, (bottom - top) / 2.0];
         let spot = |(toward, is_far, order): ([i8; 2], bool, f64)| {
             let is_straight = toward.contains(&0);
-            let away = if is_straight { BESIDE + if is_far { FARTHER } else { 0.0 } } else { CORNER };
+            let away = if is_straight { BESIDE } else { CORNER } + if is_far { FARTHER } else { 0.0 };
             let [x, y] =
                 [0, 1].map(|i| middle[i] + f64::from(toward[i]) * (half[i] + away + self.size[i] / 2.0));
             let is_toward = |sign: i8| (0..2).any(|i| toward[i] != 0 && toward[i] == sign * self.out[i]);
-            let outward = if is_straight && is_toward(1) { OUTWARD } else { 0.0 };
+            let outward = match is_straight {
+                true if is_toward(1) => OUTWARD,
+                false if toward == self.out => DIAGONAL,
+                _ => 0.0,
+            };
             ((x, y), order - outward + if is_toward(-1) { INWARD } else { 0.0 })
         };
         let mut spots: Vec<(At, f64)> = SPOTS.into_iter().map(spot).collect();
@@ -354,8 +364,18 @@ impl<'a> Items<'a> {
         self.posts.iter().find(|p| p.overlap(&here) > 0.0).copied().unwrap_or(Rect::around(middle, [0.0; 2]))
     }
 
-    /// いつもの置き方。柱の上(平面の下の端では下)に書き、壁やほかの文字に重なるときだけ、横へずらすか反対側へ移す
-    fn usual(&self, plan: Rect) -> Vec<At> {
+    /// 隅柱の斜め外側に置くときの、文字の中心。隅柱でないか、置けなければ None
+    fn diagonal(&self, m: &Mark, area: &Rect) -> Option<At> {
+        let is_outside = |(x, y): &At| {
+            let away = [x - m.middle.0, y - m.middle.1];
+            (0..2).all(|i| away[i] * f64::from(m.out[i]) > TOUCH)
+        };
+        self.item(m).spots(&self.posts, &self.wall_rects, area).into_iter().next().filter(is_outside)
+    }
+
+    /// いつもの置き方。隅柱では斜め外側に書く。ほかでは柱の上(平面の下の端では下)に書き、
+    /// 壁やほかの文字に重なるときだけ、横へずらすか反対側へ移す。柱と紛れる文字が1つでもあれば None
+    fn usual(&self, plan: Rect, area: &Rect) -> Option<Vec<At>> {
         let request = |m: &Mark| {
             let long = long(&m.text);
             Request {
@@ -368,27 +388,35 @@ impl<'a> Items<'a> {
                 distance: [self.widest / 2.0 + LABEL / 2.0 + GAP; 2],
             }
         };
-        let requests: Vec<Request> = self.marks.iter().map(request).collect();
-        let fixed: Vec<Rect> = self.posts.iter().chain(&self.wall_rects).copied().collect();
-        labels::arrange(&requests, &fixed, plan)
-    }
-
-    /// `centers` に置いた文字に、柱から離れたか、ほかの柱と紛れるものがあるか
-    fn is_unclear(&self, centers: &[At]) -> bool {
-        let is_unclear = |(m, center): (&Mark, &At)| {
+        let corners: Vec<Option<At>> = self.marks.iter().map(|m| self.diagonal(m, area)).collect();
+        let others: Vec<&Mark> =
+            self.marks.iter().zip(&corners).filter(|(_, at)| at.is_none()).map(|(m, _)| m).collect();
+        let requests: Vec<Request> = others.iter().map(|m| request(m)).collect();
+        let texts = self
+            .marks
+            .iter()
+            .zip(&corners)
+            .filter_map(|(m, at)| Some(Rect::around((*at)?, self.item(m).size)));
+        let fixed: Vec<Rect> = self.posts.iter().chain(&self.wall_rects).copied().chain(texts).collect();
+        let centers = labels::arrange(&requests, &fixed, plan);
+        let is_unclear = |(m, center): (&&Mark, &At)| {
             is_unclear(&self.post(m.middle), &self.posts, &visible(*center, [long(&m.text), LABEL]))
         };
-        self.marks.iter().zip(centers).any(is_unclear)
+        if others.iter().zip(&centers).any(is_unclear) {
+            return None;
+        }
+        let mut centers = centers.into_iter();
+        corners.into_iter().map(|at| at.or_else(|| centers.next())).collect()
+    }
+
+    fn item(&self, m: &Mark) -> Beside {
+        let size = [typeset::width(LABEL_TEXT, false, &m.text), BODY];
+        Beside { post: self.post(m.middle), size, out: m.out }
     }
 
     /// 柱のそばへ寄せて置く。置けない文字は None
     fn beside(&self, area: &Rect) -> Vec<Option<At>> {
-        let item = |m: &Mark| Beside {
-            post: self.post(m.middle),
-            size: [typeset::width(LABEL_TEXT, false, &m.text), BODY],
-            out: m.out,
-        };
-        let items: Vec<Beside> = self.marks.iter().map(item).collect();
+        let items: Vec<Beside> = self.marks.iter().map(|m| self.item(m)).collect();
         let sizes: Vec<[f64; 2]> = items.iter().map(|item| item.size).collect();
         let spots = |item: &Beside| item.spots(&self.posts, &self.wall_rects, area);
         settle(&sizes, &items.iter().map(spots).collect::<Vec<_>>())
@@ -474,27 +502,31 @@ impl<'a> Sheet<'a> {
         ((left, self.widest / 2.0 + LABEL + 1.0 + around), bottom)
     }
 
+    /// 符号を置いてよい範囲。平面の外では、寸法線にかからない所まで使う
+    fn area(&self, around: f64) -> Rect {
+        let ((left, top), _) = self.corner(around);
+        let [x, y] = [self.longest, LABEL].map(|v| self.widest / 2.0 + v + around.max(BESIDE_AROUND));
+        Rect::between((left - x, top - y), (left + self.plan[0] + x, top + self.plan[1] + y))
+    }
+
     /// いつもの置き方の図。柱と紛れる文字が1つでもあれば None
     fn usual(&self) -> Option<[Figure<'a>; 2]> {
         let ((left, top), _) = self.corner(0.0);
         let plan = Rect::between((left, top), (left + self.plan[0], top + self.plan[1]));
         let figure = |storey: usize| {
             let items = Items::new(self, storey, (left, top));
-            let centers = items.usual(plan);
-            Figure { storey, items, centers, lines: Vec::new() }
+            let centers = items.usual(plan, &self.area(0.0))?;
+            Some(Figure { storey, items, centers, lines: Vec::new() })
         };
-        let figures = [1, 0].map(figure);
-        figures.iter().all(|f| !f.items.is_unclear(&f.centers)).then_some(figures)
+        Some([figure(1)?, figure(0)?])
     }
 
     /// 柱のそばへ寄せて置き直した図。置けない文字は、離して置いて引き出し線でつなぐ
     fn beside(&self, around: f64) -> [Figure<'a>; 2] {
-        let ((left, top), _) = self.corner(around);
-        // 平面の外では、寸法線にかからない所まで使う
-        let [x, y] = [self.longest, LABEL].map(|v| self.widest / 2.0 + v + around);
-        let area = Rect::between((left - x, top - y), (left + self.plan[0] + x, top + self.plan[1] + y));
+        let (corner, _) = self.corner(around);
+        let area = self.area(around);
         [1, 0].map(|storey| {
-            let items = Items::new(self, storey, (left, top));
+            let items = Items::new(self, storey, corner);
             let (centers, lines) = items.call_out(&items.beside(&area), &area);
             Figure { storey, items, centers, lines }
         })
@@ -647,6 +679,27 @@ mod tests {
         // 図の範囲の外には置かない
         let low = Beside { post: post(20.0, 1.0), size: [2.47, BODY], out: [0, 0] };
         assert!(low.spots(&[low.post], &[], &AREA).iter().all(|(_, y)| *y > 1.0));
+    }
+
+    #[test]
+    fn corner_posts_have_their_symbols_diagonally_outside() {
+        let (b, w) = sample();
+        for scale in [50, 100, 200] {
+            let sheet = Sheet::new(&b, &w, scale);
+            let figures = sheet.usual().unwrap_or_else(|| sheet.beside(BESIDE_AROUND));
+            for figure in figures {
+                let corners =
+                    figure.items.marks.iter().zip(&figure.centers).filter(|(m, _)| !m.out.contains(&0));
+                let mut count = 0;
+                for (m, at) in corners {
+                    let Rect([left, top, right, bottom]) = figure.items.post(m.middle);
+                    assert!(if m.out[0] < 0 { at.0 < left } else { at.0 > right }, "1/{scale} {}", m.text);
+                    assert!(if m.out[1] < 0 { at.1 < top } else { at.1 > bottom }, "1/{scale} {}", m.text);
+                    count += 1;
+                }
+                assert_eq!(count, 4);
+            }
+        }
     }
 
     #[test]
