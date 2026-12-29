@@ -45,6 +45,8 @@ mod tests {
                 let element = spec.unwrap_or_else(|e| panic!("{}: {e:?}", t.key)).element;
                 assert!(!element.name().is_empty() && !element.source().title.is_empty());
                 assert!((0.1..=7.0).contains(&element.multiplier()));
+                // 向きのある要素は、N値計算の補正が要る
+                assert!(!element.needs_foot() || element.brace().is_some_and(|b| !b.is_crossed));
                 let tall = Placement { storey_height: 3_600.0, ..Placement::sample() };
                 for foot in [BraceFoot::From, BraceFoot::To] {
                     let at = Placement { foot: element.needs_foot().then_some(foot), ..tall.clone() };

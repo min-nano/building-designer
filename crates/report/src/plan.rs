@@ -4,9 +4,11 @@
 //! 最後の行の先に方向ごとの合計を置き、壁量の列にそろえる。値は [`bd_wood::WallLine`] のもので、ここでは計算しない。
 
 mod area;
+mod joint;
 mod projection;
 
 pub use area::area_plan;
+pub use joint::joint_plans;
 pub use projection::projection_plan;
 
 use crate::direction;
