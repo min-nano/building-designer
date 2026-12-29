@@ -41,10 +41,10 @@ export interface Judgement {
 }
 /** 必要な接合方法。告示の表の範囲を超えれば symbol は null。strength は必要耐力 kN */
 export interface Connection { symbol: string | null; strength: number }
-/** 柱1本の、1つの階の接合部。head と foot は、通し柱で継ぎ目がなければ null */
+/** 柱1本の、1つの階の接合部。head と foot は、通し柱で継ぎ目がなければ null。柱脚を決められないときも、foot は null */
 export interface ColumnJoint {
   columns: string[]; at: [string, string]; is_corner: boolean;
-  checks: { direction: 'x' | 'y'; n: number }[]; n: number; head: Connection | null; foot: Connection | null;
+  checks: { direction: 'x' | 'y'; n: number }[]; n: number; head: Connection | null; foot: Connection | null; is_foot_undecided: boolean;
 }
 /** N値計算法で求めた、柱頭と柱脚の接合部 */
 export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: Stop[]; sources: Source[]; assumptions: string[]; ok: boolean }

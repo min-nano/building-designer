@@ -167,7 +167,7 @@ def tension(l: float, *terms: tuple[float, float, float]) -> float:
 
 
 def show(title: str, values: dict[str, float]) -> None:
-    print(title, {k: round(v, 6) for k, v in values.items()})
+    print(title, {k: round(v, 6) if isinstance(v, float) else v for k, v in values.items()})
 
 
 # 面材 2.5、片筋かい 2.0(上端が付く柱は +0.5、下端が付く柱は -0.5)、たすき掛け 4.0。
@@ -214,4 +214,9 @@ show("見本の2階の柱 X2Y1 を、1階の柱のない X3Y1 へ移す", {
 show("見本の片筋かいの下端を、出隅の側にする", {
     "X1Y5 X": tension(1.0, (2.5 + 2.0 - 0.5, 0.8, 2.8), UPPER_CORNER),
     "X2Y5 X": tension(1.6, (2.5 + 2.0 + 0.5, 0.5, 2.8), UPPER),
+})
+# 告示の表二(審査マニュアル 104頁 表3-15)の「上階が出隅、当該階が平部」の欄は へ、と、ち で、上限は 1.8、2.8、3.7。
+# L = 1.6 なら3つとも合い、1.0 ならどれも上限を超える
+show("上階が出隅で、当該階が平部の柱。上下とも同じ壁が片側に付く(L = 1.6、1.0)", {
+    f"倍率 {m}": [round(tension(l, (m, 0.5, 2.7), (m, 0.8, 2.7)), 6) for l in (1.6, 1.0)] for m in (2.5, 3.0, 4.0)
 })

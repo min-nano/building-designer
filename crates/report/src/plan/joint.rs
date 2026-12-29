@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::joints::ends;
-use bd_model::Region;
 use bd_wood::ColumnJoint;
 
 /// 文字と柱の間 mm
@@ -59,7 +58,7 @@ const APART: f64 = 0.5;
 const BESIDE_AROUND: f64 = 1.0;
 /// 重なりとみなさない面積 mm²
 const TOUCH: f64 = 0.01;
-/// 柱のまわりに床があるかを確かめる点の、柱芯からの距離 mm(実際の寸法)
+/// 柱のまわりが屋内かを確かめる点の、柱芯からの距離 mm(実際の寸法)
 const PROBE: f64 = 300.0;
 
 /// 引き出し線の望ましい長さと、線の付く文字のために平面のまわりに足す幅 mm
@@ -260,6 +259,11 @@ impl Beside {
     }
 }
 
+/// 重なる文字の組が1つでもあるか
+fn overlaps(texts: &[Rect]) -> bool {
+    texts.iter().enumerate().any(|(i, a)| texts[i + 1..].iter().any(|b| a.overlap(b) > TOUCH))
+}
+
 /// 文字どうしが重なるか、つながって見えるほど近いか
 fn clashes(a: &Rect, b: &Rect) -> bool {
     let Rect([left, top, right, bottom]) = *a;
@@ -342,11 +346,10 @@ impl<'a> Items<'a> {
         let wall_rects: Vec<Rect> =
             walls.iter().flat_map(|(wall, ends, side)| wall_rects(b, paper, wall, *ends, *side)).collect();
         let widest = posts.iter().map(|r| r.0[2] - r.0[0]).fold(0.0, f64::max);
-        // 柱のまわりの4か所のうち、床のない側を平面の外とする
-        let parts: Vec<Vec<Point>> = b.storey_floors(storey).flat_map(|f| b.floor_parts(f)).collect();
-        let floor: Region = parts.iter().map(Vec::as_slice).collect();
+        // 柱のまわりの4か所のうち、屋外の側を平面の外とする。出隅の判定と同じく、吹抜けは屋内
+        let indoor = b.indoor(storey);
         let out = |p: Point| {
-            let has = |x: f64, y: f64| floor.contains_point(p.x.0 + x * PROBE, p.y.0 + y * PROBE);
+            let has = |x: f64, y: f64| indoor.contains_point(p.x.0 + x * PROBE, p.y.0 + y * PROBE);
             let toward = |low: bool, high: bool| i8::from(low && !high) - i8::from(high && !low);
             let [west, east] = [-1.0, 1.0].map(|x| has(x, -1.0) || has(x, 1.0));
             let [south, north] = [-1.0, 1.0].map(|y| has(-1.0, y) || has(1.0, y));
@@ -374,7 +377,7 @@ impl<'a> Items<'a> {
     }
 
     /// いつもの置き方。隅柱では斜め外側に書く。ほかでは柱の上(平面の下の端では下)に書き、
-    /// 壁やほかの文字に重なるときだけ、横へずらすか反対側へ移す。柱と紛れる文字が1つでもあれば None
+    /// 壁やほかの文字に重なるときだけ、横へずらすか反対側へ移す。柱と紛れる文字か、重なる文字が1つでもあれば None
     fn usual(&self, plan: Rect, area: &Rect) -> Option<Vec<At>> {
         let request = |m: &Mark| {
             let long = long(&m.text);
@@ -406,7 +409,11 @@ impl<'a> Items<'a> {
             return None;
         }
         let mut centers = centers.into_iter();
-        corners.into_iter().map(|at| at.or_else(|| centers.next())).collect()
+        let centers: Vec<At> =
+            corners.into_iter().map(|at| at.or_else(|| centers.next())).collect::<Option<_>>()?;
+        let texts: Vec<Rect> =
+            self.marks.iter().zip(&centers).map(|(m, at)| visible(*at, [long(&m.text), LABEL])).collect();
+        (!overlaps(&texts)).then_some(centers)
     }
 
     fn item(&self, m: &Mark) -> Beside {
@@ -751,6 +758,34 @@ mod tests {
                 assert!(texts[i + 1..].iter().all(|other| other.overlap(text) == 0.0));
             }
         }
+    }
+
+    /// 隅が吹抜けでも、隅柱の符号は斜め外側へ向ける
+    #[test]
+    fn a_void_does_not_move_the_edge() {
+        let outs = |b: &Building, w: &WallQuantity| -> Vec<[i8; 2]> {
+            Items::new(&Sheet::new(b, w, 100), 1, (0.0, 0.0)).marks.iter().map(|m| m.out).collect()
+        };
+        let (b, w) = sample();
+        let mut open = b.clone();
+        // 2階の床の、北東の 910 × 910 mm を抜く
+        let upper = open.storeys[1].lower_layer;
+        let heights: Vec<bool> = open.floors.iter().map(|f| open.layer_of(f.height) == Some(upper)).collect();
+        let floor = open.floors.iter_mut().zip(heights).find(|(_, is)| *is).unwrap().0;
+        let most = |of: fn(&Point) -> f64| floor.outline.iter().map(of).fold(f64::NEG_INFINITY, f64::max);
+        let (x, y) = (most(|p| p.x.0), most(|p| p.y.0));
+        let i = floor.outline.iter().position(|p| p.x.0 == x && p.y.0 == y).unwrap();
+        let point = |x: f64, y: f64| Point { x: bd_model::units::Mm(x), y: bd_model::units::Mm(y) };
+        floor.outline.splice(i..=i, [point(x, y - 910.0), point(x - 910.0, y - 910.0), point(x - 910.0, y)]);
+        assert_eq!(outs(&open, &w), outs(&b, &w));
+        assert_eq!(outs(&b, &w).iter().filter(|o| !o.contains(&0)).count(), 4);
+    }
+
+    #[test]
+    fn overlapping_labels_are_found() {
+        let text = |x: f64| Rect::around((x, 0.0), [2.0; 2]);
+        assert!(overlaps(&[text(0.0), text(5.0), text(1.5)]));
+        assert!(!overlaps(&[text(0.0), text(5.0), text(2.0)]));
     }
 
     #[test]

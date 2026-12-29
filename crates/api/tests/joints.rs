@@ -29,9 +29,13 @@ fn n(w: &WallQuantity, storey: usize, place: &str, direction: Direction) -> f64 
     at(w, storey, place).checks.iter().find(|c| c.direction == direction).unwrap().n
 }
 
-/// 柱頭と柱脚の符号。継ぎ目がなければ「-」、告示の表の範囲を超えれば「超」
+/// 柱頭と柱脚の符号。継ぎ目がなければ「-」、柱脚を決められなければ「?」、告示の表の範囲を超えれば「超」
 fn ends(w: &WallQuantity, storey: usize, place: &str) -> [&'static str; 2] {
     let c = at(w, storey, place);
+    if c.is_foot_undecided {
+        assert!(c.foot.is_none());
+        return [c.head.map_or("-", |c| c.symbol.unwrap()), "?"];
+    }
     [c.head, c.foot].map(|c| c.map_or("-", |c| c.symbol.unwrap_or("超")))
 }
 
@@ -248,6 +252,50 @@ S1 = { role = "柱", from = ["X3", "Y1", "1F土台"], to = { at = ["X3", "Y1", "
 }
 
 #[test]
+fn beams_at_different_heights_do_not_carry_a_column_together() {
+    // 2階の柱 X3Y1 を載せる梁を X3 で切り、東の半分を `drop` mm 下げる
+    let stepped = |drop: u32| {
+        let mut f = edited(
+            "floor-2.toml",
+            r#"C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2""#,
+            r#"C25 = { role = "柱", from = ["X3", "Y1", "2F梁"], to = ["X3""#,
+        );
+        replace(
+            &mut f,
+            "floor-2.toml",
+            r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X2""#,
+            r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X3""#,
+        );
+        let whole = r#"G1 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y1", "2F梁"], alignment = "top", size = [120, 240] }"#;
+        let west = whole.replace(r#"to = ["X5""#, r#"to = ["X3""#);
+        let east = whole.replace("G1 =", "G1E =").replace(r#"from = ["X1""#, r#"from = ["X3""#);
+        let east = if drop > 0 { east.replace("2F梁", "2F段差") } else { east };
+        replace(&mut f, "floor-2.toml", whole, &format!("{west}\n{east}"));
+        if drop > 0 {
+            let level = format!("\"2F段差\" = {{ base = \"2F梁\", offset = -{drop} }}\n[layers]\n");
+            replace(&mut f, "frame.toml", "[layers]\n", &level);
+            replace(
+                &mut f,
+                "frame.toml",
+                r#"beam_level = "2F梁""#,
+                r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#,
+            );
+        }
+        calc(&f)
+    };
+    // 同じ高さなら、継いだ梁も切れ目のない1本と同じ
+    let level = stepped(0);
+    near(n(&level, 1, "X4Y1", X), 2.15);
+    assert!(level.joints.ok);
+    // 段差があれば、東の柱が引抜き力を受けるとはみなさず、決められないと示す
+    let w = stepped(150);
+    let messages: Vec<&str> = w.joints.undecided.iter().map(|u| u.message.as_str()).collect();
+    assert!(messages.len() == 1 && messages[0].contains("1階の柱 C5(X2 Y1) の接合部"), "{messages:?}");
+    assert!(w.joints.columns[0].iter().all(|c| c.at.concat() != "X2Y1"));
+    near(n(&w, 1, "X4Y1", X), 0.9);
+}
+
+#[test]
 fn a_brace_never_adds_to_the_hold_down() {
     // 90 角の片筋かい(3.0)の下端と、反対側の面材(2.5)が付く柱。差 0.5 と補正値 −2.0 の和は負になる
     let mut f = sample();
@@ -303,6 +351,9 @@ fn a_cantilever_blocks_the_only_support() {
     );
     // 引抜き力の一部しか見ていない結果は出さない
     assert!(w.joints.columns[0].iter().all(|c| !["X4Y1", "X5Y2"].contains(&c.at.concat().as_str())));
+    // その真上の2階の柱脚も、2階だけで決まる弱い接合方法を出さない
+    assert_eq!((ends(&w, 2, "X4Y1"), ends(&w, 2, "X5Y2")), (["ろ", "?"], ["ろ", "?"]));
+    assert_eq!(ends(&w, 2, "X2Y1"), ["ろ", "は"]);
     assert!(!w.joints.ok);
 }
 

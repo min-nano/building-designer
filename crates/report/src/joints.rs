@@ -6,14 +6,22 @@ use bd_model::Building;
 use bd_wood::{Check, ColumnJoint, Connection, End, Joints, METHODS, Side, Term, WallQuantity, ceil_text};
 use std::fmt::{Result, Write};
 
+/// 接合方法を決められない柱脚に書く字
+const UNDECIDED: &str = "?";
+
 /// 接合方法の符号。告示の表三で足りなければ「超」、継ぎ目がなければ「—」
 fn symbol(c: Option<Connection>) -> &'static str {
     c.map_or("—", |c| c.symbol.unwrap_or("超"))
 }
 
+/// 柱頭と柱脚の符号。真下の柱を決められず、柱脚も決められなければ「?」
+fn symbols(c: &ColumnJoint) -> [&'static str; 2] {
+    [symbol(c.head), if c.is_foot_undecided { UNDECIDED } else { symbol(c.foot) }]
+}
+
 /// 図に書く、柱頭と柱脚の符号。同じなら1つだけにする
 pub(crate) fn ends(c: &ColumnJoint) -> String {
-    let [head, foot] = [c.head, c.foot].map(symbol);
+    let [head, foot] = symbols(c);
     if head == foot { head.into() } else { format!("{head}/{foot}") }
 }
 
@@ -87,6 +95,12 @@ pub(crate) fn section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32
     s.push_str(
         "図の柱のそばの文字が、必要な接合方法の符号です。「ろ/へ」のように2つ並ぶ所は、柱頭/柱脚の順です。通し柱は、継ぎ目のない側を — と書きます。\n\n",
     );
+    if joints.columns.iter().flatten().any(|c| c.is_foot_undecided) {
+        writeln!(
+            s,
+            "#text(fill: ng)[{UNDECIDED}] は、真下の1階の柱の引抜き力をたどれず、接合方法を決められない柱脚です。別に検討してください。\n"
+        )?;
+    }
     methods(s, joints)?;
     for (storey, figure) in plan::joint_plans(b, w, scale) {
         writeln!(
@@ -179,9 +193,8 @@ fn table(s: &mut String, columns: &[ColumnJoint], storey: usize, has_ratio: bool
             write!(s, "{}[{}], ", spanned(x), direction(x.direction))?;
             check(s, x, is_lower, has_ratio)?;
             if i == 0 {
-                for end in [c.head, c.foot] {
-                    let t = symbol(end);
-                    let color = if t == "超" { "ng" } else { "black" };
+                for t in symbols(c) {
+                    let color = if t == "超" || t == UNDECIDED { "ng" } else { "black" };
                     write!(
                         s,
                         "table.cell(rowspan: {rows}, breakable: false)[#text(fill: {color})[*{t}*]], "
@@ -293,6 +306,7 @@ mod tests {
             n: 2.8,
             head: None,
             foot: None,
+            is_foot_undecided: false,
         };
         let shown = |columns: &[ColumnJoint], storey| {
             let mut s = String::new();
@@ -304,5 +318,9 @@ mod tests {
         // 2階の柱には、下屋の区別を書かない
         assert!(!shown(&[column(true)], 1).contains("下屋"));
         assert!(shown(&[], 1).contains("対象の柱はありません。"));
+        // 決められない柱脚は、継ぎ目のない側と区別する
+        let undecided = ColumnJoint { is_foot_undecided: true, ..column(true) };
+        assert_eq!((ends(&column(true)).as_str(), ends(&undecided).as_str()), ("—", "—/?"));
+        assert!(shown(&[undecided], 1).contains("#text(fill: ng)[*?*]"));
     }
 }

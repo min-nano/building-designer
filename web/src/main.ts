@@ -267,7 +267,8 @@ function jointTables({ columns, undecided }: Joints): Node[] {
     ...undecided.map((u) => el('p', { className: 'ng' }, u.message)),
     ...[1, 0].flatMap((i) => [table([`${i + 1}階の柱`, '位置', 'N値', '柱頭', '柱脚'], columns[i]!.map((c) => [
       c.columns.join('、'), c.at.join(' ') + (c.is_corner ? '(出隅)' : ''),
-      c.checks.map((x) => `${x.direction.toUpperCase()} ${n(x.n)}`).join('、'), end(c.head), end(c.foot)])), el('br')]),
+      c.checks.map((x) => `${x.direction.toUpperCase()} ${n(x.n)}`).join('、'), end(c.head),
+      c.is_foot_undecided ? el('span', { className: 'ng' }, '決められない') : end(c.foot)])), el('br')]),
   ];
 }
 

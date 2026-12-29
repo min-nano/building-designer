@@ -583,6 +583,26 @@ mod tests {
     }
 
     #[test]
+    fn a_foot_above_an_undecided_column_is_marked() {
+        // 1階の出隅の柱をなくす。両隣の1階の柱が決められず、その真上の2階の柱脚も決められない
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let from = r#"C2 = { role = "柱", from = ["X5", "Y1", "1F土台"]"#;
+        assert!(t.contains(from) && !body(&sample()).contains("決められない柱脚"));
+        *t = t.replace(from, &from.replace("1F土台", "2F梁"));
+        *t = t
+            .lines()
+            .filter(|l| !l.starts_with("W2 ") && !l.starts_with("W7 "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let whole = body(&f);
+        let s = whole.split("= 柱頭・柱脚の接合部").nth(1).unwrap();
+        assert!(s.contains("ろ/?") && s.contains("接合方法を決められない柱脚です"));
+        let (_, warnings) = typeset::typeset(whole).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
     fn joints_show_what_the_table_cannot_cover() {
         let whole = body(&sample());
         let s = whole.split("= 柱頭・柱脚の接合部").nth(1).unwrap();
