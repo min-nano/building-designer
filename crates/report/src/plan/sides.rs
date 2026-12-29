@@ -197,14 +197,12 @@ fn blocks(w: &WallQuantity, d: Direction) -> Vec<Vec<(&Balance, &BalanceSide)>> 
 }
 
 /// 側端部分の必要壁量の値の表。側端部分ごとにまとめ、建物全体の値の表と同じに、上の階を上に書く。
-/// 建物より階数の少ない側端部分があれば、その重さの欄を足す
+/// 建物より階数の少ない側端部分があれば、その重さから Ai までの欄を足す
 pub fn side_required(w: &WallQuantity) -> String {
-    // 側端部分だけの値がなければ、その階の値。重さは範囲が違って床面積と合わないので、書かない
-    let value = |id: &str, x: &Balance, side: &BalanceSide| {
-        let own = format!("side-{id}-{}", side_key(x, side));
-        let whole = format!("{id}-{}", x.storey);
-        let step = w.balance_steps.iter().find(|s| s.id == own);
-        let step = step.or_else(|| w.steps.iter().find(|s| id != "weight" && s.id == whole));
+    // 階全体の必要壁量を使う側端部分では、重さから Ai までは求めていない
+    let own = |id: &str, x: &Balance, side: &BalanceSide| {
+        let id = format!("{id}-{}", side_key(x, side));
+        let step = w.balance_steps.iter().find(|s| s.id == id);
         cell(step.map_or("—", |s| s.result.split(' ').next().unwrap_or_default()))
     };
     let mut heads = vec![
@@ -221,7 +219,7 @@ pub fn side_required(w: &WallQuantity) -> String {
     ];
     let has_weights = w.balance_steps.iter().any(|s| s.id.starts_with("side-weight-"));
     if !has_weights {
-        heads.remove(5);
+        heads.drain(5..8);
     }
     let heads: Vec<String> = heads
         .iter()
@@ -249,9 +247,8 @@ pub fn side_required(w: &WallQuantity) -> String {
                 cells.push(format!("[{}階]", x.storey));
                 cells.extend([marks, format!("{:.4}", side.area.0)].map(|t| cell(&t)));
                 if has_weights {
-                    cells.push(value("weight", x, side));
+                    cells.extend(["side-weight", "side-alpha", "side-ai"].map(|id| own(id, x, side)));
                 }
-                cells.extend(["alpha", "ai"].map(|id| value(id, x, side)));
                 cells.push(cell(&per_area_text(side.per_area)));
                 cells.push(format!("[*#{}*]", text(&ceil_text(side.required.0, 1))));
             }
