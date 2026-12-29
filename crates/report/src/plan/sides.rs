@@ -1,4 +1,4 @@
-//! 四分割法の側端部分の床面積の図と表、必要壁量の表。値は [`bd_wood::BalanceSide`] のもので、ここでは計算しない。
+//! 四分割法の側端部分の床面積の図と表、地震力に対する必要壁量の表。値は [`bd_wood::BalanceSide`] のもので、ここでは計算しない。
 
 use super::area::{EDGE, beside, label, mark, plane, voids};
 use super::balance::{of_storey, on_paper, quarters, side_floor, side_ink};
@@ -235,15 +235,14 @@ fn blocks(w: &WallQuantity, d: Direction) -> Vec<Vec<(&Balance, &BalanceSide)>> 
     all
 }
 
-/// 側端部分の必要壁量の値の表。側端部分ごとにまとめ、建物全体の値の表と同じに、上の階を上に書く。
-pub fn side_required(w: &WallQuantity) -> String {
-    // 階全体の必要壁量を使う側端部分では、重さから Ai までは求めていない
+/// 地震力に対する必要壁量の値の表。階全体の行に、側端部分ごとにまとめた行を続ける。どちらも上の階を上に書く
+pub fn required(w: &WallQuantity) -> String {
     let heads = [
         ["方向", ""],
         ["側端部分", ""],
         ["階", ""],
         ["符号", ""],
-        ["床面積 A", "[m²]"],
+        ["床面積 Af", "[m²]"],
         ["単位面積あたりの必要壁量 Lwi", "[cm/m²]"],
         ["必要壁量", "[cm]"],
     ];
@@ -255,7 +254,31 @@ pub fn side_required(w: &WallQuantity) -> String {
             unit => format!("[#{} #box({})]", typeset::math(name), text(unit)),
         })
         .collect();
-    let mut cells = Vec::new();
+    let row = |storey: usize, marks: String, area: f64, per_area: f64, required: f64| {
+        [
+            format!("[{storey}階]"),
+            cell(&marks),
+            cell(&format!("{area:.4}")),
+            cell(&per_area_text(per_area)),
+            format!("[*#{}*]", text(&ceil_text(required, 1))),
+        ]
+    };
+    let mut cells = vec![format!("table.cell(colspan: 2, rowspan: {})[階全体]", w.floor_areas.len())];
+    for (i, floor) in w.floor_areas.iter().enumerate().rev() {
+        let value = |kind: &str| {
+            let id = format!("{kind}-{}", i + 1);
+            w.steps.iter().find(|x| x.id == id).map_or(0.0, |x| x.value)
+        };
+        let first: usize = w.floor_areas[..i].iter().map(|a| a.parts.len()).sum();
+        // 長方形が多い階では、番号の範囲で書く
+        let marks = match floor.parts.len() {
+            0 => "床なし".to_string(),
+            1 => mark(first),
+            2 => format!("{}+{}", mark(first), mark(first + 1)),
+            n => format!("{}〜{}", mark(first), mark(first + n - 1)),
+        };
+        cells.extend(row(i + 1, marks, floor.area.0, value("lw"), value("seismic")));
+    }
     for d in [Direction::X, Direction::Y] {
         let blocks = blocks(w, d);
         cells.push(format!(
@@ -270,10 +293,7 @@ pub fn side_required(w: &WallQuantity) -> String {
                 let marks: Vec<String> =
                     own_parts(w, x.storey - 1, side).into_iter().map(|(_, mark)| mark).collect();
                 let marks = if marks.is_empty() { "床なし".to_string() } else { marks.join("+") };
-                cells.push(format!("[{}階]", x.storey));
-                cells.extend([marks, format!("{:.4}", side.area.0)].map(|t| cell(&t)));
-                cells.push(cell(&per_area_text(side.per_area)));
-                cells.push(format!("[*#{}*]", text(&ceil_text(side.required.0, 1))));
+                cells.extend(row(x.storey, marks, side.area.0, side.per_area, side.required.0));
             }
         }
     }
@@ -289,14 +309,12 @@ fn cell(t: &str) -> String {
     format!("[#{}]", text(t))
 }
 
-/// 必要壁量の表に書く、単位面積あたりの必要壁量。表の数字で掛け算を確かめられるように、ほかの表より細かく、小数第4位まで書く。
-/// 小数第2位までで言い切れる値(表計算ツールと同じ式では整数)は、ほかの表と同じに書く
+/// 必要壁量の表に書く、単位面積あたりの必要壁量。表の数字で掛け算を確かめられるように、小数第4位まで書く。
+/// 整数と、小数第2位までで言い切れる値は、そこまでで止める(表計算ツールと同じ式では整数になる)
 pub fn per_area_text(v: f64) -> String {
     let long = ceil_text(v, 4);
-    match long.strip_suffix("00") {
-        Some(short) => short.to_string(),
-        None => long,
-    }
+    let short = long.strip_suffix(".0000").or_else(|| long.strip_suffix("00"));
+    short.map_or(long.clone(), str::to_string)
 }
 
 #[cfg(test)]

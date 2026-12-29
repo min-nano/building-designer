@@ -33,7 +33,7 @@ const KN_PER_WALL_CM: f64 = 0.0196;
 /// 併用したときの倍率の上限
 const MAX_MULTIPLIER: f64 = 7.0;
 
-const LW: Source =
+pub const LW: Source =
     Source {
         title: "昭56建告1100号 第三第一号", checked_on: "2026-12-22", unverified: LATER_AMENDMENT
     };

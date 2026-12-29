@@ -178,9 +178,8 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     side_areas(s, b, w, scale);
     // 側端部分の必要壁量に使う値の表を、同じページに置く
     s.push_str("#pagebreak(weak: true)\n");
-    seismic_table(s, &seismic)?;
-    one_storey_table(s, w)?;
-    side_quantity(s, w);
+    seismic_table(s, w, &seismic)?;
+    required_table(s, w);
     wind_quantity(s, b, w, &wind)?;
 
     writeln!(s, "#pagebreak(weak: true)\n= 存在壁量\n")?;
@@ -393,70 +392,21 @@ fn side_areas(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
     }
 }
 
-/// 地震力に対する、側端部分の必要壁量。建物全体と同じに、値の表と、式の一覧に分ける
-fn side_quantity(s: &mut String, w: &WallQuantity) {
-    let is_long = |side: &bd_wood::BalanceSide| {
-        plan::per_area_text(side.per_area) != bd_wood::ceil_text(side.per_area, 2)
-    };
-    let digits = if w.balances.iter().flat_map(|x| &x.sides).any(is_long) {
-        format!("#{} は、掛け算を確かめられるよう小数第4位まで書きます。", math("Lwi"))
-    } else {
-        String::new()
-    };
+/// 地震力に対する必要壁量。階全体と側端部分を1つの表にまとめ、単位面積あたりの必要壁量に床面積を掛ける
+fn required_table(s: &mut String, w: &WallQuantity) {
     s.push_str(&format!(
-        "#block(breakable: false, width: 100%, above: 1.6em)[*側端部分の必要壁量*\n\n四分割法の検討に使います。符号は床面積の図の番号です。{digits}\n#set text(size: 8pt)\n{}]\n",
-        plan::side_required(w)
+        "#block(breakable: false, width: 100%, above: 1.6em)[*地震力に対する必要壁量*\n\n#{}\n#set text(size: 8pt)\n{}]\n",
+        text("上の表の値に床面積を掛けます。側端部分の値は、壁の配置(四分割法)の検討に使います。符号は床面積の図の番号です。"),
+        plan::required(w)
     ));
-    let steps = &w.balance_steps;
-    let balance = bd_wood::BALANCE.title;
-    let mut rows = vec![[text("A"), text("側端部分の床面積。符号の長方形の面積の合計"), balance.to_string()]];
-    let usual = if steps.is_empty() {
-        "地震力に対する必要壁量の表の、その階の値"
+    let usual = if w.balance_steps.is_empty() {
+        "上の表の、その階の値"
     } else {
-        "その階の値。上に2階が少しもかからない側端部分では、平屋とみなした値"
+        "上の表の、その階の値。上に2階が少しもかからない側端部分では、平屋とみなした値"
     };
-    rows.push([math("Lwi"), math(usual), balance.to_string()]);
-    rows.push([text("必要壁量"), math("Lwi·A"), balance.to_string()]);
-    formula_table(s, &rows);
-}
-
-/// 上に2階のない側端部分に使う、階全体を平屋とみなした、単位面積あたりの必要壁量。建物全体と同じ形の表にする
-fn one_storey_table(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
-    let steps = &w.balance_steps;
-    if steps.is_empty() {
-        return Ok(());
-    }
-    let of = |all: &'_ [Step], id: &str| all.iter().find(|x| x.id == id).cloned();
-    // 床面積と階の壁の重さは、建物全体の表と同じ値
-    let whole = ["area-1", "walls-1"].map(|id| of(&w.steps, id));
-    let own = ["top", "weight", "alpha", "ai", "lw"].map(|id| of(steps, &format!("side-{id}-1")));
-    let [area, walls] = whole;
-    let [top, weight, alpha, ai, lw] = own;
-    let row: Vec<Step> = [area, top, walls, weight, alpha, ai, lw].into_iter().flatten().collect();
-    let is_by_surfaces = row.len() == 7;
-    let same = if is_by_surfaces { "ほかの記号の式は上の表と同じです。" } else { "" };
-    s.push_str(&format!(
-        "#block(breakable: false, width: 100%, above: 1.6em)[*平屋とみなした必要壁量*\n\n#{}\n",
-        text(&format!("四分割法で、上に2階が少しもかからない側端部分に使う、階全体の値です。{same}"))
-    ));
-    if is_by_surfaces {
-        s.push_str("#set text(size: 8pt)\n");
-        let items: Vec<Vec<&Step>> = row.iter().map(|x| vec![x]).collect();
-        storey_table(s, &items.iter().collect::<Vec<_>>())?;
-    }
-    s.push_str("]\n");
-    // 建物全体の表と式が違うものだけを書く
-    let is_different = |x: &&Step| !is_by_surfaces || ["side-floor-1", "side-top-1"].contains(&x.id.as_str());
-    let rows = steps.iter().filter(is_different).map(|x| {
-        let symbol = x.title.rsplit(' ').next().unwrap_or(&x.title);
-        let value = math(&format!("= {} = {}", x.substitution, x.result));
-        [math(symbol), format!("{} + linebreak() + {value}", math(&x.formula)), x.source.title.to_string()]
-    });
-    formula_table(s, &rows.collect::<Vec<_>>());
-    for (note, titles) in unverified(steps.iter().map(|x| (x.source, x.source.title))) {
-        s.push_str(&format!("- #{}\n\n", text(&format!("根拠({}): {note}。", titles.join("、")))));
-    }
-    Ok(())
+    let source = format!("{}(階全体)、第四(側端部分)", bd_wood::LW.title);
+    let rows = [("Af", "符号の長方形の面積の合計。階全体では Afi"), ("Lwi", usual), ("必要壁量", "Lwi·Af")];
+    formula_table(s, &rows.map(|(name, formula)| [math(name), math(formula), source.clone()]));
 }
 
 /// 式の一覧。行は、記号、式、根拠。続く行の根拠が同じなら、欄をつなげて1度だけ書く
@@ -544,12 +494,12 @@ fn split_unit(result: &str) -> (&str, &str) {
     result.split_once(' ').unwrap_or((result, ""))
 }
 
-/// 地震力に対する必要壁量。階を行に、項目を欄に並べた値の表と、式の一覧に分け、式は1度だけ書く。
+/// 単位面積あたりの必要壁量まで。階を行に、項目を欄に並べた値の表と、式の一覧に分け、式は1度だけ書く。
 /// 行の数は決まっていて、どちらもA4横の1ページに収まるので、ページをまたがせない
-fn seismic_table(s: &mut String, steps: &[&Step]) -> std::fmt::Result {
-    // 階だけが違う段の集まり。階によらない段は1つだけになる
+fn seismic_table(s: &mut String, w: &WallQuantity, steps: &[&Step]) -> std::fmt::Result {
+    // 階だけが違う段の集まり。階によらない段は1つだけになる。床面積を掛けた後は、次の表に書く
     let mut items: Vec<Vec<&Step>> = Vec::new();
-    for x in steps {
+    for x in steps.iter().filter(|x| !x.id.starts_with("seismic-")) {
         match items.iter_mut().find(|r| r[0].title == x.title) {
             Some(r) => r.push(x),
             None => items.push(vec![x]),
@@ -557,11 +507,22 @@ fn seismic_table(s: &mut String, steps: &[&Step]) -> std::fmt::Result {
     }
     let by_surfaces = steps.iter().any(|x| x.id.starts_with("top-"));
     let inputs = if by_surfaces { " g、Co と面の面積" } else { " G1、D1、Co など" };
-    let note = math(&format!(
+    let mut note = format!(
         "記号の添え字 i は階です。式の{inputs}は「建物の概要と入力値」の値で、計算には、表示のために丸める前の値を使います。"
-    ));
+    );
+    if steps
+        .iter()
+        .any(|x| x.id.starts_with("lw-") && plan::per_area_text(x.value) != split_unit(&x.result).0)
+    {
+        note.push_str("Lwi は、次の表の掛け算を確かめられるよう小数第4位まで書きます。");
+    }
+    let one_storey = &w.balance_steps;
+    if !one_storey.is_empty() {
+        note.push_str("「平屋とみなす」の行は、四分割法で、上に2階が少しもかからない側端部分に使う値です。");
+    }
     s.push_str(&format!(
-        "#block(breakable: false, width: 100%, above: 1.6em)[*地震力に対する必要壁量*\n\n#{note}\n#set text(size: 8pt)\n"
+        "#block(breakable: false, width: 100%, above: 1.6em)[*地震力に対する、単位面積あたりの必要壁量*\n\n#{}\n#set text(size: 8pt)\n",
+        math(&note)
     ));
     // 欄が多いので、重さを求めるための値と、階の重さから後の値とで、表を分ける。床面積は、後の表で使う
     let by_storey: Vec<&Vec<&Step>> = items.iter().filter(|r| r[0].storey.is_some()).collect();
@@ -569,28 +530,45 @@ fn seismic_table(s: &mut String, steps: &[&Step]) -> std::fmt::Result {
     let (before, after) = by_storey.split_at(first_weight);
     let (area, before): (Vec<_>, Vec<_>) = before.iter().partition(|r| r[0].id.starts_with("area-"));
     if !before.is_empty() {
-        storey_table(s, &before)?;
+        storey_table(s, &before, &[])?;
     }
-    storey_table(s, &[area, after.to_vec()].concat())?;
+    storey_table(s, &[area, after.to_vec()].concat(), one_storey)?;
     s.push_str("]\n");
-    let row = |r: &Vec<&Step>| {
-        let x = r[0];
-        let source = x.source.title.to_string();
-        if x.storey.is_some() {
-            // 名前は値の表にあるので、記号だけにする
-            let symbol = x.title.rsplit(' ').next().unwrap_or(&x.title);
-            return [math(symbol), math(&x.formula), source];
-        }
-        // 値の表に載らないので、代入と結果も添える
+    let symbol = |x: &Step| x.title.rsplit(' ').next().unwrap_or(&x.title).to_string();
+    let with_value = |x: &Step| {
         let value = math(&format!("= {} = {}", x.substitution, x.result));
-        [math(&x.title), format!("{} + linebreak() + {value}", math(&x.formula)), source]
+        format!("{} + linebreak() + {value}", math(&x.formula))
     };
-    formula_table(s, &items.iter().map(row).collect::<Vec<_>>());
+    let mut rows: Vec<[String; 3]> = items
+        .iter()
+        .map(|r| {
+            let x = r[0];
+            let source = x.source.title.to_string();
+            match x.storey {
+                // 名前は値の表にあるので、記号だけにする
+                Some(_) => [math(&symbol(x)), math(&x.formula), source],
+                // 値の表に載らないので、代入と結果も添える
+                None => [math(&x.title), with_value(x), source],
+            }
+        })
+        .collect();
+    // 平屋とみなすときは、式が違うものだけを書く
+    let is_different = |x: &&Step| !by_surfaces || ["side-floor-1", "side-top-1"].contains(&x.id.as_str());
+    for x in one_storey.iter().filter(is_different) {
+        let own = symbol(x);
+        let is_shared = items.iter().any(|r| symbol(r[0]) == own);
+        let name = if is_shared { format!("平屋とみなす {own}") } else { own };
+        rows.push([math(&name), with_value(x), x.source.title.to_string()]);
+    }
+    formula_table(s, &rows);
+    for (note, titles) in unverified(one_storey.iter().map(|x| (x.source, x.source.title))) {
+        s.push_str(&format!("- #{}\n\n", text(&format!("根拠({}): {note}。", titles.join("、")))));
+    }
     Ok(())
 }
 
-/// 階を行に、項目を欄に並べた値の表。建物と同じに、上の階を上に書く
-fn storey_table(s: &mut String, items: &[&Vec<&Step>]) -> std::fmt::Result {
+/// 階を行に、項目を欄に並べた値の表。建物と同じに、上の階を上に書く。`one_storey` があれば、1階を平屋とみなした行を添える
+fn storey_table(s: &mut String, items: &[&Vec<&Step>], one_storey: &[Step]) -> std::fmt::Result {
     write!(s, "#table(columns: (auto, ..(1fr,) * {}), ", items.len())?;
     writeln!(s, "align: (x, y) => if x == 0 or y == 0 {{ center + horizon }} else {{ right + horizon }},")?;
     write!(s, "table.header([階], ")?;
@@ -599,18 +577,34 @@ fn storey_table(s: &mut String, items: &[&Vec<&Step>]) -> std::fmt::Result {
         write!(s, "[#{} #box({})], ", math(&x.title), text(split_unit(&x.result).1))?;
     }
     writeln!(s, "),")?;
+    let mut row = |name: &str, of: &dyn Fn(&[&Step]) -> Option<Step>| {
+        write!(s, "[{name}], ")?;
+        for item in items {
+            let is_answer = item[0].id.starts_with("lw-");
+            let value = of(item).map_or("—".to_string(), |x| {
+                if is_answer { plan::per_area_text(x.value) } else { split_unit(&x.result).0.to_string() }
+            });
+            let value = text(&value);
+            write!(s, "{}, ", if is_answer { format!("[*#{value}*]") } else { format!("[#{value}]") })?;
+        }
+        writeln!(s)
+    };
     let mut storeys: Vec<usize> = items.iter().flat_map(|r| r.iter()).filter_map(|x| x.storey).collect();
     storeys.sort_unstable();
     storeys.dedup();
+    let whole = |item: &[&Step], storey| item.iter().find(|x| x.storey == Some(storey)).map(|x| (*x).clone());
     for storey in storeys.into_iter().rev() {
-        write!(s, "[{storey}階], ")?;
-        for item in items {
-            let value = item.iter().find(|x| x.storey == Some(storey));
-            let value = text(value.map_or("—", |x| split_unit(&x.result).0));
-            let is_answer = item[0].id.starts_with("seismic-");
-            write!(s, "{}, ", if is_answer { format!("[*#{value}*]") } else { format!("[#{value}]") })?;
-        }
-        writeln!(s)?;
+        row(&format!("{storey}階"), &|item| whole(item, storey))?;
+    }
+    if !one_storey.is_empty() {
+        // 床面積と階の壁の重さは、平屋とみなしても同じ値。床面積だけから求めるときは、重さの集計を分けていない
+        let by_surfaces = one_storey.iter().any(|x| x.id == "side-weight-1");
+        row("1階 \\ 平屋とみなす", &|item| {
+            let kind = item[0].id.trim_end_matches(|c: char| c == '-' || c.is_ascii_digit());
+            let own = one_storey.iter().find(|x| x.id.trim_end_matches("-1") == format!("side-{kind}"));
+            let same = || whole(item, 1).filter(|_| by_surfaces && ["area", "walls"].contains(&kind));
+            own.cloned().or_else(same)
+        })?;
     }
     writeln!(s, ")\n")
 }
@@ -893,7 +887,8 @@ mod tests {
         let s = body(&sample());
         // 3.64 × 3.64 = 13.2496。1階と2階に1つずつ
         assert_eq!(s.matches("\"3.640 × 3.640\"").count(), 2, "{s}");
-        assert_eq!(s.matches("\"13.2496\"").count(), 2);
+        // 図の横の表と、必要壁量の表
+        assert_eq!(s.matches("\"13.2496\"").count(), 4);
         let s = body(&grooved(3));
         assert!(s.contains("\"③\"") && s.contains("\"0.052 × 3.640\""));
         let (_, warnings) = typeset::typeset(s).unwrap();
@@ -914,13 +909,13 @@ mod tests {
             let (_, warnings) = typeset::typeset(s.into()).unwrap();
             assert!(warnings.is_empty(), "{warnings:?}");
         };
-        let common = ["Lwi·Afi", "1 + (1/√αi − αi)·2T/(1+3T)"];
+        let common = ["Lwi·Af", "1 + (1/√αi − αi)·2T/(1+3T)"];
         let s = body(&f);
         check(
             &s,
             // Wt は 0.74×22.2976… + 0.10×13.2496 + 0.67×2.64992 と (0.61+0.60)×13.2496
-            r##"[2階], [#"13.25"], [#"19.61"], [#"29.29"], [#"34.25"], [#"0.4275"], [#"1.289"], [#"34.00"], [*#"450.4"*],"##,
-            r##"[1階], [#"13.25"], [#"16.04"], [#"30.38"], [#"80.11"], [#"1.0000"], [#"1.000"], [#"61.70"], [*#"817.5"*],"##,
+            r##"[2階], [#"13.25"], [#"19.61"], [#"29.29"], [#"34.25"], [#"0.4275"], [#"1.289"], [*#"33.9912"*],"##,
+            r##"[1階], [#"13.25"], [#"16.04"], [#"30.38"], [#"80.11"], [#"1.0000"], [#"1.000"], [*#"61.6930"*],"##,
             &common,
         );
         assert!(s.contains(r#""= 0.03×7.2 = 0.216 [秒]""#), "{s}");
@@ -928,8 +923,8 @@ mod tests {
         *t = t.replace("\"actual\"", "\"rectangle\"").replace("paper = \"A4\"", "paper = \"A4横\"");
         check(
             &body(&f),
-            r##"[#"0.4120"], [#"1.293"], [#"21"], [*#"278.3"*],"##,
-            r##"[#"1.0000"], [#"1.000"], [#"39"], [*#"516.8"*],"##,
+            r##"[#"0.4120"], [#"1.293"], [*#"21"*],"##,
+            r##"[#"1.0000"], [#"1.000"], [*#"39"*],"##,
             &common,
         );
     }
@@ -1097,21 +1092,22 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
-    /// 側端部分の必要壁量は、全階を1つの表にまとめる。床面積は図の横の表で求め、符号でたどれる
+    /// 必要壁量は、階全体と側端部分を1つの表にまとめる。床面積は図の横の表で求め、符号でたどれる
     #[test]
-    fn the_requirement_of_a_side_reads_as_a_product() {
+    fn requirements_of_storeys_and_sides_read_as_products() {
         let mut f = sample();
         let tables = |f: &Files| {
             let b = bd_model::parse(f, bd_walls::TYPES).unwrap();
             let w = bd_wood::wall_quantity(&b).unwrap();
             let areas = plan::side_area_plan(&b, &w, 0, 50).concat();
-            [words(&areas), words(&plan::side_required(&w))]
+            [words(&areas), words(&plan::required(&w))]
         };
         let [areas, required] = tables(&f);
         let heads =
-            "方向 側端部分 階 符号 床面積 A [m²] 単位面積あたりの必要壁量 L wi  [cm/m²] 必要壁量 [cm] ";
-        // 側端部分ごとに、上の階から
-        let rows = "Y5側 ⑦ 3.3124 33.9912 112.6 ③ 3.3124 61.6930 204.4 \
+            "方向 側端部分 階 符号 床面積 A f  [m²] 単位面積あたりの必要壁量 L wi  [cm/m²] 必要壁量 [cm] ";
+        // 階全体の後に、側端部分ごとに、上の階から
+        let rows = "② 13.2496 33.9912 450.4 ① 13.2496 61.6930 817.5 \
+                    Y5側 ⑦ 3.3124 33.9912 112.6 ③ 3.3124 61.6930 204.4 \
                     Y1側 ⑧ 3.3124 33.9912 112.6 ④ 3.3124 61.6930 204.4 \
                     X1側 ⑨ 3.3124 33.9912 112.6 ⑤ 3.3124 61.6930 204.4 \
                     X5側 ⑩ 3.3124 33.9912 112.6 ⑥ 3.3124 61.6930 204.4";
@@ -1122,14 +1118,16 @@ mod tests {
         assert!(areas.ends_with(rows), "{areas}");
         // 小数第2位に切り上げた 34.00 を掛けると 112.7 になり、表の数字で確かめられない
         assert!(body(&f).contains("掛け算を確かめられるよう小数第4位まで書きます。"));
-        // 表計算ツールと同じ式では整数なので、ほかの表と同じ桁で書く
+        // 表計算ツールと同じ式では整数
         let t = f.get_mut("project.toml").unwrap();
         *t = t.replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
-        assert!(tables(&f)[1].contains("③ 3.3124 39.00 129.2 Y1側"));
+        let required = &tables(&f)[1];
+        assert!(required.contains("② 13.2496 21 278.3 ① 13.2496 39 516.8 Y5側"));
+        assert!(required.contains("③ 3.3124 39 129.2 Y1側"));
         assert!(!body(&f).contains("小数第4位"));
         assert_eq!(
             [61.692_987, 33.991_128, 39.0, 25.5].map(plan::per_area_text),
-            ["61.6930", "33.9912", "39.00", "25.50"]
+            ["61.6930", "33.9912", "39", "25.50"]
         );
     }
 
@@ -1138,9 +1136,9 @@ mod tests {
     fn a_side_under_a_lean_to_shows_its_own_requirement() {
         let (s, _, w) = with_lean_to();
         assert_eq!(w.balance_steps.len(), 6);
-        assert!(s.contains("*平屋とみなした必要壁量*") && s.contains("独自の解釈"));
+        assert!(s.contains("1階 \\ 平屋とみなす") && s.contains("独自の解釈"));
         // 平屋とみなした右の側端部分だけ、値が違う
-        let table = words(&plan::side_required(&w));
+        let table = words(&plan::required(&w));
         assert!(
             table.ends_with(
                 "X1側 ⑨ 1.6562 33.6737 55.8 ⑤ 3.3124 41.6540 138.0 \
@@ -1183,7 +1181,7 @@ mod tests {
         }
         // 必要壁量の表の符号は、図の符号と同じ。①と②は、各階の床面積の図で使っている
         let areas = [0, 1].map(|i| plan::side_area_plan(&b, &w, i, 50).concat());
-        let required = plan::side_required(&w);
+        let required = plan::required(&w);
         for (area, marks) in areas.iter().zip([["③", "④", "⑤", "⑥"], ["⑦", "⑧", "⑨", "⑩"]]) {
             // 図と表に1つずつ
             assert!(marks.iter().all(|m| count(area, m) == 2 && count(&required, m) == 1));
@@ -1206,7 +1204,7 @@ mod tests {
             let body = body(&f);
             let (_, warnings) = typeset::typeset(body.clone()).unwrap();
             assert!(warnings.is_empty(), "{warnings:?}");
-            (words(&plan::side_area_plan(&b, &w, 1, 100).concat()), words(&plan::side_required(&w)), body)
+            (words(&plan::side_area_plan(&b, &w, 1, 100).concat()), words(&plan::required(&w)), body)
         };
         // 左下の 0.91 m × 1.82 m が吹抜け。左の側端部分は上の半分だけになる
         let (areas, table, _) =

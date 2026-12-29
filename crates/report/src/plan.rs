@@ -12,7 +12,7 @@ mod sides;
 pub use area::area_plan;
 pub use balance::{balance_plan, on_paper};
 pub use projection::projection_plan;
-pub use sides::{per_area_text, side_area_plan, side_required};
+pub use sides::{per_area_text, required, side_area_plan};
 
 use crate::direction;
 use crate::labels::{self, Rect, Request};
