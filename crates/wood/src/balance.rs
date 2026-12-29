@@ -3,7 +3,7 @@
 use crate::seismic::as_lower;
 use crate::{MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label};
 use bd_model::units::{Mm, SquareMeter, WallCm};
-use bd_model::{Area, Building, Direction, EPS_MM, GridLine, Half, Point, Rectangle, Region, Source};
+use bd_model::{Area, Building, Direction, GridLine, Half, Point, Rectangle, Region, Source};
 use serde::Serialize;
 
 /// 側端部分の取り方と、壁率比の判定の根拠。令和7年告示第976号までを反映した法令集の条文で、第四に改正がないことを確かめた
@@ -21,6 +21,10 @@ const LEAST_RATIO: f64 = 0.5;
 
 /// 平面の外まで十分に届く長さ mm
 const FAR: f64 = 1e7;
+
+/// 1/4 の線の位置の計算に出る、計算機の端数 mm。1/4 の線にかかるかは、寸法の許容差を設けず、これだけを無視して決める。
+/// 計算機イプシロンは値の大きさに対する比なので、入力できる一番大きい座標(1 km)を掛け、足し算と割り算の数回分として 16 倍する
+const ROUND_OFF: f64 = 16.0 * f64::EPSILON * 1e6;
 
 /// 側端部分1つ
 #[derive(Debug, Clone, Serialize)]
@@ -113,7 +117,7 @@ fn cover(half: &Half) -> Vec<Point> {
 
 /// 線の位置(壁に直交する向き)が、側端部分にあるか。1/4 の線の上も入れる
 fn holds(half: &Half, position: Mm) -> bool {
-    half.depth(Point { x: position, y: position }) > -EPS_MM
+    half.depth(Point { x: position, y: position }) >= -ROUND_OFF
 }
 
 /// 告示の判定。側端部分ごとの必要壁量と存在壁量の組は、同じ順
@@ -183,9 +187,11 @@ pub(crate) fn balances(
                 let parts = Area::of([&floor, &within], |[a, b]| a && b).rectangles();
                 // 床がないときに、負の 0 にしない
                 let area = SquareMeter(parts.iter().fold(0.0, |sum, r| sum + r.area().0));
-                // 無視するのは、同じ位置とみなす計算機の端数(EPS_MM)だけ。1 mm や、1/4 の線に出る 0.25 mm の差は設計上の寸法でありうる。
                 // 一番上の階で決め、間の階がここにかかるかは問わない
-                let is_over = |i: &usize| !Area::of([&b.indoor(*i), &within], |[a, b]| a && b).is_empty();
+                let is_over = |i: &usize| {
+                    let found = b.enclosure.iter().flat_map(|e| &e.storeys[*i].indoor);
+                    found.flatten().any(|p| half.depth(*p) > ROUND_OFF)
+                };
                 let storeys = (storey + 1..count).rev().find(is_over).unwrap_or(storey) + 1;
                 let as_storeys = Some(storeys).filter(|n| *n < count);
                 let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position);
@@ -253,7 +259,7 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::Fl
     for x in balances {
         for side in &x.sides {
             let is_on = |w: &&bd_model::Wall| {
-                w.direction == x.direction && (w.span().1 - side.half.at.0).abs() <= EPS_MM
+                w.direction == x.direction && (w.span().1 - side.half.at.0).abs() <= ROUND_OFF
             };
             on_line.extend(b.storey_walls(x.storey - 1).filter(is_on).map(|w| w.id.clone()));
         }
