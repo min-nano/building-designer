@@ -199,15 +199,26 @@ fn pull_that_cannot_be_traced_is_reported() {
     // 2階の出隅の下に1階の柱がなく、下屋の柱が梁から引抜き力を受ける
     let w = calc(&lean_to(false));
     let messages: Vec<&str> = w.joints.undecided.iter().map(|u| u.message.as_str()).collect();
-    assert!(messages.iter().any(|m| m.contains("上に2階のない柱 C6")), "{messages:?}");
+    assert!(messages.iter().any(|m| m.contains("1階の柱 C5(X2 Y1) C6(X4 Y1) の接合部")), "{messages:?}");
     // X3 の梁の上の柱は、両側に1階の柱がない
     assert!(messages.iter().any(|m| m.contains("柱 C30(X3 Y2) の真下に1階の柱がなく")), "{messages:?}");
+    assert!(messages.iter().any(|m| m.contains("引抜き力を受ける1階の柱が分からない")), "{messages:?}");
     assert!(!w.joints.ok);
     // 決められない柱の結果は出さない
     assert!(w.joints.columns[0].iter().all(|c| c.at.concat() != "X4Y1"));
     let u = w.joints.undecided.iter().find(|u| u.item == "members.C30").unwrap();
     assert_eq!(u.file, "floor-2.toml");
     assert!(sample()["floor-2.toml"].lines().nth(u.line - 1).unwrap().starts_with("C30"));
+
+    // 梁をたどれても、下屋の柱が受けるなら決められない
+    let mut f = lean_to(false);
+    let upper = f.get_mut("floor-2.toml").unwrap();
+    let is_kept = |l: &&str| !l.starts_with("W27 ") && !l.starts_with("W28 ");
+    *upper = upper.lines().filter(is_kept).map(|l| format!("{l}\n")).collect();
+    let w = calc(&f);
+    let messages: Vec<&str> = w.joints.undecided.iter().map(|u| u.message.as_str()).collect();
+    assert!(messages.iter().any(|m| m.contains("上に2階のない柱 C6(X4 Y1)")), "{messages:?}");
+    assert!(w.joints.columns[0].iter().all(|c| c.at.concat() != "X4Y1"));
 }
 
 #[test]
@@ -372,6 +383,36 @@ fn lowered_level(f: &mut Files, drop: u32) {
 }
 
 #[test]
+fn columns_under_a_crossing_beam_are_undecided_too() {
+    // X3 の大梁の途中に2階の柱を立て、大梁と直交する向きの壁を付ける。大梁は両端の1階の柱が支える
+    let mut f = sample();
+    for y in ["Y1", "Y5"] {
+        let row = format!(
+            "[members]\nS{y} = {{ role = \"柱\", from = [\"X3\", \"{y}\", \"1F土台\"], to = [\"X3\", \"{y}\", \"2F梁\"], size = [120, 120] }}\n"
+        );
+        replace(&mut f, "floor-1.toml", "[members]\n", &row);
+    }
+    let upper = r#"[members]
+P1 = { role = "柱", from = ["X3", "Y3", "2F梁"], to = ["X3", "Y3", "RFL"], size = [120, 120] }
+P2 = { role = "柱", from = ["X4", "Y3", "2F梁"], to = ["X4", "Y3", "RFL"], size = [120, 120] }
+"#;
+    replace(&mut f, "floor-2.toml", "[members]\n", upper);
+    let wall = r#"[walls]
+W29 = { spec = "A", from = ["X3", "Y3"], to = ["X4", "Y3"], bottom = "2F梁", top = "RFL", side = "+Y" }
+"#;
+    replace(&mut f, "floor-2.toml", "[walls]\n", wall);
+    // 1階の壁を X3 まで延ばし、X3Y1 の柱にも自分の壁を付ける
+    let own = r#"[walls]
+W19 = { spec = "A", from = ["X3", "Y1"], to = ["X4", "Y1"], bottom = "1F土台", top = "2F梁", side = "-Y" }
+"#;
+    replace(&mut f, "floor-1.toml", "[walls]\n", own);
+    let w = calc(&f);
+    let message = &w.joints.undecided.iter().find(|u| u.item == "members.P1").unwrap().message;
+    assert!(message.contains("SY1(X3 Y1)") && message.contains("SY5(X3 Y5)"), "{message}");
+    assert!(w.joints.columns[0].iter().all(|c| c.at.concat() != "X3Y1"));
+}
+
+#[test]
 fn a_brace_never_adds_to_the_hold_down() {
     // 90 角の片筋かい(3.0)の下端と、反対側の面材(2.5)が付く柱。差 0.5 と補正値 −2.0 の和は負になる
     let mut f = sample();
@@ -418,13 +459,10 @@ fn a_cantilever_blocks_the_only_support() {
     let w = calc(&f);
     let messages: Vec<&str> = w.joints.undecided.iter().map(|u| u.message.as_str()).collect();
     assert!(
-        messages.iter().any(|m| m.contains("引抜き力を受ける1階の柱 C6(X4 Y1) の接合部")),
+        messages.iter().any(|m| m.contains("引抜き力を受ける1階の柱 C10(X5 Y2) C6(X4 Y1) の接合部")),
         "{messages:?}"
     );
-    assert!(
-        messages.iter().any(|m| m.contains("引抜き力を受ける1階の柱 C10(X5 Y2) の接合部")),
-        "{messages:?}"
-    );
+    assert!(messages.iter().any(|m| m.contains("Y方向の耐力壁に沿う")), "{messages:?}");
     // 引抜き力の一部しか見ていない結果は出さない
     assert!(w.joints.columns[0].iter().all(|c| !["X4Y1", "X5Y2"].contains(&c.at.concat().as_str())));
     // その真上の2階の柱脚も、2階だけで決まる弱い接合方法を出さない

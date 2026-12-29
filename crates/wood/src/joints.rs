@@ -533,7 +533,13 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
                 // たどれない側でも、受けるかもしれない柱の結果は出さない
                 let suspects = suspects(b, &posts[0], post, c.direction);
                 let mut to = String::new();
-                for i in found.into_iter().zip(suspects).filter_map(|(found, near)| found.or(near)) {
+                let along = found.into_iter().zip(suspects).filter_map(|(found, near)| found.or(near));
+                // 直交する梁に載っていれば、その両側の柱も受けうる
+                let other = if c.direction == Direction::X { Direction::Y } else { Direction::X };
+                let mut near: Vec<usize> =
+                    along.chain(supports(b, &posts[0], post, other).into_iter().flatten()).collect();
+                near.sort_unstable();
+                for i in near {
                     is_blocked[i] = true;
                     write!(to, " {}", posts[0][i].name()).unwrap_or_default();
                 }
