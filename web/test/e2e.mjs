@@ -247,6 +247,11 @@ try {
   // 床を割り振らずに、どの柱も同じ面積と仮定する
   await page.fill('#text', start.replace('load_area = "nearest"', 'load_area = 5.0'));
   assert.match(await page.textContent('#result'), /C5X2 Y12560\.05\.00X120\.074\.07\.77OK\(面材\)/);
+  // 外壁に面しない柱を足す
+  const post = (id, from, to) => `${id} = { role = "柱", from = ["X3", "Y3", "${from}"], to = ["X3", "Y3", "${to}"], section = "120x120", material = "すぎ無等級" }\n`;
+  await page.fill('#text', start.replace('\nC29 = ', `\n${post('C91', '1F土台', '2F梁')}${post('C92', '2F梁', 'RFL')}C29 = `));
+  assert.match(await page.textContent('#result'), /\(内部\)は、外壁に面しない柱です/);
+  assert.match(await page.textContent('#result'), /C91X3 Y3\(内部\)[\d.]+3\.39X120/);
   await page.fill('#text', start.replace(/\[column_size\][^[]*/, ''));
   assert.equal(await page.locator('#columns').count(), 0);
   assert.match(await page.textContent('#result'), /column_size がないので計算していません/);
