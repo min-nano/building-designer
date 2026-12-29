@@ -183,8 +183,8 @@ fn partition(specs: &str, walls: &str) -> bd_api::Files {
     let mut f = edited("project.toml", "C = {", &format!("{specs}\nC = {{"));
     let t = f.get_mut("floor-1.toml").unwrap();
     let columns = r#"[members]
-C12 = { role = "柱", from = ["X2", "Y3", "1F土台"], to = ["X2", "Y3", "2F梁"], size = [120, 120] }
-C13 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], size = [120, 120] }"#;
+C12 = { role = "柱", from = ["X2", "Y3", "1F土台"], to = ["X2", "Y3", "2F梁"], section = "120x120" }
+C13 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], section = "120x120" }"#;
     *t = t.replace("[members]", columns).replace("[walls]", &format!("[walls]\n{walls}"));
     f
 }

@@ -14,6 +14,7 @@ mod line;
 mod parse;
 mod position;
 pub mod report;
+mod section;
 pub mod seismic;
 pub mod shape;
 mod source;
@@ -26,6 +27,7 @@ pub use doc::{ENTRY, load, used_files};
 pub use geometry::{Area, Point, Rectangle, Region, area, on_segment};
 pub use line::LineWidth;
 pub use parse::parse;
+pub use section::{Section, SectionShape};
 pub use source::{LATER_AMENDMENT, Source};
 pub use storey::STOREY_HEIGHTS;
 
@@ -98,6 +100,8 @@ pub struct Building {
     /// 壁の仕様。書かれた順
     pub wall_specs: Vec<WallSpec>,
     pub wall_combinations: Vec<WallCombination>,
+    /// 線材の断面。書かれた順
+    pub sections: Vec<Section>,
     /// 柱、斜材、横架材。書かれた順
     pub members: Vec<Member>,
     pub walls: Vec<Wall>,
@@ -259,8 +263,8 @@ pub struct Member {
     pub to: End,
     /// from と to を結ぶ線が断面のどこを通るか。鉛直な部材では、いつも断面の中心
     pub alignment: Alignment,
-    /// 鉛直な部材は X方向とY方向の寸法、ほかは水平な幅と、それに直交するせい
-    pub size: [Mm; 2],
+    /// [`Building::sections`] から選んだもの
+    pub section: Section,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -316,6 +320,10 @@ pub enum Alignment {
 }
 
 impl Member {
+    /// 断面を囲む長方形の寸法([`SectionShape::bounds`])。断面積などを、ここから求めない
+    pub fn size(&self) -> [Mm; 2] {
+        self.section.shape.bounds()
+    }
     pub fn is_vertical(&self) -> bool {
         self.from.at.same(self.to.at)
     }
@@ -538,8 +546,8 @@ impl Building {
         );
         from && to
     }
-    /// 平面図に描く柱の位置と、X方向とY方向の寸法。傾いた柱は、その階でいちばん低い所で表す
-    pub fn columns_on_plan(&self, storey: usize) -> impl Iterator<Item = (Point, [Mm; 2])> {
+    /// 平面図に描く柱の位置と、図の X方向を幅、Y方向をせいとした断面。傾いた柱は、その階でいちばん低い所で表す
+    pub fn columns_on_plan(&self, storey: usize) -> impl Iterator<Item = (Point, SectionShape)> {
         let layers = self.storeys[storey].layers();
         let stepped = layers.iter().any(|&l| self.is_stepped(l));
         let lowest = move |m: &Member| {
@@ -556,8 +564,8 @@ impl Building {
             let (a, b) = (m.from.at, m.to.at);
             // 傾いた柱の幅は、傾く向きに直交する
             let turned = (b.x.0 - a.x.0).abs() > (b.y.0 - a.y.0).abs();
-            let [width, depth] = m.size;
-            (m.at_height(bottom), if turned { [depth, width] } else { [width, depth] })
+            let shape = m.section.shape;
+            (m.at_height(bottom), if turned { shape.turned() } else { shape })
         })
     }
     /// 下端がその階の下の層、上端が上の層にあり、その場所の床から外れていない壁。1つの階の耐力壁として数えられるもの

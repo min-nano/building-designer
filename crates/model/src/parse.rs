@@ -7,6 +7,7 @@ use crate::doc::{Docs, Table};
 use crate::envelope::{Face, FaceRole};
 use crate::geometry::{edges, on_segment};
 use crate::position::Frame;
+use crate::section::Sections;
 use crate::shape::{beam_depth_over, is_too_low, placement};
 use crate::units::{KnPerM2, Meter, Mm};
 use crate::wall::{Layer, SpecInput, WallType};
@@ -111,6 +112,11 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let (project, load_names) = read_project(&root);
     let [grid, levels, layers, storeys] = ["grid", "levels", "layers", "storeys"].map(|key| root.table(key));
     let tables = ["surfaces", "members", "walls"].map(|key| root.optional_table(key));
+    // 部材がなければ、断面もなくてよい
+    let sections = root.optional_table("sections");
+    if sections.is_none() && tables[1].is_some() {
+        root.required("sections");
+    }
     let specs = root.table("wall_specs");
     let combinations = root.optional_table("wall_combinations");
     let report = match root.optional_table("report") {
@@ -137,7 +143,9 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
             Surface::Face(f) => faces.push(f),
         }
     }
-    let members = members.map_or_else(Vec::new, |t| t.rows(&mut places, |id, m| read_member(id, m, &frame)));
+    let sections = sections.map_or_else(Sections::missing, |t| Sections::read(&t, &mut places));
+    let members =
+        members.map_or_else(Vec::new, |t| t.rows(&mut places, |id, m| read_member(id, m, &frame, &sections)));
     let walls =
         walls.map_or_else(Vec::new, |t| t.rows(&mut places, |id, w| read_wall(id, w, &frame, &specs)));
     let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, loads) = project?;
@@ -169,6 +177,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         floors,
         surfaces: faces,
         enclosure: None,
+        sections: sections.into_list(),
         members,
         walls,
         report: report?,
@@ -457,7 +466,7 @@ fn read_combination(id: &str, t: &Table, specs: &Specs) -> Option<WallCombinatio
     Some(WallCombination { id: id.to_string(), specs: slots, max: max? })
 }
 
-fn read_member(id: &str, m: &Table, frame: &Frame) -> Option<Member> {
+fn read_member(id: &str, m: &Table, frame: &Frame, sections: &Sections) -> Option<Member> {
     let role = m.string("role").and_then(|name| {
         let role = MemberRole::ALL.into_iter().find(|r| r.label() == name);
         if role.is_none() {
@@ -468,7 +477,7 @@ fn read_member(id: &str, m: &Table, frame: &Frame) -> Option<Member> {
     });
     let shift = m.shift("offset");
     let (from, to) = (m.end("from", frame), m.end("to", frame));
-    let size = m.size("size", 15.0..=1_000.0);
+    let section = sections.chosen(m);
     let alignment = m.optional_string("alignment");
     let (shift, from, to) = (shift?, from?, to?);
     let [from, to] = [from, to].map(|e| End { at: shift.point(e.at), height: shift.height(e.height) });
@@ -499,7 +508,7 @@ fn read_member(id: &str, m: &Table, frame: &Frame) -> Option<Member> {
             return None;
         }
     };
-    Some(Member { id: id.to_string(), role: role?, from, to, alignment, size: size? })
+    Some(Member { id: id.to_string(), role: role?, from, to, alignment, section: section? })
 }
 
 fn read_wall(id: &str, w: &Table, frame: &Frame, specs: &Specs) -> Option<Wall> {
@@ -608,7 +617,7 @@ fn check_walls(b: &Building, docs: &Docs) {
                 format!("{clear} mm で")
             };
             error(format!(
-                "下端から上端までの高さが、{left}、仕様 {} が納まりません。bottom と top の高さか、横架材の size を確かめてください",
+                "下端から上端までの高さが、{left}、仕様 {} が納まりません。bottom と top の高さか、横架材の断面を確かめてください",
                 spec.id
             ));
         }
@@ -703,7 +712,7 @@ fn check_members(b: &Building, docs: &Docs) {
         let beam = if m.is_vertical() { beam_depth_over(b, high.height.z, high.at) } else { 0.0 };
         if m.is_vertical() && length - beam < EPS_MM {
             let message = format!(
-                "下端から上端までの {length} mm が、上に載る横架材のせい {beam} mm 以下なので、横架材の下に部材が残りません。from と to の高さか、横架材の size を確かめてください"
+                "下端から上端までの {length} mm が、上に載る横架材のせい {beam} mm 以下なので、横架材の下に部材が残りません。from と to の高さか、横架材の断面を確かめてください"
             );
             error_on(b, docs, format!("members.{}", m.id), message);
         }

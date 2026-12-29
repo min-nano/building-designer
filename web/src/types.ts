@@ -12,7 +12,11 @@ export interface Bar {
   file: string; line: number; path: string[];
   table: 'members' | 'walls'; id: string; kind: Kind; name: string; storey: number;
   start: Vec3; end: Vec3; width: number; depth: number; up: Vec3;
+  /** 線材の断面。width と depth は、これを囲む長方形。壁の部品では null */
+  section: Section | null;
 }
+/** 入力した線材の断面。線材の section はこの id を指す */
+export type Section = { id: string } & ({ shape: 'rectangle'; width: number; depth: number } | { shape: 'circle'; diameter: number });
 export interface Source { title: string; checked_on: string; unverified: string }
 export interface Step {
   /** 階ごとに同じ式で求める段の、階(1から)。題名には階が入らない */
@@ -63,6 +67,7 @@ export interface Building {
   /** 入力した壁の仕様。壁の spec はこの id を指す */
   wall_specs: { id: string; multiplier: number; name: string; type: string; layer: 'face' | 'brace' | 'frame'; needs_foot: boolean }[];
   walls: { id: string; spec: string }[];
+  sections: Section[];
   /** 床と小屋梁面、屋外床 */
   floors: { id: string; role: string; loads: SurfaceLoads }[];
   /** 外壁、屋根、内壁、間仕切壁 */

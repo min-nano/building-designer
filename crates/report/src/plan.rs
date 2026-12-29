@@ -15,7 +15,7 @@ use crate::typeset::{self, text};
 use bd_model::shape::placement;
 use bd_model::units::Mm;
 use bd_model::wall::{Paper, Placement, Shape, WallElement};
-use bd_model::{Building, Direction, EPS_MM, LineWidth, Point, Side, Wall};
+use bd_model::{Building, Direction, EPS_MM, LineWidth, Point, SectionShape, Side, Wall};
 use bd_wood::{Judgement, MultiplierGroup, Segment, WallLine, WallQuantity, ceil_text, floor_text};
 use std::fmt::{Result, Write};
 
@@ -429,13 +429,32 @@ impl Canvas<'_> {
         writeln!(self.s, "place(polygon(fill: {fill}, stroke: {stroke}, {}))", points.join(", "))
     }
 
-    /// 柱。白抜きの四角に対角線。輪郭の線の外側が柱の寸法になる
-    fn column(&mut self, (x, y): At, [w, h]: [f64; 2]) -> Result {
+    /// 柱。白抜きの四角か丸に対角線。`size` は紙の上の寸法で、輪郭の線の外側がこの寸法になる
+    fn column(&mut self, (x, y): At, shape: SectionShape, size: [f64; 2]) -> Result {
+        let [w, h] = size;
         let pen = if w.min(h) * self.fit < SMALL { SMALL_COLUMN } else { COLUMN };
         let line = pen.0.mm() / self.fit;
         let (dx, dy) = ((w - line) / 2.0, (h - line) / 2.0);
-        let corners = [(x - dx, y - dy), (x + dx, y - dy), (x + dx, y + dy), (x - dx, y + dy)];
-        self.polygon(&corners, "white", pen)?;
+        let corners = |k: f64| {
+            let (dx, dy) = (dx * k, dy * k);
+            [(x - dx, y - dy), (x + dx, y - dy), (x + dx, y + dy), (x - dx, y + dy)]
+        };
+        let corners = match shape {
+            SectionShape::Rectangle { .. } => {
+                self.polygon(&corners(1.0), "white", pen)?;
+                corners(1.0)
+            }
+            SectionShape::Circle { .. } => {
+                let stroke = self.stroke(pen);
+                writeln!(
+                    self.s,
+                    "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {dx:.3}mm, fill: white, stroke: {stroke}))",
+                    x - dx,
+                    y - dx
+                )?;
+                corners(std::f64::consts::FRAC_1_SQRT_2)
+            }
+        };
         self.line(corners[0], corners[2], DIAGONAL)?;
         self.line(corners[1], corners[3], DIAGONAL)
     }
@@ -509,7 +528,8 @@ pub fn symbol_sample(element: &dyn WallElement, scale: u32) -> (String, f64) {
     // String への書き込みは失敗しない。両端の柱を添えて、大壁と真壁を見分けられるようにする
     let _ = draw_shapes(&mut c, &shapes, from, to, (0.0, -1.0));
     for center in [from, to] {
-        let _ = c.column(center, [half * 2.0; 2]);
+        let width = Mm(at.column_width);
+        let _ = c.column(center, SectionShape::Rectangle { width, depth: width }, [half * 2.0; 2]);
     }
     let (width, height) = (length + half * 2.0, high - low + 0.8);
     (format!("box(width: {width:.3}mm, height: {height:.3}mm, {{\n{s}}})"), height)
@@ -805,8 +825,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
         if low == edge { -1.0 } else { 1.0 }
     };
     let mut fixed: Vec<Rect> = Vec::new();
-    for (position, size) in b.columns_on_plan(storey) {
-        fixed.push(Rect::around(at(position), size.map(|v| paper.column(v.0))));
+    for (position, shape) in b.columns_on_plan(storey) {
+        fixed.push(Rect::around(at(position), shape.bounds().map(|v| paper.column(v.0))));
     }
     for wall in &walls {
         let ends = [at(wall.from), at(wall.to)];
@@ -852,8 +872,8 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, storey: usize, layout: &
     for outline in b.storey_floors(storey).flat_map(|f| b.floor_parts(f)) {
         c.fill(&outline.iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
     }
-    for (position, size) in b.columns_on_plan(storey) {
-        c.column(at(position), size.map(|v| paper.column(v.0)))?;
+    for (position, shape) in b.columns_on_plan(storey) {
+        c.column(at(position), shape, shape.bounds().map(|v| paper.column(v.0)))?;
     }
     plane.guides(&mut c, b, &labels)?;
     // 筋かいなどは、面材の上に重ねる

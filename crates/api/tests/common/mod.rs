@@ -20,6 +20,21 @@ pub fn edited(file: &str, from: &str, to: &str) -> Files {
     f
 }
 
+/// 見本にない断面を足す。`rows` は `[sections]` の行
+#[allow(dead_code)]
+pub fn with_sections(mut f: Files, rows: &str) -> Files {
+    let text = f.get_mut("project.toml").unwrap();
+    assert_eq!(text.matches("[sections]\n").count(), 1);
+    *text = text.replace("[sections]\n", &format!("[sections]\n{rows}\n"));
+    f
+}
+
+/// 長方形の断面 `{幅}x{せい}` の行
+#[allow(dead_code)]
+pub fn rectangle(width: u32, depth: u32) -> String {
+    format!("{width}x{depth} = {{ shape = \"rectangle\", width = {width}, depth = {depth} }}")
+}
+
 /// `[X通り, Y通り]` の並びに、床のレベルを書き足す
 #[allow(dead_code)]
 pub fn at_level(outline: &str, level: &str) -> String {
