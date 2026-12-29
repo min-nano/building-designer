@@ -5,7 +5,7 @@ use bd_model::Rectangle;
 use bd_wood::{FloorArea, meters};
 
 /// 算定範囲の縁と、長方形の境
-const EDGE: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
+pub(super) const EDGE: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
 const DIVISION: Pen = Pen(LineWidth::Fine, "#000000", Dash::Solid);
 /// 床のない所の縁と対角線。二点鎖線
 const VOID: Pen = Pen(LineWidth::ExtraFine, "#555555", Dash::DoubleChain);
@@ -19,7 +19,7 @@ const ROW: f64 = 5.2;
 const HEAD: [&str; 3] = ["符号", "幅 [m] × 奥行 [m]", "面積 [m²]"];
 
 /// 長方形の符号
-fn mark(index: usize) -> String {
+pub(super) fn mark(index: usize) -> String {
     let n = index as u32 + 1;
     let circled = match n {
         1..=20 => char::from_u32(0x2460 + n - 1),
@@ -40,7 +40,7 @@ pub fn area_plan(
     total: [&str; 2],
 ) -> [String; 2] {
     let area = &areas[storey];
-    let (plane, size) = plane(b, areas, storey, scale);
+    let (plane, size) = plane(b, areas.each_ref().map(ends), storey, scale);
     let mut figure = String::new();
     // String への書き込みは失敗しない
     let first = areas[..storey].iter().map(|a| a.parts.len()).sum();
@@ -48,10 +48,21 @@ pub fn area_plan(
     let rows = rows(area, first);
     let widths = widths(&rows, total);
     let table = table(&rows, widths, total);
-    let [width, height] = b.report.paper.size;
-    let beside = size[0] + TABLE_GAP + widths.iter().sum::<f64>() <= width - 2.0 * MARGIN[0]
-        && (rows.len() + 2) as f64 * ROW <= height - MARGIN[1] - MARGIN[2] - 2.0 * CAPTION;
-    if beside {
+    beside(b, figure, size[0], table, [widths.iter().sum(), (rows.len() + 2) as f64 * ROW])
+}
+
+/// 図の右に、収まらなければ図の下に、表を置く。`width` は図の幅、`table_size` は表の大きさ mm
+pub(super) fn beside(
+    b: &Building,
+    figure: String,
+    width: f64,
+    table: String,
+    table_size: [f64; 2],
+) -> [String; 2] {
+    let [paper_width, paper_height] = b.report.paper.size;
+    if width + TABLE_GAP + table_size[0] <= paper_width - 2.0 * MARGIN[0]
+        && table_size[1] <= paper_height - MARGIN[1] - MARGIN[2] - 2.0 * CAPTION
+    {
         let both =
             format!("#grid(columns: 2, column-gutter: {TABLE_GAP}mm, align: horizon, {figure}, {table})");
         [both, String::new()]
@@ -60,21 +71,22 @@ pub fn area_plan(
     }
 }
 
-/// 平面の置き方と、図の大きさ mm。階によって範囲や寸法の段が違っても、紙の上の位置はそろえる
-fn plane(b: &Building, areas: &[FloorArea; 2], storey: usize, scale: u32) -> (Plane, [f64; 2]) {
+/// 寸法を押さえる X と Y の位置
+fn ends(area: &FloorArea) -> [Vec<f64>; 2] {
+    let all =
+        |of: fn(&Point) -> f64| in_order(area.parts.iter().flat_map(|r| [of(&r.low), of(&r.high)]).collect());
+    [all(|p| p.x.0), all(|p| p.y.0)]
+}
+
+/// 平面の置き方と、図の大きさ mm。`held` は階ごとの、寸法を押さえる X と Y の位置。階によって範囲や寸法の段が違っても、紙の上の位置はそろえる
+pub(super) fn plane(b: &Building, held: [[Vec<f64>; 2]; 2], storey: usize, scale: u32) -> (Plane, [f64; 2]) {
     let ranges = [0, 1].map(|i| plan_range(b, i));
     let [(x0, x1), (y0, y1)] =
         [0, 1].map(|k| (ranges[0][k].0.min(ranges[1][k].0), ranges[0][k].1.max(ranges[1][k].1)));
     let k = 1.0 / f64::from(scale);
     let [width, height] = [(x1 - x0) * k, (y1 - y0) * k];
-    let ends = |area: &FloorArea, of: fn(&Point) -> f64| {
-        let mut v: Vec<f64> = area.parts.iter().flat_map(|r| [of(&r.low), of(&r.high)]).collect();
-        v.sort_by(f64::total_cmp);
-        v.dedup_by(|a, b| (*a - *b).abs() < EPS_MM);
-        v
-    };
-    let below = areas.each_ref().map(|a| Dimensions::new(ends(a, |p| p.x.0), &b.grid_x, k, 1.0, true, 3.5));
-    let beside = areas.each_ref().map(|a| Dimensions::new(ends(a, |p| p.y.0), &b.grid_y, k, 1.0, false, 3.5));
+    let below = held.each_ref().map(|[x, _]| Dimensions::new(x.clone(), &b.grid_x, k, 1.0, true, 3.5));
+    let beside = held.map(|[_, y]| Dimensions::new(y, &b.grid_y, k, 1.0, false, 3.5));
     let [bottom, left] = [&below, &beside].map(|d| d[0].end().max(d[1].end()));
     let size = [left + width + OVERRUN, OVERRUN + height + bottom];
     let [dims_x, dims_y] = [below, beside].map(|[first, second]| if storey == 0 { first } else { second });
@@ -92,21 +104,14 @@ fn draw(
     size: [f64; 2],
 ) -> Result {
     let labels: Vec<Label> =
-        (area.parts.iter().enumerate()).map(|(i, r)| label(plane, r, &mark(first + i))).collect();
+        (area.parts.iter().enumerate()).map(|(i, r)| label(plane, r, &mark(first + i), MIN_TEXT)).collect();
     writeln!(s, "box(width: {:.3}mm, height: {:.3}mm, {{", size[0], size[1])?;
     let mut c = Canvas { s, fit: 1.0 };
     for r in &area.parts {
         c.fill(&r.corners().map(|p| plane.at(p)), FLOOR)?;
     }
     plane.guides(&mut c, b, &labels)?;
-    for [p, q] in &area.void_boundary {
-        c.line(plane.at(*p), plane.at(*q), VOID)?;
-    }
-    for r in &area.voids {
-        let corners = r.corners().map(|p| plane.at(p));
-        c.line(corners[0], corners[2], VOID)?;
-        c.line(corners[1], corners[3], VOID)?;
-    }
+    voids(&mut c, area, plane)?;
     for r in &area.parts {
         c.polygon(&r.corners().map(|p| plane.at(p)), "none", DIVISION)?;
     }
@@ -119,12 +124,25 @@ fn draw(
     write!(c.s, "}})")
 }
 
-/// 長方形の中央に置く符号。入らなければ下限の大きさまで縮め、それでも入らないときははみ出させる
-fn label(plane: &Plane, r: &Rectangle, t: &str) -> Label {
+/// 床のない所の縁と対角線
+pub(super) fn voids(c: &mut Canvas, area: &FloorArea, plane: &Plane) -> Result {
+    for [p, q] in &area.void_boundary {
+        c.line(plane.at(*p), plane.at(*q), VOID)?;
+    }
+    for r in &area.voids {
+        let corners = r.corners().map(|p| plane.at(p));
+        c.line(corners[0], corners[2], VOID)?;
+        c.line(corners[1], corners[3], VOID)?;
+    }
+    Ok(())
+}
+
+/// 長方形の中央に置く符号。入らなければ下限の大きさ `least` まで縮め、それでも入らないときははみ出させる
+pub(super) fn label(plane: &Plane, r: &Rectangle, t: &str, least: f64) -> Label {
     let [w, h] = r.size().map(|v| v.0 * plane.k);
     let at_one = typeset::width(1.0, false, t);
     // 1 ポイントの文字の高さは、ゆとりを入れて 0.4 mm
-    let size = MARK.min(w / (at_one + 0.1)).min(h / 0.4).max(MIN_TEXT);
+    let size = MARK.min(w / (at_one + 0.1)).min(h / 0.4).max(least);
     (plane.at(r.center()), [at_one * size + 0.8, size * 0.4], plain(size, t))
 }
 
@@ -203,7 +221,7 @@ mod tests {
         let areas =
             [area(vec![rectangle(3640.0, 3640.0)], 0.0), area(vec![slit(0.0), slit(60.0), slit(120.0)], 0.0)];
         let b = sample();
-        let [(first, a), (second, c)] = [0, 1].map(|i| plane(&b, &areas, i, 100));
+        let [(first, a), (second, c)] = [0, 1].map(|i| plane(&b, areas.each_ref().map(ends), i, 100));
         assert!(first.dims_x.end() < second.dims_x.end() && first.dims_y.end() < second.dims_y.end());
         assert_eq!((first.corner, first.origin, a), (second.corner, second.origin, c));
     }
@@ -212,8 +230,8 @@ mod tests {
     fn marks_shrink_in_small_rectangles() {
         let b = sample();
         let areas = [area(vec![rectangle(3640.0, 3640.0)], 0.0), area(vec![], 0.0)];
-        let (plane, _) = plane(&b, &areas, 0, 100);
-        let text = |x, y| label(&plane, &rectangle(x, y), "①").2;
+        let (plane, _) = plane(&b, areas.each_ref().map(ends), 0, 100);
+        let text = |x, y| label(&plane, &rectangle(x, y), "①", MIN_TEXT).2;
         assert!(text(910.0, 910.0).contains("10pt"));
         assert!(text(910.0, 280.0).contains("7"));
         assert!(text(100.0, 910.0).contains("6pt"));

@@ -1,14 +1,16 @@
-//! 木造の仕様規定の計算。この版は2階建ての壁量計算と、柱の小径の検討だけを行う。
+//! 木造の仕様規定の計算。この版は2階建ての壁量計算と、壁の配置(四分割法)、柱の小径、柱頭・柱脚の接合部の検討を行う。
 //!
 //! 計算の各段は [`Step`] に式・代入・結果・根拠として残し、計算書と画面の両方が同じ記録を使う。
 //! 途中の値は丸めない(重さの集計で長方形と仮定するときの必要壁量を除く)。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
 
+mod balance;
 mod columns;
 mod floor_area;
 mod joints;
 mod seismic;
 mod wind;
 
+pub use balance::{BALANCE, Balance, BalanceCheck, BalanceSide, UNCAPPED};
 pub use columns::{ColumnCheck, Columns, Rule, SizeCheck};
 pub use floor_area::{FloorArea, meters};
 pub use joints::{Check, ColumnJoint, Connection, End, Joints, METHODS, Method, Side, Term, Undecided};
@@ -35,7 +37,7 @@ const KN_PER_WALL_CM: f64 = 0.0196;
 /// 併用したときの倍率の上限
 const MAX_MULTIPLIER: f64 = 7.0;
 
-const LW: Source =
+pub const LW: Source =
     Source {
         title: "昭56建告1100号 第三第一号", checked_on: "2026-12-22", unverified: LATER_AMENDMENT
     };
@@ -192,12 +194,17 @@ pub struct WallQuantity {
     pub judgements: Vec<Judgement>,
     /// 柱の小径の検討。求め方が入力になければ None。壁量の判定(`ok`)には入れない
     pub columns: Option<Columns>,
+    /// 階と方向ごとの壁の配置の検討(四分割法)
+    pub balances: Vec<Balance>,
+    /// 平屋とみなした側端部分の必要壁量の計算過程
+    pub balance_steps: Vec<Step>,
     /// 柱頭・柱脚の接合部。壁量の判定(`ok`)には入れない
     pub joints: Joints,
     /// 使った根拠(重複なし)
     pub sources: Vec<Source>,
     /// 計算の前提と、この版が確かめないこと
     pub assumptions: Vec<String>,
+    /// 壁量と壁の配置が、どちらもよいか
     pub ok: bool,
 }
 
@@ -381,21 +388,27 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             judgements.push(judge(storey, direction, seismic[storey], wind, existing));
         }
     }
+    let lines = [0, 1].map(|storey| wall_lines(&segments[storey]));
+    let (balances, balance_steps) = balance::balances(b, &steps, &segments, &lines);
+    if balances.iter().any(|x| x.checks.len() > 1) {
+        used.push(UNCAPPED);
+    }
     let mut sources = Vec::new();
-    for s in steps.iter().map(|s| s.source).chain([EXISTING]).chain(used) {
+    let calculated = steps.iter().chain(&balance_steps).map(|s| s.source);
+    for s in calculated.chain([EXISTING, BALANCE]).chain(used) {
         if !sources.contains(&s) {
             sources.push(s);
         }
     }
-    let ok = judgements.iter().all(|j| j.ok);
+    let ok = judgements.iter().all(|j| j.ok) && balances.iter().all(|x| x.ok);
     let placed = |s: &&WallSpec| walls.iter().flatten().any(|w| w.symbol == s.id);
     let specs: Vec<&WallSpec> = b.wall_specs.iter().filter(placed).collect();
-    let lines = [0, 1].map(|storey| wall_lines(&segments[storey]));
     let columns = columns::columns(b, &surface_loads);
     let joints = joints::joints(b, &walls);
     let counted = |w: &Wall| walls.iter().flatten().any(|r| r.id == w.id);
     let uncounted: Vec<String> = b.walls.iter().filter(|w| !counted(w)).map(|w| w.id.clone()).collect();
-    let assumptions = assumptions(b, &specs, &segments, &uncounted, &projections, columns.as_ref());
+    let mut assumptions = assumptions(b, &specs, &segments, &uncounted, &projections, columns.as_ref());
+    assumptions.extend(balance::assumptions(b, &balances, &floor_areas));
     let specs = specs
         .into_iter()
         .map(|s| SpecRow {
@@ -417,6 +430,8 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         lines,
         judgements,
         columns,
+        balances,
+        balance_steps,
         joints,
         sources,
         assumptions,
@@ -834,9 +849,9 @@ fn assumptions(
 ) -> Vec<String> {
     let mut v: Vec<String> = [
         if columns.is_some() {
-            "確かめたのは壁量と、柱の小径と、N値計算法で求めた柱頭・柱脚の接合部だけです。壁の配置(四分割法)、筋かい端部の接合部、基礎、横架材は、この版では計算していません。"
+            "確かめたのは壁量、壁の配置(四分割法)、柱の小径と、N値計算法で求めた柱頭・柱脚の接合部だけです。筋かい端部の接合部、基礎、横架材は、この版では計算していません。"
         } else {
-            "確かめたのは壁量と、N値計算法で求めた柱頭・柱脚の接合部だけです。柱の小径は、入力に column_size がないので計算していません。壁の配置(四分割法)、筋かい端部の接合部、基礎、横架材は、この版では計算していません。"
+            "確かめたのは壁量、壁の配置(四分割法)と、N値計算法で求めた柱頭・柱脚の接合部だけです。柱の小径は、入力に column_size がないので計算していません。筋かい端部の接合部、基礎、横架材は、この版では計算していません。"
         },
         "屋内の範囲は、surfaces に書いた外壁、屋根、屋外床の面で囲まれた所です。床面積は、役割が床の面のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",

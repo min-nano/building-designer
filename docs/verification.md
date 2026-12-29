@@ -2,7 +2,7 @@
 
 ## 計算
 
-[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs)、[crates/api/tests/joints.rs](../crates/api/tests/joints.rs)、[crates/api/tests/columns.rs](../crates/api/tests/columns.rs) の期待値にしています。
+[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs)、[crates/api/tests/balance.rs](../crates/api/tests/balance.rs)、[crates/api/tests/joints.rs](../crates/api/tests/joints.rs)、[crates/api/tests/columns.rs](../crates/api/tests/columns.rs) の期待値にしています。
 
 外壁、屋根、間仕切壁の面積は、寸法から手で起こした式で求め、Rust の分け方は使いません。
 
@@ -44,7 +44,25 @@
 
 検算は同じ資料から式を起こしているため、**式そのものの誤りは見つけられません**。必要壁量と存在壁量は、公的な計算例との照合をまだ行っていません。
 
-長方形と仮定する集計は、実物の表計算ツール(在来軸組工法用 ver1.2、2階建て)と照合しました。屋根・外壁・太陽光・断熱材の重さ、床面積、階高、Co を変えた 60 通りをツールに入れ、LibreOffice で計算し直した結果を [crates/wood/tests/spreadsheet.csv](../crates/wood/tests/spreadsheet.csv) に置いています。床面積あたりの必要壁量はすべて同じで、各階が負担する重さの差は、1階の床面積あたり 10⁻⁹ kN/m² 未満です。60 通りには、2階の床面積が1階より大きい場合も含みます。吹抜けのある建物は、吹抜けを除いた床面積だけを使う同じ式です。
+長方形と仮定する集計は、実物の表計算ツール(在来軸組工法用 ver1.2、2階建て)と照合しました。屋根・外壁・太陽光・断熱材の重さ、床面積、階高、Co を変えた 60 通りをツールに入れ、LibreOffice で計算し直した結果を [crates/wood/tests/spreadsheet.csv](../crates/wood/tests/spreadsheet.csv) に置いています。単位面積あたりの必要壁量はすべて同じで、各階が負担する重さの差は、1階の床面積あたり 10⁻⁹ kN/m² 未満です。60 通りには、2階の床面積が1階より大きい場合も含みます。吹抜けのある建物は、吹抜けを除いた床面積だけを使う同じ式です。
+
+### 四分割法
+
+同じ検算で、側端部分の値を求めました。順は、X方向の壁が(Y1側、Y5側)、Y方向の壁が(X1側、X5側)です。
+
+| 建物 | 必要壁量 cm | 壁量充足率 | 壁率比 |
+|---|---|---|---|
+| 見本 1階 X方向 | 204.352、204.352 | 2.227、3.117 | 0.714 |
+| 見本 1階 Y方向 | 204.352、204.352 | 4.453、2.895 | 0.650 |
+| 見本 2階(どちらの方向も) | 112.592、112.592 | 4.041、4.041 | 1.000 |
+| 見本の右のたすき掛けの両面に面材を重ねる。上限 7 | 204.352、204.352 | 4.453、4.230 | 0.950 |
+| 同じ所で、上限をかけない和 9 | 204.352、204.352 | 4.453、5.121 | 0.870 |
+| 東の半分が平屋で下屋が付く建物 1階 Y方向。X5側は平屋とみなす | 150.532、79.690 | 6.045、7.422 | 0.814 |
+| 同じ建物で、長方形と仮定する集計 | 92.747、56.311 | 9.812、10.504 | 0.934 |
+
+壁量充足率と壁率比の式は、国の[確認申請・審査マニュアル](https://www.mlit.go.jp/common/001845916.pdf)(2024年11月 第3版)の計算例の必要壁量と存在壁量を入れて、同じ結果になることを確かめました([crates/wood/src/balance.rs](../crates/wood/src/balance.rs))。建物全体を入力した照合は、まだ行っていません。
+
+平屋の必要壁量は、`"rectangle"` では、実物の表計算ツールの平屋建て用(在来軸組工法用 ver1.2)と照合しました。屋根・外壁・太陽光の重さ、階高、Co を変えた 30 通りをツールに入れ、LibreOffice で計算し直した結果([crates/wood/tests/spreadsheet-one-storey.csv](../crates/wood/tests/spreadsheet-one-storey.csv))と、すべて同じです。
 
 ### 柱の小径
 

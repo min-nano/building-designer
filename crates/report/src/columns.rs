@@ -44,7 +44,7 @@ pub(crate) fn section(s: &mut String, b: &Building, columns: &Columns) -> Result
     if !columns.steps.is_empty() {
         let items = storey_items(&columns.steps);
         writeln!(s, "#block(breakable: false, width: 100%)[#set text(size: 8pt)")?;
-        storey_table(s, &items.iter().collect::<Vec<_>>())?;
+        storey_table(s, &items.iter().collect::<Vec<_>>(), &[])?;
         writeln!(s, "]")?;
     }
     s.push_str(

@@ -1,6 +1,6 @@
 import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Bar, ColumnMethod, Columns, Connection, Files, Joints, Place, Section, Step } from './types';
+import type { Aggregation, Analysis, Balance, Bar, ColumnMethod, Columns, Connection, Files, Joints, Place, Section, Step } from './types';
 import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -253,8 +253,8 @@ function enclosure(): Node[] {
   ];
 }
 
-const stepDetails = (s: Step, id: string, open: Set<string>) => el('details', { id, open: open.has(id) },
-  el('summary', {}, s.storey ? `${s.storey}階 ${s.title}` : s.title, el('b', {}, s.result)),
+const stepDetails = (s: Step, id: string, open: Set<string>, part = '') => el('details', { id, open: open.has(id) },
+  el('summary', {}, part + (s.storey ? `${s.storey}階 ` : '') + s.title, el('b', {}, s.result)),
   el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
   el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`));
 
@@ -288,6 +288,17 @@ function columnTables(c: Columns, open: Set<string>): Node[] {
   ];
 }
 
+/** 四分割法の行。平面図で上から、左から並べ、壁率比と判定は2行に1つ書く */
+function balanceRows(b: Balance): (string | Node)[][] {
+  const order: (0 | 1)[] = b.direction === 'x' ? [1, 0] : [0, 1];
+  return b.checks.flatMap((c) => order.map((i, row) => [
+    row ? '' : `${b.storey}階 ${b.direction.toUpperCase()}${c.is_uncapped ? '(倍率の上限なし)' : ''}`,
+    b.sides[i].name + (b.sides[i].is_one_storey ? '(平屋の値)' : ''),
+    up(b.sides[i].required), down(c.existing[i]), c.sufficiency_text[i],
+    ...(row ? ['', ''] : [c.ratio_text, el('span', { className: c.ok ? 'ok' : 'ng' }, c.ok ? 'OK' : 'NG')]),
+  ]));
+}
+
 /** 柱頭と柱脚の接合部。式と途中の値は計算書に書く */
 function jointTables({ columns, undecided }: Joints): Node[] {
   const n = (v: number) => (Math.ceil(v * 100 - 1e-6) / 100).toFixed(2);
@@ -314,10 +325,13 @@ function drawResult() {
     return;
   }
   const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.id));
-  const ng = w.judgements.filter((j) => !j.ok);
+  const ng = (list: { storey: number; direction: string; ok: boolean }[]) =>
+    list.filter((x) => !x.ok).map((x) => `${x.storey}階${x.direction.toUpperCase()}方向`).join('、');
+  const [short, unbalanced] = [ng(w.judgements), ng(w.balances)];
   const nodes: Node[] = [
-    el('h2', { className: w.ok ? 'ok' : 'ng' }, w.ok ? '壁量は足りています' : `壁量が足りません(${ng.map((j) => `${j.storey}階${j.direction.toUpperCase()}方向`).join('、')})`),
-    el('p', {}, `確かめたのは壁量${w.columns ? 'と柱の小径' : ''}と、柱頭・柱脚の接合部だけです。${w.columns ? '' : '柱の小径は、入力に column_size がないので計算していません。'}壁の配置や基礎は計算していません。`),
+    el('h2', { className: short ? 'ng' : 'ok' }, short ? `壁量が足りません(${short})` : '壁量は足りています'),
+    ...(unbalanced ? [el('h2', { className: 'ng' }, `壁の配置が偏っています(${unbalanced})`)] : []),
+    el('p', {}, `確かめたのは壁量、壁の配置(四分割法)${w.columns ? '、柱の小径' : ''}と、柱頭・柱脚の接合部だけです。${w.columns ? '' : '柱の小径は、入力に column_size がないので計算していません。'}基礎は計算していません。`),
     ...(w.columns ? [el('p', { id: 'columns', className: w.columns.ok ? 'ok' : 'ng' }, w.columns.ok ? '柱の小径は足りています。'
       : '柱の小径が足りないか、確かめられない柱があります。下の「柱の小径」を見てください。')] : []),
     ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
@@ -326,11 +340,14 @@ function drawResult() {
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
       `${j.storey}階 ${j.direction.toUpperCase()}`, up(j.required), down(j.existing), j.sufficiency_text,
       el('span', { className: j.ok ? 'ok' : 'ng' }, j.ok ? 'OK' : 'NG')])),
+    el('h3', {}, '壁の配置(四分割法)'),
+    el('div', { id: 'balance' }, table(['階・方向', '側端部分', '必要 [cm]', '存在 [cm]', '壁量充足率', '壁率比', '判定'], w.balances.flatMap(balanceRows))),
     // 長方形と仮定する集計では、面ごとの荷重を使わない
     ...(w.surface_loads.length ? [el('details', { id: 'surface-loads', open: open.has('surface-loads') },
       el('summary', {}, '面ごとの荷重'), table(['面', '固定荷重', '積載(地震用)', '地震力に入れる重さ [kN/m²]'], loadRows()), ...sharedChoices())] : []),
     el('h3', {}, '必要壁量の計算過程'),
     ...w.steps.map((s) => stepDetails(s, `step-${s.id}`, open)),
+    ...w.balance_steps.map((s) => stepDetails(s, `step-${s.id}`, open, '平屋建ての部分 ')),
     el('h3', {}, '存在壁量'),
     table(['符号', '仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier.toFixed(2)])), el('br'),
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
