@@ -213,34 +213,12 @@ fn area_table(w: &WallQuantity, storey: usize) -> (String, [f64; 2]) {
     (table, [widths.iter().sum(), (count + 1) as f64 * ROW])
 }
 
-/// 同じ呼び方の側端部分を、階をまたいでまとめたもの。紙の上の並びの順で、階は上から
-fn blocks(w: &WallQuantity, d: Direction) -> Vec<Vec<(&Balance, &BalanceSide)>> {
-    let here = w.balances.iter().filter(|x| x.direction == d);
-    let mut all: Vec<Vec<(&Balance, &BalanceSide)>> = Vec::new();
-    for (x, side) in here.rev().flat_map(|x| on_paper(x).map(|side| (x, side))) {
-        let same = |b: &&mut Vec<(&Balance, &BalanceSide)>| {
-            b[0].1.name == side.name && b[0].1.half.upper == side.half.upper
-        };
-        match all.iter_mut().find(same) {
-            Some(b) => b.push((x, side)),
-            None => all.push(vec![(x, side)]),
-        }
-    }
-    // 上の階が引っ込んでいると、同じ側に呼び方の違う側端部分ができる
-    let at = |b: &[(&Balance, &BalanceSide)]| b.last().map_or(0.0, |(_, side)| side.half.at.0);
-    all.sort_by(|a, b| at(a).total_cmp(&at(b)));
-    if d == Direction::X {
-        all.reverse();
-    }
-    all
-}
-
-/// 地震力に対する必要壁量の値の表。階全体の行に、側端部分ごとにまとめた行を続ける。どちらも上の階を上に書く
+/// 地震力に対する必要壁量の値の表。階ごとに、階全体の行と側端部分の行をまとめる。建物と同じに、上の階を上に書く
 pub fn required(w: &WallQuantity) -> String {
     let heads = [
+        ["階", ""],
         ["方向", ""],
         ["側端部分", ""],
-        ["階", ""],
         ["符号", ""],
         ["床面積 Af", "[m²]"],
         ["単位面積あたりの必要壁量 Lwi", "[cm/m²]"],
@@ -254,16 +232,15 @@ pub fn required(w: &WallQuantity) -> String {
             unit => format!("[#{} #box({})]", typeset::math(name), text(unit)),
         })
         .collect();
-    let row = |storey: usize, marks: String, area: f64, per_area: f64, required: f64| {
+    let row = |marks: String, area: f64, per_area: f64, required: f64| {
         [
-            format!("[{storey}階]"),
             cell(&marks),
             cell(&format!("{area:.4}")),
             cell(&per_area_text(per_area)),
             format!("[*#{}*]", text(&ceil_text(required, 1))),
         ]
     };
-    let mut cells = vec![format!("table.cell(colspan: 2, rowspan: {})[階全体]", w.floor_areas.len())];
+    let mut cells = Vec::new();
     for (i, floor) in w.floor_areas.iter().enumerate().rev() {
         let value = |kind: &str| {
             let id = format!("{kind}-{}", i + 1);
@@ -277,23 +254,23 @@ pub fn required(w: &WallQuantity) -> String {
             2 => format!("{}+{}", mark(first), mark(first + 1)),
             n => format!("{}〜{}", mark(first), mark(first + n - 1)),
         };
-        cells.extend(row(i + 1, marks, floor.area.0, value("lw"), value("seismic")));
-    }
-    for d in [Direction::X, Direction::Y] {
-        let blocks = blocks(w, d);
-        cells.push(format!(
-            "table.cell(rowspan: {}, fill: rgb(\"{}\"))[{}方向]",
-            blocks.iter().map(Vec::len).sum::<usize>(),
-            side_floor(d),
-            direction(d)
-        ));
-        for block in blocks {
-            cells.push(format!("table.cell(rowspan: {})[#{}]", block.len(), text(&block[0].1.name)));
-            for (x, side) in block {
-                let marks: Vec<String> =
-                    own_parts(w, x.storey - 1, side).into_iter().map(|(_, mark)| mark).collect();
+        let here = of_storey(w, i);
+        let count = 1 + here.iter().map(|x| x.sides.len()).sum::<usize>();
+        cells.push(format!("table.cell(rowspan: {count})[{}階]", i + 1));
+        cells.push("table.cell(colspan: 2)[階全体]".to_string());
+        cells.extend(row(marks, floor.area.0, value("lw"), value("seismic")));
+        for x in here {
+            cells.push(format!(
+                "table.cell(rowspan: {}, fill: rgb(\"{}\"))[{}方向]",
+                x.sides.len(),
+                side_floor(x.direction),
+                direction(x.direction)
+            ));
+            for side in on_paper(x) {
+                let marks: Vec<String> = own_parts(w, i, side).into_iter().map(|(_, mark)| mark).collect();
                 let marks = if marks.is_empty() { "床なし".to_string() } else { marks.join("+") };
-                cells.extend(row(x.storey, marks, side.area.0, side.per_area, side.required.0));
+                cells.push(cell(&side.name));
+                cells.extend(row(marks, side.area.0, side.per_area, side.required.0));
             }
         }
     }

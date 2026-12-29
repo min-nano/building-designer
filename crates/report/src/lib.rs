@@ -1252,13 +1252,14 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         };
         let [areas, required] = tables(&f);
         let heads =
-            "方向 側端部分 階 符号 床面積 A f  [m²] 単位面積あたりの必要壁量 L wi  [cm/m²] 必要壁量 [cm] ";
-        // 階全体の後に、側端部分ごとに、上の階から
-        let rows = "② 13.2496 33.9912 450.4 ① 13.2496 61.6930 817.5 \
-                    Y5側 ⑦ 3.3124 33.9912 112.6 ③ 3.3124 61.6930 204.4 \
-                    Y1側 ⑧ 3.3124 33.9912 112.6 ④ 3.3124 61.6930 204.4 \
-                    X1側 ⑨ 3.3124 33.9912 112.6 ⑤ 3.3124 61.6930 204.4 \
-                    X5側 ⑩ 3.3124 33.9912 112.6 ⑥ 3.3124 61.6930 204.4";
+            "階 方向 側端部分 符号 床面積 A f  [m²] 単位面積あたりの必要壁量 L wi  [cm/m²] 必要壁量 [cm] ";
+        // 上の階から、階全体の後に側端部分
+        let rows = "② 13.2496 33.9912 450.4 \
+                    Y5側 ⑦ 3.3124 33.9912 112.6 Y1側 ⑧ 3.3124 33.9912 112.6 \
+                    X1側 ⑨ 3.3124 33.9912 112.6 X5側 ⑩ 3.3124 33.9912 112.6 \
+                    ① 13.2496 61.6930 817.5 \
+                    Y5側 ③ 3.3124 61.6930 204.4 Y1側 ④ 3.3124 61.6930 204.4 \
+                    X1側 ⑤ 3.3124 61.6930 204.4 X5側 ⑥ 3.3124 61.6930 204.4";
         assert_eq!(required, format!("{heads}{rows}"));
         let rows = "方向 側端部分 符号 幅 [m] × 奥行 [m] 面積 [m²] \
                     X方向 Y5側 ③ 3.640 × 0.910 3.3124 Y1側 ④ 3.640 × 0.910 3.3124 \
@@ -1270,8 +1271,8 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         let t = f.get_mut("project.toml").unwrap();
         *t = t.replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
         let required = &tables(&f)[1];
-        assert!(required.contains("② 13.2496 21 278.3 ① 13.2496 39 516.8 Y5側"));
-        assert!(required.contains("③ 3.3124 39 129.2 Y1側"));
+        assert!(required.contains("② 13.2496 21 278.3 Y5側"));
+        assert!(required.contains("① 13.2496 39 516.8 Y5側 ③ 3.3124 39 129.2 Y1側"));
         assert!(!body(&f).contains("小数第4位"));
         assert_eq!(
             [61.692_987, 33.991_128, 39.0, 25.5].map(plan::per_area_text),
@@ -1288,10 +1289,8 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         // 平屋とみなした右の側端部分だけ、値が違う
         let table = words(&plan::required(&w));
         assert!(
-            table.ends_with(
-                "X1側 ⑨ 1.6562 33.6737 55.8 ⑤ 3.3124 41.6540 138.0 \
-                 X3側 ⑩ 1.6562 33.6737 55.8 X5側 ⑥ 3.3124 20.2669 67.2"
-            ),
+            table.contains("X3側 ⑩ 1.6562 33.6737 55.8 ① 13.2496 41.6540 551.9")
+                && table.ends_with("X1側 ⑤ 3.3124 41.6540 138.0 X5側 ⑥ 3.3124 20.2669 67.2"),
             "{table}"
         );
         assert!(s.contains("(「階の上」の面積)"));
@@ -1357,7 +1356,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         // 左下の 0.91 m × 1.82 m が吹抜け。左の側端部分は上の半分だけになる
         let (areas, table, _) =
             with_floor(&[["X2", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"], ["X1", "Y3"], ["X2", "Y3"]]);
-        assert!(table.contains("X1側 ⑩ 1.6562 38.6083 64.0 ⑥") && !areas.contains("合計"), "{table}");
+        assert!(table.contains("X1側 ⑩ 1.6562 38.6083 64.0 X5側") && !areas.contains("合計"), "{table}");
         // 左の中ほどが吹抜けなら、X1側の側端部分は2つに分かれる
         let (areas, table, _) = with_floor(&[
             ["X1", "Y1"],
@@ -1371,11 +1370,11 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         ]);
         let divided = "X1側 ⑪ 0.910 × 0.910 0.8281 ⑫ 0.910 × 0.910 0.8281  合計 1.6562 X5側 ⑬";
         assert!(areas.contains(divided), "{areas}");
-        assert!(table.contains("X1側 ⑪+⑫ 1.6562 38.6083 64.0 ⑦"), "{table}");
+        assert!(table.contains("X1側 ⑪+⑫ 1.6562 38.6083 64.0 X5側"), "{table}");
         // 左の側端部分がすべて吹抜け。掛ける床がないので、式にしない
         let (areas, table, body) = with_floor(&[["X2", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X2", "Y5"]]);
         assert!(areas.contains("X1側  床なし 0.0000 X5側 ⑨"), "{areas}");
-        assert!(table.contains("X1側 床なし 0.0000 44.7568 0.0 ⑤"), "{table}");
+        assert!(table.contains("X1側 床なし 0.0000 44.7568 0.0 X5側"), "{table}");
         assert!(body.contains("[X1側], [0.00], [44.76], [0.0], ") && !body.contains("[-0.00]"), "{body}");
     }
 
