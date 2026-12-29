@@ -52,10 +52,19 @@ export interface BalanceCheck {
 export interface Balance {
   storey: number; direction: 'x' | 'y'; sides: [BalanceSide, BalanceSide]; checks: BalanceCheck[]; ok: boolean;
 }
+/** 必要な接合方法。告示の表の範囲を超えれば symbol は null。strength は必要耐力 kN */
+export interface Connection { symbol: string | null; strength: number }
+/** 柱1本の、1つの階の接合部。head と foot は、通し柱で継ぎ目がなければ null。柱脚を決められないときも、foot は null */
+export interface ColumnJoint {
+  columns: string[]; at: [string, string]; is_corner: boolean;
+  checks: { direction: 'x' | 'y'; n: number }[]; n: number; head: Connection | null; foot: Connection | null; is_foot_undecided: boolean;
+}
+/** N値計算法で求めた、柱頭と柱脚の接合部 */
+export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: Stop[]; unresolved: { columns: string[]; at: [string, string] }[]; sources: Source[]; assumptions: string[]; ok: boolean }
 export interface WallQuantity {
   balances: Balance[]; balance_steps: Step[];
   steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
-  sources: Source[]; uncounted: string[]; assumptions: string[]; ok: boolean;
+  sources: Source[]; uncounted: string[]; assumptions: string[]; joints: Joints; ok: boolean;
 }
 /** 外壁、屋根、屋外床、内壁、間仕切壁の面。厚みのある面の corners は仕上げ面の位置。triangles は corners の番号の組で、表から見て左回り */
 export interface Panel {

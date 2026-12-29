@@ -106,6 +106,8 @@ fn calc_tells_the_verdict_by_the_exit_code() {
         o.out
     );
 
+    assert!(o.out.contains("柱頭・柱脚の接合方法は、すべて告示の表から選べました。"), "{}", o.out);
+
     // 壁量が足りていても、壁が片側に寄っていれば NG にする
     let dir = edited("calc-unbalanced", |t| {
         let wall = |id: &str, side: &str| {
@@ -125,6 +127,17 @@ fn calc_tells_the_verdict_by_the_exit_code() {
     assert!(o.out.lines().skip(1).take(4).all(|l| l.ends_with("OK")), "{}", o.out);
     assert!(o.out.lines().any(|l| l.starts_with("2  X") && l.ends_with("NG")), "{}", o.out);
     assert!(o.out.contains("上限 7 をかけない値"), "{}", o.out);
+
+    // 接合部が表の範囲を超えても、終了コードは壁量と壁の配置の判定による
+    let dir = edited("calc-joints", |t| {
+        let more = r#"Z1 = { spec = "A", from = ["X1", "Y5"], to = ["X2", "Y5"], bottom = "1F土台", top = "2F梁", side = "-Y" }"#;
+        t.replace(r#"W9 = { spec = "B""#, r#"W9 = { spec = "C""#)
+            .replace(r#", foot = "to" }"#, " }")
+            .replace("[walls]\n", &format!("[walls]\n{more}\n"))
+    });
+    let o = run(&["calc", &dir]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.out.contains("告示の表から選べない所があります。"), "{}", o.out);
 
     let dir = short("calc-short");
     let o = run(&["calc", &dir]);
