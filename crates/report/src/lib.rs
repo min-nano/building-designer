@@ -446,7 +446,8 @@ fn wind_quantity(s: &mut String, b: &Building, w: &WallQuantity, steps: &[&Step]
         s,
         "#block(breakable: false, width: 100%, above: 1.6em, below: 1.6em)[*風圧力に対する必要壁量* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n\n\
          必要壁量 = 見付面積 × 見付面積に乗じる値 {} [cm/m²]。見付面積は、外側の面(外壁、屋根、屋外床)の仕上げ面までの形を鉛直な面に投影し、重なる所を1度だけ数えます。\
-         青い範囲が1階、そのうち濃い所が2階の見付面積で、灰色は入れていない所です。図の縮尺は S=1/{scale}({}) です。\n\n{figure}\n",
+         青い範囲が1階、そのうち濃い所が2階の見付面積で、灰色は入れていない所です。\
+         輪郭に沿う一点鎖線は面の角を書いた線(通り芯、垂木の下端など)で、添えた数値はそこから仕上げ面までの厚み \\[mm\\] です。水平な一点鎖線は各階の床の高さ、破線は数える範囲の下端です。図の縮尺は S=1/{scale}({}) です。\n\n{figure}\n",
         text(bd_wood::PROJECTED.title),
         b.wind_wall_quantity_per_area,
         b.report.paper.name
@@ -947,6 +948,27 @@ mod tests {
         }
         let (_, warnings) = typeset::typeset(s).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    /// 真横から見える面の厚みを、外形になる所に1度ずつ書く。小屋の高さの線は引かない
+    #[test]
+    fn projections_show_thicknesses_and_floors() {
+        let s = body(&sample());
+        let (_, s) = s.split_once("X方向の風を受ける面").unwrap();
+        let (x, y) = s.split_once("Y方向の風を受ける面").unwrap();
+        let (y, _) = y.split_once("#table").unwrap();
+        let count = |s: &str, text: &str| s.matches(&format!("text(size: 6pt, \"{text}\")")).count();
+        for (text, expected) in [
+            ("103", [2, 2]),
+            ("130", [2, 0]),
+            ("12", [2, 0]),
+            ("1FL", [1, 1]),
+            ("2FL", [1, 1]),
+            ("2FL +1350", [1, 1]),
+            ("RFL", [0, 0]),
+        ] {
+            assert_eq!([count(x, text), count(y, text)], expected, "{text}\n{x}");
+        }
     }
 
     /// 階が並ぶ表は、1階を下に書く
