@@ -296,6 +296,58 @@ fn beams_at_different_heights_do_not_carry_a_column_together() {
 }
 
 #[test]
+fn a_column_set_into_a_beam_is_not_a_lower_column() {
+    // 2階の柱 X3Y1 の下端を、天端の代わりに梁の下端まで書く
+    let upper = |foot: &str| {
+        let mut f = edited(
+            "floor-2.toml",
+            r#"C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2""#,
+            &format!(r#"C25 = {{ role = "柱", from = {foot}, to = ["X3""#),
+        );
+        replace(
+            &mut f,
+            "floor-2.toml",
+            r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X2""#,
+            r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X3""#,
+        );
+        f
+    };
+    let into = r#"{ at = ["X3", "Y1", "2F梁"], offset = [0, 0, -240] }"#;
+    let w = calc(&upper(into));
+    near(n(&w, 1, "X2Y1", X), 0.9);
+    near(n(&w, 1, "X4Y1", X), 2.15);
+    assert_eq!(ends(&w, 2, "X3Y1"), ["ろ", "ろ"]);
+    assert!(w.joints.columns[0].iter().all(|c| c.at.concat() != "X3Y1"));
+
+    // 梁の下端で止めた1階の柱に載せれば、2本に分かれた柱として、継ぎ目の両側を示す
+    let mut f = upper(into);
+    let under = r#"[members]
+S1 = { role = "柱", from = ["X3", "Y1", "1F土台"], to = { at = ["X3", "Y1", "2F梁"], offset = [0, 0, -240] }, size = [120, 120] }
+"#;
+    replace(&mut f, "floor-1.toml", "[members]\n", under);
+    let w = calc(&f);
+    assert_eq!((ends(&w, 1, "X3Y1"), ends(&w, 2, "X3Y1")), (["ろ", "ろ"], ["ろ", "ろ"]));
+}
+
+#[test]
+fn a_column_that_stops_at_the_lower_level_carries_nothing() {
+    // 梁より 600 mm 低い段差の高さで終わる1階の柱を、2階の柱 X2Y1 の真下に置く
+    let mut f =
+        edited("frame.toml", "[layers]\n", "\"2F段差\" = { base = \"2F梁\", offset = -600 }\n[layers]\n");
+    replace(
+        &mut f,
+        "frame.toml",
+        r#"beam_level = "2F梁""#,
+        r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#,
+    );
+    replace(&mut f, "floor-1.toml", r#"to = ["X2", "Y1", "2F梁"]"#, r#"to = ["X2", "Y1", "2F段差"]"#);
+    let w = calc(&f);
+    // 梁を支える両隣の柱が受ける。X4Y1 は、真上の柱の項と合わせて2つになる
+    assert_eq!(at(&w, 1, "X4Y1").checks[0].upper.len(), 2);
+    near(n(&w, 1, "X4Y1", X), 2.15);
+}
+
+#[test]
 fn a_brace_never_adds_to_the_hold_down() {
     // 90 角の片筋かい(3.0)の下端と、反対側の面材(2.5)が付く柱。差 0.5 と補正値 −2.0 の和は負になる
     let mut f = sample();

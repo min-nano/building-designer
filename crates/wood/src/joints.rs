@@ -198,8 +198,8 @@ struct Post<'a> {
     members: Vec<&'a Member>,
     /// 1階の下から2階の上の横架材まで、継がずに通るか
     is_through: bool,
-    /// 階の上の横架材まで届くか。途中で終わる束は、上の階の柱を支えない
-    is_full: bool,
+    /// 1階の下の横架材から立つか。2階の柱の下端が梁の中まで入っていても、1階の柱とはみなさない
+    is_grounded: bool,
     is_corner: bool,
 }
 
@@ -244,22 +244,48 @@ fn beams(b: &Building, layer: usize) -> impl Iterator<Item = (&Member, f64)> {
         .filter(move |(_, top)| low.0 - EPS_MM < *top && *top < high.0 + EPS_MM)
 }
 
-/// `p` に立つ柱の上端 `top` が、層の横架材まで届くか。天端のほか、横架材の下端で止めた柱も届くとみなす
-fn reaches(b: &Building, layer: usize, p: Point, top: f64) -> bool {
-    let is_on = |m: &Member| {
+/// 位置 `p` を通る、層の横架材の下端と天端の高さ mm
+fn beams_at(b: &Building, layer: usize, p: Point) -> impl Iterator<Item = [f64; 2]> {
+    let is_on = move |m: &Member| {
         let [(ax, ay), (bx, by)] = [m.from.at, m.to.at].map(|q| (q.x.0 - p.x.0, q.y.0 - p.y.0));
         let length = (bx - ax).hypot(by - ay);
         // 柱の芯が、横架材の両端の間にあり、横架材の線の上にある
         (ax * by - ay * bx).abs() < EPS_MM * length && ax.hypot(ay) + bx.hypot(by) < length + EPS_MM
     };
-    top > b.layer_range(layer)[0].0 - EPS_MM
-        || beams(b, layer).any(|(m, high)| is_on(m) && high - m.size[1].0 < top + EPS_MM)
+    beams(b, layer).filter(move |(m, _)| is_on(m)).map(|(m, top)| [top - m.size[1].0, top])
+}
+
+/// 柱の端が、横架材の下端から天端までの間にあるか
+fn is_within([bottom, top]: [f64; 2], end: f64) -> bool {
+    bottom < end + EPS_MM && top > end - EPS_MM
+}
+
+/// `p` に立つ柱の上端 `top` が、層の横架材まで届くか。天端のほか、横架材の下端で止めた柱も届くとみなす
+fn reaches(b: &Building, layer: usize, p: Point, top: f64) -> bool {
+    top > b.layer_range(layer)[0].0 - EPS_MM || beams_at(b, layer, p).any(|[bottom, _]| bottom < top + EPS_MM)
+}
+
+/// 1階の柱 `lower` が、真上の2階の柱 `upper` を支えるか。2階の柱の下端か、それが載る梁まで届くものに限る。
+/// 途中で終わる束や、段差の低い側の高さで終わる柱は、支えない
+fn carries(b: &Building, lower: &Post, upper: &Post) -> bool {
+    let (top, foot) = (lower.top(), upper.foot());
+    let mut under =
+        beams_at(b, b.storeys[0].upper_layer, upper.position).filter(|beam| is_within(*beam, foot));
+    lower.is_grounded
+        && lower.position.same(upper.position)
+        && (top > foot - EPS_MM || under.any(|[bottom, _]| bottom < top + EPS_MM))
 }
 
 fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
     let indoor = b.indoor(storey);
     let other: Vec<&str> = b.storey_columns(1 - storey).map(|m| m.id.as_str()).collect();
-    let top = |m: &Member| m.range()[1].0;
+    let is_grounded = |p: Point| {
+        let ground = b.layer_range(b.storeys[0].lower_layer)[1].0 + EPS_MM;
+        b.storey_columns(0).any(|m| m.from.at.same(p) && m.range()[0].0 < ground)
+    };
+    // 2階の梁の中から立ち上がる柱は、1階にわたっていても、通し柱ではない
+    let starts_above =
+        |m: &Member| beams_at(b, b.storeys[0].upper_layer, m.from.at).any(|x| is_within(x, m.range()[0].0));
     let mut out: Vec<Post> = Vec::new();
     for m in b.storey_columns(storey) {
         let i = out.iter().position(|p| p.position.same(m.from.at)).unwrap_or_else(|| {
@@ -269,16 +295,17 @@ fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
                 at: [line_label(&b.grid_x, m.from.at.x), line_label(&b.grid_y, m.from.at.y)],
                 members: Vec::new(),
                 is_through: false,
-                is_full: false,
+                is_grounded: is_grounded(m.from.at),
                 is_corner,
             });
             out.len() - 1
         });
         out[i].members.push(m);
         // 上の階の途中で終わる柱は、通し柱にしない
-        out[i].is_through |=
-            other.contains(&m.id.as_str()) && reaches(b, b.storeys[1].upper_layer, m.from.at, top(m));
-        out[i].is_full |= reaches(b, b.storeys[storey].upper_layer, m.from.at, top(m));
+        out[i].is_through |= other.contains(&m.id.as_str())
+            && out[i].is_grounded
+            && !starts_above(m)
+            && reaches(b, b.storeys[1].upper_layer, m.from.at, m.range()[1].0);
     }
     for p in &mut out {
         p.members.sort_by(|a, b| a.range()[0].0.total_cmp(&b.range()[0].0));
@@ -395,24 +422,24 @@ fn correction(left: Option<(BraceClass, End)>, right: Option<(BraceClass, End)>)
 /// 天端の高さが違う梁は、つながっていないとみなす
 fn supports(b: &Building, posts: &[Post], upper: &Post, direction: Direction) -> [Option<usize>; 2] {
     let (along, across) = split(direction, upper.position);
-    // 梁の両端の位置と、天端と下端の高さ
+    // 梁の両端の位置と、下端と天端の高さ
     let on_line: Vec<([f64; 2], [f64; 2])> = beams(b, b.storeys[0].upper_layer)
         .filter_map(|(m, top)| {
             let ((a, p), (b, q)) = (split(direction, m.from.at), split(direction, m.to.at));
             let is_on = (p - across).abs() < EPS_MM && (q - across).abs() < EPS_MM;
-            is_on.then_some(([a.min(b), a.max(b)], [top, top - m.size[1].0]))
+            is_on.then_some(([a.min(b), a.max(b)], [top - m.size[1].0, top]))
         })
         .collect();
     // 柱の下端が載る梁の天端
     let foot = upper.foot();
-    let holds = |([a, b], [top, bottom]): &&([f64; 2], [f64; 2])| {
-        *a < along + EPS_MM && *b > along - EPS_MM && *bottom < foot + EPS_MM && *top > foot - EPS_MM
+    let holds = |([a, b], beam): &&([f64; 2], [f64; 2])| {
+        *a < along + EPS_MM && *b > along - EPS_MM && is_within(*beam, foot)
     };
-    let tops = on_line.iter().filter(holds).map(|(_, [top, _])| *top);
+    let tops = on_line.iter().filter(holds).map(|(_, [_, top])| *top);
     let Some(level) = tops.min_by(|a, b| (a - foot).abs().total_cmp(&(b - foot).abs())) else {
         return [None, None];
     };
-    let level: Vec<_> = on_line.into_iter().filter(|(_, [top, _])| (top - level).abs() < EPS_MM).collect();
+    let level: Vec<_> = on_line.into_iter().filter(|(_, [_, top])| (top - level).abs() < EPS_MM).collect();
     let beams: Vec<[f64; 2]> = level.iter().map(|(ends, _)| *ends).collect();
     // 梁が切れ目なく届く範囲
     let mut reach = [along, along];
@@ -428,7 +455,9 @@ fn supports(b: &Building, posts: &[Post], upper: &Post, direction: Direction) ->
     let on_line = posts.iter().enumerate().filter_map(|(i, p)| {
         let (s, t) = split(direction, p.position);
         let mut here = level.iter().filter(|([a, b], _)| *a < s + EPS_MM && *b > s - EPS_MM);
-        let is_under = (t - across).abs() < EPS_MM && here.any(|(_, [_, bottom])| p.top() > bottom - EPS_MM);
+        let is_under = (t - across).abs() < EPS_MM
+            && p.is_grounded
+            && here.any(|(_, [bottom, _])| p.top() > bottom - EPS_MM);
         is_under.then_some((i, s))
     });
     let on_line: Vec<(usize, f64)> =
@@ -468,7 +497,7 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
     let mut is_blocked = vec![false; posts[0].len()];
     for (u, (post, joint)) in posts[1].iter().zip(&upper).enumerate() {
         let Some(joint) = joint else { continue };
-        if let Some(i) = posts[0].iter().position(|p| p.is_full && p.position.same(post.position)) {
+        if let Some(i) = posts[0].iter().position(|p| carries(b, p, post)) {
             loads[i].extend(joint.checks.iter().map(|c| (c.direction, u)));
             continue;
         }
@@ -550,7 +579,7 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
     // 2階の柱脚は、真下の1階の柱頭とつながるので、同じかそれより強くする
     for (p, joint) in posts[1].iter().zip(&mut upper) {
         let Some(joint) = joint else { continue };
-        let below = posts[0].iter().position(|o| o.is_full && o.position.same(p.position));
+        let below = posts[0].iter().position(|o| carries(b, o, p));
         let below = below.map_or(Some(joint.n), |i| raised[i]);
         joint.foot = below.filter(|_| !p.is_through).map(|n| connection(n.max(joint.n)));
         joint.is_foot_undecided = below.is_none() && !p.is_through;
@@ -595,9 +624,7 @@ fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>
         "選んだ接合方法は必要な最低の仕様です。実際に使う金物の耐力、樹種、取付けの条件と、基礎のアンカーボルトは確かめていません。".into(),
     ];
     let is_offset = |id: &String| {
-        !posts[0].iter().any(|p| {
-            p.is_full && posts[1].iter().any(|u| u.ids().contains(id) && u.position.same(p.position))
-        })
+        !posts[0].iter().any(|p| posts[1].iter().any(|u| u.ids().contains(id) && carries(b, p, u)))
     };
     let mut offset: Vec<String> = Vec::new();
     for t in columns[0].iter().flat_map(|c| &c.checks).flat_map(|c| &c.upper) {
