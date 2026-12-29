@@ -33,6 +33,8 @@ const NAME: f64 = 5.0;
 const MARK: [f64; 2] = [1.6, 1.4];
 /// ▼と名前の間を合わせた幅 mm
 const MARK_ROOM: f64 = 2.0;
+/// レベルの名前の幅の限度 mm。長い名前で、図の入る所がなくなるのを防ぐ
+const LONGEST_NAME: f64 = 18.0;
 /// 図の上端の空き mm。屋根の厚みの文字が入る
 const HEAD: f64 = 4.5;
 
@@ -60,14 +62,24 @@ fn floors(b: &Building) -> Vec<Level> {
     b.storey_levels().into_iter().filter(|l| heights().any(|h| h.same(l.z))).collect()
 }
 
+/// 幅の限度を超える名前を、途中までにして「…」を付ける
+fn shortened(name: &str) -> String {
+    let fits = |t: &str| typeset::width(MIN_TEXT, false, t) <= LONGEST_NAME;
+    if fits(name) {
+        return name.to_string();
+    }
+    let mut ends = name.char_indices().rev().map(|(i, _)| format!("{}…", &name[..i]));
+    ends.find(|t| fits(t)).unwrap_or_default()
+}
+
 /// 高さを示す線の名前。数える範囲の下端は、その階の床の高さの名前から「2FL +1350」のように書く
 fn level_names(p: &Projection, floors: &[Level]) -> Vec<(f64, String)> {
     let excluded = bd_wood::EXCLUDED_HEIGHT;
     let limits = p.bottoms.iter().filter_map(|z| {
         let floor = floors.iter().find(|l| (l.z.0 + excluded - z.0).abs() < 0.01)?;
-        Some((z.0, format!("{} +{excluded}", floor.name)))
+        Some((z.0, format!("{} +{excluded}", shortened(&floor.name))))
     });
-    limits.chain(floors.iter().map(|l| (l.z.0, l.name.clone()))).collect()
+    limits.chain(floors.iter().map(|l| (l.z.0, shortened(&l.name)))).collect()
 }
 
 /// 図の右の余白。厚みの文字が入る
@@ -218,6 +230,14 @@ fn above(polygon: &[[f64; 2]], limit: f64) -> Vec<[f64; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_level_names_are_cut_short() {
+        assert_eq!(shortened("2FL"), "2FL");
+        let cut = shortened("２階の床の仕上げ面(フローリング15mm張り、下地合板24mmの上に直張り)");
+        assert!(cut.starts_with("２階の床") && cut.ends_with('…'), "{cut}");
+        assert!(typeset::width(MIN_TEXT, false, &cut) <= LONGEST_NAME);
+    }
 
     #[test]
     fn a_polygon_is_cut_at_the_height() {
