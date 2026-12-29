@@ -23,7 +23,7 @@ const CORRECTION: Source =
 const CONNECTION: Source = Source {
     title: "平12建告1460号 表三、同マニュアル 55頁(N値の区分)、105頁 表3-16(必要耐力)",
     checked_on: "2026-12-27",
-    unverified: "",
+    unverified: "区分と必要耐力はマニュアルで確認。令和6年の改正の後の告示の本文は未確認",
 };
 const MULTIPLIER: Source = Source {
     title: "国住指第425号(令和7年3月17日)5頁(接合部は実態上の倍率のみで検証)、国土交通省 改正説明資料(令和6年6月27日)38頁(筋かいは αh で低減した倍率)",
