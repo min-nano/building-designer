@@ -19,8 +19,8 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Area, Building, Direction, EPS_MM, FloorRole, GridLine, LATER_AMENDMENT, MemberRole, STOREY_HEIGHTS,
-    Source, Wall, WallCombination, WallSpec, WindArea,
+    Area, Building, Direction, EPS_MM, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole,
+    STOREY_HEIGHTS, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
 };
 use serde::Serialize;
 
@@ -873,6 +873,19 @@ fn assumptions(
     if !diagonals.is_empty() {
         v.push(format!("斜材 {diagonals} は、存在壁量に算入せず、図にも描いていません。"));
     }
+    // 告示の壁の仕様が丸い柱にも使えるかは確かめていない。倍率を黙って変えず、設計者に知らせる
+    let on_round = |w: &&Wall| {
+        let mut columns = b.columns_between([w.bottom.z, w.top.z]);
+        columns.any(|c| is_round(c) && on_segment(c.from.at, w.from, w.to))
+    };
+    let on_round = b.walls.iter().filter(|w| !uncounted.contains(&w.id)).filter(on_round);
+    let on_round: Vec<&str> = on_round.map(|w| w.id.as_str()).collect();
+    if !on_round.is_empty() {
+        v.push(format!(
+            "壁 {} は、断面が円の柱に取り付きます。倍率は四角い柱のときと同じ値です。丸い柱に、告示の仕様どおり壁を留め付けられるかは確かめていません。",
+            on_round.join("、")
+        ));
+    }
     v.extend(seismic::assumptions(b));
     let overhang = Area::of([&b.indoor(1), &b.indoor(0)], |[here, below]| here && !below);
     if !overhang.is_empty() {
@@ -908,6 +921,11 @@ fn assumptions(
         ));
     }
     v
+}
+
+/// 断面が円か
+fn is_round(m: &Member) -> bool {
+    matches!(m.section.shape, SectionShape::Circle { .. })
 }
 
 #[cfg(test)]

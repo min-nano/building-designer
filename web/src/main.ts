@@ -1,6 +1,6 @@
 import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Bar, Connection, Files, Joints, Place } from './types';
+import type { Aggregation, Analysis, Bar, Connection, Files, Joints, Place, Section } from './types';
 import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -111,7 +111,7 @@ function drawMember() {
   if (!analysis.building) return; // 誤りがある間は直前の表示を残す
   box.hidden = !bar;
   if (!bar) { selected = null; return; }
-  const id = bar.id, size = bar.table !== 'walls';
+  const id = bar.id;
   const row = bar.table === 'walls' ? analysis.wall_quantity?.walls.flat().find((w) => w.id === id) : undefined;
   const parts: Node[] = [el('h2', {}, `${bar.kind in KIND ? KIND[bar.kind as keyof typeof KIND] : bar.name} ${id}`)];
   if (row) {
@@ -131,21 +131,18 @@ function drawMember() {
     select.onchange = () => change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'spec'], JSON.stringify(select.value)) });
     parts.push(el('div', { className: 'size' }, el('label', {}, '仕様', select)));
   }
-  if (size) {
-    const names = bar.start[0] === bar.end[0] && bar.start[1] === bar.end[1] ? ['X', 'Y'] : ['幅', 'せい'], now = [bar.width, bar.depth];
-    const inputs = names.map((n, i) => el('input', { id: `size${i}`, type: 'number', step: 15, value: String(now[i]), inputMode: 'numeric' }) as HTMLInputElement);
-    const apply = () => {
-      if (inputs.some((i) => !Number.isFinite(i.valueAsNumber))) return;
-      const value = `[${inputs.map((i) => i.valueAsNumber).join(', ')}]`;
-      change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'size'], value) });
-    };
-    for (const i of inputs) i.onchange = apply;
-    parts.push(el('div', { className: 'size' }, ...names.flatMap((n, i) => [el('label', {}, n, inputs[i]!)]), 'mm'));
+  if (bar.section) {
+    const now = bar.section.id, names = bar.start[0] === bar.end[0] && bar.start[1] === bar.end[1] ? ['X', 'Y'] : ['幅', 'せい'];
+    const text = (s: Section) => s.shape === 'circle' ? `直径 ${s.diameter}` : `${names[0]} ${s.width} × ${names[1]} ${s.depth}`;
+    const select = el('select', { id: 'section' }, ...analysis.building.sections.map((s) =>
+      el('option', { value: s.id, selected: s.id === now }, `${s.id}(${text(s)} mm)`))) as HTMLSelectElement;
+    select.onchange = () => change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'section'], JSON.stringify(select.value)) });
+    parts.push(el('div', { className: 'size' }, el('label', {}, '断面', select)));
   }
   parts.push(el('button', { onclick: () => goto(bar.file, bar.line) }, '入力の行を開く'));
   const focused = document.activeElement?.id;
   box.replaceChildren(...parts);
-  if (focused === 'spec' || focused?.startsWith('size')) document.getElementById(focused)?.focus();
+  if (focused === 'spec' || focused === 'section') document.getElementById(focused)?.focus();
 }
 
 // ---- 重さの集計の仕方 ----

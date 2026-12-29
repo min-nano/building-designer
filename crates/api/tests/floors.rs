@@ -229,7 +229,8 @@ fn a_table_is_needed_only_for_the_chosen_aggregation() {
         let mut f = sample();
         let t = f.get_mut("project.toml").unwrap();
         let start = t.find(&format!("[loads.{table}")).unwrap();
-        let next = if table == "actual" { "# 長方形と仮定するとき" } else { "# 壁の仕様" };
+        let next =
+            if table == "actual" { "# 長方形と仮定するとき" } else { "# 柱と横架材の断面" };
         let end = start + t[start..].find(next).unwrap();
         t.replace_range(start..end, "");
         *t = t.replace("aggregation = \"actual\"", &format!("aggregation = \"{chosen}\""));

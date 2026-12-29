@@ -6,7 +6,7 @@
 mod step;
 
 use bd_model::shape::{Bar, Kind, Vec3, add, bars, cross, length, sub, unit, wall_frame};
-use bd_model::{Building, area};
+use bd_model::{Building, SectionShape, area};
 use std::collections::BTreeMap;
 use step::{Lines, Ref, list, real, reals, text};
 use uuid::Uuid;
@@ -99,6 +99,12 @@ impl Writer {
         let p = self.lines.push("IFCCARTESIANPOINT((0.0,0.0))");
         let a = self.lines.push(format!("IFCAXIS2PLACEMENT2D({p},$)"));
         self.lines.push(format!("IFCRECTANGLEPROFILEDEF(.AREA.,$,{a},{},{})", real(x), real(y)))
+    }
+
+    fn circle(&mut self, diameter: f64) -> Ref {
+        let p = self.lines.push("IFCCARTESIANPOINT((0.0,0.0))");
+        let a = self.lines.push(format!("IFCAXIS2PLACEMENT2D({p},$)"));
+        self.lines.push(format!("IFCCIRCLEPROFILEDEF(.AREA.,$,{a},{})", real(diameter / 2.0)))
     }
 
     fn polygon(&mut self, points: &[[f64; 2]]) -> Ref {
@@ -381,7 +387,8 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
     let no = format!("{storey}_{id}");
     let axis = unit(sub(bar.end, bar.start));
     let len = length(sub(bar.end, bar.start));
-    let section = format!("{}×{}", bar.width, bar.depth);
+    let section =
+        bar.section.as_ref().map_or_else(|| format!("{}×{}", bar.width, bar.depth), |s| s.shape.label());
     let dimension = |end: Option<&str>| {
         let mut p = vec![
             ("Width", format!("IFCPOSITIVELENGTHMEASURE({})", real(bar.width))),
@@ -407,7 +414,10 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
     };
     match bar.kind {
         Kind::Column | Kind::Beam | Kind::Diagonal => {
-            let profile = w.rectangle(bar.width, bar.depth);
+            let profile = match bar.section.as_ref().map(|s| s.shape) {
+                Some(SectionShape::Circle { diameter }) => w.circle(diameter.0),
+                Some(SectionShape::Rectangle { .. }) | None => w.rectangle(bar.width, bar.depth),
+            };
             e.shape = w.solid(profile, 0.0, len);
             e.placement = w.in_storey(bar.storey, bar.start, axis, cross(bar.up, axis));
             let role = bar.name;

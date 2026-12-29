@@ -197,7 +197,7 @@ fn wrong_offsets_are_reported() {
 [members.G9]
 role = "床大梁"
 alignment = "top"
-size = [120, 120]
+section = "120x120"
 to = ["X3", "Y5", "2F梁"]
 [members.G9.from.at]
 x = "X3"

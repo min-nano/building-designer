@@ -2,7 +2,7 @@
 //!
 //! 倍率は、存在壁量で使う上限(7)をかける前の、実際の和を使う。上限をかけると引抜き力を小さく見積もる。
 
-use crate::{Stop, TOLERANCE, WallRow, line_label};
+use crate::{Stop, TOLERANCE, WallRow, is_round, line_label};
 use bd_model::shape::placement;
 use bd_model::wall::{Brace, BraceClass};
 use bd_model::{
@@ -246,7 +246,7 @@ fn beams(b: &Building, layer: usize) -> impl Iterator<Item = (&Member, f64)> {
     let beams = b.members.iter().filter(|m| matches!(m.role, MemberRole::Beam(_)) && m.is_horizontal());
     beams
         .map(|m| {
-            let rise = if m.alignment == Alignment::Center { m.size[1].0 / 2.0 } else { 0.0 };
+            let rise = if m.alignment == Alignment::Center { m.size()[1].0 / 2.0 } else { 0.0 };
             (m, m.from.height.z.0 + rise)
         })
         .filter(move |(_, top)| low.0 - EPS_MM < *top && *top < high.0 + EPS_MM)
@@ -260,7 +260,7 @@ fn beams_at(b: &Building, layer: usize, p: Point) -> impl Iterator<Item = [f64; 
         // 柱の芯が、横架材の両端の間にあり、横架材の線の上にある
         (ax * by - ay * bx).abs() < EPS_MM * length && ax.hypot(ay) + bx.hypot(by) < length + EPS_MM
     };
-    beams(b, layer).filter(move |(m, _)| is_on(m)).map(|(m, top)| [top - m.size[1].0, top])
+    beams(b, layer).filter(move |(m, _)| is_on(m)).map(|(m, top)| [top - m.size()[1].0, top])
 }
 
 /// 柱の端が、横架材の下端から天端までの間にあるか
@@ -469,7 +469,7 @@ fn supports(b: &Building, posts: &[Post], upper: &Post, direction: Direction) ->
         .filter_map(|(m, top)| {
             let ((a, p), (b, q)) = (split(direction, m.from.at), split(direction, m.to.at));
             let is_on = (p - across).abs() < EPS_MM && (q - across).abs() < EPS_MM;
-            is_on.then_some(([a.min(b), a.max(b)], [top - m.size[1].0, top]))
+            is_on.then_some(([a.min(b), a.max(b)], [top - m.size()[1].0, top]))
         })
         .collect();
     // 柱の下端が載る梁の天端
@@ -715,6 +715,16 @@ fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>
         "柱のまわりの4か所のうち、屋内が1か所だけの柱を出隅とみなしています。まわりに1階の屋内がない1階の柱(ポーチの柱など)は、2階の屋内で同じように決めています。1階の柱のまわりのどこかが2階の屋内(吹抜けを含む)の下なら、上に2階があるとみなしています。".into(),
         "選んだ接合方法は必要な最低の仕様です。実際に使う金物の耐力、樹種、取付けの条件と、基礎のアンカーボルトは確かめていません。".into(),
     ];
+    // 壁が付かず、上の階の引抜き力を受けるだけの柱も含める
+    let is_joined = |m: &&Member| columns.iter().flatten().any(|c| c.columns.contains(&m.id));
+    let round = b.members.iter().filter(|m| is_round(m)).filter(is_joined);
+    let round: Vec<&str> = round.map(|m| m.id.as_str()).collect();
+    if !round.is_empty() {
+        v.push(format!(
+            "柱 {} は、断面が円です。接合方法は四角い柱のときと同じように選んでいます。丸い柱に、柱頭・柱脚の金物を留め付けられるかは確かめていません。",
+            round.join("、")
+        ));
+    }
     let is_offset = |id: &String| {
         !posts[0].iter().any(|p| posts[1].iter().any(|u| u.ids().contains(id) && carries(b, p, u)))
     };

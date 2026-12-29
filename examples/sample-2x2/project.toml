@@ -48,6 +48,15 @@ live = 0.60                # P1 積載(地震用)。床面積あたり
 x = { X1 = 0, X2 = 910, X3 = 1820, X4 = 2730, X5 = 3640 }
 y = { Y1 = 0, Y2 = 910, Y3 = 1820, Y4 = 2730, Y5 = 3640 }
 
+# 柱と横架材の断面。名前を付けて並べ、members から section で選ぶ。shape は形で、circle(丸太)なら diameter に直径を書く。
+# width と depth は、鉛直な部材では X方向とY方向、ほかでは幅とせい。単位は mm
+[sections]
+120x120 = { shape = "rectangle", width = 120, depth = 120 }
+120x180 = { shape = "rectangle", width = 120, depth = 180 }
+120x210 = { shape = "rectangle", width = 120, depth = 210 }
+120x240 = { shape = "rectangle", width = 120, depth = 240 }
+120x270 = { shape = "rectangle", width = 120, depth = 270 }
+
 # 壁の仕様。面材1面、筋かい1組ごとに分け、walls で重ねて配置する。A、B、… は図に書く符号
 [wall_specs]
 A = { type = "plywood", mount = "outset", thickness = 9, nail = "N50", spacing = [150, 150] }  # outset は大壁、inset は真壁。間隔は外周、その他
@@ -83,40 +92,40 @@ RFL = { height = 6022 }                   # 小屋の横架材(軒桁、小屋�
 # alignment は、両端を結ぶ線が断面のどこを通るか。top は天端
 [members]
 # 1階から立つ柱と土台
-C1 = { role = "柱", from = ["X1", "Y1", "1F土台"], to = ["X1", "Y1", "RFL"], size = [120, 120] }
-C2 = { role = "柱", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y1", "RFL"], size = [120, 120] }
-C3 = { role = "柱", from = ["X5", "Y5", "1F土台"], to = ["X5", "Y5", "RFL"], size = [120, 120] }
-C4 = { role = "柱", from = ["X1", "Y5", "1F土台"], to = ["X1", "Y5", "RFL"], size = [120, 120] }
-C5 = { role = "柱", from = ["X2", "Y1", "1F土台"], to = ["X2", "Y1", "2F梁"], size = [120, 120] }
-C6 = { role = "柱", from = ["X4", "Y1", "1F土台"], to = ["X4", "Y1", "2F梁"], size = [120, 120] }
-C7 = { role = "柱", from = ["X2", "Y5", "1F土台"], to = ["X2", "Y5", "2F梁"], size = [120, 120] }
-C8 = { role = "柱", from = ["X4", "Y5", "1F土台"], to = ["X4", "Y5", "2F梁"], size = [120, 120] }
-C9 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], size = [120, 120] }
-C10 = { role = "柱", from = ["X5", "Y2", "1F土台"], to = ["X5", "Y2", "2F梁"], size = [120, 120] }
-C11 = { role = "柱", from = ["X5", "Y4", "1F土台"], to = ["X5", "Y4", "2F梁"], size = [120, 120] }
-D1 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X5", "Y1", "1F土台"], alignment = "top", size = [120, 120] }
-D2 = { role = "土台", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y5", "1F土台"], alignment = "top", size = [120, 120] }
-D3 = { role = "土台", from = ["X1", "Y5", "1F土台"], to = ["X5", "Y5", "1F土台"], alignment = "top", size = [120, 120] }
-D4 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X1", "Y5", "1F土台"], alignment = "top", size = [120, 120] }
+C1 = { role = "柱", from = ["X1", "Y1", "1F土台"], to = ["X1", "Y1", "RFL"], section = "120x120" }
+C2 = { role = "柱", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y1", "RFL"], section = "120x120" }
+C3 = { role = "柱", from = ["X5", "Y5", "1F土台"], to = ["X5", "Y5", "RFL"], section = "120x120" }
+C4 = { role = "柱", from = ["X1", "Y5", "1F土台"], to = ["X1", "Y5", "RFL"], section = "120x120" }
+C5 = { role = "柱", from = ["X2", "Y1", "1F土台"], to = ["X2", "Y1", "2F梁"], section = "120x120" }
+C6 = { role = "柱", from = ["X4", "Y1", "1F土台"], to = ["X4", "Y1", "2F梁"], section = "120x120" }
+C7 = { role = "柱", from = ["X2", "Y5", "1F土台"], to = ["X2", "Y5", "2F梁"], section = "120x120" }
+C8 = { role = "柱", from = ["X4", "Y5", "1F土台"], to = ["X4", "Y5", "2F梁"], section = "120x120" }
+C9 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], section = "120x120" }
+C10 = { role = "柱", from = ["X5", "Y2", "1F土台"], to = ["X5", "Y2", "2F梁"], section = "120x120" }
+C11 = { role = "柱", from = ["X5", "Y4", "1F土台"], to = ["X5", "Y4", "2F梁"], section = "120x120" }
+D1 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X5", "Y1", "1F土台"], alignment = "top", section = "120x120" }
+D2 = { role = "土台", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y5", "1F土台"], alignment = "top", section = "120x120" }
+D3 = { role = "土台", from = ["X1", "Y5", "1F土台"], to = ["X5", "Y5", "1F土台"], alignment = "top", section = "120x120" }
+D4 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X1", "Y5", "1F土台"], alignment = "top", section = "120x120" }
 # 2階から立つ柱と床梁
-C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2", "Y1", "RFL"], size = [120, 120] }
-C26 = { role = "柱", from = ["X4", "Y1", "2F梁"], to = ["X4", "Y1", "RFL"], size = [120, 120] }
-C27 = { role = "柱", from = ["X2", "Y5", "2F梁"], to = ["X2", "Y5", "RFL"], size = [120, 120] }
-C28 = { role = "柱", from = ["X4", "Y5", "2F梁"], to = ["X4", "Y5", "RFL"], size = [120, 120] }
-C29 = { role = "柱", from = ["X1", "Y3", "2F梁"], to = ["X1", "Y3", "RFL"], size = [120, 120] }
-C30 = { role = "柱", from = ["X5", "Y2", "2F梁"], to = ["X5", "Y2", "RFL"], size = [120, 120] }
-C31 = { role = "柱", from = ["X5", "Y4", "2F梁"], to = ["X5", "Y4", "RFL"], size = [120, 120] }
-G1 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y1", "2F梁"], alignment = "top", size = [120, 240] }
-G2 = { role = "胴差", from = ["X5", "Y1", "2F梁"], to = ["X5", "Y5", "2F梁"], alignment = "top", size = [120, 180] }
-G3 = { role = "胴差", from = ["X1", "Y5", "2F梁"], to = ["X5", "Y5", "2F梁"], alignment = "top", size = [120, 240] }
-G4 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X1", "Y5", "2F梁"], alignment = "top", size = [120, 180] }
-G5 = { role = "床大梁", from = ["X3", "Y1", "2F梁"], to = ["X3", "Y5", "2F梁"], alignment = "top", size = [120, 270] }
+C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2", "Y1", "RFL"], section = "120x120" }
+C26 = { role = "柱", from = ["X4", "Y1", "2F梁"], to = ["X4", "Y1", "RFL"], section = "120x120" }
+C27 = { role = "柱", from = ["X2", "Y5", "2F梁"], to = ["X2", "Y5", "RFL"], section = "120x120" }
+C28 = { role = "柱", from = ["X4", "Y5", "2F梁"], to = ["X4", "Y5", "RFL"], section = "120x120" }
+C29 = { role = "柱", from = ["X1", "Y3", "2F梁"], to = ["X1", "Y3", "RFL"], section = "120x120" }
+C30 = { role = "柱", from = ["X5", "Y2", "2F梁"], to = ["X5", "Y2", "RFL"], section = "120x120" }
+C31 = { role = "柱", from = ["X5", "Y4", "2F梁"], to = ["X5", "Y4", "RFL"], section = "120x120" }
+G1 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y1", "2F梁"], alignment = "top", section = "120x240" }
+G2 = { role = "胴差", from = ["X5", "Y1", "2F梁"], to = ["X5", "Y5", "2F梁"], alignment = "top", section = "120x180" }
+G3 = { role = "胴差", from = ["X1", "Y5", "2F梁"], to = ["X5", "Y5", "2F梁"], alignment = "top", section = "120x240" }
+G4 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X1", "Y5", "2F梁"], alignment = "top", section = "120x180" }
+G5 = { role = "床大梁", from = ["X3", "Y1", "2F梁"], to = ["X3", "Y5", "2F梁"], alignment = "top", section = "120x270" }
 # 小屋の横架材
-R1 = { role = "軒桁", from = ["X1", "Y1", "RFL"], to = ["X5", "Y1", "RFL"], alignment = "top", size = [120, 180] }
-R2 = { role = "小屋梁", from = ["X5", "Y1", "RFL"], to = ["X5", "Y5", "RFL"], alignment = "top", size = [120, 180] }
-R3 = { role = "軒桁", from = ["X1", "Y5", "RFL"], to = ["X5", "Y5", "RFL"], alignment = "top", size = [120, 180] }
-R4 = { role = "小屋梁", from = ["X1", "Y1", "RFL"], to = ["X1", "Y5", "RFL"], alignment = "top", size = [120, 180] }
-R5 = { role = "小屋梁", from = ["X3", "Y1", "RFL"], to = ["X3", "Y5", "RFL"], alignment = "top", size = [120, 210] }
+R1 = { role = "軒桁", from = ["X1", "Y1", "RFL"], to = ["X5", "Y1", "RFL"], alignment = "top", section = "120x180" }
+R2 = { role = "小屋梁", from = ["X5", "Y1", "RFL"], to = ["X5", "Y5", "RFL"], alignment = "top", section = "120x180" }
+R3 = { role = "軒桁", from = ["X1", "Y5", "RFL"], to = ["X5", "Y5", "RFL"], alignment = "top", section = "120x180" }
+R4 = { role = "小屋梁", from = ["X1", "Y1", "RFL"], to = ["X1", "Y5", "RFL"], alignment = "top", section = "120x180" }
+R5 = { role = "小屋梁", from = ["X3", "Y1", "RFL"], to = ["X3", "Y5", "RFL"], alignment = "top", section = "120x210" }
 
 [walls]
 W1 = { spec = "A", from = ["X1", "Y1"], to = ["X2", "Y1"], bottom = "1F土台", top = "2F梁", side = "-Y" }

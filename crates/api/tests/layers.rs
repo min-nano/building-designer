@@ -252,7 +252,7 @@ fn boundary(walls: &str) -> Files {
     let mut f = split_level();
     let column = |id: &str, y: &str| {
         format!(
-            r#"{id} = {{ role = "柱", from = ["X3", "{y}", "1F土台"], to = ["X3", "{y}", "RFL"], size = [120, 120] }}"#
+            r#"{id} = {{ role = "柱", from = ["X3", "{y}", "1F土台"], to = ["X3", "{y}", "RFL"], section = "120x120" }}"#
         )
     };
     let columns = format!("[members]\n{}\n{}\n", column("P1", "Y1"), column("P2", "Y3"));
@@ -419,13 +419,13 @@ fn columns_are_drawn_from_the_floor_at_their_place() {
         })
     };
     // 低い側の2階の床から 105 mm 上げた柱は、2階だけに描く
-    let short = r#"P1 = { role = "柱", from = { at = ["X2", "Y3", "2F梁"], offset = [0, 0, 105] }, to = ["X2", "Y3", "RFL"], size = [120, 120] }"#;
+    let short = r#"P1 = { role = "柱", from = { at = ["X2", "Y3", "2F梁"], offset = [0, 0, 105] }, to = ["X2", "Y3", "RFL"], section = "120x120" }"#;
     assert_eq!(on_plan(short), [vec![], vec![[910.0, 1820.0]]]);
     // 高い側の2階の床の少し下で止まる柱は、1階だけに描く
-    let low = r#"P1 = { role = "柱", from = ["X4", "Y3", "1F段差"], to = { at = ["X4", "Y3", "2F段差"], offset = [0, 0, -105] }, size = [120, 120] }"#;
+    let low = r#"P1 = { role = "柱", from = ["X4", "Y3", "1F段差"], to = { at = ["X4", "Y3", "2F段差"], offset = [0, 0, -105] }, section = "120x120" }"#;
     assert_eq!(on_plan(low), [vec![[2730.0, 1820.0]], vec![]]);
     // 傾いた通し柱は、2階の図では高い側の床(4722)の位置。1922 から 7400 までに 547.8 mm 傾く
-    let leaning = r#"P1 = { role = "柱", from = ["X4", "Y3", "1F段差"], to = { at = ["X4", "Y3", "RFL"], offset = [547.8, 0, 0] }, alignment = "center", size = [120, 120] }"#;
+    let leaning = r#"P1 = { role = "柱", from = ["X4", "Y3", "1F段差"], to = { at = ["X4", "Y3", "RFL"], offset = [547.8, 0, 0] }, alignment = "center", section = "120x120" }"#;
     let [first, second] = on_plan(leaning);
     assert_eq!(first, [[2730.0, 1820.0]]);
     assert!((second[0][0] - 3010.0).abs() < 1e-6, "{second:?}");
@@ -440,7 +440,7 @@ fn columns_are_drawn_from_the_floor_at_their_place() {
     let [_, second] = on_plan(&between);
     assert!((second[0][0] - 1820.0).abs() < 1e-6, "{second:?}");
     // 低い側の2階の床を通り抜け、高い側の2階の床の下で止まる
-    let through = r#"P1 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = { at = ["X3", "Y3", "1F土台"], offset = [110, 0, 3478] }, alignment = "center", size = [120, 120] }"#;
+    let through = r#"P1 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = { at = ["X3", "Y3", "1F土台"], offset = [110, 0, 3478] }, alignment = "center", section = "120x120" }"#;
     let [_, second] = on_plan(through);
     assert!((second[0][0] - 1930.0 * 2800.0 / 3478.0).abs() < 1e-6, "{second:?}");
 }
@@ -644,7 +644,7 @@ fn a_leaning_column_under_a_lean_to_stays_in_its_storey() {
     // 梁の天端まで届く柱と、その 105 mm 下で止まる柱
     for (level, z) in [("2F梁", 0), ("2F梁", -105), ("2FL", -133)] {
         let leaning = format!(
-            r#"P1 = {{ role = "柱", from = ["X4", "Y3", "1F土台"], to = {{ at = ["X4", "Y3", "{level}"], offset = [200, 0, {z}] }}, alignment = "center", size = [120, 120] }}"#
+            r#"P1 = {{ role = "柱", from = ["X4", "Y3", "1F土台"], to = {{ at = ["X4", "Y3", "{level}"], offset = [200, 0, {z}] }}, alignment = "center", section = "120x120" }}"#
         );
         let vertical = leaning.replace("[200, 0,", "[0, 0,").replace(r#"alignment = "center", "#, "");
         for column in [leaning, vertical] {
@@ -872,7 +872,7 @@ fn a_post_within_a_step_is_drawn_once() {
     let [first, second] = count(&f);
     for (low, high) in [("1F土台", "1F段差"), ("2F梁", "2F段差")] {
         let post = format!(
-            r#"P1 = {{ role = "柱", from = ["X3", "Y3", "{low}"], to = ["X3", "Y3", "{high}"], size = [120, 120] }}"#
+            r#"P1 = {{ role = "柱", from = ["X3", "Y3", "{low}"], to = ["X3", "Y3", "{high}"], section = "120x120" }}"#
         );
         let mut f = f.clone();
         replace(&mut f, "floor-2.toml", "[members]\n", &format!("[members]\n{post}\n"));

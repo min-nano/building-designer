@@ -10,7 +10,7 @@ pub use typeset::Error;
 use bd_model::seismic::{ActualLoads, Weights};
 use bd_model::units::KnPerM2;
 use bd_model::wall::Reduction;
-use bd_model::{Building, Direction, LineWidth, input_hash};
+use bd_model::{Building, Direction, LineWidth, SectionShape, input_hash};
 use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
 use std::fmt::Write;
 use typeset::{math, text};
@@ -175,10 +175,13 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     wind_quantity(s, b, w, &wind)?;
 
     writeln!(s, "#pagebreak(weak: true)\n= 存在壁量\n")?;
+    let is_round = |shape| matches!(shape, SectionShape::Circle { .. });
+    let has_round = (0..2).any(|i| b.columns_on_plan(i).any(|(_, shape)| is_round(shape)));
+    let columns = if has_round { "四角と丸" } else { "四角" };
     writeln!(
         s,
         "壁量 = 倍率 × 壁の長さ。X方向の壁は Y通りごとに図の右へ、Y方向の壁は X通りごとに図の上へ集計します。\
-         赤い形が耐力壁、対角線入りの四角が柱、薄い茶色が床で、寸法の単位は [mm]、文字は下の表の符号です。A+B のように並ぶ所は、要素が重なっていて、倍率を足します。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
+         赤い形が耐力壁、対角線入りの{columns}が柱、薄い茶色が床で、寸法の単位は [mm]、文字は下の表の符号です。A+B のように並ぶ所は、要素が重なっていて、倍率を足します。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
     )?;
     specs(s, b, w, scale)?;
     for i in [0, 1] {
@@ -633,8 +636,8 @@ Z2 = { spec = "A", from = ["X2", "Y2"], to = ["X4", "Y2"], bottom = "2F梁", top
             (
                 "[members]\n",
                 r#"[members]
-P1 = { role = "柱", from = ["X2", "Y2", "2F梁"], to = ["X2", "Y2", "RFL"], size = [120, 120] }
-P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], size = [120, 120] }
+P1 = { role = "柱", from = ["X2", "Y2", "2F梁"], to = ["X2", "Y2", "RFL"], section = "120x120" }
+P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], section = "120x120" }
 "#,
             ),
         ] {
@@ -685,6 +688,26 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], siz
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
+    /// 円の柱は丸で描き、図の説明にも書く。壁の符号の見本の柱は四角のまま
+    #[test]
+    fn a_round_column_is_drawn_as_a_circle() {
+        let before = body(&sample());
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let row = r#"to = ["X2", "Y5", "2F梁"], section = "#;
+        assert_eq!(t.matches(&format!("{row}\"120x120\"")).count(), 1);
+        *t = t
+            .replace(&format!("{row}\"120x120\""), &format!("{row}\"丸太\""))
+            .replace("[sections]\n", "[sections]\n\"丸太\" = { shape = \"circle\", diameter = 120 }\n");
+        let after = body(&f);
+        let posts = |s: &str| s.matches("mm, fill: white, stroke:").count();
+        // 存在壁量の図と、接合部の図に1つずつ
+        assert_eq!(posts(&after), posts(&before) + 2);
+        assert!(before.contains("対角線入りの四角が柱") && after.contains("対角線入りの四角と丸が柱"));
+        let (_, warnings) = typeset::typeset(after).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
     #[test]
     fn crowded_lines_fit_on_the_page() {
         // 近い位置に壁の列が何本もあり、行をずらして並べる建物
@@ -696,7 +719,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], siz
                 let x = 200 + i * 130;
                 for (n, y) in [(0, "Y2"), (1, "Y3")] {
                     columns += &format!(
-                        "P{i}_{n} = {{ role = \"柱\", from = [\"X1\", \"{y}\", \"1F土台\"], to = [\"X1\", \"{y}\", \"2F梁\"], offset = [{x}, 0, 0], size = [105, 105] }}\n"
+                        "P{i}_{n} = {{ role = \"柱\", from = [\"X1\", \"{y}\", \"1F土台\"], to = [\"X1\", \"{y}\", \"2F梁\"], offset = [{x}, 0, 0], section = \"105x105\" }}\n"
                     );
                 }
                 walls += &format!(
@@ -705,7 +728,11 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], siz
             }
             *t = t
                 .replace("[members]\n", &format!("[members]\n{columns}"))
-                .replace("[walls]\n", &format!("[walls]\n{walls}"));
+                .replace("[walls]\n", &format!("[walls]\n{walls}"))
+                .replace(
+                    "[sections]\n",
+                    "[sections]\n105x105 = { shape = \"rectangle\", width = 105, depth = 105 }\n",
+                );
             f
         };
         let f = crowded(23);

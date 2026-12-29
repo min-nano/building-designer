@@ -44,6 +44,15 @@ inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m の�
 floor = 0.61               # G4 床の自重。床面積あたり
 live = 0.60                # P1 積載(地震用)。床面積あたり
 
+# 柱と横架材の断面。名前を付けて並べ、members から section で選ぶ。shape は形で、circle(丸太)なら diameter に直径を書く。
+# width と depth は、鉛直な部材では X方向とY方向、ほかでは幅とせい。単位は mm
+[sections]
+120x120 = { shape = "rectangle", width = 120, depth = 120 }
+120x180 = { shape = "rectangle", width = 120, depth = 180 }
+120x210 = { shape = "rectangle", width = 120, depth = 210 }
+120x240 = { shape = "rectangle", width = 120, depth = 240 }
+120x270 = { shape = "rectangle", width = 120, depth = 270 }
+
 # 壁の仕様。面材1面、筋かい1組ごとに分け、walls で重ねて配置する。A、B、… は図に書く符号
 [wall_specs]
 A = { type = "plywood", mount = "outset", thickness = 9, nail = "N50", spacing = [150, 150] }  # outset は大壁、inset は真壁。間隔は外周、その他
