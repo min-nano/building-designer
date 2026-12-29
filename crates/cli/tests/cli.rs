@@ -97,9 +97,38 @@ fn calc_tells_the_verdict_by_the_exit_code() {
     let cells: Vec<_> = first.split_whitespace().collect();
     assert_eq!(cells, ["1", "X", "891.4", "1092.0", "1.22", "OK"]);
 
+    // 四分割法の1階Y方向。左 910.0、右 591.5 を、204.4 で割る
+    assert!(
+        o.out
+            .lines()
+            .any(|l| l.split_whitespace().eq(["1", "Y", "4.45", ">", "1.0", "2.89", ">", "1.0", "—", "OK"])),
+        "{}",
+        o.out
+    );
+
     assert!(o.out.contains("柱頭・柱脚の接合方法は、すべて告示の表から選べました。"), "{}", o.out);
 
-    // 接合部が表の範囲を超えても、終了コードは壁量の判定による
+    // 壁量が足りていても、壁が片側に寄っていれば NG にする
+    let dir = edited("calc-unbalanced", |t| {
+        let wall = |id: &str, side: &str| {
+            format!(
+                "{id} = {{ spec = \"A\", from = [\"X5\", \"Y4\"], to = [\"X5\", \"Y5\"], bottom = \"1F土台\", top = \"2F梁\", side = \"{side}\" }}\n"
+            )
+        };
+        let t = t
+            .lines()
+            .filter(|l| !l.starts_with("W21 ") && !l.starts_with("W22 "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        t.replace("[walls]\n", &format!("[walls]\n{}{}", wall("P1", "+X"), wall("P2", "-X")))
+    });
+    let o = run(&["calc", &dir]);
+    assert_eq!(o.code, 1, "{}", o.err);
+    assert!(o.out.lines().skip(1).take(4).all(|l| l.ends_with("OK")), "{}", o.out);
+    assert!(o.out.lines().any(|l| l.starts_with("2  X") && l.ends_with("NG")), "{}", o.out);
+    assert!(o.out.contains("上限 7 をかけない値"), "{}", o.out);
+
+    // 接合部が表の範囲を超えても、終了コードは壁量と壁の配置の判定による
     let dir = edited("calc-joints", |t| {
         let more = r#"Z1 = { spec = "A", from = ["X1", "Y5"], to = ["X2", "Y5"], bottom = "1F土台", top = "2F梁", side = "-Y" }"#;
         t.replace(r#"W9 = { spec = "B""#, r#"W9 = { spec = "C""#)

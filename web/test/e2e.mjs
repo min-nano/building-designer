@@ -64,6 +64,11 @@ try {
   assert.match(await page.textContent('#result'), /C27X2 Y5X 0\.65ろ\(3\.4 kN\)へ\(10\.0 kN\)/);
   assert.doesNotMatch(await page.textContent('#result'), /選べない柱/);
 
+  // 四分割法は、側端部分ごとに1行で、壁率比と判定を添える。1階Y方向は 910.0 と 591.5 cm
+  const balance = () => page.locator('#balance tbody tr').evaluateAll((rows) => rows.map((r) => [...r.cells].map((c) => c.textContent)));
+  assert.deepEqual((await balance()).slice(2, 4), [
+    ['1階 Y', 'X1側', '204.4', '910.0', '4.45 > 1.0', '—', 'OK'], ['', 'X5側', '204.4', '591.5', '2.89 > 1.0', '', '']]);
+
   // 描いた画面が背景だけではないこと
   const countColors = () => page.evaluate(() => {
     const c = document.getElementById('canvas'), x = new OffscreenCanvas(c.width, c.height).getContext('2d');
@@ -117,6 +122,14 @@ try {
   assert.match(await page.evaluate(() => window.app.files()['project.toml']), /W1 = \{ spec = "D", from = \["X1", "Y1"\], to = \["X2", "Y1"\], bottom = "1F土台", top = "2F梁", side = "-Y" \}/);
   assert.match(await page.textContent('#result table'), /1201\.2/); // 1092 + 91×(3.7−2.5)
   await shot(page, 'wall');
+
+  // 壁量が足りていても、壁が片側に寄っていれば知らせる。倍率の和が 7 を超える所は、上限をかけない値でも確かめる
+  const extra = ['+X', '-X'].map((side, i) => `P${i} = { spec = "A", from = ["X5", "Y4"], to = ["X5", "Y5"], bottom = "1F土台", top = "2F梁", side = "${side}" }\n`);
+  await page.fill('#text', start.replace(/^W2[12] .*\n/gm, '').replace('[walls]\n', `[walls]\n${extra.join('')}`));
+  assert.deepEqual(await page.locator('#result h2').allTextContents(), ['壁量は足りています', '壁の配置が偏っています(2階X方向)']);
+  const rows = await balance();
+  assert.deepEqual(rows.map((r) => r[0]).filter(Boolean), ['1階 X', '1階 Y', '1階 Y(倍率の上限なし)', '2階 X', '2階 Y']);
+  assert.deepEqual(rows.slice(6, 8).map((r) => r.slice(3)), [['455.0', '4.04', '0.00 < 0.5', 'NG'], ['0.0', '0.00', '', '']]);
   await page.fill('#text', start);
 
   // 斜めの部材は、同じ形でも role で呼び名が変わる
@@ -196,7 +209,7 @@ try {
   assert.equal(await page.inputValue('#aggregation'), 'actual');
   await page.selectOption('#aggregation', 'rectangle');
   assert.equal(await page.inputValue('#text'), start.replace('aggregation = "actual"', 'aggregation = "rectangle"'));
-  assert.match(await page.textContent('#step-lw-1 summary'), /1階 床面積あたりの必要壁量 Lwi\d+ \[cm\/m²\]/);
+  assert.match(await page.textContent('#step-lw-1 summary'), /1階 単位面積あたりの必要壁量 Lwi\d+ \[cm\/m²\]/);
   await shot(page, 'rectangle');
   assert.equal(await page.locator('#surface-loads').count(), 0); // 面ごとの荷重は使わない
   await page.selectOption('#aggregation', 'actual');
@@ -302,6 +315,21 @@ try {
   await page.fill('#text', `${bare}${outer}${hipped.replace(/^R00 .*\n/m, '')}`);
   await page.waitForFunction(() => /RF[^R]*13\.25開いている/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#problems'), /surfaces\.RF.*屋外とつながっています/);
+  // 東の半分が平屋の建物。上に2階のない側端部分は、平屋の必要壁量で確かめる。壁量も配置も足りなければ、両方を知らせる
+  const level = (id, role, load, [x0, x1], z) => `${id} = { role = "${role}", dead_load = "${load}",${role === '床' ? '' : ' thickness = 100,'} outline = [["${x0}", "Y1", "${z}"], ["${x1}", "Y1", "${z}"], ["${x1}", "Y5", "${z}"], ["${x0}", "Y5", "${z}"]] }\n`;
+  const [west, east] = [['X1', 'X3'], ['X3', 'X5']];
+  const upstairs = [['X1', 'Y1'], ['X3', 'Y1'], ['X3', 'Y5'], ['X1', 'Y5']];
+  const leanTo = bare.replace(/^(W2\d|F2|RF) .*\n/gm, '')
+    + level('F2', '床', '合板24', west, '2F梁').replace(', outline', ', live_load = "居室", outline') + level('LF', '床', '天井断熱', east, '2F梁') + level('RF', '床', '天井断熱', west, 'RFL')
+    + round.map((p, k) => wall(`E${k}`, p, round[(k + 1) % 4], ['1F土台', '2F梁'])).join('') + upstairs.map((p, k) => wall(`U${k}`, p, upstairs[(k + 1) % 4], ['2F梁', 'RFL'])).join('')
+    + level('LR', '屋根', '瓦屋根', east, '2F梁') + level('RR', '屋根', '瓦屋根', west, 'RFL');
+  await page.fill('#text', leanTo);
+  await page.waitForFunction(() => /平屋の値/.test(document.getElementById('balance')?.textContent));
+  assert.deepEqual((await balance()).map((r) => r[1]), ['Y5側', 'Y1側', 'X1側', 'X5側(平屋の値)', 'Y5側', 'Y1側', 'X1側', 'X3側']);
+  // 建物全体の段と同じ題名なので、どちらの値かを添える
+  assert.match(await page.textContent('#step-side-lw-1 summary'), /^平屋建ての部分 1階 単位面積あたりの必要壁量 Lwi/);
+  assert.match(await page.textContent('#step-lw-1 summary'), /^1階 /);
+  assert.deepEqual(await page.locator('#result h2').allTextContents(), ['壁量が足りません(2階X方向、2階Y方向)', '壁の配置が偏っています(2階X方向、2階Y方向)']);
   await page.fill('#text', bare);
   await page.waitForFunction(() => !/外皮による/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#problems'), /外皮がありません/);

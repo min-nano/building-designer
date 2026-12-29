@@ -5,10 +5,10 @@
 
 use crate::floor_area::{FloorArea, meters};
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
-use bd_model::envelope::{FaceRole, FloorUse};
+use bd_model::envelope::{Enclosure, FaceRole, FloorUse};
 use bd_model::seismic::{ActualLoads, Aggregation, INNER_WALL_HEIGHT, RectangleWeights, Weights};
 use bd_model::units::{KnPerM2, SquareMeter, WallCm};
-use bd_model::{Area, Building, Region, Source, SurfaceLoads};
+use bd_model::{Area, Building, Source, SurfaceLoads, area};
 use serde::Serialize;
 
 const TOOL: Source = Source {
@@ -66,8 +66,12 @@ pub struct SurfaceLoad {
 
 /// 地震力に入る面を、役割と荷重の組ごとにまとめる。役割の順、組が初めて現れた順。長方形と仮定するときは使わないので、空
 pub(crate) fn surface_loads(b: &Building) -> Vec<SurfaceLoad> {
+    b.enclosure.as_ref().map(|found| surface_loads_in(b, found)).unwrap_or_default()
+}
+
+fn surface_loads_in(b: &Building, found: &Enclosure) -> Vec<SurfaceLoad> {
     let mut out: Vec<SurfaceLoad> = Vec::new();
-    let (Weights::Actual(loads), Some(found)) = (&b.loads.weights, &b.enclosure) else { return out };
+    let Weights::Actual(loads) = &b.loads.weights else { return out };
     let mut add = |role, id: &str, of: &SurfaceLoads, tops: [f64; 2], rooms: [f64; 2]| {
         let dead: Vec<String> = of.dead.iter().map(|c| c.id.clone()).collect();
         let live = of.live.as_ref().map(|c| c.id.clone());
@@ -95,7 +99,7 @@ pub(crate) fn surface_loads(b: &Building) -> Vec<SurfaceLoad> {
     for f in &b.floors {
         let here = [0, 1].map(|i| b.layer_of(f.height) == Some(b.storeys[i].upper_layer));
         if here.contains(&true) {
-            let area = Region::from_iter([f.outline.as_slice()]).area().0;
+            let area = area(&f.outline).0;
             // 小屋裏の下の部分は、部屋の床と1枚で書いてあっても小屋梁面なので、積載を除く
             let attic = found
                 .floors
@@ -288,6 +292,119 @@ fn weights_by_surfaces(loads: &[SurfaceLoad], steps: &mut Vec<Step>) -> [f64; 2]
     [w1, w2]
 }
 
+/// 上に2階のない側端部分に、平屋の値を使う根拠
+const ONE_STOREY: &str = "国の確認申請・審査マニュアル(2024年11月 第3版)99頁(下屋は平屋として計算)";
+
+/// 平屋として求めるときの、実荷重の拾い方。告示の Σwi と Afi は「当該階」の値なので、側端部分の範囲には限らない
+const ONE_STOREY_FACES: Source = Source {
+    title: ONE_STOREY,
+    checked_on: "2026-12-29",
+    unverified: "2階の床と壁の重さを除き、2階の上の屋根などの重さを1階に載せることは、この資料に記載が見つからず、独自の解釈",
+};
+
+const ONE_STOREY_TOOL: Source = Source {
+    title: "同ツールの平屋建て用と、国の確認申請・審査マニュアル(2024年11月 第3版)99頁",
+    checked_on: "2026-12-27",
+    unverified: "",
+};
+
+/// 長方形と仮定するときの、平屋の必要壁量。屋根と1階の壁の重さは、2階建ての集計と同じ値になる
+fn one_storey_rectangle(co: f64, whole: &[Step]) -> Step {
+    let value = |id: &str| whole.iter().filter(|s| s.id == id).map(|s| s.value).sum::<f64>();
+    let (roof, wall) = (value("roof"), value("wall-1"));
+    let exact = co * (roof + 0.5 * wall) / KN_PER_WALL_CM;
+    let lw = round_up(exact, 1.0);
+    step(
+        "side-lw",
+        "単位面積あたりの必要壁量 Lwi",
+        "Ai·Co·(gr + 0.5·g1)/0.0196 を整数に切り上げ。平屋なので Ai = 1",
+        format!("1×{co}×({roof:.3} + 0.5×{wall:.3})/0.0196 = {exact:.3}"),
+        lw,
+        format!("{lw} [cm/m²]"),
+        ONE_STOREY_TOOL,
+    )
+}
+
+/// 上に2階のない側端部分に使う、階全体を平屋とみなした、単位面積あたりの必要壁量。`whole` は建物全体の段
+pub(crate) fn one_storey(b: &Building, whole: &[Step]) -> (f64, Vec<Step>) {
+    let co = b.standard_shear_coefficient;
+    let (Weights::Actual(loads), Some(found)) = (&b.loads.weights, &b.enclosure) else {
+        let lw = one_storey_rectangle(co, whole);
+        return (lw.value, vec![lw]);
+    };
+    let value = |id: &str| whole.iter().find(|s| s.id == id).map_or(0.0, |s| s.value);
+    let mut steps = Vec::new();
+    let mut add = |id, title, formula, substitution, value: f64, result| {
+        steps.push(step(id, title, formula, substitution, value, result, ONE_STOREY_FACES).on(1));
+        value
+    };
+    let upstairs = b.storeys[0].upper_layer;
+    // 下屋の小屋梁面と屋外床は、2階がなくても残る
+    let floors: Vec<(f64, f64)> = (b.floors.iter().zip(&found.floors))
+        .filter(|(f, _)| b.layer_of(f.height) == Some(upstairs))
+        .map(|(f, s)| (weight(loads, &f.loads).0, s.area(FloorUse::Floor).0))
+        .filter(|(_, a)| *a > 0.0)
+        .collect();
+    let text: Vec<String> = floors.iter().map(|(w, a)| format!("{}×{a:.3}", number(*w))).collect();
+    let floor = floors.iter().map(|(w, a)| w * a).sum();
+    let floor = add(
+        "side-floor",
+        "2階の床の重さ Wf2",
+        "Σ g·(2階の部屋の床の面積)",
+        if text.is_empty() { "0".into() } else { text.join(" + ") },
+        floor,
+        format!("{} [kN]", ceil_text(floor, 2)),
+    );
+    let [top1, top2, walls] = ["top-1", "top-2", "walls-1"].map(value);
+    let top = add(
+        "side-top",
+        "階の上の層に入る重さ Wti",
+        "Wt1 − Wf2 + Wt2。Wt1 と Wt2 は建物全体の値",
+        format!("{top1:.3} − {floor:.3} + {top2:.3}"),
+        top1 - floor + top2,
+        format!("{} [kN]", ceil_text(top1 - floor + top2, 2)),
+    );
+    let weight = top + 0.5 * walls;
+    add(
+        "side-weight",
+        LOADED,
+        "Wti + 0.5·Wwi",
+        format!("{top:.3} + 0.5×{walls:.3}"),
+        weight,
+        format!("{} [kN]", ceil_text(weight, 2)),
+    );
+    // 平屋では、いちばん下の階がいちばん上の階なので、どちらも 1 になる
+    let alpha = add(
+        "side-alpha",
+        "重さの比 αi",
+        "Σwi/Σw1",
+        format!("{weight:.3}/{weight:.3}"),
+        1.0,
+        format!("{:.4}", 1.0),
+    );
+    let period = value("period");
+    let ai = ai(alpha, period);
+    add(
+        "side-ai",
+        "層せん断力分布係数 Ai",
+        "1 + (1/√αi − αi)·2T/(1+3T)",
+        format!("1 + (1/√{alpha:.4} − {alpha:.4})×2×{period:.3}/(1+3×{period:.3})"),
+        ai,
+        ceil_text(ai, 3),
+    );
+    let area = value("area-1");
+    let lw = ai * co * weight / (KN_PER_WALL_CM * area);
+    add(
+        "side-lw",
+        "単位面積あたりの必要壁量 Lwi",
+        "Ai·Co·Σwi/(0.0196·Afi)",
+        format!("{ai:.4}×{co}×{weight:.3}/(0.0196×{area:.3})"),
+        lw,
+        format!("{} [cm/m²]", ceil_text(lw, 2)),
+    );
+    (lw, steps)
+}
+
 /// 面積あたりの重さ。計算機の丸めの端数を除き、小数第4位までで書く
 pub fn number(v: f64) -> String {
     ((v * 1e4).round() / 1e4).to_string()
@@ -388,7 +505,7 @@ fn calculate(
         steps.push(
             step(
                 "lw",
-                "床面積あたりの必要壁量 Lwi",
+                "単位面積あたりの必要壁量 Lwi",
                 formula,
                 substitution,
                 lw,
@@ -614,6 +731,38 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 60);
+    }
+
+    /// 平屋建て用の表計算ツール(ver1.2)に同じ値を入れて得た結果と比べる
+    #[test]
+    fn one_storey_matches_the_published_tool() {
+        let mut count = 0;
+        for line in include_str!("../tests/spreadsheet-one-storey.csv").lines().skip(1) {
+            let c: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+            let kn = |i: usize| KnPerM2(c[i] / 1000.0);
+            let weights = Weights::Rectangle(RectangleWeights {
+                opening_ratio: 0.09,
+                roof: kn(2),
+                solar: kn(3),
+                ceiling_insulation: kn(4),
+                outer_wall: kn(5),
+                wall_insulation: kn(6),
+                window: KnPerM2(0.4),
+                roof_area_ratio: 1.0,
+                inner_wall: KnPerM2(0.2),
+                floor: KnPerM2(0.61),
+                live: KnPerM2(0.6),
+            });
+            // 2階の大きさは、平屋の値に影響しない
+            let storey = |area, height| Storey { area, void: 0.0, height };
+            let storeys = [storey(60.0, c[0]), storey(30.0, 2.7)];
+            let (steps, _) = calculate(&weights, &Default::default(), &[], c[1], storeys, 8.0);
+            let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
+            assert!((value("roof") + 0.5 * value("wall-1") - c[7]).abs() < 1e-9, "{line}");
+            assert_eq!(one_storey_rectangle(c[1], &steps).value, c[8], "{line}");
+            count += 1;
+        }
+        assert_eq!(count, 30);
     }
 
     #[test]

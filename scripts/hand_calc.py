@@ -138,6 +138,38 @@ print("見本の屋根の片面に、積載 0.60 をかける", actual(**SAMPLE,
 print("下屋の建物の屋上で、積載を見込まない", actual(**HALF, wall=(E * 2.8, 10.92 * 2.7), extra=(W * 1.10, 0)))
 
 
+def balance(required: tuple[float, float], existing: tuple[float, float]) -> str:
+    """四分割法。両側の必要壁量と存在壁量 cm から、壁量充足率と壁率比を求める"""
+    a, b = (e / r for e, r in zip(existing, required))
+    ok = min(a, b) > 1 or min(a, b) / max(a, b) >= 0.5
+    return f"必要 {required[0]:.6f} {required[1]:.6f} 充足率 {a:.6f} {b:.6f} 壁率比 {min(a, b) / max(a, b):.6f} {'OK' if ok else 'NG'}"
+
+
+print("以下は四分割法。側端部分は 0.91 m × 3.64 m。(下、上)か(左、右)の順")
+Q = 0.91 * 3.64
+v = actual(**SAMPLE)
+R1, R2 = v["1階 cm"] / S * Q, v["2階 cm"] / S * Q
+PLY, CROSS = 91 * 2.5, 91 * 4.0  # 長さ 0.91 m の面材と、たすき掛けの筋かい
+print("見本 1階 X方向", balance((R1, R1), (2 * PLY, 2 * PLY + 91 * 2.0)))
+print("見本 1階 Y方向", balance((R1, R1), (4 * PLY, PLY + CROSS)))
+print("見本 2階 X方向", balance((R2, R2), (2 * PLY, 2 * PLY)))
+print("見本 2階 Y方向", balance((R2, R2), (2 * PLY, 2 * PLY)))
+print("右のたすき掛けの両面に面材を重ねる。上限 7", balance((R1, R1), (4 * PLY, PLY + 91 * 7)))
+print("同じ所で、上限をかけない和 9", balance((R1, R1), (4 * PLY, PLY + 91 * 9.0)))
+# 下屋の建物から2階の床と壁を除き、2階の屋根、妻壁、天井を1階に載せた平屋。Σw と Afi は階全体の値
+v = actual(**{**LEAN_TO, "ceiling": (W, W)})
+roofs, gables = sum(LEAN_TO["roof"]), sum(LEAN_TO["gable"])
+flat = roofs * (ROOF + SOLAR) + shell(gables) + S * CEILING + shell(E * 2.8) / 2
+one = CO * flat / 0.0196 / S * Q
+print("下屋の建物を平屋とみなす。重さ kN", flat, "1 m² あたり", one / Q)
+print("下屋の建物 1階 Y方向", balance((v["1階 cm"] / S * Q, one), (4 * PLY, PLY + CROSS)))
+w1 = rectangle(S, W)["1階 cm"] / S
+wall1 = 45 * 2.8 / 99
+wall1 = sum(ceil(p * 100 - 1e-9) / 100 for p in (OUTER * wall1 * 0.91, INSULATION * wall1 * 0.91, WINDOW * wall1 * 0.09)) + INNER
+one = ceil(CO * (SLOPE * (ROOF + SOLAR) + CEILING + wall1 / 2) / 0.0196)
+print("同じ建物、長方形と仮定。1 m² あたり", w1, one, balance((w1 * Q, one * Q), (4 * PLY, PLY + CROSS)))
+
+
 def projected(z0: float, wall: float = 0.103, roof: float = 0.130, soffit: float = 0.012) -> tuple[float, float]:
     """見本を X方向と Y方向から見た、高さ z0 m(設計GLから)より上の見付面積 m²。
 

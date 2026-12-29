@@ -43,6 +43,19 @@ export interface Judgement {
   storey: number; direction: 'x' | 'y'; seismic: number; wind: number; required: number; existing: number;
   sufficiency: number | null; sufficiency_text: string; ok: boolean;
 }
+/** 平面の端から 1/4 の側端部分 */
+export interface BalanceSide {
+  /** 端に一番近い通りの名前を借りた呼び方。X1側 など */
+  name: string; area: number; is_one_storey: boolean; per_area: number; required: number;
+}
+/** 値の組は sides の順 */
+export interface BalanceCheck {
+  is_uncapped: boolean; existing: [number, number]; sufficiency_text: [string, string]; ratio_text: string; ok: boolean;
+}
+/** 階と方向ごとの壁の配置(四分割法) */
+export interface Balance {
+  storey: number; direction: 'x' | 'y'; sides: [BalanceSide, BalanceSide]; checks: BalanceCheck[]; ok: boolean;
+}
 /** 必要な接合方法。告示の表の範囲を超えれば symbol は null。strength は必要耐力 kN */
 export interface Connection { symbol: string | null; strength: number }
 /** 柱1本の、1つの階の接合部。head と foot は、通し柱で継ぎ目がなければ null。柱脚を決められないときも、foot は null */
@@ -53,6 +66,7 @@ export interface ColumnJoint {
 /** N値計算法で求めた、柱頭と柱脚の接合部 */
 export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: Stop[]; unresolved: { columns: string[]; at: [string, string] }[]; sources: Source[]; assumptions: string[]; ok: boolean }
 export interface WallQuantity {
+  balances: Balance[]; balance_steps: Step[];
   steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
   sources: Source[]; uncounted: string[]; assumptions: string[]; joints: Joints; ok: boolean;
 }

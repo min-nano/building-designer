@@ -166,6 +166,39 @@ impl Rectangle {
     }
 }
 
+/// 平面を、X軸かY軸に直交する線で区切った片側
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Half {
+    /// X座標で区切るか。そうでなければY座標で区切る
+    pub by_x: bool,
+    pub at: Mm,
+    /// 座標の大きい側か
+    pub upper: bool,
+}
+
+impl Half {
+    /// 区切る線から、この側へ入る距離。反対側なら負
+    pub fn depth(&self, p: Point) -> f64 {
+        let v = if self.by_x { p.x.0 } else { p.y.0 } - self.at.0;
+        if self.upper { v } else { -v }
+    }
+    /// 多角形の、この側にある部分。離れた部分は、区切る線の上の幅のない辺でつながる
+    pub fn clip(&self, polygon: &[Point]) -> Vec<Point> {
+        let mut out = Vec::new();
+        for (p, q) in edges(polygon) {
+            let (a, b) = (self.depth(p), self.depth(q));
+            if a >= 0.0 {
+                out.push(p);
+            }
+            if a * b < 0.0 {
+                let t = a / (a - b);
+                out.push(Point::new(p.x.0 + (q.x.0 - p.x.0) * t, p.y.0 + (q.y.0 - p.y.0) * t));
+            }
+        }
+        out
+    }
+}
+
 /// いくつかの範囲を重ねて、条件に合う所だけを取り出した範囲
 #[derive(Debug, Clone)]
 pub struct Area {
@@ -390,6 +423,30 @@ mod tests {
         let apart = [square(0., 0., 1000., 1000.), square(2000., 0., 1000., 1000.)];
         let two = whole(&[&apart[0], &apart[1]]);
         assert_eq!((two.perimeter().0, two.outlines()), (8_000.0, apart.to_vec()));
+    }
+
+    #[test]
+    fn a_polygon_is_cut_by_a_line() {
+        // 下に開いたコの字。脚は幅 1 m が2本で、下の 1 m の側では2つに離れる
+        let u = poly(&[
+            (0., 0.),
+            (1000., 0.),
+            (1000., 2000.),
+            (3000., 2000.),
+            (3000., 0.),
+            (4000., 0.),
+            (4000., 3000.),
+            (0., 3000.),
+        ]);
+        let half = |by_x, at, upper| area(&Half { by_x, at: Mm(at), upper }.clip(&u)).0;
+        assert_eq!([half(false, 1000., false), half(false, 1000., true)], [2.0, 6.0]);
+        assert_eq!([half(true, 500., false), half(true, 500., true)], [1.5, 6.5]);
+        assert_eq!([half(true, -1., false), half(true, -1., true)], [0.0, 8.0]);
+        // 斜めの辺
+        let triangle = poly(&[(0., 0.), (4000., 0.), (0., 4000.)]);
+        assert!(
+            (area(&Half { by_x: true, at: Mm(1000.), upper: true }.clip(&triangle)).0 - 4.5).abs() < 1e-12
+        );
     }
 
     #[test]

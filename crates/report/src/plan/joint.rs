@@ -564,7 +564,7 @@ impl<'a> Sheet<'a> {
         let (faces, inner): (Vec<_>, Vec<_>) =
             figure.items.walls.iter().copied().partition(|(w, ..)| w.side.is_some());
         for (wall, ends, side) in faces.into_iter().chain(inner) {
-            wall_shape(&mut c, b, paper, wall, ends, side)?;
+            wall_shape(&mut c, b, paper, wall, ends, side, WALL)?;
         }
         for [from, to] in &figure.lines {
             c.line(*from, *to, COLUMN)?;

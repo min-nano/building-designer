@@ -14,6 +14,7 @@ impl Rect {
     pub fn between(a: At, b: At) -> Self {
         Self([a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)])
     }
+    /// 重なる面積
     pub fn overlap(&self, other: &Self) -> f64 {
         let (a, b) = (self.0, other.0);
         let side = |low: usize| (a[low + 2].min(b[low + 2]) - a[low].max(b[low])).max(0.0);

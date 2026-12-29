@@ -94,13 +94,29 @@ fn run(command: Command) -> Result<ExitCode> {
                         if j.ok { "OK" } else { "NG" }
                     );
                 }
+                println!("壁の配置(四分割法)");
+                println!("階 方向  壁量充足率(下・左)  壁量充足率(上・右)  壁率比  判定");
+                for x in &w.balances {
+                    for c in &x.checks {
+                        println!(
+                            "{}  {:?}   {:>18}  {:>18}  {:>6}  {}{}",
+                            x.storey,
+                            x.direction,
+                            c.sufficiency_text[0],
+                            c.sufficiency_text[1],
+                            c.ratio_text,
+                            if c.ok { "OK" } else { "NG" },
+                            if c.is_uncapped { "(倍率の和に上限 7 をかけない値)" } else { "" }
+                        );
+                    }
+                }
                 let joints = if w.joints.ok {
                     "柱頭・柱脚の接合方法は、すべて告示の表から選べました。"
                 } else {
                     "柱頭・柱脚の接合方法に、告示の表から選べない所があります。"
                 };
                 println!("{joints}柱ごとの結果と前提は計算書を見てください。");
-                println!("確かめたのは壁量と、柱頭・柱脚の接合部だけです。");
+                println!("確かめたのは壁量、壁の配置と、柱頭・柱脚の接合部だけです。");
             }
             Ok(if w.ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }
