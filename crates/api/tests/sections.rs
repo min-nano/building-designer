@@ -31,6 +31,7 @@ fn wrong_sections() {
         (r#"120x210 = { shape = "rectangle", width = 120, depth = 2100 }"#, "範囲外"),
         (r#"120x210 = { shape = "circle", diameter = 10 }"#, "範囲外"),
         (r#"120x210 = { shape = "circle", diameter = 210, width = 120 }"#, "知らない項目"),
+        ("120x210 = [120, 210]", "表([見出し] か { } )で書いてください"),
         // 使われている断面がない
         ("", "断面 \"120x210\" が sections にありません"),
     ] {
@@ -76,6 +77,13 @@ fn a_round_column_meets_the_walls_at_its_diameter() {
         a.wall_quantity.as_ref().unwrap().judgements.iter().map(|j| j.existing.0).collect()
     };
     assert_eq!(existing(&square), existing(&round));
+    // 取り付く壁の id を前提に書く。C7 には W3 と W9 が付く
+    let notes = |a: &bd_api::Analysis| -> Vec<String> {
+        let all = &a.wall_quantity.as_ref().unwrap().assumptions;
+        all.iter().filter(|t| t.contains("断面が円の柱")).cloned().collect()
+    };
+    assert!(notes(&square).is_empty());
+    assert!(matches!(&notes(&round)[..], [n] if n.starts_with("壁 W3、W9 は")), "{:?}", notes(&round));
     let json = serde_json::to_value(&round).unwrap();
     let bar = json["bars"].as_array().unwrap().iter().find(|b| b["item"] == "members.C7").unwrap();
     assert_eq!(bar["section"], serde_json::json!({ "id": "丸太150", "shape": "circle", "diameter": 150.0 }));

@@ -96,7 +96,13 @@ impl Sections {
 
     pub fn read(t: &Table, places: &mut Places) -> Self {
         let read = |id: &str, t: &Table| SectionShape::read(t).map(|shape| Section { id: id.into(), shape });
-        let list = t.rows(places, |id, s| Some((id.to_string(), read(id, s))));
+        let mut list = t.rows(places, |id, s| Some((id.to_string(), read(id, s))));
+        // 表になっていない行も、名前はある
+        for id in t.keys() {
+            if list.iter().all(|(k, _)| k != id) {
+                list.push((id.to_string(), None));
+            }
+        }
         Self { list, incomplete: t.is_broken() }
     }
 
