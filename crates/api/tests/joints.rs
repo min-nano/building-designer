@@ -281,6 +281,8 @@ fn beams_at_different_heights_do_not_carry_a_column_together() {
     // たどれない側の X4Y1 も、2階の柱の引抜き力を抜いた弱い結果を出さない
     assert!(w.joints.columns[0].iter().all(|c| !["X2Y1", "X4Y1"].contains(&c.at.concat().as_str())));
     assert_eq!(ends(&w, 2, "X4Y1"), ["ろ", "?"]);
+    let unresolved: Vec<String> = w.joints.unresolved.iter().map(|c| c.at.concat()).collect();
+    assert_eq!(unresolved, ["X2Y1", "X4Y1"]);
 }
 
 /// 2階の柱 C25 を X2Y1 から、1階の柱のない X3Y1 へ移す。`foot` は下端の位置
@@ -376,6 +378,43 @@ fn a_column_that_stops_at_the_lower_level_carries_nothing() {
     let w = calc(&f);
     near(n(&w, 1, "X2Y1", X), 0.9);
     near(n(&w, 1, "X4Y1", X), 2.15);
+}
+
+#[test]
+fn a_column_written_from_the_floor_stands_on_the_beam() {
+    // 2階の柱を、梁の天端より 28 mm 高い床の高さから書く。壁の端の柱は、壁の下端から要るので、壁の途中の柱で確かめる
+    let mut f = sample();
+    under_the_beam(&mut f, ON_BEAM);
+    let upper = r#"[members]
+P1 = { role = "柱", from = ["X3", "Y1", "2FL"], to = ["X3", "Y1", "RFL"], size = [120, 120] }
+"#;
+    replace(&mut f, "floor-2.toml", "[members]\n", upper);
+    replace(
+        &mut f,
+        "floor-2.toml",
+        r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X2""#,
+        r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X4""#,
+    );
+    let w = calc(&f);
+    assert_eq!(at(&w, 1, "X3Y1").checks[0].upper[0].columns, ["P1"]);
+    assert!(w.joints.ok);
+}
+
+#[test]
+fn a_column_just_below_a_step_is_undecided() {
+    // 真下の1階の柱と梁が 150 mm 低く、2階の柱の下端に届かない
+    let mut f = moved_to_the_beam(ON_BEAM);
+    lowered_level(&mut f, 150);
+    let floor = f.get_mut("floor-2.toml").unwrap();
+    let is_beam = |l: &str| l.starts_with("G1 = ") || l.starts_with("G5 = ");
+    *floor = floor
+        .lines()
+        .map(|l| if is_beam(l) { l.replace("2F梁", "2F段差") } else { l.into() } + "\n")
+        .collect();
+    under_the_beam(&mut f, r#"["X3", "Y1", "2F段差"]"#);
+    let w = calc(&f);
+    let message = &w.joints.undecided.iter().find(|u| u.item == "members.C25").unwrap().message;
+    assert!(message.contains("S1(X3 Y1)"), "{message}");
 }
 
 /// 2階の床の層に、`drop` mm 低い天端のレベル「2F段差」を足す

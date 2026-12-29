@@ -5,7 +5,7 @@
 //! 柱のそばに置けない符号だけ、離して置いて引き出し線でつなぐ。
 
 use super::*;
-use crate::joints::ends;
+use crate::joints::{UNDECIDED, ends};
 use bd_wood::ColumnJoint;
 
 /// 文字と柱の間 mm
@@ -357,7 +357,10 @@ impl<'a> Items<'a> {
             [toward(west, east), toward(north, south)]
         };
         let mark = |c: &ColumnJoint| Mark { middle: at(c.position), text: ends(c), out: out(c.position) };
-        let marks = w.joints.columns[storey].iter().map(mark).collect();
+        let undecided = w.joints.unresolved.iter().filter(|_| storey == 0);
+        let undecided =
+            undecided.map(|c| Mark { middle: at(c.position), text: UNDECIDED.into(), out: out(c.position) });
+        let marks = w.joints.columns[storey].iter().map(mark).chain(undecided).collect();
         Self { walls, posts, wall_rects, marks, widest }
     }
 

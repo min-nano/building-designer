@@ -589,7 +589,7 @@ mod tests {
         let mut f = sample();
         let t = f.get_mut("project.toml").unwrap();
         let from = r#"C2 = { role = "柱", from = ["X5", "Y1", "1F土台"]"#;
-        assert!(t.contains(from) && !body(&sample()).contains("決められない柱脚"));
+        assert!(t.contains(from) && !body(&sample()).contains("引抜き力をたどれず"));
         *t = t.replace(from, &from.replace("1F土台", "2F梁"));
         *t = t
             .lines()
@@ -598,7 +598,10 @@ mod tests {
             .collect();
         let whole = body(&f);
         let s = whole.split("= 柱頭・柱脚の接合部").nth(1).unwrap();
-        assert!(s.contains("ろ/?") && s.contains("接合方法を決められない柱脚です"));
+        assert!(s.contains("ろ/?") && s.contains("接合方法を決められない1階の柱と"));
+        // 図では、1階の柱2本にも「?」を書く
+        let lower = s.split("*1階*").nth(1).unwrap().split("階の柱*").next().unwrap();
+        assert_eq!(lower.matches("\"?\"").count(), 2, "{lower}");
         let (_, warnings) = typeset::typeset(whole).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
     }

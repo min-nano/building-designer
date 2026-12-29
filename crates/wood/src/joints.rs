@@ -176,7 +176,15 @@ pub struct ColumnJoint {
     pub is_foot_undecided: bool,
 }
 
-/// 接合部を決められない柱
+/// 接合部を決められない1階の柱の位置
+#[derive(Debug, Clone, Serialize)]
+pub struct Unresolved {
+    pub columns: Vec<String>,
+    pub at: [String; 2],
+    pub position: Point,
+}
+
+/// 接合部を決められない理由
 pub type Undecided = Stop;
 
 #[derive(Debug, Clone, Serialize)]
@@ -184,6 +192,8 @@ pub struct Joints {
     /// 1階、2階の、耐力壁の付く柱と、耐力壁の付く2階の柱を受ける1階の柱
     pub columns: [Vec<ColumnJoint>; 2],
     pub undecided: Vec<Undecided>,
+    /// undecided のために `columns` に入れなかった1階の柱
+    pub unresolved: Vec<Unresolved>,
     pub sources: Vec<Source>,
     pub assumptions: Vec<String>,
     /// すべての柱の接合方法が、告示の表三から決まったか
@@ -263,16 +273,33 @@ fn reaches(b: &Building, layer: usize, p: Point, top: f64) -> bool {
     top > b.layer_range(layer)[0].0 - EPS_MM || beams_at(b, layer, p).any(|[bottom, _]| bottom < top + EPS_MM)
 }
 
+/// 2階の床の高さが、梁の天端より高い分 mm。床の高さから書いた柱も、その下の梁に載るとみなす幅
+fn floor_rise(b: &Building) -> f64 {
+    let layer = &b.layers[b.storeys[0].upper_layer];
+    layer.floor_level.as_ref().map_or(0.0, |floor| (floor.z.0 - layer.beam_level.z.0).max(0.0))
+}
+
+/// 2階の柱の下端の高さ mm。床の高さから書いた柱では、すぐ下の梁の天端とする
+fn seat(b: &Building, upper: &Post) -> f64 {
+    let foot = upper.foot();
+    let beams: Vec<[f64; 2]> = beams_at(b, b.storeys[0].upper_layer, upper.position).collect();
+    if beams.iter().any(|beam| is_within(*beam, foot)) {
+        return foot;
+    }
+    let below = beams.iter().map(|[_, top]| *top);
+    let below = below.filter(|top| *top < foot && foot - top < floor_rise(b) + EPS_MM);
+    below.reduce(f64::max).unwrap_or(foot)
+}
+
 /// 1階の柱 `lower` が、真上の2階の柱 `upper` を支えるか。2階の柱の下端か、それが載る梁まで届くものに限る。
 /// 途中で終わる束や、段差の低い側の高さで終わる柱は、支えない
 fn carries(b: &Building, lower: &Post, upper: &Post) -> bool {
-    let foot = upper.foot();
+    let foot = seat(b, upper);
+    let reach = upper.foot() - floor_rise(b) - EPS_MM;
     let mut under =
         beams_at(b, b.storeys[0].upper_layer, upper.position).filter(|beam| is_within(*beam, foot));
     lower.position.same(upper.position)
-        && lower
-            .risen
-            .is_some_and(|top| top > foot - EPS_MM || under.any(|[bottom, _]| bottom < top + EPS_MM))
+        && lower.risen.is_some_and(|top| top > reach || under.any(|[bottom, _]| bottom < top + EPS_MM))
 }
 
 fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
@@ -443,7 +470,7 @@ fn supports(b: &Building, posts: &[Post], upper: &Post, direction: Direction) ->
         })
         .collect();
     // 柱の下端が載る梁の天端
-    let foot = upper.foot();
+    let foot = seat(b, upper);
     let holds = |([a, b], beam): &&([f64; 2], [f64; 2])| {
         *a < along + EPS_MM && *b > along - EPS_MM && is_within(*beam, foot)
     };
@@ -482,15 +509,22 @@ fn nearest(on_line: impl Iterator<Item = (usize, f64)>, along: f64) -> [Option<u
     [before, after].map(|p| p.map(|(i, _)| *i))
 }
 
-/// 梁をたどれないときに、2階の柱 `upper` の引抜き力を受けうる、同じ線の上の両側の1階の柱の番号
-fn suspects(b: &Building, posts: &[Post], upper: &Post, direction: Direction) -> [Option<usize>; 2] {
+/// 梁をたどれないときに、2階の柱 `upper` の引抜き力を受けうる、真下と、同じ線の上の両側の1階の柱の番号
+fn suspects(
+    b: &Building,
+    posts: &[Post],
+    upper: &Post,
+    direction: Direction,
+) -> (Option<usize>, [Option<usize>; 2]) {
     let (along, across) = split(direction, upper.position);
     let on_line = posts.iter().enumerate().filter_map(|(i, p)| {
         let (s, t) = split(direction, p.position);
         let is_full = p.risen.is_some_and(|top| reaches(b, b.storeys[0].upper_layer, p.position, top));
         ((t - across).abs() < EPS_MM && is_full).then_some((i, s))
     });
-    nearest(on_line, along)
+    let on_line: Vec<(usize, f64)> = on_line.collect();
+    let under = on_line.iter().find(|(_, s)| (s - along).abs() < EPS_MM).map(|(i, _)| *i);
+    (under, nearest(on_line.into_iter(), along))
 }
 
 pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
@@ -534,13 +568,15 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
                 loads[after].push((c.direction, u));
             } else {
                 // たどれない側でも、受けるかもしれない柱の結果は出さない
-                let suspects = suspects(b, &posts[0], post, c.direction);
+                let (under, suspects) = suspects(b, &posts[0], post, c.direction);
                 let mut to = String::new();
                 let along = found.into_iter().zip(suspects).filter_map(|(found, near)| found.or(near));
                 // 直交する梁に載っていれば、その両側の柱も受けうる
                 let other = if c.direction == Direction::X { Direction::Y } else { Direction::X };
-                let mut near: Vec<usize> =
-                    along.chain(supports(b, &posts[0], post, other).into_iter().flatten()).collect();
+                let mut near: Vec<usize> = along
+                    .chain(under)
+                    .chain(supports(b, &posts[0], post, other).into_iter().flatten())
+                    .collect();
                 near.sort_unstable();
                 for i in near {
                     is_blocked[i] = true;
@@ -626,6 +662,12 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
         joint.is_foot_undecided = below.is_none() && !p.is_through;
     }
 
+    let unresolved = posts[0].iter().zip(&raised).filter(|(_, n)| n.is_none()).map(|(p, _)| Unresolved {
+        columns: p.ids(),
+        at: p.at.clone(),
+        position: p.position,
+    });
+    let unresolved = unresolved.collect();
     let columns = [lower, upper].map(|v| v.into_iter().flatten().collect::<Vec<_>>());
     let ends = columns.iter().flatten().flat_map(|c| [c.head, c.foot]).flatten();
     let ok = undecided.is_empty() && ends.into_iter().all(|c| c.symbol.is_some());
@@ -638,7 +680,7 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
         sources.push(CORRECTION);
     }
     sources.push(CONNECTION);
-    Joints { assumptions: assumptions(b, &columns, &posts), columns, undecided, sources, ok }
+    Joints { assumptions: assumptions(b, &columns, &posts), columns, undecided, unresolved, sources, ok }
 }
 
 /// 壁の付かない柱なら None。柱頭と柱脚は、この階だけで決めた値にしておく

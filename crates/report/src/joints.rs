@@ -6,8 +6,8 @@ use bd_model::Building;
 use bd_wood::{Check, ColumnJoint, Connection, End, Joints, METHODS, Side, Term, WallQuantity, ceil_text};
 use std::fmt::{Result, Write};
 
-/// 接合方法を決められない柱脚に書く字
-const UNDECIDED: &str = "?";
+/// 接合方法を決められない所に書く字
+pub(crate) const UNDECIDED: &str = "?";
 
 /// 接合方法の符号。告示の表三で足りなければ「超」、継ぎ目がなければ「—」
 fn symbol(c: Option<Connection>) -> &'static str {
@@ -95,10 +95,10 @@ pub(crate) fn section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32
     s.push_str(
         "図の柱のそばの文字が、必要な接合方法の符号です。「ろ/へ」のように2つ並ぶ所は、柱頭/柱脚の順です。通し柱は、継ぎ目のない側を — と書きます。\n\n",
     );
-    if joints.columns.iter().flatten().any(|c| c.is_foot_undecided) {
+    if !joints.unresolved.is_empty() || joints.columns.iter().flatten().any(|c| c.is_foot_undecided) {
         writeln!(
             s,
-            "#text(fill: ng)[{UNDECIDED}] は、真下の1階の柱の引抜き力をたどれず、接合方法を決められない柱脚です。別に検討してください。\n"
+            "#text(fill: ng)[{UNDECIDED}] は、引抜き力をたどれず、接合方法を決められない1階の柱と、その真上の2階の柱脚です。理由は表の後に書きます。別に検討してください。\n"
         )?;
     }
     methods(s, joints)?;

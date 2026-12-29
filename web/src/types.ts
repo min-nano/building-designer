@@ -47,7 +47,7 @@ export interface ColumnJoint {
   checks: { direction: 'x' | 'y'; n: number }[]; n: number; head: Connection | null; foot: Connection | null; is_foot_undecided: boolean;
 }
 /** N値計算法で求めた、柱頭と柱脚の接合部 */
-export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: Stop[]; sources: Source[]; assumptions: string[]; ok: boolean }
+export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: Stop[]; unresolved: { columns: string[]; at: [string, string] }[]; sources: Source[]; assumptions: string[]; ok: boolean }
 export interface WallQuantity {
   steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
   sources: Source[]; uncounted: string[]; assumptions: string[]; joints: Joints; ok: boolean;
