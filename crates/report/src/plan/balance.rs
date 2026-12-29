@@ -12,6 +12,14 @@ pub(super) fn side_floor(direction: Direction) -> &'static str {
     }
 }
 
+/// 側端部分を分ける線と符号の色。床の色に合わせた、濃い色
+pub(super) fn side_ink(direction: Direction) -> &'static str {
+    match direction {
+        Direction::X => "#1b6e20",
+        Direction::Y => "#0b4fa8",
+    }
+}
+
 /// どの側端部分にも入らない床の色
 pub(super) const REST: &str = "#f4f4f4";
 /// 端から 1/4 の線
