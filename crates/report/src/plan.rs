@@ -393,15 +393,16 @@ impl Canvas<'_> {
         writeln!(self.s, "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {R}mm, fill: black))", x - R, y - R)
     }
 
+    /// 白抜きの丸
+    fn circle(&mut self, (x, y): At, r: f64, pen: Pen) -> Result {
+        let (stroke, dx, dy) = (self.stroke(pen), x - r, y - r);
+        let circle = format!("circle(radius: {r:.3}mm, fill: white, stroke: {stroke})");
+        writeln!(self.s, "place(dx: {dx:.3}mm, dy: {dy:.3}mm, {circle})")
+    }
+
     /// 丸で囲んだ通り名
     fn bubble(&mut self, (x, y): At, diameter: f64, label: &str) -> Result {
-        let (r, stroke) = (diameter / 2.0, self.stroke(DIMENSION_PEN));
-        writeln!(
-            self.s,
-            "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {r}mm, fill: white, stroke: {stroke}))",
-            x - r,
-            y - r
-        )?;
+        self.circle((x, y), diameter / 2.0, DIMENSION_PEN)?;
         // 長い名前は、丸に入るように下限の大きさまで縮める
         let room = (diameter - BUBBLE_PADDING) / typeset::width(SMALL_TEXT, false, label);
         let size = (SMALL_TEXT * room.min(1.0)).max(MIN_TEXT / self.fit);
@@ -445,13 +446,7 @@ impl Canvas<'_> {
                 corners(1.0)
             }
             SectionShape::Circle { .. } => {
-                let stroke = self.stroke(pen);
-                writeln!(
-                    self.s,
-                    "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {dx:.3}mm, fill: white, stroke: {stroke}))",
-                    x - dx,
-                    y - dx
-                )?;
+                self.circle((x, y), dx, pen)?;
                 corners(std::f64::consts::FRAC_1_SQRT_2)
             }
         };
@@ -492,16 +487,7 @@ fn draw_shapes(c: &mut Canvas, shapes: &[Shape], from: At, to: At, across: At) -
             Shape::Polygon(width, p) => c.polygon(&path(p), "none", Pen(*width, WALL, Dash::Solid))?,
             Shape::Fill(p) => c.fill(&path(p), WALL)?,
             Shape::Line(width, p) => c.path(&path(p), Pen(*width, WALL, Dash::Solid))?,
-            Shape::Circle(width, center, r) => {
-                let stroke = c.stroke(Pen(*width, WALL, Dash::Solid));
-                let (x, y) = at(*center);
-                writeln!(
-                    c.s,
-                    "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {r:.3}mm, fill: white, stroke: {stroke}))",
-                    x - r,
-                    y - r
-                )?;
-            }
+            Shape::Circle(width, center, r) => c.circle(at(*center), *r, Pen(*width, WALL, Dash::Solid))?,
         }
     }
     Ok(())
