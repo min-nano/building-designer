@@ -2,7 +2,7 @@
 
 use toml_edit::{DocumentMut, Item, Value};
 
-/// `path`(例 `["members", "G1", "size"]`)の値を `value`(TOML の書き方)に置き換える。
+/// `path`(例 `["members", "G1", "section"]`)の値を `value`(TOML の書き方)に置き換える。
 /// 今ある項目だけを変えられる。配列の中の1つは、`["surfaces", "R1", "dead_load", "0"]` のように順番で指す。
 pub fn set_value(text: &str, path: &[&str], value: &str) -> Result<String, String> {
     let mut doc: DocumentMut = text.parse().map_err(|e| format!("TOML として読めません: {e}"))?;
@@ -33,8 +33,8 @@ mod tests {
 
     #[test]
     fn keeps_comments_and_layout() {
-        let text = "# 梁\n[members]\nG1 = { role = \"胴差\",  size = [120, 240] } # 要確認\n";
-        let out = set_value(text, &["members", "G1", "size"], "[120, 270]").unwrap();
+        let text = "# 梁\n[members]\nG1 = { role = \"胴差\",  section = \"120x240\" } # 要確認\n";
+        let out = set_value(text, &["members", "G1", "section"], "\"120x270\"").unwrap();
         assert_eq!(out, text.replace("240", "270"));
     }
 

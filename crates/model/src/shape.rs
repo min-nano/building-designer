@@ -21,7 +21,7 @@ pub enum Kind {
     Slab,
 }
 
-/// 角材や板。材軸は start→end、断面は width(side の向き)× depth(up の向き)で、材軸が中心を通る。
+/// 角材、丸太、板。材軸は start→end、断面は width(side の向き)× depth(up の向き)で、材軸が中心を通る。
 /// 右手系で side = up × 材軸 とする。
 #[derive(Debug, Clone, Serialize)]
 pub struct Bar {
@@ -44,6 +44,8 @@ pub struct Bar {
     pub width: f64,
     pub depth: f64,
     pub up: Vec3,
+    /// 線材の断面。`width` と `depth` は、これを囲む長方形になる。壁の部品は長方形だけなので None
+    pub section: Option<Section>,
 }
 
 pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -72,7 +74,7 @@ const Z: Vec3 = [0.0, 0.0, 1.0];
 fn beams_at(b: &Building, z: Mm) -> impl Iterator<Item = &Member> {
     let top = |m: &Member| match m.alignment {
         Alignment::Top => m.from.height.z,
-        Alignment::Center => m.from.height.z + Mm(m.size[1].0 / 2.0),
+        Alignment::Center => m.from.height.z + Mm(m.size()[1].0 / 2.0),
     };
     b.members.iter().filter(move |m| m.is_horizontal() && (top(m).0 - z.0).abs() < EPS_MM)
 }
@@ -80,7 +82,7 @@ fn beams_at(b: &Building, z: Mm) -> impl Iterator<Item = &Member> {
 /// 高さ `z` に天端をそろえて、柱の上に載る横架材のせい。なければ 0。
 pub(crate) fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
     let over = beams_at(b, z).filter(|m| on_segment(p, m.from.at, m.to.at));
-    over.map(|g| g.size[1].0).fold(0.0, f64::max)
+    over.map(|g| g.size()[1].0).fold(0.0, f64::max)
 }
 
 /// 壁の上に載る横架材のせい。`along` は両端の柱の壁に沿う方向の寸法、`across` は直交する方向の寸法。
@@ -98,7 +100,7 @@ fn beam_depth_over_wall(b: &Building, w: &Wall, along: [f64; 2], across: f64) ->
     let on_end = |m: &Member| [w.from, w.to].iter().any(|p| on_segment(*p, m.from.at, m.to.at));
     // 2つの長方形は、どちらの辺の向きに投影しても重なるときだけ重なる
     let is_inside = |m: &Member| {
-        let ([[s, p], [t, q]], half) = (line(m), m.size[0].0 / 2.0);
+        let ([[s, p], [t, q]], half) = (line(m), m.size()[0].0 / 2.0);
         let length = (t - s).hypot(q - p);
         let (dx, dy) = ((t - s) / length, (q - p) / length);
         let beam = [(s, p), (t, q)]
@@ -118,7 +120,7 @@ fn beam_depth_over_wall(b: &Building, w: &Wall, along: [f64; 2], across: f64) ->
     let inside: Vec<&Member> = beams_at(b, w.top.z)
         .filter(|m| low < high && (is_parallel(m) || on_end(m)) && is_inside(m))
         .collect();
-    let deepest = |beams: Vec<&Member>| beams.iter().map(|m| m.size[1].0).fold(0.0, f64::max);
+    let deepest = |beams: Vec<&Member>| beams.iter().map(|m| m.size()[1].0).fold(0.0, f64::max);
     if inside.iter().any(|m| is_parallel(m)) {
         deepest(inside)
     } else {
@@ -146,7 +148,7 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
     // 途中で継いでいれば、大きい方の寸法に合わせる
     let column = |p: Point| {
         let at = b.columns_between([w.bottom.z, w.top.z]).filter(|c| c.from.at.same(p));
-        at.fold([0.0f64; 2], |s, c| [s[0].max(c.size[0].0), s[1].max(c.size[1].0)])
+        at.map(Member::size).fold([0.0f64; 2], |s, c| [s[0].max(c[0].0), s[1].max(c[1].0)])
     };
     let (c0, c1) = (column(w.from), column(w.to));
     // 壁の中点から法線方向に少し動いた点が床の内側なら、反対側が屋外
@@ -179,7 +181,7 @@ pub fn placement(b: &Building, w: &Wall) -> Placement {
     let mut between: Vec<(f64, f64)> = b
         .columns_between([w.bottom.z, w.top.z])
         .filter(|c| on_segment(c.from.at, w.from, w.to) && !c.from.at.same(w.from) && !c.from.at.same(w.to))
-        .map(|c| (along(c.from.at), c.size[axis].0 / 2.0))
+        .map(|c| (along(c.from.at), c.size()[axis].0 / 2.0))
         .collect();
     between.sort_by(|a, b| a.0.total_cmp(&b.0));
     let starts = std::iter::once(f.inner[0]).chain(between.iter().map(|(s, half)| s + half));
@@ -218,6 +220,7 @@ pub fn bars(b: &Building) -> Vec<Bar> {
         let item = format!("members.{}", m.id);
         let point = |e: End| [e.at.x.0, e.at.y.0, e.height.z.0];
         let [low, high] = m.low_high();
+        let [width, depth] = m.size().map(|v| v.0);
         // 横架材は書かれた向きのまま、ほかは低い方から描く
         let (mut start, mut end) = (point(low), point(high));
         let up = if m.is_vertical() {
@@ -230,7 +233,7 @@ pub fn bars(b: &Building) -> Vec<Bar> {
             unit(add(Z, axis, -axis[2]))
         };
         if m.alignment == Alignment::Top {
-            [start, end] = [start, end].map(|p| add(p, up, -m.size[1].0 / 2.0));
+            [start, end] = [start, end].map(|p| add(p, up, -depth / 2.0));
         }
         out.push(Bar {
             place: b.place(&item),
@@ -247,9 +250,10 @@ pub fn bars(b: &Building) -> Vec<Bar> {
             storey: b.storey_of(low.height),
             start,
             end,
-            width: m.size[0].0,
-            depth: m.size[1].0,
+            width,
+            depth,
             up,
+            section: Some(m.section.clone()),
         });
     }
     for w in &b.walls {
@@ -284,6 +288,7 @@ pub fn bars(b: &Building) -> Vec<Bar> {
                 width: solid.thickness,
                 depth: solid.depth,
                 up,
+                section: None,
             });
         }
     }

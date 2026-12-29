@@ -341,7 +341,7 @@ impl<'a> Items<'a> {
             .collect();
         let posts: Vec<Rect> = b
             .columns_on_plan(storey)
-            .map(|(p, size)| Rect::around(at(p), size.map(|v| paper.column(v.0))))
+            .map(|(p, shape)| Rect::around(at(p), shape.bounds().map(|v| paper.column(v.0))))
             .collect();
         let wall_rects: Vec<Rect> =
             walls.iter().flat_map(|(wall, ends, side)| wall_rects(b, paper, wall, *ends, *side)).collect();
@@ -485,7 +485,7 @@ impl<'a> Sheet<'a> {
     fn new(b: &'a Building, w: &'a WallQuantity, scale: u32) -> Self {
         let k = 1.0 / f64::from(scale);
         let paper = Paper::new(k, 1.0);
-        let sizes = (0..2).flat_map(|i| b.columns_on_plan(i)).flat_map(|(_, size)| size);
+        let sizes = (0..2).flat_map(|i| b.columns_on_plan(i)).flat_map(|(_, shape)| shape.bounds());
         let widest = sizes.map(|v| paper.column(v.0)).fold(0.0, f64::max);
         let all = w.joints.columns.iter().flatten();
         let longest = all.map(|c| long(&ends(c))).fold(0.0, f64::max);
@@ -557,8 +557,8 @@ impl<'a> Sheet<'a> {
         for outline in b.storey_floors(figure.storey).flat_map(|f| b.floor_parts(f)) {
             c.fill(&outline.iter().map(|p| at(*p)).collect::<Vec<_>>(), FLOOR)?;
         }
-        for (p, size) in b.columns_on_plan(figure.storey) {
-            c.column(at(p), size.map(|v| paper.column(v.0)))?;
+        for (p, shape) in b.columns_on_plan(figure.storey) {
+            c.column(at(p), shape, shape.bounds().map(|v| paper.column(v.0)))?;
         }
         plane.guides(&mut c, b, &labels)?;
         let (faces, inner): (Vec<_>, Vec<_>) =

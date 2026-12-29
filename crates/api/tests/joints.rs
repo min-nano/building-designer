@@ -133,8 +133,8 @@ fn lean_to(posts: bool) -> Files {
         *floor = floor.replace(
             "[members]\n",
             r#"[members]
-C12 = { role = "柱", from = ["X3", "Y1", "1F土台"], to = ["X3", "Y1", "2F梁"], size = [120, 120] }
-C13 = { role = "柱", from = ["X3", "Y5", "1F土台"], to = ["X3", "Y5", "2F梁"], size = [120, 120] }
+C12 = { role = "柱", from = ["X3", "Y1", "1F土台"], to = ["X3", "Y1", "2F梁"], section = "120x120" }
+C13 = { role = "柱", from = ["X3", "Y5", "1F土台"], to = ["X3", "Y5", "2F梁"], section = "120x120" }
 "#,
         );
     }
@@ -186,8 +186,8 @@ fn a_post_above_a_lower_roof_is_not_a_second_storey() {
     replace(
         &mut f,
         "floor-1.toml",
-        r#"to = ["X5", "Y5", "2F梁"], size = [120, 120]"#,
-        r#"to = { at = ["X5", "Y5", "2F梁"], offset = [0, 0, 500] }, size = [120, 120]"#,
+        r#"to = ["X5", "Y5", "2F梁"], section = "120x120""#,
+        r#"to = { at = ["X5", "Y5", "2F梁"], offset = [0, 0, 500] }, section = "120x120""#,
     );
     let w = calc(&f);
     near(n(&w, 1, "X5Y5", Y), 2.8);
@@ -239,7 +239,7 @@ fn a_column_on_a_beam_pulls_both_neighbours() {
 
     // 真下に2階の梁まで届かない束を立てても、束は支えにならない
     let short = r#"[members]
-S1 = { role = "柱", from = ["X3", "Y1", "1F土台"], to = { at = ["X3", "Y1", "1F土台"], offset = [0, 0, 1000] }, size = [120, 120] }
+S1 = { role = "柱", from = ["X3", "Y1", "1F土台"], to = { at = ["X3", "Y1", "1F土台"], offset = [0, 0, 1000] }, section = "120x120" }
 "#;
     replace(&mut f, "floor-1.toml", "[members]\n", short);
     let w = calc(&f);
@@ -257,7 +257,7 @@ fn beams_at_different_heights_do_not_carry_a_column_together() {
     // 2階の柱 X3Y1 を載せる梁を X3 で切り、東の半分を `drop` mm 下げる
     let stepped = |drop: u32| {
         let mut f = moved_to_the_beam(ON_BEAM);
-        let whole = r#"G1 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y1", "2F梁"], alignment = "top", size = [120, 240] }"#;
+        let whole = r#"G1 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y1", "2F梁"], alignment = "top", section = "120x240" }"#;
         let west = whole.replace(r#"to = ["X5""#, r#"to = ["X3""#);
         let east = whole.replace("G1 =", "G1E =").replace(r#"from = ["X1""#, r#"from = ["X3""#);
         let east = if drop > 0 { east.replace("2F梁", "2F段差") } else { east };
@@ -304,7 +304,7 @@ fn moved_to_the_beam(foot: &str) -> Files {
 /// 1階の X3Y1 に、上端が `to` の柱を足す
 fn under_the_beam(f: &mut Files, to: &str) {
     let row = format!(
-        "S1 = {{ role = \"柱\", from = [\"X3\", \"Y1\", \"1F土台\"], to = {to}, size = [120, 120] }}"
+        "S1 = {{ role = \"柱\", from = [\"X3\", \"Y1\", \"1F土台\"], to = {to}, section = \"120x120\" }}"
     );
     replace(f, "floor-1.toml", "[members]\n", &format!("[members]\n{row}\n"));
 }
@@ -386,7 +386,7 @@ fn a_column_written_from_the_floor_stands_on_the_beam() {
     let mut f = sample();
     under_the_beam(&mut f, ON_BEAM);
     let upper = r#"[members]
-P1 = { role = "柱", from = ["X3", "Y1", "2FL"], to = ["X3", "Y1", "RFL"], size = [120, 120] }
+P1 = { role = "柱", from = ["X3", "Y1", "2FL"], to = ["X3", "Y1", "RFL"], section = "120x120" }
 "#;
     replace(&mut f, "floor-2.toml", "[members]\n", upper);
     replace(
@@ -439,13 +439,13 @@ fn columns_under_a_crossing_beam_are_undecided_too() {
     let mut f = sample();
     for y in ["Y1", "Y5"] {
         let row = format!(
-            "[members]\nS{y} = {{ role = \"柱\", from = [\"X3\", \"{y}\", \"1F土台\"], to = [\"X3\", \"{y}\", \"2F梁\"], size = [120, 120] }}\n"
+            "[members]\nS{y} = {{ role = \"柱\", from = [\"X3\", \"{y}\", \"1F土台\"], to = [\"X3\", \"{y}\", \"2F梁\"], section = \"120x120\" }}\n"
         );
         replace(&mut f, "floor-1.toml", "[members]\n", &row);
     }
     let upper = r#"[members]
-P1 = { role = "柱", from = ["X3", "Y3", "2F梁"], to = ["X3", "Y3", "RFL"], size = [120, 120] }
-P2 = { role = "柱", from = ["X4", "Y3", "2F梁"], to = ["X4", "Y3", "RFL"], size = [120, 120] }
+P1 = { role = "柱", from = ["X3", "Y3", "2F梁"], to = ["X3", "Y3", "RFL"], section = "120x120" }
+P2 = { role = "柱", from = ["X4", "Y3", "2F梁"], to = ["X4", "Y3", "RFL"], section = "120x120" }
 "#;
     replace(&mut f, "floor-2.toml", "[members]\n", upper);
     let wall = r#"[walls]
@@ -537,7 +537,7 @@ fn a_column_between_grid_lines_is_named_by_its_offset() {
         let text = f.get_mut(file).unwrap();
         let moved = |l: &str| {
             if l.starts_with(column) {
-                l.replace("size =", "offset = [455, 0, 0], size =")
+                l.replace("section =", "offset = [455, 0, 0], section =")
             } else if l.starts_with(wall) {
                 l.replace(r#"to = ["X2", "Y1"]"#, r#"to = { at = ["X2", "Y1"], offset = [455, 0] }"#)
             } else {

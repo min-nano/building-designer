@@ -1,4 +1,4 @@
-// 部材の3D表示。箱を1回の命令でまとめて描き、動いている間だけ描き直す。
+// 部材の3D表示。箱を1回の命令で、円の断面の部材があれば円柱をもう1回でまとめて描き、動いている間だけ描き直す。
 import type { Analysis, Bar, GridLine, Vec3 } from './types';
 
 export const LAYERS = [
@@ -18,7 +18,8 @@ const GRID = 4;
 export const PANEL = { 外壁: 5, 屋根: 6, 屋外床: 7, 内壁: 8, 間仕切壁: 9 } as const;
 /** 表と裏のある面の、裏の色 */
 export const BACK = '#c4547a';
-const N = 13; // 箱1つの数値の数: 中心3、半分の寸法3、材軸3、せいの向き3、種類1
+const N = 14; // 部材1つの数値の数: 中心3、半分の寸法3、材軸3、せいの向き3、種類1、円の断面なら1
+const SIDES = 32; // 円柱の側面の数
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Vec3, b: Vec3): Vec3 =>
@@ -29,16 +30,16 @@ const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) 
 
 const VERTEX = `#version 300 es
 layout(location=0)in vec3 p;layout(location=1)in vec3 n;
-layout(location=2)in vec3 c;layout(location=3)in vec3 h;layout(location=4)in vec3 ax;layout(location=5)in vec3 az;layout(location=6)in float k;
-uniform mat4 V;uniform vec3 eye;uniform vec2 S;uniform vec3 K[${LAYERS.length}];uniform float hid[${LAYERS.length}];
+layout(location=2)in vec3 c;layout(location=3)in vec3 h;layout(location=4)in vec3 ax;layout(location=5)in vec3 az;layout(location=6)in float k;layout(location=7)in float r;
+uniform mat4 V;uniform float R;uniform vec3 eye;uniform vec2 S;uniform vec3 K[${LAYERS.length}];uniform float hid[${LAYERS.length}];
 out vec3 vl;out float vd;flat out vec3 vh,vc;flat out float vs;out vec3 vn;
 void main(){vec3 ay=cross(az,ax);mat3 B=mat3(ax,ay,az);vec3 w=c+B*(p*h);int i=int(k+.5);
  vl=p*h;vh=h;vn=B*n;vd=distance(eye,w);float id=float(gl_InstanceID);vs=id>=S.x&&id<S.y?1.:0.;vc=K[i];
- gl_Position=hid[i]>.5?vec4(2,2,2,1):V*vec4(w,1);}`;
+ gl_Position=hid[i]>.5||r!=R?vec4(2,2,2,1):V*vec4(w,1);}`;
 const FRAGMENT = `#version 300 es
-precision highp float;in vec3 vl,vn;in float vd;flat in vec3 vh,vc;flat in float vs;uniform float px;out vec4 o;
+precision highp float;in vec3 vl,vn;in float vd;flat in vec3 vh,vc;flat in float vs;uniform float px,R;out vec4 o;
 void main(){float l=.62+.3*max(dot(normalize(vn),normalize(vec3(.45,-.7,.9))),0.)+.12*max(vn.z,0.);
- vec3 d=vh-abs(vl);float e=max(min(d.x,d.y),min(max(d.x,d.y),d.z)),w=px*vd,t=min(vh.y,vh.z);
+ vec3 d=vh-abs(vl);float e=R>.5?max(d.x,vh.y-length(vl.yz)):max(min(d.x,d.y),min(max(d.x,d.y),d.z)),w=px*vd,t=min(vh.y,vh.z);
  float line=(1.-smoothstep(.5*w,1.5*w,e))*clamp(t/w/3.,0.,1.)*.55;
  vec3 col=mix(vc,vec3(.85,.2,.1),vs*.8)*l;o=vec4(mix(col,vec3(.08),line),1);}`;
 
@@ -62,7 +63,9 @@ export class Viewer {
   private data = new Float32Array();
   private count = 0;
   private program!: WebGLProgram;
-  private boxes: WebGLVertexArrayObject | null = null;
+  /** 箱と円柱。どちらも同じ部材の数値を読み、形の合わない部材を描かない */
+  private meshes: { array: WebGLVertexArrayObject; vertices: number }[] = [];
+  private hasRound = false;
   private panel!: { program: WebGLProgram; array: WebGLVertexArrayObject; buffer: WebGLBuffer; V: WebGLUniformLocation | null; C: WebGLUniformLocation | null };
   private panelData = new Float32Array();
   /** 面の種類ごとの、三角形と輪郭の頂点の範囲 */
@@ -109,11 +112,12 @@ export class Viewer {
     const first = this.count === 0;
     this.bars = a.bars;
     const out: number[] = [];
-    const push = (s: Vec3, e: Vec3, width: number, depth: number, up: Vec3, layer: number) => {
+    const push = (s: Vec3, e: Vec3, width: number, depth: number, up: Vec3, layer: number, round = false) => {
       const v = mix(e, s, -1), len = Math.hypot(...v);
-      out.push(...mix(mix(s, e, 1), [0, 0, 0], 0).map((x) => x / 2000), len / 2000, width / 2000, depth / 2000, ...norm(v), ...up, layer);
+      out.push(...mix(mix(s, e, 1), [0, 0, 0], 0).map((x) => x / 2000), len / 2000, width / 2000, depth / 2000, ...norm(v), ...up, layer, Number(round));
     };
-    for (const b of a.bars) push(b.start, b.end, b.width, b.depth, b.up, LAYER_OF[b.kind]);
+    for (const b of a.bars) push(b.start, b.end, b.width, b.depth, b.up, LAYER_OF[b.kind], b.section?.shape === 'circle');
+    this.hasRound = a.bars.some((b) => b.section?.shape === 'circle');
     const { grid_x: gx, grid_y: gy } = a.building;
     const ends = (g: GridLine[]) => [g[0]!.position - 1000, g[g.length - 1]!.position + 1000] as const;
     const [x0, x1] = ends(gx), [y0, y1] = ends(gy);
@@ -197,11 +201,9 @@ export class Viewer {
     this.panel = { program: second, array, buffer: points, V: gl.getUniformLocation(second, 'V'), C: gl.getUniformLocation(second, 'C') };
     // 画面の不透明度は 1 のままにして、背景のページが透けないようにする
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.boxes = gl.createVertexArray();
-    gl.bindVertexArray(this.boxes);
     const program = this.program = link(VERTEX, FRAGMENT);
     gl.useProgram(program);
-    for (const n of ['V', 'eye', 'S', 'K', 'hid', 'px']) this.u[n] = gl.getUniformLocation(program, n);
+    for (const n of ['V', 'eye', 'S', 'K', 'hid', 'px', 'R']) this.u[n] = gl.getUniformLocation(program, n);
     const cube: number[] = [];
     for (let a = 0; a < 3; a++) for (const s of [-1, 1]) {
       const n = [0, 0, 0]; n[a] = s;
@@ -209,16 +211,29 @@ export class Viewer {
       const f = s > 0 ? [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]] : [[-1, -1], [1, 1], [1, -1], [-1, -1], [-1, 1], [1, 1]];
       for (const [i, j] of f) corner(i!, j!);
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(cube), gl.STATIC_DRAW);
-    for (const l of [0, 1]) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 24, l * 12); }
-    this.buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-    for (const [l, n, o] of [[2, 3, 0], [3, 3, 3], [4, 3, 6], [5, 3, 9], [6, 1, 12]] as const) {
-      gl.enableVertexAttribArray(l);
-      gl.vertexAttribPointer(l, n, gl.FLOAT, false, N * 4, o * 4);
-      gl.vertexAttribDivisor(l, 1);
+    // 材軸が x の、半径1の円柱。側面の法線は円に合わせ、丸く見せる
+    const cylinder: number[] = [];
+    for (let i = 0; i < SIDES; i++) {
+      const [a, b] = [i, i + 1].map((k) => [Math.cos((2 * Math.PI * k) / SIDES), Math.sin((2 * Math.PI * k) / SIDES)] as const) as [readonly [number, number], readonly [number, number]];
+      for (const [x, p] of [[-1, a], [1, b], [1, a], [-1, a], [-1, b], [1, b]] as const) cylinder.push(x, ...p, 0, ...p);
+      cylinder.push(1, 0, 0, 1, 0, 0, 1, ...a, 1, 0, 0, 1, ...b, 1, 0, 0);
+      cylinder.push(-1, 0, 0, -1, 0, 0, -1, ...b, -1, 0, 0, -1, ...a, -1, 0, 0);
     }
+    this.buffer = gl.createBuffer();
+    this.meshes = [cube, cylinder].map((mesh) => {
+      const array = gl.createVertexArray();
+      gl.bindVertexArray(array);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mesh), gl.STATIC_DRAW);
+      for (const l of [0, 1]) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 24, l * 12); }
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+      for (const [l, n, o] of [[2, 3, 0], [3, 3, 3], [4, 3, 6], [5, 3, 9], [6, 1, 12], [7, 1, 13]] as const) {
+        gl.enableVertexAttribArray(l);
+        gl.vertexAttribPointer(l, n, gl.FLOAT, false, N * 4, o * 4);
+        gl.vertexAttribDivisor(l, 1);
+      }
+      return { array, vertices: mesh.length / 6 };
+    });
     gl.uniform3fv(this.u.K!, LAYERS.flatMap((l) => hex(l.color)));
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
@@ -294,7 +309,6 @@ export class Viewer {
     gl.clearColor(this.bg[0]!, this.bg[1]!, this.bg[2]!, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(this.program);
-    gl.bindVertexArray(this.boxes);
     gl.uniformMatrix4fv(this.u.V!, false, m);
     gl.uniform3fv(this.u.eye!, e);
     gl.uniform1f(this.u.px!, (2 * this.T) / this.H);
@@ -303,7 +317,11 @@ export class Viewer {
     const from = this.bars.findIndex(same);
     gl.uniform2f(this.u.S!, from, from < 0 ? -1 : from + this.bars.filter(same).length);
     gl.uniform1fv(this.u.hid!, LAYERS.map((_, k) => (this.hidden.has(k) ? 1 : 0)));
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, this.count);
+    this.meshes.slice(0, this.hasRound ? 2 : 1).forEach(({ array, vertices }, round) => {
+      gl.bindVertexArray(array);
+      gl.uniform1f(this.u.R!, round);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, vertices, this.count);
+    });
     this.paintPanels(m);
     const grid = !this.hidden.has(GRID);
     for (const l of this.labels) {
@@ -378,9 +396,18 @@ export class Viewer {
       if (this.hidden.has(D[o + 12]!)) return;
       const c = mix([D[o]!, D[o + 1]!, D[o + 2]!], e, -1), X: Vec3 = [D[o + 6]!, D[o + 7]!, D[o + 8]!], Z: Vec3 = [D[o + 9]!, D[o + 10]!, D[o + 11]!];
       let lo = 0, hi = best;
-      [X, cross(Z, X), Z].forEach((axis, k) => {
+      const axes = [X, cross(Z, X), Z];
+      if (D[o + 13]) {
+        // 材軸に直交する面の中で、円の中にある範囲。材軸に沿って見ても割れるように、a を 0 にしない
+        const [, s, t] = axes.map((axis) => dot(axis, c)) as Vec3, [, g, h] = axes.map((axis) => dot(axis, v)) as Vec3;
+        const a = Math.max(g * g + h * h, 1e-12), b = s * g + t * h, q = s * s + t * t - D[o + 4]! ** 2, root = b * b - a * q;
+        if (root < 0) return;
+        lo = Math.max(lo, (b - Math.sqrt(root)) / a);
+        hi = Math.min(hi, (b + Math.sqrt(root)) / a);
+      }
+      (D[o + 13] ? axes.slice(0, 1) : axes).forEach((axis, k) => {
         const s = dot(axis, c), g = dot(axis, v), h = D[o + 3 + k]!;
-        if (Math.abs(g) < 1e-9) { if (Math.abs(s) > h) hi = -1; return; }
+        // 面に平行(g が 0)なら、間にあれば ±∞、外にあれば同じ符号の ∞ になる
         const a = (s - h) / g, b = (s + h) / g;
         lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b));
       });

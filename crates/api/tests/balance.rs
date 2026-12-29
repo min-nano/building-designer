@@ -96,7 +96,7 @@ fn a_wall_on_the_quarter_line_is_counted_and_reported() {
         let t = f.get_mut("floor-1.toml").unwrap();
         let column = |id: &str, x: &str| {
             format!(
-                "{id} = {{ role = \"柱\", from = [\"{x}\", \"Y2\", \"1F土台\"], to = [\"{x}\", \"Y2\", \"2F梁\"], size = [120, 120], offset = [0, {offset}, 0] }}\n"
+                "{id} = {{ role = \"柱\", from = [\"{x}\", \"Y2\", \"1F土台\"], to = [\"{x}\", \"Y2\", \"2F梁\"], section = \"120x120\", offset = [0, {offset}, 0] }}\n"
             )
         };
         *t = t.replace("[members]\n", &format!("[members]\n{}{}", column("ZA", "X2"), column("ZB", "X3")));
