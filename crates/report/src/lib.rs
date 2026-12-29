@@ -176,6 +176,8 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     }
     let (wind, seismic): (Vec<&Step>, Vec<&Step>) = w.steps.iter().partition(|x| x.id.starts_with("wind-"));
     side_areas(s, b, w, scale);
+    // 側端部分の必要壁量に使う値の表を、同じページに置く
+    s.push_str("#pagebreak(weak: true)\n");
     seismic_table(s, &seismic)?;
     side_quantity(s, w);
     wind_quantity(s, b, w, &wind)?;
