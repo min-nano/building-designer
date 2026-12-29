@@ -59,6 +59,10 @@ try {
   await shot(page, 'desktop');
   assert.match(await page.textContent('#result h2'), /足りています/);
   assert.match(await page.textContent('#result table'), /891\.4/);
+  // 柱頭と柱脚の接合部。X1 Y5 は通し柱
+  assert.match(await page.textContent('#result'), /C4X1 Y5\(出隅\)X 5\.00、Y 1\.00—ぬ\(30\.0 kN\)/);
+  assert.match(await page.textContent('#result'), /C27X2 Y5X 0\.65ろ\(3\.4 kN\)へ\(10\.0 kN\)/);
+  assert.doesNotMatch(await page.textContent('#result'), /選べない柱/);
 
   // 描いた画面が背景だけではないこと
   const countColors = () => page.evaluate(() => {
@@ -225,6 +229,19 @@ try {
   await page.fill('#text', start.replace('[walls]\n', ['+Y', '-Y'].reduce((t, side, i) => `${t}Z${i} = { spec = "A", from = ["X1", "Y3"], to = ["X3", "Y3"], bottom = "1F土台", top = "2F梁", side = "${side}" }\n`, '[walls]\nZ2 = { spec = "C", from = ["X1", "Y3"], to = ["X3", "Y3"], bottom = "1F土台", top = "2F梁" }\n'))
     .replace('[members]\n', '[members]\nZ3 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], size = [120, 120] }\n'));
   assert.match(await page.textContent('#result'), /7\.00\(上限\)/);
+
+  // 接合部は、上限をかける前の和で求める。告示の表の範囲を超えれば、必要な耐力を示して知らせる
+  await page.fill('#text', start.replace('W9 = { spec = "B"', 'W9 = { spec = "C"').replace(', foot = "to" }', ' }')
+    .replace('[walls]\n', '[walls]\nZ4 = { spec = "A", from = ["X1", "Y5"], to = ["X2", "Y5"], bottom = "1F土台", top = "2F梁", side = "-Y" }\n'));
+  await page.waitForFunction(() => /X 8\.20、Y 1\.00—表の範囲を超える\(43\.4 kN\)/.test(document.getElementById('result').textContent));
+  assert.match(await page.textContent('#result'), /接合方法を告示の表から選べない柱があります/);
+  assert.match(await page.textContent('#result h2'), /壁量は足りています/);
+
+  // 引抜き力を受ける1階の柱が決まらなければ、理由を示す
+  await page.fill('#text', start.split('\n').filter((l) => !/^(C6|C2|W2) = /.test(l)).join('\n')
+    .replace('C26 = { role = "柱"', 'C2 = { role = "柱", from = ["X5", "Y1", "2F梁"], to = ["X5", "Y1", "RFL"], size = [120, 120] }\nC26 = { role = "柱"')
+    .replace('from = ["X5", "Y1"], to = ["X5", "Y2"], bottom = "1F土台"', 'from = ["X5", "Y2"], to = ["X5", "Y4"], bottom = "1F土台"'));
+  await page.waitForFunction(() => /柱 C2\(X5 Y1\) の真下に1階の柱がなく/.test(document.getElementById('result').textContent));
 
   // 外壁と屋根の面を3Dに描き、屋内の判定を示す。屋根がなければ、小屋梁面の上が屋外なので止め、外皮がなければ書くように知らせる
   const bare = start.slice(0, start.indexOf('# 外壁、屋根、間仕切壁\n'));

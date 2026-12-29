@@ -94,7 +94,13 @@ fn run(command: Command) -> Result<ExitCode> {
                         if j.ok { "OK" } else { "NG" }
                     );
                 }
-                println!("確かめたのは壁量だけです。前提は計算書を見てください。");
+                let joints = if w.joints.ok {
+                    "柱頭・柱脚の接合方法は、すべて告示の表から選べました。"
+                } else {
+                    "柱頭・柱脚の接合方法に、告示の表から選べない所があります。"
+                };
+                println!("{joints}柱ごとの結果と前提は計算書を見てください。");
+                println!("確かめたのは壁量と、柱頭・柱脚の接合部だけです。");
             }
             Ok(if w.ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }
