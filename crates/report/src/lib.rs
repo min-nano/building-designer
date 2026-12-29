@@ -408,7 +408,7 @@ fn required_table(s: &mut String, w: &WallQuantity) {
     let usual = if w.balance_steps.is_empty() {
         "前の表の、その階の値"
     } else {
-        "前の表の、その階の値。上に2階が少しもかからない側端部分では、平屋とみなした値"
+        "前の表の値。上に2階が少しもかからない側端部分は、平屋建ての部分の値"
     };
     let source = format!("{}(階全体)、第四(側端部分)", bd_wood::LW.title);
     let rows = [("Af", "符号の長方形の面積の合計。階全体では Afi"), ("Lwi", usual), ("必要壁量", "Lwi·Af")];
@@ -524,7 +524,7 @@ fn seismic_table(s: &mut String, w: &WallQuantity, steps: &[&Step]) -> std::fmt:
     }
     let one_storey = &w.balance_steps;
     if !one_storey.is_empty() {
-        note.push_str("「平屋とみなす」の行は、四分割法で、上に2階が少しもかからない側端部分に使う値です。");
+        note.push_str("「平屋建ての部分」は、四分割法で、上に2階が少しもかからない側端部分に使う値です。");
     }
     s.push_str(&format!(
         "#block(breakable: false, width: 100%, above: 1.6em)[*地震力に対する、単位面積あたりの必要壁量*\n\n#{}\n#set text(size: 8pt)\n",
@@ -563,7 +563,7 @@ fn seismic_table(s: &mut String, w: &WallQuantity, steps: &[&Step]) -> std::fmt:
     for x in one_storey.iter().filter(is_different) {
         let own = symbol(x);
         let is_shared = items.iter().any(|r| symbol(r[0]) == own);
-        let name = if is_shared { format!("平屋とみなす {own}") } else { own };
+        let name = if is_shared { format!("平屋建ての部分の {own}") } else { own };
         rows.push([math(&name), with_value(x), x.source.title.to_string()]);
     }
     formula_table(s, &rows);
@@ -573,18 +573,23 @@ fn seismic_table(s: &mut String, w: &WallQuantity, steps: &[&Step]) -> std::fmt:
     Ok(())
 }
 
-/// 階を行に、項目を欄に並べた値の表。建物と同じに、上の階を上に書く。`one_storey` があれば、1階を平屋とみなした行を添える
+/// 階を行に、項目を欄に並べた値の表。建物と同じに、上の階を上に書く。`one_storey` があれば、
+/// 2階建ての部分と、平屋とみなす部分に分けてまとめる
 fn storey_table(s: &mut String, items: &[&Vec<&Step>], one_storey: &[Step]) -> std::fmt::Result {
-    write!(s, "#table(columns: (auto, ..(1fr,) * {}), ", items.len())?;
-    writeln!(s, "align: (x, y) => if x == 0 or y == 0 {{ center + horizon }} else {{ right + horizon }},")?;
-    write!(s, "table.header([階], ")?;
+    let (names, head) = if one_storey.is_empty() { (1, "[階]") } else { (2, "[部分], [階]") };
+    write!(s, "#table(columns: (..(auto,) * {names}, ..(1fr,) * {}), ", items.len())?;
+    writeln!(
+        s,
+        "align: (x, y) => if x < {names} or y == 0 {{ center + horizon }} else {{ right + horizon }},"
+    )?;
+    write!(s, "table.header({head}, ")?;
     for x in items.iter().map(|r| r[0]) {
         // 単位の途中では折り返さない
         write!(s, "[#{} #box({})], ", math(&x.title), text(split_unit(&x.result).1))?;
     }
     writeln!(s, "),")?;
     let mut row = |name: &str, of: &dyn Fn(&[&Step]) -> Option<Step>| {
-        write!(s, "[{name}], ")?;
+        write!(s, "{name}, ")?;
         for item in items {
             let is_answer = item[0].id.starts_with("lw-");
             let value = of(item).map_or("—".to_string(), |x| {
@@ -599,13 +604,20 @@ fn storey_table(s: &mut String, items: &[&Vec<&Step>], one_storey: &[Step]) -> s
     storeys.sort_unstable();
     storeys.dedup();
     let whole = |item: &[&Step], storey| item.iter().find(|x| x.storey == Some(storey)).map(|x| (*x).clone());
-    for storey in storeys.into_iter().rev() {
-        row(&format!("{storey}階"), &|item| whole(item, storey))?;
+    let count = storeys.len();
+    for (i, storey) in storeys.into_iter().rev().enumerate() {
+        // まとめの欄は、最初の行にだけ書く
+        let part = if i == 0 && !one_storey.is_empty() {
+            format!("table.cell(rowspan: {count})[{count}階建ての部分], ")
+        } else {
+            String::new()
+        };
+        row(&format!("{part}[{storey}階]"), &|item| whole(item, storey))?;
     }
     if !one_storey.is_empty() {
         // 床面積と階の壁の重さは、平屋とみなしても同じ値。床面積だけから求めるときは、重さの集計を分けていない
         let by_surfaces = one_storey.iter().any(|x| x.id == "side-weight-1");
-        row("1階 \\ 平屋とみなす", &|item| {
+        row("[平屋建ての部分], [1階]", &|item| {
             let kind = item[0].id.trim_end_matches(|c: char| c == '-' || c.is_ascii_digit());
             let own = one_storey.iter().find(|x| x.id.trim_end_matches("-1") == format!("side-{kind}"));
             let same = || whole(item, 1).filter(|_| by_surfaces && ["area", "walls"].contains(&kind));
@@ -1285,7 +1297,11 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
     fn a_side_under_a_lean_to_shows_its_own_requirement() {
         let (s, _, w) = with_lean_to();
         assert_eq!(w.balance_steps.len(), 6);
-        assert!(s.contains("1階 \\ 平屋とみなす") && s.contains("独自の解釈"));
+        assert!(
+            s.contains("table.cell(rowspan: 2)[2階建ての部分], [2階], ")
+                && s.contains("[平屋建ての部分], [1階], ")
+                && s.contains("独自の解釈")
+        );
         // 平屋とみなした右の側端部分だけ、値が違う
         let table = words(&plan::required(&w));
         assert!(
