@@ -252,10 +252,9 @@ fn surface_loads(s: &mut String, w: &WallQuantity, loads: &ActualLoads) -> std::
     writeln!(s, ")], [")?;
     let has_frame = w.columns.is_some();
     let (more, header) = if has_frame { (", auto", ", [架構用 \\[kN/m²\\]]") } else { ("", "") };
-    writeln!(
-        s,
-        "#table(columns: (1fr, auto{more}), align: (x, _) => if x == 0 {{ left }} else {{ right }},"
-    )?;
+    let table =
+        format!("#table(columns: (1fr, auto{more}), align: (x, _) => if x == 0 {{ left }} else {{ right }},");
+    writeln!(s, "{table}")?;
     writeln!(s, "table.header([積載], [地震用 \\[kN/m²\\]]{header}),")?;
     for l in loads.live.iter().filter(|l| w.surface_loads.iter().any(|x| x.live.as_ref() == Some(&l.id))) {
         write!(s, "[#{}], [{}],", text(&l.id), kn(l.seismic))?;

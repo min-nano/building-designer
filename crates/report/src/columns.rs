@@ -32,15 +32,15 @@ pub(crate) fn section(s: &mut String, b: &Building, columns: &Columns) -> Result
         ColumnMethod::Formula => "告示の算定式",
         ColumnMethod::Buckling => "座屈の理論式",
     };
-    writeln!(
-        s,
+    let lead = format!(
         "柱ごと、方向ごとに、{how}で求めた必要な小径と、有効細長比を確かめます。使う荷重は長期の荷重で、階の高さの中央より上の、固定荷重と架構用の積載の合計です。積雪は含みません。{}\n",
         if matches!(b.loads.weights, Weights::Actual(_)) {
             "式の g は、面ごとに選んだ固定荷重と架構用の積載の合計 \\[kN/m²\\] で、面積は「建物の概要と入力値」の表の値です。"
         } else {
             ""
         }
-    )?;
+    );
+    writeln!(s, "{lead}")?;
     if !columns.steps.is_empty() {
         let items = storey_items(&columns.steps);
         writeln!(s, "#block(breakable: false, width: 100%)[#set text(size: 8pt)")?;
@@ -132,19 +132,19 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
     groups.sort_by(|a, b| a[0].ok.cmp(&b[0].ok).then(b[0].required.0.total_cmp(&a[0].required.0)));
     let has_material = checks.iter().any(|c| c.material.is_some());
     let material = if has_material { "auto, " } else { "" };
-    writeln!(
-        s,
+    let table = format!(
         "*{}階*\n#[#set text(size: 8pt)\n#table(columns: (auto, {material}auto, auto, auto, auto, auto, auto, 1fr), align: (x, y) => if x == {last} and y > 0 {{ left + horizon }} else {{ center + horizon }},",
         storey + 1,
         last = if has_material { 8 } else { 7 }
-    )?;
+    );
+    writeln!(s, "{table}")?;
     let material =
         if has_material { format!("[#{} \\ \\[N/mm²\\]], ", math("木材と Fc")) } else { String::new() };
-    writeln!(
-        s,
+    let header = format!(
         "table.header([断面 X×Y \\ \\[mm\\]], {material}[l \\ \\[mm\\]], [#{} \\ \\[mm\\]], [方向], [d \\ \\[mm\\]], [λ], [判定], [柱の位置]),",
         math("de")
-    )?;
+    );
+    writeln!(s, "{header}")?;
     for g in &groups {
         let c = g[0];
         let whole = |t: String| format!("table.cell(rowspan: 2, breakable: false)[{t}], ");
@@ -165,12 +165,12 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
                 (true, true) => "OK(面材)",
                 (true, false) => "OK",
             };
-            write!(
-                s,
+            let row = format!(
                 "[{}], [{size}], [{}], [{verdict}], ",
                 direction(k.direction),
                 ceil_text(k.slenderness, 1)
-            )?;
+            );
+            write!(s, "{row}")?;
             if i == 0 {
                 let at: Vec<String> = g.iter().map(|c| c.at.join(" ")).collect();
                 write!(s, "{}", whole(format!("{} 本: #{}", g.len(), text(&at.join("、")))))?;
