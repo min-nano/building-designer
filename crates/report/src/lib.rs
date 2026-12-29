@@ -1314,6 +1314,40 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
+    /// 隅の欠けた床では、側端部分を長方形に分ける線を、方向の色で引く
+    #[test]
+    fn a_notched_side_is_divided_by_a_colored_line() {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let old = t.lines().find(|l| l.starts_with("F2 = ")).unwrap().to_string();
+        // X1・Y1 の隅の 455 mm 角が吹抜け
+        let at = |x: &str, y: &str, [dx, dy]: [i32; 2]| {
+            format!("{{ at = [\"{x}\", \"{y}\", \"2F梁\"], offset = [{dx}, {dy}, 0] }}")
+        };
+        let corners = [
+            at("X1", "Y1", [455, 0]),
+            at("X5", "Y1", [0, 0]),
+            at("X5", "Y5", [0, 0]),
+            at("X1", "Y5", [0, 0]),
+            at("X1", "Y1", [0, 455]),
+            at("X1", "Y1", [455, 455]),
+        ];
+        let new = format!("{} outline = [{}] }}", old.split("outline").next().unwrap(), corners.join(", "));
+        *t = t.replace(&old, &new);
+        let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
+        let w = bd_wood::wall_quantity(&b).unwrap();
+        let lines = |storey: usize, color: &str| {
+            let [figure, _] = plan::side_area_plan(&b, &w, storey, 50);
+            figure.lines().filter(|l| l.contains("line(") && l.contains(color)).count()
+        };
+        // X方向(緑)と Y方向(青)に1本ずつ。欠けていない1階にはない
+        assert_eq!(["#1b6e20", "#0b4fa8"].map(|c| [lines(0, c), lines(1, c)]), [[0, 1], [0, 1]]);
+        // 3.185×0.455 + 3.64×0.455
+        assert!(words(&plan::required(&w)).contains("Y1側 ⑨+⑩ 3.1054 "), "{}", words(&plan::required(&w)));
+        let (_, warnings) = typeset::typeset(body(&f)).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
     /// 通り名に組版の記号があっても、側端部分の呼び方をそのまま書く
     #[test]
     fn a_grid_name_with_markup_is_shown_as_it_is() {

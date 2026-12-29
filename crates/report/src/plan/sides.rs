@@ -232,7 +232,13 @@ pub fn required(w: &WallQuantity) -> String {
             unit => format!("[#{} #box({})]", typeset::math(name), text(unit)),
         })
         .collect();
-    let row = |marks: String, area: f64, per_area: f64, required: f64| {
+    let row = |marks: &[String], area: f64, per_area: f64, required: f64| {
+        // 長方形が多ければ、番号の範囲で書く。番号は続いている
+        let marks = match marks {
+            [] => "床なし".to_string(),
+            [first, _, .., last] if marks.len() > 3 => format!("{first}〜{last}"),
+            _ => marks.join("+"),
+        };
         [
             cell(&marks),
             cell(&format!("{area:.4}")),
@@ -247,18 +253,12 @@ pub fn required(w: &WallQuantity) -> String {
             w.steps.iter().find(|x| x.id == id).map_or(0.0, |x| x.value)
         };
         let first: usize = w.floor_areas[..i].iter().map(|a| a.parts.len()).sum();
-        // 長方形が多い階では、番号の範囲で書く
-        let marks = match floor.parts.len() {
-            0 => "床なし".to_string(),
-            1 => mark(first),
-            2 => format!("{}+{}", mark(first), mark(first + 1)),
-            n => format!("{}〜{}", mark(first), mark(first + n - 1)),
-        };
+        let marks: Vec<String> = (first..first + floor.parts.len()).map(mark).collect();
         let here = of_storey(w, i);
         let count = 1 + here.iter().map(|x| x.sides.len()).sum::<usize>();
         cells.push(format!("table.cell(rowspan: {count})[{}階]", i + 1));
         cells.push("table.cell(colspan: 2)[階全体]".to_string());
-        cells.extend(row(marks, floor.area.0, value("lw"), value("seismic")));
+        cells.extend(row(&marks, floor.area.0, value("lw"), value("seismic")));
         for x in here {
             cells.push(format!(
                 "table.cell(rowspan: {}, fill: rgb(\"{}\"))[{}方向]",
@@ -268,9 +268,8 @@ pub fn required(w: &WallQuantity) -> String {
             ));
             for side in on_paper(x) {
                 let marks: Vec<String> = own_parts(w, i, side).into_iter().map(|(_, mark)| mark).collect();
-                let marks = if marks.is_empty() { "床なし".to_string() } else { marks.join("+") };
                 cells.push(cell(&side.name));
-                cells.extend(row(marks, side.area.0, side.per_area, side.required.0));
+                cells.extend(row(&marks, side.area.0, side.per_area, side.required.0));
             }
         }
     }
