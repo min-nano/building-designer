@@ -62,7 +62,7 @@ fn walls_on_one_side_are_ng() {
     let w = ok(&f);
     assert!(w.judgements.iter().all(|j| j.ok), "{:?}", w.judgements);
     let c = &balance(&w, 2, Direction::X).checks[0];
-    assert_eq!((c.ok, c.is_sufficient, c.ratio_text.as_str()), (false, false, "0.00"));
+    assert_eq!((c.ok, c.is_sufficient, c.ratio_text.as_str()), (false, false, "0.00 < 0.5"));
     assert!(balance(&w, 2, Direction::Y).ok && !w.ok);
 }
 
@@ -157,7 +157,7 @@ fn a_side_is_one_storey_only_without_any_floor_upstairs() {
         let sides = |d| balance(&w, 1, d).sides.each_ref().map(|s| s.is_one_storey);
         assert_eq!(sides(Direction::Y), [false, one_storey], "{x}");
         assert_eq!(sides(Direction::X), [false, false], "{x}");
-        assert_eq!(w.balance_steps.len(), if one_storey { 4 } else { 0 }, "{x}");
+        assert_eq!(w.balance_steps.len(), if one_storey { 6 } else { 0 }, "{x}");
         // 2階の側端部分は、2階の範囲の両端から測る
         let upstairs = balance(&w, 2, Direction::Y).sides.each_ref().map(|s| s.half.at.0);
         near(upstairs[0], x / 4.0);

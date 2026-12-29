@@ -1171,7 +1171,7 @@ fn a_missing_gable_is_not_taken_as_a_terrace() {
 #[test]
 fn a_side_under_a_lean_to_is_balanced_as_one_storey() {
     for (aggregation, weight, per_area, sufficiency, ratio) in [
-        ("actual", Some(10.716959589), 33.014349263, [6.045241, 5.408903], 0.894737),
+        ("actual", Some(31.238113135), 24.057802234, [6.045241, 7.422599], 0.814437),
         ("rectangle", None, 17.0, [9.811617, 10.504202], 0.934066),
     ] {
         let mut f = lean_to().files();
@@ -1185,7 +1185,7 @@ fn a_side_under_a_lean_to_is_balanced_as_one_storey() {
         let x = w.balances.iter().find(|x| x.storey == 1 && x.direction == bd_api::Direction::Y).unwrap();
         assert_eq!(x.sides.each_ref().map(|s| s.is_one_storey), [false, true]);
         assert!((x.sides[1].per_area - per_area).abs() < 1e-6, "{}", x.sides[1].per_area);
-        let step = w.balance_steps.iter().find(|s| s.id == "side-weight-1y2").map(|s| s.value);
+        let step = w.balance_steps.iter().find(|s| s.id == "side-weight-1").map(|s| s.value);
         assert_eq!(step.is_some(), weight.is_some());
         assert!(step.zip(weight).is_none_or(|(a, b)| (a - b).abs() < 1e-6), "{step:?}");
         let c = &x.checks[0];

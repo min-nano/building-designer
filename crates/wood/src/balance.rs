@@ -1,6 +1,6 @@
 //! 壁の配置の検討(四分割法)。階と方向ごとに、両端 1/4 の側端部分の壁量充足率と壁率比を求める。
 
-use crate::seismic::{OneStorey, one_storey};
+use crate::seismic::one_storey;
 use crate::{MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label};
 use bd_model::envelope::GAP;
 use bd_model::units::{Mm, SquareMeter, WallCm};
@@ -57,10 +57,11 @@ pub struct BalanceCheck {
     pub existing: [WallCm; 2],
     /// 存在壁量 ÷ 必要壁量。床がなく、必要壁量が 0 なら None
     pub sufficiency: [Option<f64>; 2],
-    /// 切り捨てた壁量充足率
+    /// 切り捨てた壁量充足率。両側とも 1 を超えるときは、判定の式にする
     pub sufficiency_text: [String; 2],
     /// 壁量充足率の小さい方 ÷ 大きい方。求められなければ None
     pub ratio: Option<f64>,
+    /// 判定の式。両側の壁量充足率が 1 を超えて検討しないときと、求められないときは「—」
     pub ratio_text: String,
     /// 両側の壁量充足率が 1 を超えるので、壁率比を問わないか
     pub is_sufficient: bool,
@@ -123,15 +124,21 @@ fn check(required: [WallCm; 2], existing: [WallCm; 2], is_uncapped: bool) -> Bal
     let is_sufficient = both.is_some_and(|(a, b)| a.min(b) > 1.0 + TOLERANCE);
     // どちらの側にも壁がなければ、比を求められない
     let ratio = both.filter(|(a, b)| a.max(*b) > 0.0).map(|(a, b)| a.min(b) / a.max(b));
+    let is_balanced = ratio.is_some_and(|r| r >= LEAST_RATIO - TOLERANCE);
     BalanceCheck {
         is_uncapped,
         existing,
         sufficiency,
-        sufficiency_text: sufficiency.map(|v| v.map_or("—".into(), over_one)),
+        sufficiency_text: sufficiency.map(|v| {
+            let text = v.map_or("—".into(), over_one);
+            if is_sufficient { format!("{text} > 1.0") } else { text }
+        }),
         ratio,
-        ratio_text: ratio.map_or("—".into(), |r| floor_text(r, 2)),
+        ratio_text: ratio.filter(|_| !is_sufficient).map_or("—".into(), |r| {
+            format!("{} {} {LEAST_RATIO}", floor_text(r, 2), if is_balanced { "≥" } else { "<" })
+        }),
         is_sufficient,
-        ok: is_sufficient || ratio.is_some_and(|r| r >= LEAST_RATIO - TOLERANCE),
+        ok: is_sufficient || is_balanced,
     }
 }
 
@@ -157,7 +164,6 @@ pub(crate) fn balances(
     lines: &[Vec<WallLine>; 2],
 ) -> (Vec<Balance>, Vec<Step>) {
     let mut out = Vec::new();
-    let mut lean_to = Vec::new();
     for storey in [0, 1] {
         let parts = b.enclosure.iter().flat_map(|e| &e.storeys[storey].floor_parts);
         let corners: Vec<[Point; 4]> = parts.map(Rectangle::corners).collect();
@@ -165,7 +171,6 @@ pub(crate) fn balances(
         let per_area = |s: &&Step| s.id == format!("lw-{}", storey + 1);
         let per_area = whole.iter().find(per_area).map_or(0.0, |s| s.value);
         for direction in [Direction::X, Direction::Y] {
-            let axis = if direction == Direction::X { "X" } else { "Y" };
             let halves = halves(b, storey, direction);
             let [low, high] = halves.map(|h| h.at.0);
             let quarter = (high - low) / 2.0;
@@ -182,17 +187,6 @@ pub(crate) fn balances(
                 let upstairs = Area::of([&b.indoor(1), &within], |[a, b]| a && b).rectangles();
                 let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > GAP);
                 let is_one_storey = storey == 0 && !upstairs.iter().any(is_wide);
-                if is_one_storey && area.0 > 0.0 {
-                    lean_to.push((
-                        out.len(),
-                        OneStorey {
-                            half,
-                            name: format!("1階{axis}方向 側端部分({name})"),
-                            key: format!("1{}{}", axis.to_lowercase(), if half.upper { 2 } else { 1 }),
-                            area: area.0,
-                        },
-                    ));
-                }
                 let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position);
                 let lines =
                     lines[storey].iter().filter(here).map(|l| (l.label.clone(), l.quantity)).collect();
@@ -210,12 +204,16 @@ pub(crate) fn balances(
             out.push(Balance { storey: storey + 1, direction, sides, checks: Vec::new(), ok: false });
         }
     }
-    let (places, lean_to): (Vec<usize>, Vec<OneStorey>) = lean_to.into_iter().unzip();
-    let (found, steps) = one_storey(b, &lean_to, whole);
-    for ((place, side), per_area) in places.into_iter().zip(&lean_to).zip(found) {
-        let side = &mut out[place].sides[usize::from(side.half.upper)];
-        side.per_area = per_area;
-        side.required = WallCm(per_area * side.area.0);
+    let mut steps = Vec::new();
+    let lean_to = |s: &&mut BalanceSide| s.is_one_storey && s.area.0 > 0.0;
+    let mut lean_to = out.iter_mut().flat_map(|x| &mut x.sides).filter(lean_to).peekable();
+    if lean_to.peek().is_some() {
+        let (per_area, found) = one_storey(b, whole);
+        steps = found;
+        for side in lean_to {
+            side.per_area = per_area;
+            side.required = WallCm(per_area * side.area.0);
+        }
     }
     for x in &mut out {
         let (direction, all) = (x.direction, &segments[x.storey - 1]);
@@ -309,16 +307,21 @@ mod tests {
         // ちょうど 1 は「超える」に入らないので、壁率比で決まる
         let c = judge([100.0, 100.0], [100.0, 300.0]);
         assert!(!c.is_sufficient && !c.ok);
-        assert_eq!((c.sufficiency_text[0].as_str(), c.ratio_text.as_str()), ("1.00", "0.33"));
+        assert_eq!((c.sufficiency_text[0].as_str(), c.ratio_text.as_str()), ("1.00", "0.33 < 0.5"));
         // わずかに超えるときは、1.00 と書いて紛らわしくしない
         let c = judge([100.0, 100.0], [100.04, 300.0]);
         assert!(c.is_sufficient && c.ok);
-        assert_eq!(c.sufficiency_text, ["1.0004", "3.00"]);
+        assert_eq!(c.sufficiency_text, ["1.0004 > 1.0", "3.00 > 1.0"]);
+        assert_eq!(c.ratio_text, "—");
         // どちらも足りなくても、釣り合っていればよい
-        assert!(judge([100.0, 100.0], [20.0, 40.0]).ok);
+        let c = judge([100.0, 100.0], [20.0, 40.0]);
+        assert_eq!(
+            (c.ok, c.sufficiency_text[0].as_str(), c.ratio_text.as_str()),
+            (true, "0.20", "0.50 ≥ 0.5")
+        );
         let c = judge([100.0, 100.0], [19.99, 40.0]);
         assert!(!c.ok);
-        assert_eq!(c.ratio_text, "0.49");
+        assert_eq!(c.ratio_text, "0.49 < 0.5");
     }
 
     #[test]

@@ -168,12 +168,6 @@ fn area_table(w: &WallQuantity, storey: usize) -> (String, [f64; 2]) {
     (table, [widths.iter().sum(), (count + 1) as f64 * ROW])
 }
 
-/// 側端部分の計算の段の id に付く文字。階、壁の向き、小さい側か大きい側か
-fn side_key(x: &Balance, side: &BalanceSide) -> String {
-    let axis = if x.direction == Direction::X { "x" } else { "y" };
-    format!("{}{axis}{}", x.storey, if side.half.upper { 2 } else { 1 })
-}
-
 /// 同じ呼び方の側端部分を、階をまたいでまとめたもの。紙の上の並びの順で、階は上から
 fn blocks(w: &WallQuantity, d: Direction) -> Vec<Vec<(&Balance, &BalanceSide)>> {
     let here = w.balances.iter().filter(|x| x.direction == d);
@@ -197,30 +191,17 @@ fn blocks(w: &WallQuantity, d: Direction) -> Vec<Vec<(&Balance, &BalanceSide)>> 
 }
 
 /// 側端部分の必要壁量の値の表。側端部分ごとにまとめ、建物全体の値の表と同じに、上の階を上に書く。
-/// 建物より階数の少ない側端部分があれば、その重さから Ai までの欄を足す
 pub fn side_required(w: &WallQuantity) -> String {
     // 階全体の必要壁量を使う側端部分では、重さから Ai までは求めていない
-    let own = |id: &str, x: &Balance, side: &BalanceSide| {
-        let id = format!("{id}-{}", side_key(x, side));
-        let step = w.balance_steps.iter().find(|s| s.id == id);
-        cell(step.map_or("—", |s| s.result.split(' ').next().unwrap_or_default()))
-    };
-    let mut heads = vec![
+    let heads = [
         ["方向", ""],
         ["側端部分", ""],
         ["階", ""],
         ["符号", ""],
         ["床面積 A", "[m²]"],
-        ["地震時に負担する重さ Σwi", "[kN]"],
-        ["重さの比 αi", ""],
-        ["層せん断力分布係数 Ai", ""],
         ["単位面積あたりの必要壁量 Lwi", "[cm/m²]"],
         ["必要壁量", "[cm]"],
     ];
-    let has_weights = w.balance_steps.iter().any(|s| s.id.starts_with("side-weight-"));
-    if !has_weights {
-        heads.drain(5..8);
-    }
     let heads: Vec<String> = heads
         .iter()
         .map(|[name, unit]| match *unit {
@@ -246,9 +227,6 @@ pub fn side_required(w: &WallQuantity) -> String {
                 let marks = if marks.is_empty() { "床なし".to_string() } else { marks.join("+") };
                 cells.push(format!("[{}階]", x.storey));
                 cells.extend([marks, format!("{:.4}", side.area.0)].map(|t| cell(&t)));
-                if has_weights {
-                    cells.extend(["side-weight", "side-alpha", "side-ai"].map(|id| own(id, x, side)));
-                }
                 cells.push(cell(&per_area_text(side.per_area)));
                 cells.push(format!("[*#{}*]", text(&ceil_text(side.required.0, 1))));
             }

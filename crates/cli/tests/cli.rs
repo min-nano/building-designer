@@ -99,7 +99,9 @@ fn calc_tells_the_verdict_by_the_exit_code() {
 
     // 四分割法の1階Y方向。左 910.0、右 591.5 を、204.4 で割る
     assert!(
-        o.out.lines().any(|l| l.split_whitespace().eq(["1", "Y", "4.45", "2.89", "0.65", "OK"])),
+        o.out
+            .lines()
+            .any(|l| l.split_whitespace().eq(["1", "Y", "4.45", ">", "1.0", "2.89", ">", "1.0", "—", "OK"])),
         "{}",
         o.out
     );

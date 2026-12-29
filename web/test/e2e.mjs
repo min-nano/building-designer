@@ -63,7 +63,7 @@ try {
   // 四分割法は、側端部分ごとに1行で、壁率比と判定を添える。1階Y方向は 910.0 と 591.5 cm
   const balance = () => page.locator('#balance tbody tr').evaluateAll((rows) => rows.map((r) => [...r.cells].map((c) => c.textContent)));
   assert.deepEqual((await balance()).slice(2, 4), [
-    ['1階 Y', 'X1側', '204.4', '910.0', '4.45', '0.65', 'OK'], ['', 'X5側', '204.4', '591.5', '2.89', '', '']]);
+    ['1階 Y', 'X1側', '204.4', '910.0', '4.45 > 1.0', '—', 'OK'], ['', 'X5側', '204.4', '591.5', '2.89 > 1.0', '', '']]);
 
   // 描いた画面が背景だけではないこと
   const countColors = () => page.evaluate(() => {
@@ -125,7 +125,7 @@ try {
   assert.deepEqual(await page.locator('#result h2').allTextContents(), ['壁量は足りています', '壁の配置が偏っています(2階X方向)']);
   const rows = await balance();
   assert.deepEqual(rows.map((r) => r[0]).filter(Boolean), ['1階 X', '1階 Y', '1階 Y(倍率の上限なし)', '2階 X', '2階 Y']);
-  assert.deepEqual(rows.slice(6, 8).map((r) => r.slice(3)), [['455.0', '4.04', '0.00', 'NG'], ['0.0', '0.00', '', '']]);
+  assert.deepEqual(rows.slice(6, 8).map((r) => r.slice(3)), [['455.0', '4.04', '0.00 < 0.5', 'NG'], ['0.0', '0.00', '', '']]);
   await page.fill('#text', start);
 
   // 斜めの部材は、同じ形でも role で呼び名が変わる
@@ -292,7 +292,7 @@ try {
   await page.fill('#text', leanTo);
   await page.waitForFunction(() => /平屋の値/.test(document.getElementById('balance')?.textContent));
   assert.deepEqual((await balance()).map((r) => r[1]), ['Y5側', 'Y1側', 'X1側', 'X5側(平屋の値)', 'Y5側', 'Y1側', 'X1側', 'X3側']);
-  assert.equal(await page.locator('#step-side-lw-1y2').count(), 1);
+  assert.equal(await page.locator('#step-side-lw-1').count(), 1);
   assert.deepEqual(await page.locator('#result h2').allTextContents(), ['壁量が足りません(2階X方向、2階Y方向)', '壁の配置が偏っています(2階X方向、2階Y方向)']);
   await page.fill('#text', bare);
   await page.waitForFunction(() => !/外皮による/.test(document.getElementById('result').textContent));

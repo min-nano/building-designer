@@ -66,7 +66,7 @@ pub(super) fn content(w: &WallQuantity, storey: usize) -> Content<'_> {
     }
 }
 
-/// 側端部分ごとの集計と、その間に壁率比。集計は側端部分の中央に合わせる。倍率の上限をかけた値で書く
+/// 側端部分ごとの集計。壁率比を検討するときは、その間に置く。集計は側端部分の中央に合わせる。倍率の上限をかけた値で書く
 fn groups<'w>(x: &Balance, lines: &[&'w WallLine]) -> Vec<Group<'w>> {
     let Some(c) = x.checks.first() else { return Vec::new() };
     let [low, high] = x.sides.each_ref().map(|s| s.half.at.0);
@@ -74,21 +74,25 @@ fn groups<'w>(x: &Balance, lines: &[&'w WallLine]) -> Vec<Group<'w>> {
     let half = (high - low) / 4.0;
     let side = |side: &BalanceSide| {
         let i = usize::from(side.half.upper);
+        let sufficiency = Total::new("壁量充足率", &c.sufficiency_text[i]);
         let totals = vec![
             Total::new(format!("{}の存在壁量", side.name), floor_text(c.existing[i].0, 1)),
             Total::new("必要壁量", ceil_text(side.required.0, 1)),
-            Total::new("壁量充足率", &c.sufficiency_text[i]),
+            Total { verdict: c.is_sufficient.then_some(c.ok), ..sufficiency },
         ];
         let center = Some(side.half.at.0 + if side.half.upper { half } else { -half });
         Group { center, lines: lines.iter().filter(|l| side.holds(l.position)).copied().collect(), totals }
     };
+    let [first, second] = on_paper(x).map(side);
+    if c.is_sufficient {
+        return vec![first, second];
+    }
     let ratio = Total::new(format!("{}方向の壁率比", direction(x.direction)), &c.ratio_text);
     let ratio = Group {
         center: Some((low + high) / 2.0),
         lines: Vec::new(),
         totals: vec![Total { verdict: Some(c.ok), ..ratio }],
     };
-    let [first, second] = on_paper(x).map(side);
     vec![first, ratio, second]
 }
 
