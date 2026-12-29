@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "building-designer", version, about = "みんなの建築設計 — 木造2階建ての壁量計算")]
+#[command(name = "building-designer", version, about = "みんなの建築設計 — 木造2階建ての壁量計算と柱の小径の検討")]
 struct Args {
     #[command(subcommand)]
     command: Command,
