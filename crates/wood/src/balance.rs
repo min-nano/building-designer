@@ -2,7 +2,6 @@
 
 use crate::seismic::as_lower;
 use crate::{MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label};
-use bd_model::envelope::GAP;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::{Area, Building, Direction, EPS_MM, GridLine, Half, Point, Rectangle, Region, Source};
 use serde::Serialize;
@@ -184,12 +183,9 @@ pub(crate) fn balances(
                 let parts = Area::of([&floor, &within], |[a, b]| a && b).rectangles();
                 // 床がないときに、負の 0 にしない
                 let area = SquareMeter(parts.iter().fold(0.0, |sum, r| sum + r.area().0));
-                // 上の階の外壁の、数 mm のずれの分は、上の階がかかっているとみなさない
-                let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > GAP);
-                let is_over = |i: &usize| {
-                    let above = Area::of([&b.indoor(*i), &within], |[a, b]| a && b);
-                    above.rectangles().iter().any(is_wide)
-                };
+                // 無視するのは、同じ位置とみなす計算機の端数(EPS_MM)だけ。1 mm や、1/4 の線に出る 0.25 mm の差は設計上の寸法でありうる。
+                // 一番上の階で決め、間の階がここにかかるかは問わない
+                let is_over = |i: &usize| !Area::of([&b.indoor(*i), &within], |[a, b]| a && b).is_empty();
                 let storeys = (storey + 1..count).rev().find(is_over).unwrap_or(storey) + 1;
                 let as_storeys = Some(storeys).filter(|n| *n < count);
                 let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position);
@@ -246,7 +242,7 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::Fl
     let is_three = b.storeys.len() > 2;
     let (upper, below) = if is_three { ("3階", "その階") } else { ("2階", "1階") };
     let lower = if is_three {
-        "3階がかからない側端部分は、上にある階だけの建物とみなします。"
+        "間の2階がかからなくても同じです。3階がかからない側端部分は、上にある階だけの建物とみなします。"
     } else {
         ""
     };

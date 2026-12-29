@@ -123,6 +123,9 @@ fn a_third_storey_over_a_lean_to_does_not_hide_a_missing_ceiling() {
     text += "\nS1 = { role = \"外壁\", dead_load = \"外壁\", thickness = 12, outline = [[\"X4\", \"Y1\", \"3F梁\"], [\"X4\", \"Y5\", \"3F梁\"], [\"X5\", \"Y5\", \"3F梁\"], [\"X5\", \"Y1\", \"3F梁\"]] }\n";
     *t = text;
     let w = ok(&f);
+    // 2階がかからなくても、3階がかかる側端部分には3階建ての値を使う
+    let x = w.balances.iter().find(|x| x.storey == 1 && x.direction == Direction::Y).unwrap();
+    assert_eq!(x.sides.each_ref().map(|s| s.as_storeys), [None, None]);
     let missing = |a: &&String| a.contains("上に小屋梁面が書かれていない");
     let found: Vec<&String> = w.assumptions.iter().filter(missing).collect();
     assert!(found.len() == 1 && found[0].starts_with("1F の屋内のうち 3.31 m²"), "{found:?}");
