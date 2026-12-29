@@ -89,6 +89,24 @@ fn a_round_column_meets_the_walls_at_its_diameter() {
     assert_eq!(bar["section"], serde_json::json!({ "id": "丸太150", "shape": "circle", "diameter": 150.0 }));
 }
 
+/// 壁が付かず、2階の柱の引抜き力を受けるだけの丸い柱も、金物を確かめるように前提に書く
+#[test]
+fn a_round_column_without_walls_is_noted_for_its_joints() {
+    let mut f = with_sections(chosen(sample(), "floor-1.toml", "C7", "丸太150"), LOG);
+    let t = f.get_mut("floor-1.toml").unwrap();
+    let rows: Vec<&str> = t.lines().filter(|l| !l.starts_with("W3 =") && !l.starts_with("W9 =")).collect();
+    *t = rows.join("\n");
+    let notes = |f: &Files| {
+        let w = analyze(f).wall_quantity.unwrap();
+        let of = |all: Vec<String>| all.into_iter().filter(|t| t.contains("円")).collect::<Vec<_>>();
+        [of(w.assumptions), of(w.joints.assumptions)]
+    };
+    let [walls, joints] = notes(&f);
+    assert!(walls.is_empty(), "{walls:?}");
+    assert!(matches!(&joints[..], [n] if n.starts_with("柱 C7 は、断面が円です")), "{joints:?}");
+    assert!(notes(&sample()).iter().all(Vec::is_empty));
+}
+
 /// 丸太の梁は、天端を円のいちばん上に合わせ、下の柱を直径だけ下げて止める
 #[test]
 fn a_round_beam_hangs_from_its_top() {

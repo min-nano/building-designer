@@ -874,7 +874,6 @@ fn assumptions(
         v.push(format!("斜材 {diagonals} は、存在壁量に算入せず、図にも描いていません。"));
     }
     // 告示の壁の仕様が丸い柱にも使えるかは確かめていない。倍率を黙って変えず、設計者に知らせる
-    let is_round = |m: &Member| matches!(m.section.shape, SectionShape::Circle { .. });
     let on_round = |w: &&Wall| {
         let mut columns = b.columns_between([w.bottom.z, w.top.z]);
         columns.any(|c| is_round(c) && on_segment(c.from.at, w.from, w.to))
@@ -883,7 +882,7 @@ fn assumptions(
     let on_round: Vec<&str> = on_round.map(|w| w.id.as_str()).collect();
     if !on_round.is_empty() {
         v.push(format!(
-            "壁 {} は、断面が円の柱に取り付きます。倍率は四角い柱のときと同じ値です。丸い柱に、告示の仕様どおり壁や柱頭・柱脚の金物を留め付けられるかは確かめていません。",
+            "壁 {} は、断面が円の柱に取り付きます。倍率は四角い柱のときと同じ値です。丸い柱に、告示の仕様どおり壁を留め付けられるかは確かめていません。",
             on_round.join("、")
         ));
     }
@@ -922,6 +921,11 @@ fn assumptions(
         ));
     }
     v
+}
+
+/// 断面が円か
+fn is_round(m: &Member) -> bool {
+    matches!(m.section.shape, SectionShape::Circle { .. })
 }
 
 #[cfg(test)]
