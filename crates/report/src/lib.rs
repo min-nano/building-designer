@@ -331,8 +331,8 @@ fn balances(s: &mut String, all: &[Balance]) {
             for (row, side) in plan::on_paper(x).into_iter().enumerate() {
                 let i = usize::from(side.half.upper);
                 s.push_str(&format!(
-                    "[{}], [{:.2}], [{}], [{}], [{}], [{}], ",
-                    side.name,
+                    "[#{}], [{:.2}], [{}], [{}], [{}], [{}], ",
+                    text(&side.name),
                     side.area.0,
                     bd_wood::ceil_text(side.per_area, 2),
                     bd_wood::ceil_text(side.required.0, 1),
@@ -1228,7 +1228,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         let s = body(&f);
         assert!(s.contains("壁の配置(四分割法)も、各階・各方向とも基準を満たします。"));
         assert!(!s.contains("上限なし") && !s.contains("平屋"));
-        let row = "table.cell(rowspan: 2)[1階], table.cell(rowspan: 2)[X], [Y5側], [3.31], [61.70], [204.4], [637.0], [3.11 > 1.0], table.cell(rowspan: 2)[—], table.cell(rowspan: 2)[OK], [Y1側], [3.31], [61.70], [204.4], [455.0], [2.22 > 1.0], ";
+        let row = "table.cell(rowspan: 2)[1階], table.cell(rowspan: 2)[X], [#\"Y5側\"], [3.31], [61.70], [204.4], [637.0], [3.11 > 1.0], table.cell(rowspan: 2)[—], table.cell(rowspan: 2)[OK], [#\"Y1側\"], [3.31], [61.70], [204.4], [455.0], [2.22 > 1.0], ";
         assert!(s.contains(row), "{s}");
         // 2階の壁を片側に寄せ、1階に倍率の和が 7 を超える所を作る
         let t = f.get_mut("project.toml").unwrap();
@@ -1314,6 +1314,21 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
+    /// 通り名に組版の記号があっても、側端部分の呼び方をそのまま書く
+    #[test]
+    fn a_grid_name_with_markup_is_shown_as_it_is() {
+        for name in ["X[1", "$1", "#1"] {
+            let mut f = sample();
+            for t in f.values_mut() {
+                *t = t.replace("\"X1\"", &format!("\"{name}\"")).replace("X1 =", &format!("\"{name}\" ="));
+            }
+            let s = body(&f);
+            assert!(s.contains(&format!("[#{}], [3.31]", text(&format!("{name}側")))), "{name}");
+            let (_, warnings) = typeset::typeset(s).unwrap();
+            assert!(warnings.is_empty(), "{warnings:?}");
+        }
+    }
+
     /// 四分割法の図は階ごとに1枚で、側端部分ごとに通りの壁量を集計し、入れていない壁を灰色にする
     #[test]
     fn walls_outside_the_sides_are_grayed_out() {
@@ -1391,7 +1406,10 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         let (areas, table, body) = with_floor(&[["X2", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X2", "Y5"]]);
         assert!(areas.contains("X1側  床なし 0.0000 X5側 ⑨"), "{areas}");
         assert!(table.contains("X1側 床なし 0.0000 44.7568 0.0 X5側"), "{table}");
-        assert!(body.contains("[X1側], [0.00], [44.76], [0.0], ") && !body.contains("[-0.00]"), "{body}");
+        assert!(
+            body.contains(r#"[#"X1側"], [0.00], [44.76], [0.0], "#) && !body.contains("[-0.00]"),
+            "{body}"
+        );
     }
 
     /// 東の半分が平屋で、陸屋根の建物

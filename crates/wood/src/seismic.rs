@@ -316,7 +316,7 @@ fn one_storey_rectangle(co: f64, whole: &[Step]) -> Step {
     let lw = round_up(exact, 1.0);
     step(
         "side-lw",
-        "平屋とみなす側端部分の、単位面積あたりの必要壁量 Lwi",
+        "単位面積あたりの必要壁量 Lwi",
         "Ai·Co·(gr + 0.5·g1)/0.0196 を整数に切り上げ。平屋なので Ai = 1",
         format!("1×{co}×({roof:.3} + 0.5×{wall:.3})/0.0196 = {exact:.3}"),
         lw,
