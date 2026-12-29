@@ -7,10 +7,12 @@
 mod area;
 mod balance;
 mod projection;
+mod sides;
 
 pub use area::area_plan;
-pub use balance::{balance_plan, balance_required, on_paper, per_area_text};
+pub use balance::{balance_plan, on_paper};
 pub use projection::projection_plan;
+pub use sides::{per_area_text, side_area_plan, side_required};
 
 use crate::direction;
 use crate::labels::{self, Rect, Request};
@@ -213,8 +215,6 @@ struct Content<'w> {
     columns: Vec<Group<'w>>,
     /// 四分割法の図では、この階の X方向と Y方向の検討。存在壁量の図では空
     balances: &'w [Balance],
-    /// 側端部分を分けた長方形と符号
-    marks: Vec<(Direction, bd_model::Rectangle, String)>,
 }
 
 impl<'w> Content<'w> {
@@ -230,7 +230,6 @@ impl<'w> Content<'w> {
             rows: group(Direction::X),
             columns: group(Direction::Y),
             balances: &[],
-            marks: Vec::new(),
         }
     }
 
@@ -968,8 +967,6 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, content: &Content, layou
         let ends = [at(wall.from), at(wall.to)];
         fixed.extend(wall_rects(b, paper, wall, ends, label_side(wall.direction, ends[0])));
     }
-    let marks = balance::marks(content, plane, *fit, &fixed);
-    fixed.extend(marks.iter().map(|(center, size, _)| Rect::around(*center, *size)));
     let mut texts = Vec::new();
     let mut requests = Vec::new();
     for segment in &w.segments[storey] {
@@ -1000,7 +997,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, content: &Content, layou
     }
     let centers =
         labels::arrange(&requests, &fixed, Rect::between((left, top), (left + width, top + height)));
-    let mut labels: Vec<Label> = marks;
+    let mut labels: Vec<Label> = Vec::new();
     for ((center, request), t) in centers.into_iter().zip(&requests).zip(texts) {
         let size = request.size;
         // 引き出し線だけを隠す背景。このあと床を塗るので、平面の中では見えない
@@ -1019,7 +1016,7 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, content: &Content, layou
         c.column(at(position), size.map(|v| paper.column(v.0)))?;
     }
     plane.guides(&mut c, b, &labels)?;
-    balance::quarters(&mut c, content, plane, &labels)?;
+    balance::quarters(&mut c, content.balances, plane, &labels)?;
     // 筋かいなどは、面材の上に重ねる
     let (faces, inner): (Vec<&Wall>, Vec<&Wall>) = walls.into_iter().partition(|w| w.side.is_some());
     for wall in faces.into_iter().chain(inner) {

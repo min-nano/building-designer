@@ -35,7 +35,7 @@ pub struct BalanceSide {
     pub area: SquareMeter,
     /// 上に2階がないので、平屋の必要壁量を使うか
     pub is_one_storey: bool,
-    /// 床面積あたりの必要壁量 cm/m²
+    /// 単位面積あたりの必要壁量 cm/m²
     pub per_area: f64,
     pub required: WallCm,
     /// 範囲にある耐力壁の、通りの名前と壁量。位置の小さい順

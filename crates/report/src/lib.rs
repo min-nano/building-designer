@@ -175,7 +175,9 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         }
     }
     let (wind, seismic): (Vec<&Step>, Vec<&Step>) = w.steps.iter().partition(|x| x.id.starts_with("wind-"));
+    side_areas(s, b, w, scale);
     seismic_table(s, &seismic)?;
+    side_quantity(s, w);
     wind_quantity(s, b, w, &wind)?;
 
     writeln!(s, "#pagebreak(weak: true)\n= 存在壁量\n")?;
@@ -349,59 +351,80 @@ fn balances(s: &mut String, all: &[Balance]) {
     }
 }
 
-/// 壁の配置の節。側端部分の図と必要壁量の表、平屋とみなした側端部分の床面積あたりの必要壁量
+/// 壁の配置の節。側端部分ごとの存在壁量と充足率の図
 fn placement_section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
     s.push_str("#pagebreak(weak: true)\n= 壁の配置(四分割法)\n\n");
     s.push_str(
         "黒い一点鎖線が屋内の範囲の端から 1/4 の線、緑色がX方向の壁を確かめる側端部分、青色がY方向の壁を確かめる側端部分の床で、隅では重なります。側端部分は、端に一番近い通りの名前で「X1側」のように呼びます。\
-         赤い形が側端部分の存在壁量に入れた耐力壁で、灰色の壁は入れていません。側端部分ごとの集計は、その側端部分の並びに置きます。\
+         赤い形が側端部分の存在壁量に入れた耐力壁で、灰色の壁は入れていません。側端部分ごとの集計は、その側端部分の並びに置きます。必要壁量は「必要壁量」の節で求めた値です。\
          寸法の単位は [mm] です。\n\n",
     );
-    let lean_to = if w.balance_steps.is_empty() {
-        ""
-    } else {
-        "上に2階が少しもかからない側端部分には、平屋とみなして求めた値を使い、表に「平屋」と書きます(計算はこの節の終わり)。"
-    };
-    let is_long = |side: &bd_wood::BalanceSide| {
-        plan::per_area_text(side.per_area) != bd_wood::ceil_text(side.per_area, 2)
-    };
-    let digits = if w.balances.iter().flat_map(|x| &x.sides).any(is_long) {
-        "を、表の数字で掛け算を確かめられるように、小数第4位まで書きます"
-    } else {
-        "です"
-    };
-    s.push_str(&format!(
-        "側端部分の必要壁量は、図の下の表のとおり、(幅 × 奥行 = 床面積) × #{} です。床面積は、図の丸囲みの数字(「必要壁量」の節の床面積の図から通した番号)の長方形の面積です。\
-         #{} は床面積あたりの必要壁量で、「必要壁量」の節で地震力に対して階ごとに求めた値(#{}){digits}。{lean_to}\
-         計算には、表示のために丸める前の値を使います。\n\n",
-        math("Lw"),
-        math("Lw"),
-        math("Lwi")
-    ));
     if w.balances.iter().any(|x| x.checks.len() > 1) {
         s.push_str("図の値は、重なった倍率の和に上限 7 をかけたものです。かけない値での結果は「判定」の表にあります。\n\n");
     }
     for i in [0, 1] {
         s.push_str(&format!(
-            "#block(breakable: false)[*{}階* #h(2mm) S=1/{scale}({}) #v(1mm) #{}]\n\n{}\n",
+            "#block(breakable: false)[*{}階* #h(2mm) S=1/{scale}({}) #v(1mm) #{}]\n\n",
             i + 1,
             b.report.paper.name,
-            plan::balance_plan(b, w, i, scale),
-            plan::balance_required(w, i)
+            plan::balance_plan(b, w, i, scale)
         ));
     }
-    if !w.balance_steps.is_empty() {
+}
+
+/// 四分割法の側端部分の、階ごとの床面積の図と表
+fn side_areas(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
+    for i in 0..2 {
+        let [figure, table] = plan::side_area_plan(b, w, i, scale);
+        let note = if i == 0 {
+            "壁の配置(四分割法)の検討に使う面積です。黒い一点鎖線が屋内の範囲の端から 1/4 の線で、緑色がX方向の壁を、青色がY方向の壁を確かめる側端部分です。隅では重なります。端に一番近い通りの名前で「X1側」のように呼びます。\n\n"
+        } else {
+            ""
+        };
         s.push_str(&format!(
-            "*平屋とみなした側端部分の、床面積あたりの必要壁量 #{}*\n\n上に2階が少しもかからない側端部分では、2階建ての1階の値でなく、平屋とみなした値を使います。\n\n",
-            math("Lw")
+            "#block(breakable: false, width: 100%, below: 1.1em)[*{}階の側端部分の床面積* #h(2mm) S=1/{scale}({}) #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n\n{note}#v(1mm)\n{figure}]\n\n{table}\n",
+            i + 1,
+            b.report.paper.name,
+            text(bd_wood::BALANCE.title)
         ));
     }
+}
+
+/// 地震力に対する、側端部分の必要壁量。平屋とみなした側端部分があれば、その単位面積あたりの必要壁量を先に求める
+fn side_quantity(s: &mut String, w: &WallQuantity) {
+    let lw = math("Lw");
+    let lean_to = if w.balance_steps.is_empty() {
+        ""
+    } else {
+        "上に2階が少しもかからない側端部分では、平屋とみなして下で求めた値です。"
+    };
+    let is_long = |side: &bd_wood::BalanceSide| {
+        plan::per_area_text(side.per_area) != bd_wood::ceil_text(side.per_area, 2)
+    };
+    let digits = if w.balances.iter().flat_map(|x| &x.sides).any(is_long) {
+        "表の数字で掛け算を確かめられるように、小数第4位まで書きます。"
+    } else {
+        ""
+    };
+    let intro = format!(
+        "*側端部分の必要壁量* #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n\n壁の配置(四分割法)の検討に使います。必要壁量 = 床面積 × #{lw} です。符号は床面積の図の丸囲みの数字です。\
+         #{lw} は単位面積あたりの必要壁量で、上の表でその階について求めた #{} です。{lean_to}{digits}計算には、表示のために丸める前の値を使います。",
+        text(bd_wood::BALANCE.title),
+        math("Lwi")
+    );
+    let table = plan::side_required(w);
+    if w.balance_steps.is_empty() {
+        s.push_str(&format!("#block(breakable: false, width: 100%, above: 1.6em)[{intro}\n\n{table}]\n\n"));
+        return;
+    }
+    s.push_str(&format!("#block(width: 100%, above: 1.6em)[{intro}]\n\n"));
     for x in &w.balance_steps {
         step(s, x);
     }
     for (note, titles) in unverified(w.balance_steps.iter().map(|x| (x.source, x.source.title))) {
         s.push_str(&format!("- #{}\n\n", text(&format!("根拠({}): {note}。", titles.join("、")))));
     }
+    s.push_str(&format!("#block(breakable: false, width: 100%)[{table}]\n\n"));
 }
 
 /// 必要壁量の段を1つ、式・代入・結果の順に書く
@@ -709,7 +732,7 @@ mod tests {
     fn typesets_without_warnings() {
         let (doc, warnings) = typeset::typeset(body(&sample())).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert!((2..=8).contains(&doc.pages().len()));
+        assert!((2..=10).contains(&doc.pages().len()));
     }
 
     #[test]
@@ -1039,30 +1062,34 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
-    /// 側端部分の必要壁量は、行を、(幅 × 奥行 = 床面積) × Lw = 必要壁量 と読めるように書く。見出しに記号は書かない
+    /// 側端部分の必要壁量は、行を、床面積 × Lw = 必要壁量 と読めるように書く。床面積は図の横の表で求め、符号でたどれる。見出しに記号は書かない
     #[test]
     fn the_requirement_of_a_side_reads_as_a_product() {
         let mut f = sample();
         let tables = |f: &Files| {
             let b = bd_model::parse(f, bd_walls::TYPES).unwrap();
             let w = bd_wood::wall_quantity(&b).unwrap();
-            [0, 1].map(|i| words(&plan::balance_required(&w, i)))
+            let areas = plan::side_area_plan(&b, &w, 0, 50).concat();
+            [words(&areas), words(&plan::side_required(&w))]
         };
-        let [first, second] = tables(&f);
-        let heads = "方向 側端部分 符号 幅 [m] 奥行 [m] 床面積 [m²] 床面積あたりの必要壁量 L w  [cm/m²] 必要壁量 [cm] ";
-        let rows = "X方向 Y5側 ③ ( 3.640 × 0.910 = 3.3124 ) × 61.6930 = 204.4 Y1側 ④ ( 3.640 × 0.910 = 3.3124 ) × 61.6930 = 204.4 \
-                    Y方向 X1側 ⑤ ( 0.910 × 3.640 = 3.3124 ) × 61.6930 = 204.4 X5側 ⑥ ( 0.910 × 3.640 = 3.3124 ) × 61.6930 = 204.4";
-        assert_eq!(first, format!("{heads}{rows}"));
+        let [areas, required] = tables(&f);
+        let heads = "階 方向 側端部分 符号 床面積 [m²] 単位面積あたりの必要壁量 L w  [cm/m²] 必要壁量 [cm] ";
+        let rows = "2階 X方向 Y5側 ⑦ 3.3124 × 33.9912 = 112.6 Y1側 ⑧ 3.3124 × 33.9912 = 112.6 \
+                    Y方向 X1側 ⑨ 3.3124 × 33.9912 = 112.6 X5側 ⑩ 3.3124 × 33.9912 = 112.6 \
+                    1階 X方向 Y5側 ③ 3.3124 × 61.6930 = 204.4 Y1側 ④ 3.3124 × 61.6930 = 204.4 \
+                    Y方向 X1側 ⑤ 3.3124 × 61.6930 = 204.4 X5側 ⑥ 3.3124 × 61.6930 = 204.4";
+        assert_eq!(required, format!("{heads}{rows}"));
+        let rows = "方向 側端部分 符号 幅 [m] × 奥行 [m] 面積 [m²] \
+                    X方向 Y5側 ③ 3.640 × 0.910 3.3124 Y1側 ④ 3.640 × 0.910 3.3124 \
+                    Y方向 X1側 ⑤ 0.910 × 3.640 3.3124 X5側 ⑥ 0.910 × 3.640 3.3124";
+        assert!(areas.ends_with(rows), "{areas}");
         // 小数第2位に切り上げた 34.00 を掛けると 112.7 になり、表の数字で確かめられない
-        assert!(second.contains("Y5側 ⑦ ( 3.640 × 0.910 = 3.3124 ) × 33.9912 = 112.6 Y1側"), "{second}");
-        assert!(
-            body(&f).contains(")を、表の数字で掛け算を確かめられるように、小数第4位まで書きます。計算には")
-        );
+        assert!(body(&f).contains("表の数字で掛け算を確かめられるように、小数第4位まで書きます。計算には"));
         // 表計算ツールと同じ式では整数なので、ほかの表と同じ桁で書く
         let t = f.get_mut("project.toml").unwrap();
         *t = t.replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
-        assert!(tables(&f)[0].contains("Y5側 ③ ( 3.640 × 0.910 = 3.3124 ) × 39.00 = 129.2 Y1側"));
-        assert!(body(&f).contains(")です。計算には") && !body(&f).contains("小数第4位"));
+        assert!(tables(&f)[1].contains("Y5側 ③ 3.3124 × 39.00 = 129.2 Y1側"));
+        assert!(!body(&f).contains("小数第4位"));
         assert_eq!(
             [61.692_987, 33.991_128, 39.0, 25.5].map(plan::per_area_text),
             ["61.6930", "33.9912", "39.00", "25.50"]
@@ -1074,13 +1101,11 @@ mod tests {
     fn a_side_under_a_lean_to_shows_its_own_requirement() {
         let (s, _, w) = with_lean_to();
         assert_eq!(w.balance_steps.len(), 2);
-        assert!(s.contains("平屋とみなした側端部分の、床面積あたりの必要壁量") && s.contains("独自の解釈"));
-        assert!(s.contains("表に「平屋」と書きます(計算はこの節の終わり)。"));
-        // 平屋とみなした右の側端部分だけ、値が違う。見えない同じ文字で、値を欄の中央に保つ
-        let table = words(&plan::balance_required(&w, 0));
-        assert!(table.contains("X1側 ⑤ ( 0.910 × 3.640 = 3.3124 ) × 41.6540 = 138.0 X5側"), "{table}");
-        assert!(table.ends_with("X5側 ⑥ ( 0.910 × 3.640 = 3.3124 ) × 平屋 25.5260 = 84.6"), "{table}");
-        assert!(!words(&plan::balance_required(&w, 1)).contains("平屋"));
+        assert!(s.contains("平屋とみなして下で求めた値です。") && s.contains("独自の解釈"));
+        // 平屋とみなした右の側端部分だけ、値が違う
+        let table = words(&plan::side_required(&w));
+        assert!(table.ends_with("X1側 ⑤ 3.3124 × 41.6540 = 138.0 X5側 ⑥ 3.3124 × 25.5260 = 84.6"), "{table}");
+        assert!(!table.contains("平屋"));
         assert!(s.contains("(「階の上」の面積)"));
         let (_, warnings) = typeset::typeset(s).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -1121,11 +1146,12 @@ mod tests {
             assert_eq!(figures.each_ref().map(|s| count(s, t)), [1, 1], "{t}");
         }
         // 必要壁量の表の符号は、図の符号と同じ。①と②は、各階の床面積の図で使っている
-        for (figure, marks) in figures.iter().zip([["③", "④", "⑤", "⑥"], ["⑦", "⑧", "⑨", "⑩"]])
-        {
-            assert!(marks.iter().all(|m| count(figure, m) == 1));
+        let areas = [0, 1].map(|i| plan::side_area_plan(&b, &w, i, 50).concat());
+        let required = plan::side_required(&w);
+        for (area, marks) in areas.iter().zip([["③", "④", "⑤", "⑥"], ["⑦", "⑧", "⑨", "⑩"]]) {
+            // 図と表に1つずつ
+            assert!(marks.iter().all(|m| count(area, m) == 2 && count(&required, m) == 1));
         }
-        assert!(plan::balance_required(&w, 1).contains('⑩'));
     }
 
     /// 吹抜けで分かれた側端部分は、長方形ごとの面積を書き、合計に掛ける。床がなければ、そのことを書く
@@ -1144,18 +1170,14 @@ mod tests {
             let body = body(&f);
             let (_, warnings) = typeset::typeset(body.clone()).unwrap();
             assert!(warnings.is_empty(), "{warnings:?}");
-            (plan::balance_plan(&b, &w, 1, 100), words(&plan::balance_required(&w, 1)), body)
+            (words(&plan::side_area_plan(&b, &w, 1, 100).concat()), words(&plan::side_required(&w)), body)
         };
         // 左下の 0.91 m × 1.82 m が吹抜け。左の側端部分は上の半分だけになる
-        let (_, table, _) =
+        let (areas, table, _) =
             with_floor(&[["X2", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"], ["X1", "Y3"], ["X2", "Y3"]]);
-        assert!(
-            table.contains("X1側 ⑩ ( 0.910 × 1.820 = 1.6562 ) × 38.6083 = 64.0 X5側")
-                && !table.contains("合計"),
-            "{table}"
-        );
+        assert!(table.contains("X1側 ⑩ 1.6562 × 38.6083 = 64.0 X5側") && !areas.contains("合計"), "{table}");
         // 左の中ほどが吹抜けなら、X1側の側端部分は2つに分かれる
-        let (figure, table, _) = with_floor(&[
+        let (areas, table, _) = with_floor(&[
             ["X1", "Y1"],
             ["X5", "Y1"],
             ["X5", "Y5"],
@@ -1165,11 +1187,12 @@ mod tests {
             ["X2", "Y2"],
             ["X1", "Y2"],
         ]);
-        let divided = "X1側 ⑪ 0.910 × 0.910 = 0.8281 ⑫ 0.910 × 0.910 = 0.8281 ( 合計 = 1.6562 ) × 38.6083 = 64.0 X5側 ⑬";
-        assert!(table.contains(divided), "{table}");
-        assert!(["⑪", "⑫", "⑬"].iter().all(|m| figure.contains(m)));
+        let divided = "X1側 ⑪ 0.910 × 0.910 0.8281 ⑫ 0.910 × 0.910 0.8281  合計 1.6562 X5側 ⑬";
+        assert!(areas.contains(divided), "{areas}");
+        assert!(table.contains("X1側 ⑪+⑫ 1.6562 × 38.6083 = 64.0 X5側 ⑬"), "{table}");
         // 左の側端部分がすべて吹抜け。掛ける床がないので、式にしない
-        let (_, table, body) = with_floor(&[["X2", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X2", "Y5"]]);
+        let (areas, table, body) = with_floor(&[["X2", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X2", "Y5"]]);
+        assert!(areas.contains("X1側  床なし 0.0000 X5側 ⑨"), "{areas}");
         assert!(table.contains("X1側 床なし 0.0000 0.0 X5側 ⑨"), "{table}");
         assert!(body.contains("[X1側], [0.00], [44.76], [0.0], ") && !body.contains("[-0.00]"), "{body}");
     }

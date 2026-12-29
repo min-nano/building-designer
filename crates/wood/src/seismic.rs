@@ -325,7 +325,7 @@ fn one_storey_rectangle(co: f64, whole: &[Step]) -> Step {
     let lw = round_up(exact, 1.0);
     step(
         "one-storey-lw",
-        "平屋とみなす側端部分の、床面積あたりの必要壁量 Lw",
+        "平屋とみなす側端部分の、単位面積あたりの必要壁量 Lw",
         "Ai·Co·(gr + 0.5·g1)/0.0196 を整数に切り上げ。平屋なので Ai = 1",
         format!("1×{co}×({roof:.3} + 0.5×{wall:.3})/0.0196 = {exact:.3}"),
         lw,
@@ -334,7 +334,7 @@ fn one_storey_rectangle(co: f64, whole: &[Step]) -> Step {
     )
 }
 
-/// 側端部分を平屋とみなした、床面積あたりの必要壁量。`whole` は建物全体の段
+/// 側端部分を平屋とみなした、単位面積あたりの必要壁量。`whole` は建物全体の段
 pub(crate) fn one_storey(b: &Building, sides: &[OneStorey], whole: &[Step]) -> (Vec<f64>, Vec<Step>) {
     let mut steps = Vec::new();
     let co = b.standard_shear_coefficient;
@@ -370,7 +370,7 @@ pub(crate) fn one_storey(b: &Building, sides: &[OneStorey], whole: &[Step]) -> (
         let lw = co * weight / (KN_PER_WALL_CM * side.area);
         steps.push(step(
             format!("one-storey-lw-{}", side.key),
-            format!("{} 床面積あたりの必要壁量 Lw", side.name),
+            format!("{} 単位面積あたりの必要壁量 Lw", side.name),
             "Ai·Co·Σw/(0.0196·床面積)。平屋なので Ai = 1",
             format!("1×{co}×{weight:.3}/(0.0196×{:.3})", side.area),
             lw,
@@ -482,7 +482,7 @@ fn calculate(
         steps.push(
             step(
                 "lw",
-                "床面積あたりの必要壁量 Lwi",
+                "単位面積あたりの必要壁量 Lwi",
                 formula,
                 substitution,
                 lw,
