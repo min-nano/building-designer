@@ -276,7 +276,10 @@ fn reaches(b: &Building, layer: usize, p: Point, top: f64) -> bool {
 /// 2階の床の高さが、梁の天端より高い分 mm。床の高さから書いた柱も、その下の梁に載るとみなす幅
 fn floor_rise(b: &Building) -> f64 {
     let layer = &b.layers[b.storeys[0].upper_layer];
-    layer.floor_level.as_ref().map_or(0.0, |floor| (floor.z.0 - layer.beam_level.z.0).max(0.0))
+    let Some(floor) = &layer.floor_level else { return 0.0 };
+    // 代表の高さ beam_level は設計者がずらせるので、実際の天端のうち、床のすぐ下のものから測る
+    let tops = layer.levels.iter().map(|i| b.levels[*i].z.0).filter(|top| *top < floor.z.0 + EPS_MM);
+    tops.reduce(f64::max).map_or(0.0, |top| (floor.z.0 - top).max(0.0))
 }
 
 /// 2階の柱の下端の高さ mm。床の高さから書いた柱では、すぐ下の梁の天端とする
@@ -657,7 +660,13 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
     for (p, joint) in posts[1].iter().zip(&mut upper) {
         let Some(joint) = joint else { continue };
         let below = posts[0].iter().position(|o| carries(b, o, p));
-        let below = below.map_or(Some(joint.n), |i| raised[i]);
+        // 届かずに止まる1階の柱が真下にあり、その柱を決められないなら、柱脚も決めない
+        let mut stopped = posts[0].iter().zip(&raised).filter(|(o, _)| o.position.same(p.position));
+        let below = match below {
+            Some(i) => raised[i],
+            None if stopped.any(|(_, n)| n.is_none()) => None,
+            None => Some(joint.n),
+        };
         joint.foot = below.filter(|_| !p.is_through).map(|n| connection(n.max(joint.n)));
         joint.is_foot_undecided = below.is_none() && !p.is_through;
     }

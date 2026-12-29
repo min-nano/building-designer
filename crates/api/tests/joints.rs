@@ -395,9 +395,16 @@ P1 = { role = "柱", from = ["X3", "Y1", "2FL"], to = ["X3", "Y1", "RFL"], size 
         r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X2""#,
         r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X4""#,
     );
-    let w = calc(&f);
-    assert_eq!(at(&w, 1, "X3Y1").checks[0].upper[0].columns, ["P1"]);
-    assert!(w.joints.ok);
+    // 階高のために代表の高さをずらしても、実際の梁の高さは変わらない
+    for beam_level in
+        [r#""2F梁""#, r#"{ level = "2F梁", offset = 20 }"#, r#"{ level = "2F梁", offset = 28 }"#]
+    {
+        let mut f = f.clone();
+        replace(&mut f, "frame.toml", r#"beam_level = "2F梁""#, &format!("beam_level = {beam_level}"));
+        let w = calc(&f);
+        assert_eq!(at(&w, 1, "X3Y1").checks[0].upper[0].columns, ["P1"]);
+        assert!(w.joints.ok);
+    }
 }
 
 #[test]
@@ -415,6 +422,7 @@ fn a_column_just_below_a_step_is_undecided() {
     let w = calc(&f);
     let message = &w.joints.undecided.iter().find(|u| u.item == "members.C25").unwrap().message;
     assert!(message.contains("S1(X3 Y1)"), "{message}");
+    assert_eq!(ends(&w, 2, "X3Y1"), ["ろ", "?"]);
 }
 
 /// 2階の床の層に、`drop` mm 低い天端のレベル「2F段差」を足す
