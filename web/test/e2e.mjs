@@ -157,6 +157,7 @@ try {
   }, [dx, dy]);
   assert.equal(await picked(-200, 200), 'members.C9');
   assert.notEqual(await picked(-270, 270), 'members.C9');
+  assert.notEqual(await picked(3640, 1820), 'members.C9');
   await page.click('button[data-angle=all]');
   await settle(page);
   await shot(page, 'round');

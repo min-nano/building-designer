@@ -398,15 +398,16 @@ export class Viewer {
       let lo = 0, hi = best;
       const axes = [X, cross(Z, X), Z];
       if (D[o + 13]) {
-        // 材軸に直交する面の中で、円の中にある範囲
+        // 材軸に直交する面の中で、円の中にある範囲。材軸に沿って見ても割れるように、a を 0 にしない
         const [, s, t] = axes.map((axis) => dot(axis, c)) as Vec3, [, g, h] = axes.map((axis) => dot(axis, v)) as Vec3;
-        const a = g * g + h * h, b = s * g + t * h, q = s * s + t * t - D[o + 4]! ** 2, root = b * b - a * q;
-        if (a < 1e-12 ? q > 0 : root < 0) return;
-        if (a >= 1e-12) { lo = Math.max(lo, (b - Math.sqrt(root)) / a); hi = Math.min(hi, (b + Math.sqrt(root)) / a); }
+        const a = Math.max(g * g + h * h, 1e-12), b = s * g + t * h, q = s * s + t * t - D[o + 4]! ** 2, root = b * b - a * q;
+        if (root < 0) return;
+        lo = Math.max(lo, (b - Math.sqrt(root)) / a);
+        hi = Math.min(hi, (b + Math.sqrt(root)) / a);
       }
       (D[o + 13] ? axes.slice(0, 1) : axes).forEach((axis, k) => {
         const s = dot(axis, c), g = dot(axis, v), h = D[o + 3 + k]!;
-        if (Math.abs(g) < 1e-9) { if (Math.abs(s) > h) hi = -1; return; }
+        // 面に平行(g が 0)なら、間にあれば ±∞、外にあれば同じ符号の ∞ になる
         const a = (s - h) / g, b = (s + h) / g;
         lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b));
       });

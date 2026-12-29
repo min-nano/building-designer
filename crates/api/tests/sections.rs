@@ -99,6 +99,16 @@ fn a_round_beam_hangs_from_its_top() {
     assert!(close(find("C5").end[2], 3322.0 - 150.0));
 }
 
+/// 傾いた柱は、図で幅とせいの向きが入れ替わっても、円のまま描く
+#[test]
+fn a_leaning_round_column_stays_round_on_the_plan() {
+    let leaning = r#"S1 = { role = "柱", from = ["X2", "Y3", "1F土台"], to = ["X4", "Y3", "RFL"], alignment = "center", section = "丸太150" }"#;
+    let f = edited("floor-1.toml", "[members]\n", &format!("[members]\n{leaning}\n"));
+    let b = analyze(&with_sections(f, LOG)).building.unwrap();
+    let shapes: Vec<_> = b.columns_on_plan(0).map(|(_, shape)| shape).collect();
+    assert!(shapes.contains(&bd_model::SectionShape::Circle { diameter: bd_model::units::Mm(150.0) }));
+}
+
 #[test]
 fn a_circle_is_written_to_ifc() {
     let now = Timestamp { unix_seconds: 0 };

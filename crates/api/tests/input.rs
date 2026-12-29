@@ -286,6 +286,8 @@ fn wrong_wall_specs() {
         (r#"type = "timber-brace", "#, "", "type がありません"),
         (r#""timber-brace""#, r#""brace""#, "plywood、timber-brace"),
         (", size = [45, 90]", "", "size がありません"),
+        ("size = [45, 90]", "size = [45, 90, 90]", "2つの数値"),
+        ("size = [45, 90]", "size = \"45\"", "2つの数値"),
         ("arrangement = \"single\", ", "", "arrangement がありません"),
         ("\"single\"", "\"double\"", "crossed"),
         ("[45, 90]", "[90, 45]", "[厚さ, 幅] の順"),
