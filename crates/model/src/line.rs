@@ -6,7 +6,7 @@
 /// 同じ並びから足した。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LineWidth {
-    /// 極細線。柱の対角線、表の罫線
+    /// 極細線。柱の対角線、見付面積の図の床の高さと厚み、表の罫線
     ExtraFine,
     /// 細線。基準線、寸法線、引き出し線
     Fine,

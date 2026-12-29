@@ -11,7 +11,7 @@ mod wind;
 pub use floor_area::{FloorArea, meters};
 pub use joints::{Check, ColumnJoint, Connection, End, Joints, METHODS, Method, Side, Term, Undecided};
 pub use seismic::{SurfaceLoad, number};
-pub use wind::{EXCLUDED_HEIGHT, Projection};
+pub use wind::{EXCLUDED_HEIGHT, ProjectedFace, Projection};
 
 use bd_model::envelope::{FloorSpace, FloorUse};
 use bd_model::seismic::Aggregation;

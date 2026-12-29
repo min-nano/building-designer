@@ -86,6 +86,8 @@ enum Dash {
     Chain,
     /// 二点鎖線
     DoubleChain,
+    /// 破線
+    Dashed,
 }
 
 /// 線の太さ、色、種類
@@ -348,6 +350,7 @@ impl Canvas<'_> {
             Dash::Solid => "none",
             Dash::Chain => "(array: (4mm, 0.7mm, 0.5mm, 0.7mm), phase: 0mm)",
             Dash::DoubleChain => "(array: (4mm, 0.7mm, 0.5mm, 0.7mm, 0.5mm, 0.7mm), phase: 0mm)",
+            Dash::Dashed => "(array: (2mm, 1mm), phase: 0mm)",
         };
         format!("(thickness: {:.3}mm, paint: rgb(\"{color}\"), dash: {dash})", width.mm() / self.fit)
     }
