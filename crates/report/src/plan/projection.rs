@@ -12,7 +12,7 @@ const COLORS: [&str; 3] = ["#eeeeee", "#d3e5f5", "#a3c9e8"];
 /// 投影の輪郭
 const OUTLINE: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
 /// 見付面積に入れる、いちばん低い高さ
-const LIMIT: Pen = Pen(LineWidth::Medium, "#1f5f99", Dash::DoubleChain);
+const LIMIT: Pen = Pen(LineWidth::Medium, "#1f5f99", Dash::Dashed);
 /// 外形の基準線と各階の床の高さの色。塗りの上でも読める範囲で薄くする
 const PALE: &str = "#888888";
 /// 外形の基準線。通り芯や垂木の下端など、面の角を書いた線
