@@ -198,8 +198,9 @@ struct Post<'a> {
     members: Vec<&'a Member>,
     /// 1階の下から2階の上の横架材まで、継がずに通るか
     is_through: bool,
-    /// 1階の下の横架材から立つか。2階の柱の下端が梁の中まで入っていても、1階の柱とはみなさない
-    is_grounded: bool,
+    /// 1階の下の横架材から切れ目なく続く柱の、上端の高さ mm。
+    /// 1階の下から立つ柱がなければ None。2階の柱の下端が梁の中まで入っていても、1階の柱とはみなさない
+    risen: Option<f64>,
     is_corner: bool,
 }
 
@@ -207,12 +208,9 @@ impl Post<'_> {
     fn ids(&self) -> Vec<String> {
         self.members.iter().map(|m| m.id.clone()).collect()
     }
-    /// 下端と上端の高さ mm
+    /// 下端の高さ mm
     fn foot(&self) -> f64 {
         self.members.iter().map(|m| m.range()[0].0).fold(f64::INFINITY, f64::min)
-    }
-    fn top(&self) -> f64 {
-        self.members.iter().map(|m| m.range()[1].0).fold(f64::NEG_INFINITY, f64::max)
     }
     fn name(&self) -> String {
         named(&self.ids(), &self.at)
@@ -268,20 +266,28 @@ fn reaches(b: &Building, layer: usize, p: Point, top: f64) -> bool {
 /// 1階の柱 `lower` が、真上の2階の柱 `upper` を支えるか。2階の柱の下端か、それが載る梁まで届くものに限る。
 /// 途中で終わる束や、段差の低い側の高さで終わる柱は、支えない
 fn carries(b: &Building, lower: &Post, upper: &Post) -> bool {
-    let (top, foot) = (lower.top(), upper.foot());
+    let foot = upper.foot();
     let mut under =
         beams_at(b, b.storeys[0].upper_layer, upper.position).filter(|beam| is_within(*beam, foot));
-    lower.is_grounded
-        && lower.position.same(upper.position)
-        && (top > foot - EPS_MM || under.any(|[bottom, _]| bottom < top + EPS_MM))
+    lower.position.same(upper.position)
+        && lower
+            .risen
+            .is_some_and(|top| top > foot - EPS_MM || under.any(|[bottom, _]| bottom < top + EPS_MM))
 }
 
 fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
     let indoor = b.indoor(storey);
     let other: Vec<&str> = b.storey_columns(1 - storey).map(|m| m.id.as_str()).collect();
-    let is_grounded = |p: Point| {
-        let ground = b.layer_range(b.storeys[0].lower_layer)[1].0 + EPS_MM;
-        b.storey_columns(0).any(|m| m.from.at.same(p) && m.range()[0].0 < ground)
+    // 1階の下の横架材から、上下に切れ目なく続く柱をたどる
+    let risen = |p: Point| {
+        let mut here: Vec<[f64; 2]> =
+            b.storey_columns(0).filter(|m| m.from.at.same(p)).map(|m| m.range().map(|z| z.0)).collect();
+        here.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let ground = b.layer_range(b.storeys[0].lower_layer)[1].0;
+        here.iter().fold(None, |high: Option<f64>, [foot, top]| {
+            let is_joined = *foot < high.unwrap_or(ground) + EPS_MM;
+            if is_joined { Some(high.map_or(*top, |v| v.max(*top))) } else { high }
+        })
     };
     // 2階の梁の中から立ち上がる柱は、1階にわたっていても、通し柱ではない
     let starts_above =
@@ -295,7 +301,7 @@ fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
                 at: [line_label(&b.grid_x, m.from.at.x), line_label(&b.grid_y, m.from.at.y)],
                 members: Vec::new(),
                 is_through: false,
-                is_grounded: is_grounded(m.from.at),
+                risen: risen(m.from.at),
                 is_corner,
             });
             out.len() - 1
@@ -303,7 +309,7 @@ fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
         out[i].members.push(m);
         // 上の階の途中で終わる柱は、通し柱にしない
         out[i].is_through |= other.contains(&m.id.as_str())
-            && out[i].is_grounded
+            && out[i].risen.is_some_and(|top| top > m.range()[1].0 - EPS_MM)
             && !starts_above(m)
             && reaches(b, b.storeys[1].upper_layer, m.from.at, m.range()[1].0);
     }
@@ -456,15 +462,29 @@ fn supports(b: &Building, posts: &[Post], upper: &Post, direction: Direction) ->
         let (s, t) = split(direction, p.position);
         let mut here = level.iter().filter(|([a, b], _)| *a < s + EPS_MM && *b > s - EPS_MM);
         let is_under = (t - across).abs() < EPS_MM
-            && p.is_grounded
-            && here.any(|(_, [bottom, _])| p.top() > bottom - EPS_MM);
+            && here.any(|(_, [bottom, _])| p.risen.is_some_and(|top| top > bottom - EPS_MM));
         is_under.then_some((i, s))
     });
-    let on_line: Vec<(usize, f64)> =
-        on_line.filter(|(_, s)| reach[0] - EPS_MM < *s && *s < reach[1] + EPS_MM).collect();
+    nearest(on_line.filter(|(_, s)| reach[0] - EPS_MM < *s && *s < reach[1] + EPS_MM), along)
+}
+
+/// 線の上の位置 `along` の両側で、それぞれ一番近い柱の番号
+fn nearest(on_line: impl Iterator<Item = (usize, f64)>, along: f64) -> [Option<usize>; 2] {
+    let on_line: Vec<(usize, f64)> = on_line.collect();
     let before = on_line.iter().filter(|(_, s)| *s < along).max_by(|a, b| a.1.total_cmp(&b.1));
     let after = on_line.iter().filter(|(_, s)| *s > along).min_by(|a, b| a.1.total_cmp(&b.1));
     [before, after].map(|p| p.map(|(i, _)| *i))
+}
+
+/// 梁をたどれないときに、2階の柱 `upper` の引抜き力を受けうる、同じ線の上の両側の1階の柱の番号
+fn suspects(b: &Building, posts: &[Post], upper: &Post, direction: Direction) -> [Option<usize>; 2] {
+    let (along, across) = split(direction, upper.position);
+    let on_line = posts.iter().enumerate().filter_map(|(i, p)| {
+        let (s, t) = split(direction, p.position);
+        let is_full = p.risen.is_some_and(|top| reaches(b, b.storeys[0].upper_layer, p.position, top));
+        ((t - across).abs() < EPS_MM && is_full).then_some((i, s))
+    });
+    nearest(on_line, along)
 }
 
 pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
@@ -507,15 +527,24 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
                 loads[before].push((c.direction, u));
                 loads[after].push((c.direction, u));
             } else {
-                let mut to = String::from("引抜き力を受ける1階の柱");
-                for i in found.into_iter().flatten() {
+                // たどれない側でも、受けるかもしれない柱の結果は出さない
+                let suspects = suspects(b, &posts[0], post, c.direction);
+                let mut to = String::new();
+                for i in found.into_iter().zip(suspects).filter_map(|(found, near)| found.or(near)) {
                     is_blocked[i] = true;
-                    write!(to, " {} ", posts[0][i].name()).unwrap_or_default();
+                    write!(to, " {}", posts[0][i].name()).unwrap_or_default();
                 }
+                let to = if to.is_empty() {
+                    "引抜き力を受ける1階の柱が分からないので、まわりの1階の柱の接合部も含めて".into()
+                } else {
+                    format!(
+                        "引抜き力を受ける1階の柱{to} の接合部(真上に柱があれば、その柱脚も)を決められないので、ほかの梁を介して受ける1階の柱も含めて"
+                    )
+                };
                 stop(
                     &post.members[0].id,
                     format!(
-                        "2階の柱 {} の真下に1階の柱がなく、{}の耐力壁に沿う同じ高さの梁をたどっても、両側の1階の柱に届きません。{to}の接合部(真上に柱があれば、その柱脚も)を決められないので、別に検討してください",
+                        "2階の柱 {} の真下に1階の柱がなく、{}の耐力壁に沿う同じ高さの梁をたどっても、両側の1階の柱に届きません。{to}、別に検討してください",
                         post.name(),
                         match c.direction {
                             Direction::X => "X方向",

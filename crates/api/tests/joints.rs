@@ -212,17 +212,7 @@ fn pull_that_cannot_be_traced_is_reported() {
 
 #[test]
 fn a_column_on_a_beam_pulls_both_neighbours() {
-    let mut f = edited(
-        "floor-2.toml",
-        r#"C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2""#,
-        r#"C25 = { role = "柱", from = ["X3", "Y1", "2F梁"], to = ["X3""#,
-    );
-    replace(
-        &mut f,
-        "floor-2.toml",
-        r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X2""#,
-        r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X3""#,
-    );
+    let mut f = moved_to_the_beam(ON_BEAM);
     let w = calc(&f);
     near(n(&w, 1, "X2Y1", X), 0.9);
     assert_eq!(at(&w, 1, "X2Y1").checks[0].upper[0].columns, ["C25"]);
@@ -255,31 +245,14 @@ S1 = { role = "柱", from = ["X3", "Y1", "1F土台"], to = { at = ["X3", "Y1", "
 fn beams_at_different_heights_do_not_carry_a_column_together() {
     // 2階の柱 X3Y1 を載せる梁を X3 で切り、東の半分を `drop` mm 下げる
     let stepped = |drop: u32| {
-        let mut f = edited(
-            "floor-2.toml",
-            r#"C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2""#,
-            r#"C25 = { role = "柱", from = ["X3", "Y1", "2F梁"], to = ["X3""#,
-        );
-        replace(
-            &mut f,
-            "floor-2.toml",
-            r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X2""#,
-            r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X3""#,
-        );
+        let mut f = moved_to_the_beam(ON_BEAM);
         let whole = r#"G1 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y1", "2F梁"], alignment = "top", size = [120, 240] }"#;
         let west = whole.replace(r#"to = ["X5""#, r#"to = ["X3""#);
         let east = whole.replace("G1 =", "G1E =").replace(r#"from = ["X1""#, r#"from = ["X3""#);
         let east = if drop > 0 { east.replace("2F梁", "2F段差") } else { east };
         replace(&mut f, "floor-2.toml", whole, &format!("{west}\n{east}"));
         if drop > 0 {
-            let level = format!("\"2F段差\" = {{ base = \"2F梁\", offset = -{drop} }}\n[layers]\n");
-            replace(&mut f, "frame.toml", "[layers]\n", &level);
-            replace(
-                &mut f,
-                "frame.toml",
-                r#"beam_level = "2F梁""#,
-                r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#,
-            );
+            lowered_level(&mut f, drop);
         }
         calc(&f)
     };
@@ -290,61 +263,82 @@ fn beams_at_different_heights_do_not_carry_a_column_together() {
     // 段差があれば、東の柱が引抜き力を受けるとはみなさず、決められないと示す
     let w = stepped(150);
     let messages: Vec<&str> = w.joints.undecided.iter().map(|u| u.message.as_str()).collect();
-    assert!(messages.len() == 1 && messages[0].contains("1階の柱 C5(X2 Y1) の接合部"), "{messages:?}");
-    assert!(w.joints.columns[0].iter().all(|c| c.at.concat() != "X2Y1"));
-    near(n(&w, 1, "X4Y1", X), 0.9);
+    assert!(
+        messages.len() == 1 && messages[0].contains("1階の柱 C5(X2 Y1) C6(X4 Y1) の接合部"),
+        "{messages:?}"
+    );
+    // たどれない側の X4Y1 も、2階の柱の引抜き力を抜いた弱い結果を出さない
+    assert!(w.joints.columns[0].iter().all(|c| !["X2Y1", "X4Y1"].contains(&c.at.concat().as_str())));
+    assert_eq!(ends(&w, 2, "X4Y1"), ["ろ", "?"]);
 }
+
+/// 2階の柱 C25 を X2Y1 から、1階の柱のない X3Y1 へ移す。`foot` は下端の位置
+fn moved_to_the_beam(foot: &str) -> Files {
+    let mut f = edited(
+        "floor-2.toml",
+        r#"C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2""#,
+        &format!(r#"C25 = {{ role = "柱", from = {foot}, to = ["X3""#),
+    );
+    replace(
+        &mut f,
+        "floor-2.toml",
+        r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X2""#,
+        r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X3""#,
+    );
+    f
+}
+
+/// 1階の X3Y1 に、上端が `to` の柱を足す
+fn under_the_beam(f: &mut Files, to: &str) {
+    let row = format!(
+        "S1 = {{ role = \"柱\", from = [\"X3\", \"Y1\", \"1F土台\"], to = {to}, size = [120, 120] }}"
+    );
+    replace(f, "floor-1.toml", "[members]\n", &format!("[members]\n{row}\n"));
+}
+
+const ON_BEAM: &str = r#"["X3", "Y1", "2F梁"]"#;
+const INTO_BEAM: &str = r#"{ at = ["X3", "Y1", "2F梁"], offset = [0, 0, -240] }"#;
 
 #[test]
 fn a_column_set_into_a_beam_is_not_a_lower_column() {
-    // 2階の柱 X3Y1 の下端を、天端の代わりに梁の下端まで書く
-    let upper = |foot: &str| {
-        let mut f = edited(
-            "floor-2.toml",
-            r#"C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2""#,
-            &format!(r#"C25 = {{ role = "柱", from = {foot}, to = ["X3""#),
-        );
-        replace(
-            &mut f,
-            "floor-2.toml",
-            r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X2""#,
-            r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X3""#,
-        );
-        f
-    };
-    let into = r#"{ at = ["X3", "Y1", "2F梁"], offset = [0, 0, -240] }"#;
-    let w = calc(&upper(into));
-    near(n(&w, 1, "X2Y1", X), 0.9);
-    near(n(&w, 1, "X4Y1", X), 2.15);
-    assert_eq!(ends(&w, 2, "X3Y1"), ["ろ", "ろ"]);
-    assert!(w.joints.columns[0].iter().all(|c| c.at.concat() != "X3Y1"));
-
+    // 下端を、天端の代わりに梁の下端まで書く。途中で終わる束が真下にあっても、つながっていない
+    let short = r#"{ at = ["X3", "Y1", "1F土台"], offset = [0, 0, 1000] }"#;
+    for stub in [None, Some(short)] {
+        let mut f = moved_to_the_beam(INTO_BEAM);
+        if let Some(to) = stub {
+            under_the_beam(&mut f, to);
+        }
+        let w = calc(&f);
+        near(n(&w, 1, "X2Y1", X), 0.9);
+        near(n(&w, 1, "X4Y1", X), 2.15);
+        assert_eq!(ends(&w, 2, "X3Y1"), ["ろ", "ろ"]);
+        assert!(w.joints.columns[0].iter().all(|c| c.at.concat() != "X3Y1"));
+    }
     // 梁の下端で止めた1階の柱に載せれば、2本に分かれた柱として、継ぎ目の両側を示す
-    let mut f = upper(into);
-    let under = r#"[members]
-S1 = { role = "柱", from = ["X3", "Y1", "1F土台"], to = { at = ["X3", "Y1", "2F梁"], offset = [0, 0, -240] }, size = [120, 120] }
-"#;
-    replace(&mut f, "floor-1.toml", "[members]\n", under);
+    let mut f = moved_to_the_beam(INTO_BEAM);
+    under_the_beam(&mut f, INTO_BEAM);
     let w = calc(&f);
+    near(n(&w, 1, "X2Y1", X), -0.35);
     assert_eq!((ends(&w, 1, "X3Y1"), ends(&w, 2, "X3Y1")), (["ろ", "ろ"], ["ろ", "ろ"]));
 }
 
 #[test]
 fn a_column_that_stops_at_the_lower_level_carries_nothing() {
-    // 梁より 600 mm 低い段差の高さで終わる1階の柱を、2階の柱 X2Y1 の真下に置く
-    let mut f =
-        edited("frame.toml", "[layers]\n", "\"2F段差\" = { base = \"2F梁\", offset = -600 }\n[layers]\n");
-    replace(
-        &mut f,
-        "frame.toml",
-        r#"beam_level = "2F梁""#,
-        r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#,
-    );
-    replace(&mut f, "floor-1.toml", r#"to = ["X2", "Y1", "2F梁"]"#, r#"to = ["X2", "Y1", "2F段差"]"#);
+    // 真下の1階の柱が、梁より 600 mm 低い段差の高さで終わる
+    let mut f = moved_to_the_beam(ON_BEAM);
+    lowered_level(&mut f, 600);
+    under_the_beam(&mut f, r#"["X3", "Y1", "2F段差"]"#);
     let w = calc(&f);
-    // 梁を支える両隣の柱が受ける。X4Y1 は、真上の柱の項と合わせて2つになる
-    assert_eq!(at(&w, 1, "X4Y1").checks[0].upper.len(), 2);
+    near(n(&w, 1, "X2Y1", X), 0.9);
     near(n(&w, 1, "X4Y1", X), 2.15);
+}
+
+/// 2階の床の層に、`drop` mm 低い天端のレベル「2F段差」を足す
+fn lowered_level(f: &mut Files, drop: u32) {
+    let level = format!("\"2F段差\" = {{ base = \"2F梁\", offset = -{drop} }}\n[layers]\n");
+    replace(f, "frame.toml", "[layers]\n", &level);
+    let layer = r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#;
+    replace(f, "frame.toml", r#"beam_level = "2F梁""#, layer);
 }
 
 #[test]
