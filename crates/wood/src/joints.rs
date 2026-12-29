@@ -198,7 +198,7 @@ struct Post<'a> {
     members: Vec<&'a Member>,
     /// 1階の下から2階の上の横架材まで、継がずに通るか
     is_through: bool,
-    /// 1階の下の横架材から切れ目なく続く柱の、上端の高さ mm。
+    /// 1階の下から切れ目なく続く柱の、上端の高さ mm。
     /// 1階の下から立つ柱がなければ None。2階の柱の下端が梁の中まで入っていても、1階の柱とはみなさない
     risen: Option<f64>,
     is_corner: bool,
@@ -278,12 +278,15 @@ fn carries(b: &Building, lower: &Post, upper: &Post) -> bool {
 fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
     let (indoor, above) = (b.indoor(storey), b.indoor(1));
     let other: Vec<&str> = b.storey_columns(1 - storey).map(|m| m.id.as_str()).collect();
-    // 1階の下の横架材から、上下に切れ目なく続く柱をたどる
+    // 1階の下から、上下に切れ目なく続く柱をたどる
     let risen = |p: Point| {
         let mut here: Vec<[f64; 2]> =
             b.storey_columns(0).filter(|m| m.from.at.same(p)).map(|m| m.range().map(|z| z.0)).collect();
         here.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        let ground = b.layer_range(b.storeys[0].lower_layer)[1].0;
+        // 床の上や高い基礎から立つ柱も数える。階の半分より上から始まるものは、2階の柱の下端とみなす
+        let [ground, beam] =
+            [b.layer_range(b.storeys[0].lower_layer)[1], b.layer_range(b.storeys[0].upper_layer)[0]];
+        let ground = (ground.0 + beam.0) / 2.0;
         here.iter().fold(None, |high: Option<f64>, [foot, top]| {
             let is_joined = *foot < high.unwrap_or(ground) + EPS_MM;
             if is_joined { Some(high.map_or(*top, |v| v.max(*top))) } else { high }

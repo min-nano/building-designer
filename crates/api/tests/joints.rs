@@ -339,6 +339,10 @@ W19 = { spec = "A", from = ["X2", "Y1"], to = ["X4", "Y1"], bottom = "1F土台",
     under_the_beam(&mut f, INTO_BEAM);
     let w = calc(&f);
     near(n(&w, 1, "X2Y1", X), -0.35);
+    // 土台でなく床の高さから立つ柱も、同じに扱う
+    replace(&mut f, "floor-1.toml", r#"["X3", "Y1", "1F土台"]"#, r#"["X3", "Y1", "1FL"]"#);
+    let w = calc(&f);
+    near(n(&w, 1, "X2Y1", X), -0.35);
     assert_eq!((ends(&w, 1, "X3Y1"), ends(&w, 2, "X3Y1")), (["ろ", "ろ"], ["ろ", "ろ"]));
 }
 
