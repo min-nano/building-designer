@@ -276,7 +276,7 @@ fn carries(b: &Building, lower: &Post, upper: &Post) -> bool {
 }
 
 fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
-    let indoor = b.indoor(storey);
+    let (indoor, above) = (b.indoor(storey), b.indoor(1));
     let other: Vec<&str> = b.storey_columns(1 - storey).map(|m| m.id.as_str()).collect();
     // 1階の下の横架材から、上下に切れ目なく続く柱をたどる
     let risen = |p: Point| {
@@ -293,9 +293,12 @@ fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
     let starts_above =
         |m: &Member| beams_at(b, b.storeys[0].upper_layer, m.from.at).any(|x| is_within(x, m.range()[0].0));
     let mut out: Vec<Post> = Vec::new();
-    for m in b.storey_columns(storey) {
+    // 下端が梁の中に入った2階の柱を、1階の柱に数えない
+    for m in b.storey_columns(storey).filter(|m| storey == 1 || risen(m.from.at).is_some()) {
         let i = out.iter().position(|p| p.position.same(m.from.at)).unwrap_or_else(|| {
-            let is_corner = is_corner(&indoor, m.from.at);
+            // 2階の張り出しを支える屋外の柱は、まわりに1階の屋内がないので、支える2階で決める
+            let is_outdoor = !around(&indoor, m.from.at).contains(&true);
+            let is_corner = is_corner(if is_outdoor { &above } else { &indoor }, m.from.at);
             out.push(Post {
                 position: m.from.at,
                 at: [line_label(&b.grid_x, m.from.at.x), line_label(&b.grid_y, m.from.at.y)],
@@ -649,7 +652,7 @@ fn joint(p: &Post, has_storey_above: bool, checks: Vec<Check>) -> Option<ColumnJ
 fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>; 2]) -> Vec<String> {
     let mut v: Vec<String> = vec![
         "N値計算の対象は、存在壁量に入れた耐力壁の付く柱と、その2階の柱を受ける1階の柱だけです。ほかの柱の接合方法は決めていません。準耐力壁等と、存在壁量に入れていない壁は、N値に入れていません。".into(),
-        "柱のまわりの4か所のうち、屋内が1か所だけの柱を出隅とみなしています。1階の柱のまわりのどこかが2階の屋内(吹抜けを含む)の下なら、上に2階があるとみなしています。".into(),
+        "柱のまわりの4か所のうち、屋内が1か所だけの柱を出隅とみなしています。まわりに1階の屋内がない1階の柱(ポーチの柱など)は、2階の屋内で同じように決めています。1階の柱のまわりのどこかが2階の屋内(吹抜けを含む)の下なら、上に2階があるとみなしています。".into(),
         "選んだ接合方法は必要な最低の仕様です。実際に使う金物の耐力、樹種、取付けの条件と、基礎のアンカーボルトは確かめていません。".into(),
     ];
     let is_offset = |id: &String| {

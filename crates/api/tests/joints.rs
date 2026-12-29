@@ -314,12 +314,42 @@ fn a_column_set_into_a_beam_is_not_a_lower_column() {
         assert_eq!(ends(&w, 2, "X3Y1"), ["ろ", "ろ"]);
         assert!(w.joints.columns[0].iter().all(|c| c.at.concat() != "X3Y1"));
     }
+    // 真下を1階の壁が通っても、1階の柱はない
+    let mut f = moved_to_the_beam(INTO_BEAM);
+    let wall = r#"[walls]
+W19 = { spec = "A", from = ["X2", "Y1"], to = ["X4", "Y1"], bottom = "1F土台", top = "2F梁", side = "-Y" }
+"#;
+    replace(&mut f, "floor-1.toml", "[walls]\n", wall);
+    let w = calc(&f);
+    assert!(!at(&w, 1, "X2Y1").checks.is_empty());
+    assert!(w.joints.columns[0].iter().all(|c| c.at.concat() != "X3Y1"));
     // 梁の下端で止めた1階の柱に載せれば、2本に分かれた柱として、継ぎ目の両側を示す
     let mut f = moved_to_the_beam(INTO_BEAM);
     under_the_beam(&mut f, INTO_BEAM);
     let w = calc(&f);
     near(n(&w, 1, "X2Y1", X), -0.35);
     assert_eq!((ends(&w, 1, "X3Y1"), ends(&w, 2, "X3Y1")), (["ろ", "ろ"], ["ろ", "ろ"]));
+}
+
+#[test]
+fn a_porch_post_takes_its_corner_from_the_storey_above() {
+    // 1階の東の1モジュールを屋外にし、2階の張り出しを X5 の柱で支える
+    let mut f = sample();
+    let row = f["floor-1.toml"].lines().find(|l| l.starts_with("F1 = ")).unwrap().to_string();
+    replace(&mut f, "floor-1.toml", &row, &row.replace("X5", "X4"));
+    let floor = f.get_mut("floor-1.toml").unwrap();
+    let is_kept = |l: &&str| !["W2 ", "W4 ", "W7 ", "W8 "].iter().any(|w| l.starts_with(w));
+    *floor = floor.lines().filter(is_kept).map(|l| format!("{l}\n")).collect();
+    let w = calc(&enclosed(f));
+    // 2階の出隅を受ける隅の柱と、平部の柱
+    let corner = at(&w, 1, "X5Y1");
+    assert!(corner.is_corner && corner.has_storey_above);
+    near(corner.checks[0].l, 1.0);
+    near(n(&w, 1, "X5Y1", X), 1.0);
+    let side = at(&w, 1, "X5Y2");
+    assert!(!side.is_corner);
+    near(side.checks[0].l, 1.6);
+    near(n(&w, 1, "X5Y2", Y), -0.35);
 }
 
 #[test]
