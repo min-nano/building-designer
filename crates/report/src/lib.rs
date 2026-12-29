@@ -1267,7 +1267,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
     }
 
     #[test]
-    fn columns_are_grouped_by_what_was_checked() {
+    fn each_column_has_its_own_row() {
         let (before, s) = column_section(&[]);
         assert!(before.contains("柱の小径は、すべての柱で足りています"));
         assert!(before.contains("壁量、壁の配置、柱の小径と、柱頭") && before.contains("[0.6], [1.3],"));
@@ -1281,7 +1281,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         // 柱ごとの面積は図に書く。外周の柱だけなので、区分の説明と内部の柱の荷重は出さない
         assert_eq!(s.matches("\"1.71\"").count(), 4, "{s}");
         assert!(s.contains("どの柱も外周の柱") && !s.contains("濃い茶色"));
-        assert!(s.contains("4 本: #\"X2 Y5、X4 Y5、X2 Y1、X4 Y1\"") && s.contains("OK(面材)"));
+        assert!(s.contains("[#\"X1 Y3\"], [120×120], [外周], [#\"すぎ無等級\" 17.7], [2620], [*2.42*], [75.7], [7.53], [OK], [75.7], [7.53], [OK(面材)],\n"));
         // 部材の id は図にないので書かない
         assert!(!s.contains("C5") && !s.contains("NG"));
         assert!(s.find("*2階*").unwrap() < s.find("*1階*").unwrap());
