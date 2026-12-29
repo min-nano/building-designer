@@ -5,11 +5,13 @@
 
 mod columns;
 mod floor_area;
+mod joints;
 mod seismic;
 mod wind;
 
 pub use columns::{ColumnCheck, Columns, Rule, SizeCheck};
 pub use floor_area::{FloorArea, meters};
+pub use joints::{Check, ColumnJoint, Connection, End, Joints, METHODS, Method, Side, Term, Undecided};
 pub use seismic::{SurfaceLoad, number};
 pub use wind::{EXCLUDED_HEIGHT, ProjectedFace, Projection};
 
@@ -19,8 +21,8 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Area, Building, Direction, EPS_MM, FloorRole, GridLine, LATER_AMENDMENT, MemberRole, Point,
-    STOREY_HEIGHTS, Source, Wall, WallCombination, WallSpec, WindArea,
+    Area, Building, Direction, EPS_MM, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole, Point,
+    STOREY_HEIGHTS, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
 };
 use serde::Serialize;
 
@@ -190,6 +192,8 @@ pub struct WallQuantity {
     pub judgements: Vec<Judgement>,
     /// 柱の小径の検討。求め方が入力になければ None。壁量の判定(`ok`)には入れない
     pub columns: Option<Columns>,
+    /// 柱頭・柱脚の接合部。壁量の判定(`ok`)には入れない
+    pub joints: Joints,
     /// 使った根拠(重複なし)
     pub sources: Vec<Source>,
     /// 計算の前提と、この版が確かめないこと
@@ -388,6 +392,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let specs: Vec<&WallSpec> = b.wall_specs.iter().filter(placed).collect();
     let lines = [0, 1].map(|storey| wall_lines(&segments[storey]));
     let columns = columns::columns(b, &surface_loads);
+    let joints = joints::joints(b, &walls);
     let counted = |w: &Wall| walls.iter().flatten().any(|r| r.id == w.id);
     let uncounted: Vec<String> = b.walls.iter().filter(|w| !counted(w)).map(|w| w.id.clone()).collect();
     let assumptions = assumptions(b, &specs, &segments, &uncounted, &projections, columns.as_ref());
@@ -412,6 +417,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         lines,
         judgements,
         columns,
+        joints,
         sources,
         assumptions,
         ok,
@@ -828,9 +834,9 @@ fn assumptions(
 ) -> Vec<String> {
     let mut v: Vec<String> = [
         if columns.is_some() {
-            "確かめたのは壁量と柱の小径だけです。壁の配置(四分割法)、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。"
+            "確かめたのは壁量と、柱の小径と、N値計算法で求めた柱頭・柱脚の接合部だけです。壁の配置(四分割法)、筋かい端部の接合部、基礎、横架材は、この版では計算していません。"
         } else {
-            "確かめたのは壁量だけです。柱の小径は、入力に column_size がないので計算していません。壁の配置(四分割法)、柱頭・柱脚の接合部、基礎、横架材は、この版では計算していません。"
+            "確かめたのは壁量と、N値計算法で求めた柱頭・柱脚の接合部だけです。柱の小径は、入力に column_size がないので計算していません。壁の配置(四分割法)、筋かい端部の接合部、基礎、横架材は、この版では計算していません。"
         },
         "屋内の範囲は、surfaces に書いた外壁、屋根、屋外床の面で囲まれた所です。床面積は、役割が床の面のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
@@ -883,6 +889,19 @@ fn assumptions(
     if !diagonals.is_empty() {
         v.push(format!("斜材 {diagonals} は、存在壁量に算入せず、図にも描いていません。"));
     }
+    // 告示の壁の仕様が丸い柱にも使えるかは確かめていない。倍率を黙って変えず、設計者に知らせる
+    let on_round = |w: &&Wall| {
+        let mut columns = b.columns_between([w.bottom.z, w.top.z]);
+        columns.any(|c| is_round(c) && on_segment(c.from.at, w.from, w.to))
+    };
+    let on_round = b.walls.iter().filter(|w| !uncounted.contains(&w.id)).filter(on_round);
+    let on_round: Vec<&str> = on_round.map(|w| w.id.as_str()).collect();
+    if !on_round.is_empty() {
+        v.push(format!(
+            "壁 {} は、断面が円の柱に取り付きます。倍率は四角い柱のときと同じ値です。丸い柱に、告示の仕様どおり壁を留め付けられるかは確かめていません。",
+            on_round.join("、")
+        ));
+    }
     v.extend(seismic::assumptions(b));
     let overhang = Area::of([&b.indoor(1), &b.indoor(0)], |[here, below]| here && !below);
     if !overhang.is_empty() {
@@ -918,6 +937,11 @@ fn assumptions(
         ));
     }
     v
+}
+
+/// 断面が円か
+fn is_round(m: &Member) -> bool {
+    matches!(m.section.shape, SectionShape::Circle { .. })
 }
 
 #[cfg(test)]

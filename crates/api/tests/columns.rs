@@ -99,14 +99,59 @@ fn edited_out(mut f: Files, start: &str) -> Files {
     f
 }
 
+/// `end` で終わる柱1本の断面を替える
+fn resized(f: Files, end: &str, shape: &str) -> Files {
+    let f = change(f, "[sections]\n", &format!("[sections]\n\"別\" = {shape}\n"));
+    change(f, &format!("{end}, section = \"120x120\""), &format!("{end}, section = \"別\""))
+}
+
+fn rectangle(x: u32, y: u32) -> String {
+    format!(r#"{{ shape = "rectangle", width = {x}, depth = {y} }}"#)
+}
+
+/// 円は、囲む正方形でなく、同じ断面二次半径の正方形とみなす
+#[test]
+fn a_round_column_is_weaker_than_its_square() {
+    let round = |f, diameter: u32| {
+        let shape = format!(r#"{{ shape = "circle", diameter = {diameter} }}"#);
+        columns(&resized(f, r#"to = ["X1", "Y1", "RFL"]"#, &shape))
+    };
+    // 120 角なら足りるが、直径 120 は 103.9 角とみなすので、どちらの向きも 107.1 に足りない
+    // 面材をやめて、筋かいだけにする
+    let mut f = sample();
+    let t = f.get_mut("floor-1.toml").unwrap();
+    for (id, side) in [("W1", "-Y"), ("W5", "-X")] {
+        let row = t.lines().find(|l| l.starts_with(&format!("{id} = "))).unwrap().to_string();
+        let brace = row.replace("spec = \"A\"", "spec = \"B\", foot = \"to\"");
+        *t = t.replace(&row, &brace.replace(&format!(", side = \"{side}\""), ""));
+    }
+    for (diameter, ok) in [(120, false), (123, false), (124, true)] {
+        let c = columns_of_c1(&round(f.clone(), diameter));
+        for k in c.checks {
+            near(k.size.0, f64::from(diameter), 1e-12);
+            near(k.effective_size.0, 0.75f64.sqrt() * f64::from(diameter), 1e-12);
+            near(k.slenderness, 4.0 * 2620.0 / f64::from(diameter), 1e-12);
+            assert!(!k.is_braced && k.ok == ok, "{diameter}");
+        }
+    }
+    assert!(round(sample(), 120).assumptions.iter().any(|a| a.contains("0.866 倍")));
+    // 直径 69 は 151.9 で、面材があっても細長い
+    assert!(!columns_of_c1(&round(sample(), 69)).ok && columns_of_c1(&round(sample(), 70)).ok);
+
+    // 告示の算定式では、小径をどの寸法とするか決められないので止める。通し柱でも1度だけ知らせる
+    let c = round(change(sample(), BUCKLING, FORMULA), 120);
+    assert!(c.undecided.len() == 1 && !c.ok, "{:?}", c.undecided);
+    assert!(c.undecided[0].item == "members.C1" && c.undecided[0].message.contains("断面が円"));
+}
+
+fn columns_of_c1(c: &Columns) -> ColumnCheck {
+    find(c, 1, "C1").clone()
+}
+
 #[test]
 fn slenderness_is_checked_even_behind_a_board() {
     // 60 角は √12×2620/60 = 151.3 で、両方向に面材があっても足りない
-    let c = columns(&change(
-        sample(),
-        "to = [\"X1\", \"Y1\", \"RFL\"], size = [120, 120]",
-        "to = [\"X1\", \"Y1\", \"RFL\"], size = [60, 120]",
-    ));
+    let c = columns(&resized(sample(), r#"to = ["X1", "Y1", "RFL"]"#, &rectangle(60, 120)));
     let x = find(&c, 1, "C1");
     assert!(x.checks[0].is_braced && !x.checks[0].ok && x.checks[1].ok && !x.ok && !c.ok);
     // 2階は √12×2520/60 = 145.5
@@ -116,20 +161,13 @@ fn slenderness_is_checked_even_behind_a_board() {
 #[test]
 fn a_flat_column_does_not_gain_from_its_long_side() {
     // Y方向にだけ検討がいる柱。90×130 の断面積は 108.2 角と同じ
-    let flat = |size: &str| {
-        let f = change(
-            sample(),
-            "to = [\"X2\", \"Y1\", \"2F梁\"], size = [120, 120]",
-            &format!("to = [\"X2\", \"Y1\", \"2F梁\"], size = {size}"),
-        );
-        columns(&f)
-    };
-    let c = flat("[90, 130]");
+    let flat = |x, y| columns(&resized(sample(), r#"to = ["X2", "Y1", "2F梁"]"#, &rectangle(x, y)));
+    let c = flat(90, 130);
     let y = &find(&c, 1, "C5").checks[1];
     near(y.effective_size.0, (90.0f64 * 130.0).sqrt(), 1e-12);
-    assert!(y.ok && c.assumptions.iter().any(|a| a.contains("同じ断面積の正方形")));
+    assert!(y.ok && c.assumptions.iter().any(|a| a.contains("断面積も断面二次半径も")));
     // 60×150 は 94.9 角と同じで、150 でも足りない
-    assert!(!find(&flat("[60, 150]"), 1, "C5").checks[1].ok);
+    assert!(!find(&flat(60, 150), 1, "C5").checks[1].ok);
 }
 
 #[test]
@@ -162,8 +200,8 @@ fn missing_values_are_named_without_stopping_the_walls() {
     // 通し柱でも1度だけ。ほかの柱は確かめる
     let bare = change(
         sample(),
-        "to = [\"X1\", \"Y1\", \"RFL\"], size = [120, 120], material = \"すぎ無等級\"",
-        "to = [\"X1\", \"Y1\", \"RFL\"], size = [120, 120]",
+        "to = [\"X1\", \"Y1\", \"RFL\"], section = \"120x120\", material = \"すぎ無等級\"",
+        "to = [\"X1\", \"Y1\", \"RFL\"], section = \"120x120\"",
     );
     let (item, text, rows) = message(&bare);
     assert!(item == "members.C1" && text.contains("material がありません"), "{text}");
@@ -294,7 +332,7 @@ fn beams_moved_off_the_level_are_measured() {
 
 #[test]
 fn unchecked_columns_are_never_called_enough() {
-    let row = "C99 = { role = \"柱\", from = [\"X2\", \"Y2\", \"2F梁\"], to = [\"X3\", \"Y2\", \"RFL\"], alignment = \"center\", size = [60, 60] }";
+    let row = "C99 = { role = \"柱\", from = [\"X2\", \"Y2\", \"2F梁\"], to = [\"X3\", \"Y2\", \"RFL\"], alignment = \"center\", section = \"120x120\" }";
     let c = columns(&change(sample(), "\nC29 = ", &format!("\n{row}\nC29 = ")));
     assert!(!c.ok && c.undecided.len() == 1, "{:?}", c.undecided);
     assert!(c.undecided[0].item == "members.C99" && c.undecided[0].message.contains("傾いた柱"));

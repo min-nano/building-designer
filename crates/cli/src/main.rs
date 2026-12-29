@@ -98,18 +98,20 @@ fn run(command: Command) -> Result<ExitCode> {
                         if j.ok { "OK" } else { "NG" }
                     );
                 }
-                let checked = match &w.columns {
-                    Some(c) if c.ok => {
-                        "柱の小径は、すべての柱で足りています。\n確かめたのは壁量と柱の小径だけです。"
-                    }
-                    Some(_) => {
-                        "柱の小径が足りないか、確かめられない柱があります。\n確かめたのは壁量と柱の小径だけです。"
-                    }
-                    None => {
-                        "確かめたのは壁量だけです。柱の小径は、入力に column_size がないので計算していません。"
-                    }
+                let columns = match &w.columns {
+                    Some(c) if c.ok => "柱の小径は、すべての柱で足りています。",
+                    Some(_) => "柱の小径が足りないか、確かめられない柱があります。",
+                    None => "柱の小径は、入力に column_size がないので計算していません。",
                 };
-                println!("{checked}柱ごとの結果と前提は計算書を見てください。");
+                println!("{columns}");
+                let joints = if w.joints.ok {
+                    "柱頭・柱脚の接合方法は、すべて告示の表から選べました。"
+                } else {
+                    "柱頭・柱脚の接合方法に、告示の表から選べない所があります。"
+                };
+                println!("{joints}柱ごとの結果と前提は計算書を見てください。");
+                let and = if w.columns.is_some() { "と柱の小径" } else { "" };
+                println!("確かめたのは、壁量{and}と、柱頭・柱脚の接合部だけです。");
             }
             let ok = w.ok && w.columns.as_ref().is_none_or(|c| c.ok);
             Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) })

@@ -2,14 +2,15 @@
 //!
 //! 求め方は2つ。告示の算定式と、座屈の理論式(公開されている表計算ツールの方法)。どちらも積雪を含まない長期の荷重による。
 
-use crate::seismic::{self, FACES, FloorWeights, Purpose, SurfaceLoad, TOOL};
+use crate::seismic::{self, FloorWeights, Purpose, SurfaceLoad, TOOL};
 use crate::{Step, Stop, TOLERANCE, ceil_text, position_name, step};
 use bd_model::column::ColumnMethod;
 use bd_model::seismic::Weights;
 use bd_model::units::{Mm, NPerMm2, SquareMeter};
 use bd_model::wall::Layer;
 use bd_model::{
-    Alignment, Area, Building, Direction, EPS_MM, FloorLayer, Member, MemberRole, Point, Source, on_segment,
+    Alignment, Area, Building, Direction, EPS_MM, FloorLayer, Member, MemberRole, Point, SectionShape,
+    Source, on_segment,
 };
 use serde::Serialize;
 
@@ -30,7 +31,7 @@ const SLENDERNESS: Source =
 const LOAD: Source = Source {
     title: "平12建告1349号 第一第1項、国土交通省 意見募集の結果(令和6年5月31日)No.47、No.48",
     checked_on: "2026-12-29",
-    unverified: FACES,
+    unverified: "面ごとの荷重を階に分けて合計する方法は、必要壁量と同じで、独自の解釈",
 };
 
 /// 有効細長比の上限
@@ -63,7 +64,7 @@ const BUCKLING_RULES: [Rule; 2] = [
 ];
 const SLENDERNESS_RULE: Rule = Rule {
     symbol: "有効細長比 λ",
-    formula: "√12·l/d ≦ 150、d は柱のその方向の寸法 [mm]",
+    formula: "l/i ≦ 150。i は断面二次半径 [mm] で、長方形では d/√12、円では d/4。d は柱のその方向の寸法 [mm]",
     source: SLENDERNESS,
 };
 
@@ -73,7 +74,8 @@ pub struct SizeCheck {
     pub direction: Direction,
     /// この方向の柱の寸法
     pub size: Mm,
-    /// 必要な小径と比べる大きさ。座屈の理論式は正方形の柱の式なので、長方形の柱の長い方の辺では、同じ断面積の正方形の1辺とする
+    /// 必要な小径と比べる大きさ。座屈の理論式は正方形の柱の式なので、
+    /// 断面積も断面二次半径も柱を超えない、いちばん大きい正方形の1辺とする。正方形の柱と、長方形の短い方の辺では `size` と同じ
     pub effective_size: Mm,
     /// 面材の耐力壁がこの方向に取り付くか。取り付けば、必要な小径の検討を要しない
     pub is_braced: bool,
@@ -90,6 +92,7 @@ pub struct ColumnCheck {
     /// X通りとY通りの名前
     pub at: [String; 2],
     pub position: Point,
+    pub section: SectionShape,
     /// 横架材の間の垂直距離
     pub length: Mm,
     /// 木材の名前と基準強度。座屈の理論式だけで使う
@@ -148,7 +151,7 @@ fn beams_at(b: &Building, layer: usize, p: Point) -> Vec<[f64; 2]> {
     let is_based = |level| levels.contains(&level) || floor_level.is_some_and(|f| f.level == level);
     let beams = b.members.iter().filter(|m| matches!(m.role, MemberRole::Beam(_)) && m.is_horizontal());
     let range = |m: &Member| {
-        let [width, depth] = m.size.map(|v| v.0);
+        let [width, depth] = m.size().map(|v| v.0);
         let top = m.from.height.z.0 + if m.alignment == Alignment::Center { depth / 2.0 } else { 0.0 };
         let is_within = low.0 - EPS_MM < top && top < high.0 + EPS_MM;
         let is_here = is_within || is_based(m.from.height.level);
@@ -308,23 +311,32 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
                 }
             };
             let material = m.material.as_ref().and_then(|c| b.materials.iter().find(|x| x.id == c.id));
+            let shape = m.section.shape;
             let required = match (material, sizing.load_area) {
-                _ if is_formula => by_formula(wd, length),
-                (Some(x), Some(area)) => by_buckling(wd, area.0, x.compressive_strength.0, length),
-                _ => {
+                _ if is_formula && matches!(shape, SectionShape::Circle { .. }) => Err(
+                    "断面が円です。告示の算定式の小径を、円のどの寸法とするかを確かめられていないので、まだ対応していません。column_size の method を \"buckling\" にすると、座屈の理論式で確かめられます",
+                ),
+                _ if is_formula => Ok(by_formula(wd, length)),
+                (Some(x), Some(area)) => Ok(by_buckling(wd, area.0, x.compressive_strength.0, length)),
+                _ => Err(
+                    "木材の名前 material がありません。座屈の理論式には圧縮の基準強度を使うので、materials の名前を選んで書いてください",
+                ),
+            };
+            let required = match required {
+                Ok(v) => v,
+                Err(message) => {
                     // 通し柱でも、1度だけ知らせる
                     if i == 0 || !b.storey_columns(0).any(|o| o.id == m.id) {
-                        let message = "木材の名前 material がありません。座屈の理論式には圧縮の基準強度を使うので、materials の名前を選んで書いてください";
                         stop(format!("members.{}", m.id), message.into());
                     }
                     continue;
                 }
             };
-            let check = |direction, size: Mm| {
-                let slenderness = 12f64.sqrt() * length / size.0;
+            let check = |direction, size: Mm, radius: f64| {
+                let slenderness = length / radius;
                 let is_braced = is_braced(b, i, m.from.at, direction);
-                let square = (m.size[0].0 * m.size[1].0).sqrt();
-                let effective = if is_formula { size.0 } else { size.0.min(square) };
+                let square = shape.area().sqrt().min(12f64.sqrt() * radius);
+                let effective = if is_formula { size.0 } else { square };
                 let is_thick = effective >= required * (1.0 - TOLERANCE);
                 let is_stocky = slenderness <= MAX_SLENDERNESS * (1.0 + TOLERANCE);
                 SizeCheck {
@@ -336,11 +348,13 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
                     ok: (is_braced || is_thick) && is_stocky,
                 }
             };
-            let checks = [check(Direction::X, m.size[0]), check(Direction::Y, m.size[1])];
+            let ([width, depth], [x, y]) = (m.size(), shape.radii_of_gyration());
+            let checks = [check(Direction::X, width, x), check(Direction::Y, depth, y)];
             out.push(ColumnCheck {
                 column: m.id.clone(),
                 at: position_name(b, m.from.at),
                 position: m.from.at,
+                section: shape,
                 length: Mm(length),
                 material: material.filter(|_| !is_formula).map(|x| (x.id.clone(), x.compressive_strength)),
                 required: Mm(required),
@@ -382,7 +396,7 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
 fn assumptions(b: &Building, load_area: Option<SquareMeter>, storeys: &[Vec<ColumnCheck>; 2]) -> Vec<String> {
     let mut v = vec![
         "柱の小径は、固定荷重と架構用の積載による長期の荷重だけで確かめています。積雪荷重は、令和6年の改正に関する国の資料のとおり、含めていません。架構用の積載が、施行令第85条の表で大ばり、柱、基礎の計算に使う値かどうかは、設計者が確かめてください。".to_string(),
-        "柱の小径に使う長さは、下の横架材の天端から、上の横架材の下端までの距離です。天端やせいの違う横架材が集まる所では、いちばん長くなる組み合わせで測り、向きによらず両方向に使っています。長さの測り方は国の審査マニュアルにより、複数の横架材が集まる所の扱いは独自の解釈です。".into(),
+        "柱の小径に使う長さは、下の横架材の天端から、上の横架材の下端までの距離です。天端やせいの違う横架材が集まる所では、いちばん長くなる組み合わせで測り、向きによらず両方向に使っています。複数の横架材が集まる所の扱いは独自の解釈です。".into(),
         "柱の小径について、柱の切り欠き(施行令第43条第4項)、2階建ての隅柱を通し柱とすること(同第5項)、柱の下の横架材のめり込みは確かめていません。".into(),
     ];
     if storeys.iter().flatten().flat_map(|c| &c.checks).any(|c| c.is_braced) {
@@ -395,7 +409,7 @@ fn assumptions(b: &Building, load_area: Option<SquareMeter>, storeys: &[Vec<Colu
         ));
         let is_wide = |c: &SizeCheck| c.effective_size.0 < c.size.0 - EPS_MM;
         if storeys.iter().flatten().flat_map(|c| &c.checks).any(is_wide) {
-            v.push("座屈の理論式は正方形の柱の式です。長方形の柱の長い方の辺の向きは、同じ断面積の正方形の1辺を、必要な小径と比べています。この扱いは独自の解釈です。".into());
+            v.push("座屈の理論式は正方形の柱の式です。長方形の柱の長い方の辺の向きと、円の柱は、断面積も断面二次半径も柱を超えない、いちばん大きい正方形の1辺を、必要な小径と比べています。長方形では同じ断面積の正方形、円では同じ断面二次半径の正方形(直径の 0.866 倍)です。この扱いは独自の解釈です。".into());
         }
     }
     let lean_to = Area::of([&b.indoor(0), &b.indoor(1)], |[here, above]| here && !above);

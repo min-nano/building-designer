@@ -12,7 +12,11 @@ export interface Bar {
   file: string; line: number; path: string[];
   table: 'members' | 'walls'; id: string; kind: Kind; name: string; storey: number;
   start: Vec3; end: Vec3; width: number; depth: number; up: Vec3;
+  /** 線材の断面。width と depth は、これを囲む長方形。壁の部品では null */
+  section: Section | null;
 }
+/** 入力した線材の断面。線材の section はこの id を指す */
+export type Section = { id: string } & ({ shape: 'rectangle'; width: number; depth: number } | { shape: 'circle'; diameter: number });
 export interface Source { title: string; checked_on: string; unverified: string }
 export interface Step {
   /** 階ごとに同じ式で求める段の、階(1から)。題名には階が入らない */
@@ -51,11 +55,20 @@ export interface Columns {
   method: ColumnMethod; load_area: number | null; steps: Step[]; rules: { symbol: string; formula: string; source: Source }[];
   storeys: [ColumnCheck[], ColumnCheck[]]; undecided: Stop[]; assumptions: string[]; ok: boolean;
 }
+/** 必要な接合方法。告示の表の範囲を超えれば symbol は null。strength は必要耐力 kN */
+export interface Connection { symbol: string | null; strength: number }
+/** 柱1本の、1つの階の接合部。head と foot は、通し柱で継ぎ目がなければ null。柱脚を決められないときも、foot は null */
+export interface ColumnJoint {
+  columns: string[]; at: [string, string]; is_corner: boolean;
+  checks: { direction: 'x' | 'y'; n: number }[]; n: number; head: Connection | null; foot: Connection | null; is_foot_undecided: boolean;
+}
+/** N値計算法で求めた、柱頭と柱脚の接合部 */
+export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: Stop[]; unresolved: { columns: string[]; at: [string, string] }[]; sources: Source[]; assumptions: string[]; ok: boolean }
 export interface WallQuantity {
   steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
-  /** 求め方が入力に書かれていなければ null */
+  /** 柱の小径の求め方が入力に書かれていなければ null */
   columns: Columns | null;
-  sources: Source[]; uncounted: string[]; assumptions: string[]; ok: boolean;
+  sources: Source[]; uncounted: string[]; assumptions: string[]; joints: Joints; ok: boolean;
 }
 /** 外壁、屋根、屋外床、内壁、間仕切壁の面。厚みのある面の corners は仕上げ面の位置。triangles は corners の番号の組で、表から見て左回り */
 export interface Panel {
@@ -77,6 +90,7 @@ export interface Building {
   /** 入力した壁の仕様。壁の spec はこの id を指す */
   wall_specs: { id: string; multiplier: number; name: string; type: string; layer: 'face' | 'brace' | 'frame'; needs_foot: boolean }[];
   walls: { id: string; spec: string }[];
+  sections: Section[];
   /** 床と小屋梁面、屋外床 */
   floors: { id: string; role: string; loads: SurfaceLoads }[];
   /** 外壁、屋根、内壁、間仕切壁 */

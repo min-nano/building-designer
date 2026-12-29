@@ -54,6 +54,15 @@ load_area = 5.0            # 柱1本が負担する床面積 m²。buckling だ�
 [materials]
 "すぎ無等級" = { compressive_strength = 17.7 }  # 繊維方向の圧縮の基準強度 Fc N/mm²。樹種と等級に合わせる
 
+# 柱と横架材の断面。名前を付けて並べ、members から section で選ぶ。shape は形で、circle(丸太)なら diameter に直径を書く。
+# width と depth は、鉛直な部材では X方向とY方向、ほかでは幅とせい。単位は mm
+[sections]
+120x120 = { shape = "rectangle", width = 120, depth = 120 }
+120x180 = { shape = "rectangle", width = 120, depth = 180 }
+120x210 = { shape = "rectangle", width = 120, depth = 210 }
+120x240 = { shape = "rectangle", width = 120, depth = 240 }
+120x270 = { shape = "rectangle", width = 120, depth = 270 }
+
 # 壁の仕様。面材1面、筋かい1組ごとに分け、walls で重ねて配置する。A、B、… は図に書く符号
 [wall_specs]
 A = { type = "plywood", mount = "outset", thickness = 9, nail = "N50", spacing = [150, 150] }  # outset は大壁、inset は真壁。間隔は外周、その他

@@ -46,8 +46,8 @@ fn points_at_the_wrong_line() {
         ),
         (
             "floor-1.toml",
-            r#"C9 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], size"#,
-            r#"C9 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], sise = 1, size"#,
+            r#"C9 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], section"#,
+            r#"C9 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], size = [120, 120], section"#,
             "知らない項目",
         ),
         (
@@ -286,6 +286,8 @@ fn wrong_wall_specs() {
         (r#"type = "timber-brace", "#, "", "type がありません"),
         (r#""timber-brace""#, r#""brace""#, "plywood、timber-brace"),
         (", size = [45, 90]", "", "size がありません"),
+        ("size = [45, 90]", "size = [45, 90, 90]", "2つの数値"),
+        ("size = [45, 90]", "size = \"45\"", "2つの数値"),
         ("arrangement = \"single\", ", "", "arrangement がありません"),
         ("\"single\"", "\"double\"", "crossed"),
         ("[45, 90]", "[90, 45]", "[厚さ, 幅] の順"),
@@ -377,14 +379,15 @@ fn wrong_wall_placements() {
 /// 形の違う値、長さや高さのない壁
 #[test]
 fn wrong_shapes_of_values() {
-    let c9 = r#"C9 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], size = "#;
+    let c9 = r#"C9 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], section = "#;
     let w1 = r#"W1 = { spec = "A", from = ["X1", "Y1"], to = ["X2", "Y1"], bottom = "1F土台", top = "2F梁""#;
-    let (c9_long, c9_text) = (format!("{c9}[120, 120, 120]"), format!("{c9}\"120\""));
-    let c9 = format!("{c9}[120, 120]");
+    let c9_size = format!("{c9}[120, 120]");
+    let c9 = format!("{c9}\"120x120\"");
+    let s1 = r#"120x120 = { shape = "rectangle", width = 120, depth = 120 }"#;
     let f1 = at_level(SQUARE, "1F土台");
     for (file, from, to, line, message) in [
-        ("floor-1.toml", c9.as_str(), c9_long.as_str(), "C9 =", "2つの数値"),
-        ("floor-1.toml", &c9, &c9_text, "C9 =", "2つの数値"),
+        ("floor-1.toml", c9.as_str(), c9_size.as_str(), "C9 =", "空でない文字列"),
+        ("project.toml", s1, &s1.replace("width = 120", "width = [120]"), "120x120 =", "数値"),
         ("floor-1.toml", w1, &w1.replace("\"A\"", "\" \""), "W1 =", "空でない文字列"),
         ("floor-1.toml", w1, &w1.replace("2F梁", "1F土台"), "W1 =", "上端は下端"),
         ("floor-1.toml", w1, &w1.replace("X2", "X1"), "W1 =", "from と同じ位置"),
@@ -439,7 +442,7 @@ fn wrong_wall_combinations() {
 fn wall_without_a_column() {
     let f = edited(
         "floor-1.toml",
-        "C5 = { role = \"柱\", from = [\"X2\", \"Y1\", \"1F土台\"], to = [\"X2\", \"Y1\", \"2F梁\"], size = [120, 120], material = \"すぎ無等級\" }\n",
+        "C5 = { role = \"柱\", from = [\"X2\", \"Y1\", \"1F土台\"], to = [\"X2\", \"Y1\", \"2F梁\"], section = \"120x120\", material = \"すぎ無等級\" }\n",
         "",
     );
     one(&f, "floor-1.toml", "W1 =", "柱がありません");

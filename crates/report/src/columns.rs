@@ -114,6 +114,7 @@ fn is_same(a: &ColumnCheck, b: &ColumnCheck) -> bool {
     near(a.length.0, b.length.0)
         && near(a.required.0, b.required.0)
         && a.material == b.material
+        && a.section == b.section
         && a.checks.iter().zip(&b.checks).all(|(a, b)| check(a, b))
 }
 
@@ -148,8 +149,7 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
     for g in &groups {
         let c = g[0];
         let whole = |t: String| format!("table.cell(rowspan: 2, breakable: false)[{t}], ");
-        let [x, y] = c.checks.each_ref().map(|k| number(k.size.0));
-        write!(s, "{}", whole(format!("{x}×{y}")))?;
+        write!(s, "{}", whole(c.section.label()))?;
         if let Some((name, strength)) = &c.material {
             write!(s, "{}", whole(format!("#{} \\ {}", text(name), number(strength.0))))?;
         }

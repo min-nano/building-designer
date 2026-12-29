@@ -1,6 +1,7 @@
 //! 計算書PDF。計算過程([`bd_wood::Step`])をそのまま組版する。ここでは計算しない。
 
 mod columns;
+mod joints;
 mod labels;
 mod plan;
 mod typeset;
@@ -10,7 +11,7 @@ pub use typeset::Error;
 use bd_model::seismic::{ActualLoads, Weights};
 use bd_model::units::KnPerM2;
 use bd_model::wall::Reduction;
-use bd_model::{Building, Direction, LineWidth, input_hash};
+use bd_model::{Building, Direction, LineWidth, SectionShape, input_hash};
 use bd_wood::{Judgement, Segment, Step, WallQuantity, WallRow, floor_text};
 use std::fmt::Write;
 use typeset::{math, text};
@@ -99,8 +100,8 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     };
     writeln!(
         s,
-        "{head}この計算書が確かめたのは{}だけです。 \\\n壁量充足率 = 存在壁量 ÷ 必要壁量で、1.00 以上を OK とします。\n",
-        if w.columns.is_some() { "壁量と柱の小径" } else { "壁量" }
+        "{head}この計算書が確かめたのは、壁量{}と、柱頭・柱脚の接合部だけです。 \\\n壁量充足率 = 存在壁量 ÷ 必要壁量で、1.00 以上を OK とします。\n",
+        if w.columns.is_some() { "と柱の小径" } else { "" }
     )?;
     writeln!(
         s,
@@ -118,6 +119,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     if let Some(columns) = &w.columns {
         columns::summary(s, columns)?;
     }
+    joints::summary(s, &w.joints)?;
 
     writeln!(s, "= 建物の概要と入力値\n")?;
     let h = |i| (b.storey_height(i).0 * 100.0).round() / 100.0;
@@ -157,7 +159,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
 
     writeln!(s, "= 前提と、この版で確かめていないこと\n")?;
     let of_columns = w.columns.iter().flat_map(|c| &c.assumptions);
-    for a in w.assumptions.iter().chain(of_columns) {
+    for a in w.assumptions.iter().chain(of_columns).chain(&w.joints.assumptions) {
         writeln!(s, "- #{}", text(a))?;
     }
     for (note, titles) in unverified(w.steps.iter().map(|x| (x.source, x.source.title))) {
@@ -184,10 +186,13 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     wind_quantity(s, b, w, &wind)?;
 
     writeln!(s, "#pagebreak(weak: true)\n= 存在壁量\n")?;
+    let is_round = |shape| matches!(shape, SectionShape::Circle { .. });
+    let has_round = (0..2).any(|i| b.columns_on_plan(i).any(|(_, shape)| is_round(shape)));
+    let columns = if has_round { "四角と丸" } else { "四角" };
     writeln!(
         s,
         "壁量 = 倍率 × 壁の長さ。X方向の壁は Y通りごとに図の右へ、Y方向の壁は X通りごとに図の上へ集計します。\
-         赤い形が耐力壁、対角線入りの四角が柱、薄い茶色が床で、寸法の単位は [mm]、文字は下の表の符号です。A+B のように並ぶ所は、要素が重なっていて、倍率を足します。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
+         赤い形が耐力壁、対角線入りの{columns}が柱、薄い茶色が床で、寸法の単位は [mm]、文字は下の表の符号です。A+B のように並ぶ所は、要素が重なっていて、倍率を足します。表示は端数を切り捨て、合計は切り捨てる前の値で求めます。\n"
     )?;
     specs(s, b, w, scale)?;
     for i in [0, 1] {
@@ -203,6 +208,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     if let Some(columns) = &w.columns {
         columns::section(s, b, columns)?;
     }
+    joints::section(s, b, w, scale)?;
     writeln!(s, "= 作成に使ったプログラムと入力\n")?;
     writeln!(s, "- みんなの建築設計 {version}(行列計算は使っていません)")?;
     writeln!(s, "- 入力ファイルの SHA-256: #{}", text(&spaced(meta.input_hash)))
@@ -604,7 +610,129 @@ mod tests {
     fn typesets_without_warnings() {
         let (doc, warnings) = typeset::typeset(body(&sample())).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert!((2..=8).contains(&doc.pages().len()));
+        assert!((2..=10).contains(&doc.pages().len()));
+    }
+
+    #[test]
+    fn a_foot_above_an_undecided_column_is_marked() {
+        // 1階の出隅の柱をなくす。両隣の1階の柱が決められず、その真上の2階の柱脚も決められない
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let from = r#"C2 = { role = "柱", from = ["X5", "Y1", "1F土台"]"#;
+        assert!(t.contains(from) && !body(&sample()).contains("引抜き力をたどれず"));
+        *t = t.replace(from, &from.replace("1F土台", "2F梁"));
+        *t = t
+            .lines()
+            .filter(|l| !l.starts_with("W2 ") && !l.starts_with("W7 "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let whole = body(&f);
+        let s = whole.split("= 柱頭・柱脚の接合部").nth(1).unwrap();
+        assert!(s.contains("ろ/?") && s.contains("接合方法を決められない1階の柱と"));
+        // 図では、1階の柱2本にも「?」を書く
+        let lower = s.split("*1階*").nth(1).unwrap().split("階の柱*").next().unwrap();
+        assert_eq!(lower.matches("\"?\"").count(), 2, "{lower}");
+        let (_, warnings) = typeset::typeset(whole).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn joints_show_what_the_table_cannot_cover() {
+        let whole = body(&sample());
+        let s = whole.split("= 柱頭・柱脚の接合部").nth(1).unwrap();
+        // 差 5.00 に補正値 0.50 を含む柱と、低い方の階の図の符号
+        assert!(s.contains(r#"[#"0.00|＼4.50"], [0.50], [5.00], [0.8]"#), "{s}");
+        assert!(s.contains("[*5.00*]") && s.contains("—/ぬ") && s.contains("ろ/へ"));
+        assert!(!s.contains("超") && whole.contains("告示の表から選べました"));
+
+        // 1階を 3.4 m にし、面材2面とたすき掛けを重ねる。引抜き力を受ける柱のない、2階だけの柱と壁も足す
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        for (from, to) in [
+            ("2FL = { height = 3350 }", "2FL = { height = 3950 }"),
+            ("RFL = { height = 6022 }", "RFL = { height = 6622 }"),
+            (r#"W9 = { spec = "B""#, r#"W9 = { spec = "C""#),
+            (r#", foot = "to" }"#, " }"),
+            (
+                "[walls]\n",
+                r#"[walls]
+Z1 = { spec = "A", from = ["X1", "Y5"], to = ["X2", "Y5"], bottom = "1F土台", top = "2F梁", side = "-Y" }
+Z2 = { spec = "A", from = ["X2", "Y2"], to = ["X4", "Y2"], bottom = "2F梁", top = "RFL", side = "+Y" }
+"#,
+            ),
+            (
+                "[members]\n",
+                r#"[members]
+P1 = { role = "柱", from = ["X2", "Y2", "2F梁"], to = ["X2", "Y2", "RFL"], section = "120x120" }
+P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], section = "120x120" }
+"#,
+            ),
+        ] {
+            assert!(t.contains(from), "{from}");
+            *t = t.replacen(from, to, 1);
+        }
+        let whole = body(&f);
+        assert!(
+            whole.contains(
+                "N値が告示の表の範囲を超える所が 1 か所、接合方法を決められない所が 2 か所あります"
+            )
+        );
+        let s = whole.split("= 柱頭・柱脚の接合部").nth(1).unwrap();
+        assert!(
+            s.contains("—/超")
+                && s.contains("5.6 を超える")
+                && s.contains("柱 P1(X2 Y2) の真下に1階の柱がなく")
+        );
+        assert!(s.contains(&math("H1/2.7")) && s.contains("[1.260]"));
+        let (_, warnings) = typeset::typeset(whole).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_column_under_two_columns_has_a_row_for_each() {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        for (from, to) in [
+            (
+                r#"C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2""#,
+                r#"C25 = { role = "柱", from = ["X3", "Y1", "2F梁"], to = ["X3""#,
+            ),
+            (
+                r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X2""#,
+                r#"W21 = { spec = "A", from = ["X1", "Y1"], to = ["X3""#,
+            ),
+        ] {
+            assert!(t.contains(from), "{from}");
+            *t = t.replace(from, to);
+        }
+        let s = body(&f);
+        let row = s.lines().position(|l| l.contains("[*2.15*]")).unwrap();
+        assert!(s.lines().nth(row).unwrap().contains("table.cell(rowspan: 2, breakable: false)[2.50]"));
+        // 2行目は、2本目の2階の柱の欄だけ
+        let next = s.lines().nth(row + 1).unwrap();
+        assert_eq!(next.matches("], ").count(), 5, "{next}");
+        let (_, warnings) = typeset::typeset(s).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    /// 円の柱は丸で描き、図の説明にも書く。壁の符号の見本の柱は四角のまま
+    #[test]
+    fn a_round_column_is_drawn_as_a_circle() {
+        let before = body(&sample());
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let row = r#"to = ["X2", "Y5", "2F梁"], section = "#;
+        assert_eq!(t.matches(&format!("{row}\"120x120\"")).count(), 1);
+        *t = t
+            .replace(&format!("{row}\"120x120\""), &format!("{row}\"丸太\""))
+            .replace("[sections]\n", "[sections]\n\"丸太\" = { shape = \"circle\", diameter = 120 }\n");
+        let after = body(&f);
+        let posts = |s: &str| s.matches("mm, fill: white, stroke:").count();
+        // 存在壁量の図と、接合部の図に1つずつ
+        assert_eq!(posts(&after), posts(&before) + 2);
+        assert!(before.contains("対角線入りの四角が柱") && after.contains("対角線入りの四角と丸が柱"));
+        let (_, warnings) = typeset::typeset(after).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]
@@ -618,7 +746,7 @@ mod tests {
                 let x = 200 + i * 130;
                 for (n, y) in [(0, "Y2"), (1, "Y3")] {
                     columns += &format!(
-                        "P{i}_{n} = {{ role = \"柱\", from = [\"X1\", \"{y}\", \"1F土台\"], to = [\"X1\", \"{y}\", \"2F梁\"], offset = [{x}, 0, 0], size = [105, 105] }}\n"
+                        "P{i}_{n} = {{ role = \"柱\", from = [\"X1\", \"{y}\", \"1F土台\"], to = [\"X1\", \"{y}\", \"2F梁\"], offset = [{x}, 0, 0], section = \"105x105\" }}\n"
                     );
                 }
                 walls += &format!(
@@ -627,7 +755,11 @@ mod tests {
             }
             *t = t
                 .replace("[members]\n", &format!("[members]\n{columns}"))
-                .replace("[walls]\n", &format!("[walls]\n{walls}"));
+                .replace("[walls]\n", &format!("[walls]\n{walls}"))
+                .replace(
+                    "[sections]\n",
+                    "[sections]\n105x105 = { shape = \"rectangle\", width = 105, depth = 105 }\n",
+                );
             f
         };
         let f = crowded(23);
@@ -676,6 +808,22 @@ mod tests {
         }
         let Err(Error::Input(message)) = pdf(&with("A4", "1/20")) else { panic!("収まらない縮尺") };
         assert!(message[0].contains("1/20") && message[0].contains("1/50"), "{message:?}");
+    }
+
+    /// 小さい縮尺でも、柱頭と柱脚の符号を1つの図に並べて書く
+    #[test]
+    fn both_ends_share_one_figure_at_small_scales() {
+        for scale in ["1/200", "1/500"] {
+            let mut f = sample();
+            let t = f.get_mut("project.toml").unwrap();
+            *t = t.replace("scale = \"auto\"", &format!("scale = \"{scale}\""));
+            let whole = body(&f);
+            let s = whole.split("= 柱頭・柱脚の接合部").nth(1).unwrap();
+            assert_eq!(s.matches(&format!("S={scale}")).count(), 2);
+            assert!(s.contains("text(size: 7pt, \"ろ/へ\")") && s.contains("text(size: 7pt, \"—/ぬ\")"));
+            let (_, warnings) = typeset::typeset(whole).unwrap();
+            assert!(warnings.is_empty(), "{warnings:?}");
+        }
     }
 
     /// 代表の高さをずらせば、横架材の天端の間とは書かない
@@ -917,6 +1065,7 @@ mod tests {
         let (_, warnings) = typeset::typeset(whole.clone()).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         let (before, section) = whole.split_once("= 柱の小径\n").unwrap();
+        let (section, _) = section.split_once("= 柱頭・柱脚の接合部").unwrap();
         (before.into(), section.into())
     }
 
@@ -924,7 +1073,7 @@ mod tests {
     fn columns_are_grouped_by_what_was_checked() {
         let (before, s) = column_section(&[]);
         assert!(before.contains("柱の小径は、すべての柱で足りています"));
-        assert!(before.contains("壁量と柱の小径だけです") && before.contains("[0.6], [1.3],"));
+        assert!(before.contains("壁量と柱の小径と、柱頭") && before.contains("[0.6], [1.3],"));
         assert!(s.contains("[*#\"2585\"*]"), "{s}");
         assert!(s.contains("[2620]") && s.contains("[*107.2*]") && s.contains("すぎ無等級"));
         assert!(s.contains("4 本: #\"X2 Y5、X4 Y5、X2 Y1、X4 Y1\"") && s.contains("OK(面材)"));
@@ -942,16 +1091,25 @@ mod tests {
         let (before, s) = column_section(&[
             ("aggregation = \"actual\"  ", "aggregation = \"rectangle\""),
             (
-                "to = [\"X5\", \"Y2\", \"2F梁\"], size = [120, 120], material = \"すぎ無等級\"",
-                "to = [\"X5\", \"Y2\", \"2F梁\"], size = [120, 120]",
+                "[sections]\n",
+                "[sections]\n\"平\" = { shape = \"rectangle\", width = 105, depth = 150 }\n\"丸\" = { shape = \"circle\", diameter = 150 }\n",
             ),
             (
-                "to = [\"X2\", \"Y5\", \"2F梁\"], size = [120, 120]",
-                "to = [\"X2\", \"Y5\", \"2F梁\"], size = [105, 150]",
+                "to = [\"X4\", \"Y5\", \"2F梁\"], section = \"120x120\"",
+                "to = [\"X4\", \"Y5\", \"2F梁\"], section = \"丸\"",
+            ),
+            (
+                "to = [\"X5\", \"Y2\", \"2F梁\"], section = \"120x120\", material = \"すぎ無等級\"",
+                "to = [\"X5\", \"Y2\", \"2F梁\"], section = \"120x120\"",
+            ),
+            (
+                "to = [\"X2\", \"Y5\", \"2F梁\"], section = \"120x120\"",
+                "to = [\"X2\", \"Y5\", \"2F梁\"], section = \"平\"",
             ),
         ]);
         assert!(before.contains("確かめられない所が 1 か所あります"));
         assert!(before.contains("P\" + std.sub") && s.contains("(みなし 125.4)"));
+        assert!(s.contains("φ150") && s.contains("(みなし 129.9)"));
         assert!(s.contains("X5 Y2 の柱。木材の名前 material がありません"));
 
         // 荷重が決まらなければ、表を書かずに理由だけを書く
@@ -967,7 +1125,7 @@ mod tests {
         *t = format!("{head}{}", &rest[rest.find("# 木材").unwrap()..]);
         let s = body(&f);
         assert!(
-            !s.contains("= 柱の小径\n") && s.contains("確かめたのは壁量だけです") && !s.contains("架構用")
+            !s.contains("= 柱の小径\n") && s.contains("確かめたのは、壁量と、柱頭") && !s.contains("架構用")
         );
     }
 

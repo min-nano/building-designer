@@ -62,7 +62,7 @@ fn any_section_can_be_a_module() {
 fn one_module_can_be_used_twice_and_added_to() {
     // どの柱も同じ役割と断面を読み込み、それぞれの表に位置を書く
     let one = read("sample-2x2");
-    let (role, size) = ("role = \"柱\", ", ", size = [120, 120], material = \"すぎ無等級\" }");
+    let (role, size) = ("role = \"柱\", ", ", section = \"120x120\", material = \"すぎ無等級\" }");
     let rows = one["project.toml"].lines().map(|line| {
         if line.contains(role) {
             assert!(line.contains(size), "{line}");
@@ -75,7 +75,7 @@ fn one_module_can_be_used_twice_and_added_to() {
     assert!(text.matches("column.toml").count() > 1);
     let f = files(&[
         ("project.toml", &text),
-        ("column.toml", "role = \"柱\"\nsize = [120, 120]\nmaterial = \"すぎ無等級\"\n"),
+        ("column.toml", "role = \"柱\"\nsection = \"120x120\"\nmaterial = \"すぎ無等級\"\n"),
     ]);
     assert_eq!(result(&f), result(&one));
 }
@@ -125,7 +125,7 @@ fn finds_loops_and_duplicates() {
     assert!(m[0].starts_with("more.toml:1: import: ") && m[0].contains("自分自身"));
 
     // 見出しの表どうしは合わせ、同じ部材や値が2つあれば誤りにする
-    let extra = "[members]\nR5 = { role = \"小屋梁\", from = [\"X2\", \"Y1\", \"RFL\"], to = [\"X2\", \"Y5\", \"RFL\"], alignment = \"top\", size = [120, 210] }\n";
+    let extra = "[members]\nR5 = { role = \"小屋梁\", from = [\"X2\", \"Y1\", \"RFL\"], to = [\"X2\", \"Y5\", \"RFL\"], alignment = \"top\", section = \"120x210\" }\n";
     f.insert("more.toml".into(), extra.into());
     let m = messages(&f);
     assert_eq!(m.len(), 1, "{m:?}");

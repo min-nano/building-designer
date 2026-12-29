@@ -1,4 +1,4 @@
-"""Rust とは別に書いた、地震力に対する必要壁量と、柱の小径の検算。
+"""Rust とは別に書いた、地震力に対する必要壁量、柱の小径、柱頭・柱脚のN値の検算。
 
 Rust の出力は読まない。式は docs/sources.md の資料から直接書き起こした。
 重さは床面積あたりに直さず、部位ごとの面積に掛けて合計する。
@@ -193,9 +193,81 @@ def column(name: str, wd: tuple[float, float], lengths: tuple[tuple[float, ...],
             print(f"  {i + 1}階 l={l}: 告示の算定式 {(0.027 + 22.5 * wd[i] / l**2) * l}、座屈の理論式 {smallest(wd[i] * 5, l, 17.7)}")
 
 
+def round_capacity(d: float, l: float, strength: float) -> float:
+    """直径 d mm の円の柱が、長期に支えられる荷重 N。細長比は 4l/d、断面積は πd²/4"""
+    return capacity(d * sqrt(12) / 4, l, strength) * (3.141592653589793 / 4) / (12 / 16)
+
+
 # 見本の柱。1階は、せい 240 と 180 の胴差の下まで。角ではせいの小さい 180 で測る。2階は、せい 180 の軒桁と小屋梁の下まで
 LENGTHS = ((2800 - 240, 2800 - 180), (2700 - 180,))
 v = actual(**SAMPLE, floor2=S * (FLOOR + FRAME_LIVE))
 column("見本の柱", (v["Σw1 kN"] / S * 1000, v["Σw2 kN"] / S * 1000), LENGTHS)
+load = v["Σw1 kN"] / S * 1000 * 5
+print("円の柱 1階 l=2620: 荷重 N", load, {d: (round(round_capacity(d, 2620, 17.7), 1), f"みなし {d * sqrt(3) / 2:.2f}") for d in (120, 121, 122, 123, 124)})
 v = rectangle(S, S)  # 積載だけを架構用に替える
 column("見本の柱、長方形と仮定", ((v["Σw1 kN"] / S - LIVE + FRAME_LIVE) * 1000, v["Σw2 kN"] / S * 1000), LENGTHS)
+
+
+def tension(l: float, *terms: tuple[float, float, float]) -> float:
+    """N値。terms は、階ごとの (柱の両側の倍率の差と補正値の和, 周りの部材の押さえ, 横架材の間の距離 m)"""
+    return sum(a * b * (h / 2.7 if h > 3.2 else 1) for a, b, h in terms) - l
+
+
+def show(title: str, values: dict[str, float]) -> None:
+    print(title, {k: round(v, 6) if isinstance(v, float) else v for k, v in values.items()})
+
+
+# 面材 2.5、片筋かい 2.0(上端が付く柱は +0.5、下端が付く柱は -0.5)、たすき掛け 4.0。
+# 出隅は B = 0.8、L は上に2階があれば 1.0、なければ 0.4。その他は B = 0.5、L は 1.6 と 0.6
+print("以下は、柱頭・柱脚のN値。柱の位置と向きごと")
+UPPER_CORNER, UPPER = (2.5, 0.8, 2.7), (2.5, 0.5, 2.7)
+show("見本の2階", {"出隅": tension(0.4, UPPER_CORNER), "その他": tension(0.6, UPPER)})
+show("見本の1階", {
+    "X1Y5 X": tension(1.0, (2.5 + 2.0 + 0.5, 0.8, 2.8), UPPER_CORNER),
+    "X1Y5 Y(2階のこの向きに壁がない)": tension(1.0, (2.5, 0.8, 2.8)),
+    "X2Y5 X": tension(1.6, (2.5 + 2.0 - 0.5, 0.5, 2.8), UPPER),
+    "X5Y5 X、X1Y1、X5Y1": tension(1.0, (2.5, 0.8, 2.8), UPPER_CORNER),
+    "X5Y5 Y": tension(1.0, (4.0, 0.8, 2.8), UPPER_CORNER),
+    "X5Y4 Y": tension(1.6, (4.0, 0.5, 2.8), UPPER),
+    "X1Y3 Y(両側に同じ壁)": tension(1.6, (0.0, 0.5, 2.8), UPPER),
+    "X2Y1、X4Y1、X4Y5、X5Y2": tension(1.6, (2.5, 0.5, 2.8), UPPER),
+})
+show("見本の X1〜X2・Y5 を、面材2面とたすき掛け(和は 9.0)にする", {
+    "X1Y5 X": tension(1.0, (9.0, 0.8, 2.8), UPPER_CORNER),
+    "X2Y5 X": tension(1.6, (9.0, 0.5, 2.8), UPPER),
+    "X2Y5 X(上限 7 をかけた誤りの値)": tension(1.6, (7.0, 0.5, 2.8), UPPER),
+})
+ALPHA = 3.5 * 0.91 / 3.4  # 階高 3.4 m、幅 0.91 m の筋かいの低減 αh
+show("見本の1階の階高を 3.4 m にする", {
+    "X1Y5 X": tension(1.0, (2.5 + 2.0 * ALPHA + 0.5, 0.8, 3.4), UPPER_CORNER),
+    "X2Y5 X": tension(1.6, (2.5 + 2.0 * ALPHA - 0.5, 0.5, 3.4), UPPER),
+    "X5Y5 Y": tension(1.0, (4.0 * ALPHA, 0.8, 3.4), UPPER_CORNER),
+    "X2Y1 X": tension(1.6, (2.5, 0.5, 3.4), UPPER),
+})
+show("見本の X3〜X5 を平屋にする。2階の東の壁は X3 に移る", {
+    "X5Y1(下屋の出隅)": tension(0.4, (2.5, 0.8, 2.8)),
+    "X5Y5 Y(下屋の出隅)": tension(0.4, (4.0, 0.8, 2.8)),
+    "X4Y1(下屋)": tension(0.6, (2.5, 0.5, 2.8)),
+    "X5Y4 Y(下屋)": tension(0.6, (4.0, 0.5, 2.8)),
+    "X3Y1 X(1階に壁がなく、2階の出隅を受ける)": tension(1.6, (0.0, 0.5, 2.8), UPPER_CORNER),
+    "X3Y1 Y(X3 の梁に載る2階の柱2本も受ける)": tension(1.6, (0.0, 0.5, 2.8), UPPER_CORNER, UPPER, UPPER),
+    "X2Y1 X(2階は両側に同じ壁)": tension(1.6, (2.5, 0.5, 2.8), (0.0, 0.5, 2.7)),
+    "X2Y5 X(同じ)": tension(1.6, (4.0, 0.5, 2.8), (0.0, 0.5, 2.7)),
+})
+show("見本の2階の柱 X2Y1 を、1階の柱のない X3Y1 へ移す", {
+    "X2Y1 X(X3Y1 の2階の柱を受ける)": tension(1.6, (2.5, 0.5, 2.8), UPPER),
+    "X4Y1 X(真上と X3Y1 の両方を受ける)": tension(1.6, (2.5, 0.5, 2.8), UPPER, UPPER),
+})
+show("見本の片筋かいの下端を、出隅の側にする", {
+    "X1Y5 X": tension(1.0, (2.5 + 2.0 - 0.5, 0.8, 2.8), UPPER_CORNER),
+    "X2Y5 X": tension(1.6, (2.5 + 2.0 + 0.5, 0.5, 2.8), UPPER),
+})
+show("見本の1階の X4〜X5 を屋外にし、2階の張り出しを1階の柱で支える", {
+    "X5Y1 X(2階の出隅を受ける)": tension(1.0, (0.0, 0.8, 2.8), UPPER_CORNER),
+    "X5Y2 Y": tension(1.6, (0.0, 0.5, 2.8), UPPER),
+})
+# 告示の表二(審査マニュアル 104頁 表3-15)の「上階が出隅、当該階が平部」の欄は へ、と、ち で、上限は 1.8、2.8、3.7。
+# L = 1.6 なら3つとも合い、1.0 ならどれも上限を超える
+show("上階が出隅で、当該階が平部の柱。上下とも同じ壁が片側に付く(L = 1.6、1.0)", {
+    f"倍率 {m}": [round(tension(l, (m, 0.5, 2.7), (m, 0.8, 2.7)), 6) for l in (1.6, 1.0)] for m in (2.5, 3.0, 4.0)
+})

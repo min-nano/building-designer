@@ -1,6 +1,6 @@
 import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Bar, ColumnMethod, Columns, Files, Place, Step } from './types';
+import type { Aggregation, Analysis, Bar, ColumnMethod, Columns, Connection, Files, Joints, Place, Section, Step } from './types';
 import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -111,7 +111,7 @@ function drawMember() {
   if (!analysis.building) return; // 誤りがある間は直前の表示を残す
   box.hidden = !bar;
   if (!bar) { selected = null; return; }
-  const id = bar.id, size = bar.table !== 'walls';
+  const id = bar.id;
   const row = bar.table === 'walls' ? analysis.wall_quantity?.walls.flat().find((w) => w.id === id) : undefined;
   const parts: Node[] = [el('h2', {}, `${bar.kind in KIND ? KIND[bar.kind as keyof typeof KIND] : bar.name} ${id}`)];
   if (row) {
@@ -131,21 +131,18 @@ function drawMember() {
     select.onchange = () => change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'spec'], JSON.stringify(select.value)) });
     parts.push(el('div', { className: 'size' }, el('label', {}, '仕様', select)));
   }
-  if (size) {
-    const names = bar.start[0] === bar.end[0] && bar.start[1] === bar.end[1] ? ['X', 'Y'] : ['幅', 'せい'], now = [bar.width, bar.depth];
-    const inputs = names.map((n, i) => el('input', { id: `size${i}`, type: 'number', step: 15, value: String(now[i]), inputMode: 'numeric' }) as HTMLInputElement);
-    const apply = () => {
-      if (inputs.some((i) => !Number.isFinite(i.valueAsNumber))) return;
-      const value = `[${inputs.map((i) => i.valueAsNumber).join(', ')}]`;
-      change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'size'], value) });
-    };
-    for (const i of inputs) i.onchange = apply;
-    parts.push(el('div', { className: 'size' }, ...names.flatMap((n, i) => [el('label', {}, n, inputs[i]!)]), 'mm'));
+  if (bar.section) {
+    const now = bar.section.id, names = bar.start[0] === bar.end[0] && bar.start[1] === bar.end[1] ? ['X', 'Y'] : ['幅', 'せい'];
+    const text = (s: Section) => s.shape === 'circle' ? `直径 ${s.diameter}` : `${names[0]} ${s.width} × ${names[1]} ${s.depth}`;
+    const select = el('select', { id: 'section' }, ...analysis.building.sections.map((s) =>
+      el('option', { value: s.id, selected: s.id === now }, `${s.id}(${text(s)} mm)`))) as HTMLSelectElement;
+    select.onchange = () => change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'section'], JSON.stringify(select.value)) });
+    parts.push(el('div', { className: 'size' }, el('label', {}, '断面', select)));
   }
   parts.push(el('button', { onclick: () => goto(bar.file, bar.line) }, '入力の行を開く'));
   const focused = document.activeElement?.id;
   box.replaceChildren(...parts);
-  if (focused === 'spec' || focused?.startsWith('size')) document.getElementById(focused)?.focus();
+  if (focused === 'spec' || focused === 'section') document.getElementById(focused)?.focus();
 }
 
 // ---- 重さの集計の仕方 ----
@@ -291,6 +288,22 @@ function columnTables(c: Columns, open: Set<string>): Node[] {
   ];
 }
 
+/** 柱頭と柱脚の接合部。式と途中の値は計算書に書く */
+function jointTables({ columns, undecided }: Joints): Node[] {
+  const n = (v: number) => (Math.ceil(v * 100 - 1e-6) / 100).toFixed(2);
+  const end = (c: Connection | null) => (!c ? '—' : c.symbol ? `${c.symbol}(${c.strength.toFixed(1)} kN)`
+    : el('span', { className: 'ng' }, `表の範囲を超える(${up(c.strength)} kN)`));
+  return [
+    el('h3', {}, '柱頭・柱脚の接合部(N値計算法)'),
+    el('p', {}, '壁の倍率は、上限(7)をかける前の実際の和を使っています。符号は平12建告1460号 表三、( ) は必要耐力です。通し柱の、継ぎ目のない側は — です。'),
+    ...undecided.map((u) => el('p', { className: 'ng' }, u.message)),
+    ...[1, 0].flatMap((i) => [table([`${i + 1}階の柱`, '位置', 'N値', '柱頭', '柱脚'], columns[i]!.map((c) => [
+      c.columns.join('、'), c.at.join(' ') + (c.is_corner ? '(出隅)' : ''),
+      c.checks.map((x) => `${x.direction.toUpperCase()} ${n(x.n)}`).join('、'), end(c.head),
+      c.is_foot_undecided ? el('span', { className: 'ng' }, '決められない') : end(c.foot)])), el('br')]),
+  ];
+}
+
 function drawResult() {
   const w = analysis.wall_quantity, box = $('result');
   if (!w) {
@@ -304,10 +317,10 @@ function drawResult() {
   const ng = w.judgements.filter((j) => !j.ok);
   const nodes: Node[] = [
     el('h2', { className: w.ok ? 'ok' : 'ng' }, w.ok ? '壁量は足りています' : `壁量が足りません(${ng.map((j) => `${j.storey}階${j.direction.toUpperCase()}方向`).join('、')})`),
-    el('p', {}, w.columns ? '確かめたのは壁量と柱の小径だけです。壁の配置や接合部、基礎は計算していません。'
-      : '確かめたのは壁量だけです。柱の小径は、入力に column_size がないので計算していません。壁の配置や接合部、基礎も計算していません。'),
+    el('p', {}, `確かめたのは壁量${w.columns ? 'と柱の小径' : ''}と、柱頭・柱脚の接合部だけです。${w.columns ? '' : '柱の小径は、入力に column_size がないので計算していません。'}壁の配置や基礎は計算していません。`),
     ...(w.columns ? [el('p', { id: 'columns', className: w.columns.ok ? 'ok' : 'ng' }, w.columns.ok ? '柱の小径は足りています。'
       : '柱の小径が足りないか、確かめられない柱があります。下の「柱の小径」を見てください。')] : []),
+    ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
     loadAggregation(),
     reportSetup(),
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
@@ -324,9 +337,10 @@ function drawResult() {
       r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),
     ...(w.columns ? columnTables(w.columns, open) : []),
+    ...jointTables(w.joints),
     ...enclosure(),
     el('h3', {}, '前提と、確かめていないこと'),
-    el('ul', {}, ...[...w.assumptions, ...(w.columns?.assumptions ?? [])].map((a) => el('li', {}, a))),
+    el('ul', {}, ...[...w.assumptions, ...(w.columns?.assumptions ?? []), ...w.joints.assumptions].map((a) => el('li', {}, a))),
   ];
   box.replaceChildren(...nodes);
 }
