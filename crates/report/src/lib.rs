@@ -1316,6 +1316,22 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         assert!(before.contains("P\" + std.sub") && s.contains("[105×150]") && s.contains("φ150"));
         assert!(s.contains("X5 Y2 の柱。木材の名前 material がありません"));
 
+        // どの柱も同じ面積と仮定すれば、図と区分を書かない
+        let (_, s) = column_section(&[("load_area = \"nearest\"", "load_area = 5.0")]);
+        assert!(s.contains("と仮定します") && s.contains("[*5.00*]"), "{s}");
+        assert!(!s.contains("いちばん近い柱") && !s.contains("[#\"区分\"]"));
+
+        // 中央に内部の柱を足すと、負担する床を濃く塗り、外壁を除いた荷重を書く
+        let row = |id: &str, from: &str, to: &str| {
+            format!(
+                "\n{id} = {{ role = \"柱\", from = [\"X3\", \"Y3\", \"{from}\"], to = [\"X3\", \"Y3\", \"{to}\"], section = \"120x120\", material = \"すぎ無等級\" }}"
+            )
+        };
+        let rows = row("C91", "1F土台", "2F梁") + &row("C92", "2F梁", "RFL") + "\nC29 = ";
+        let (_, s) = column_section(&[("\nC29 = ", &rows)]);
+        assert!(s.contains("濃い茶色は内部の柱") && s.contains("#ead9c0") && s.contains("[内部]"));
+        assert!(s.contains("[*#\"3594\"*]") && s.contains("[*3.39*]"), "{s}");
+
         // 荷重が決まらなければ、表を書かずに理由だけを書く
         let (_, s) = column_section(&[(", frame = 1.30", "")]);
         assert!(s.contains("架構用の積載 frame がありません") && !s.contains("柱の位置"));

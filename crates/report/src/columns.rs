@@ -72,7 +72,8 @@ pub(crate) fn section(s: &mut String, b: &Building, columns: &Columns, scale: u3
     }
     writeln!(s, ")]\n")?;
     if let Some(area) = columns.load_area {
-        writeln!(s, "#{}\n", math(&format!("どの柱も、負担する床面積 Ae = {} [m²] と仮定します。", area.0)))?;
+        let given = format!("どの柱も、負担する床面積 Ae = {} [m²] と仮定します。", area.0);
+        writeln!(s, "#{}\n", math(&given))?;
     }
     if columns.storeys.iter().any(|c| !c.is_empty()) {
         s.push_str(
@@ -127,11 +128,11 @@ fn load_areas(s: &mut String, b: &Building, areas: &[LoadAreas; 2], scale: u32) 
     } else {
         "どの柱も外周の柱(外壁に面する柱)です。"
     };
-    writeln!(
-        s,
-        "階の床を、いちばん近い柱に割り振ります。青い線は、隣り合う柱から同じ距離にある境です。#{}面積は切り上げて書きます。\n",
+    let lead = format!(
+        "階の床を、いちばん近い柱に割り振ります。青い線は、隣り合う柱から同じ距離にある境です。#{}面積は切り上げて書きます。",
         math(inner)
-    )?;
+    );
+    writeln!(s, "{lead}\n")?;
     writeln!(s, "{}", plan::load_area_plans(b, areas, scale, title))
 }
 
