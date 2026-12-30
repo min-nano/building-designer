@@ -1,5 +1,5 @@
-use crate::EPS_MM;
 use crate::units::{Mm, SquareMeter};
+use crate::{EPS_MM, round_off};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,10 +67,11 @@ struct Cells {
 
 impl Cells {
     fn new<'a>(polygons: impl Iterator<Item = &'a [Point]> + Clone) -> Self {
+        let eps = round_off(polygons.clone().flatten().flat_map(|p| [p.x.0, p.y.0]));
         let cuts = |of: fn(&Point) -> f64| {
             let mut v: Vec<f64> = polygons.clone().flatten().map(of).collect();
             v.sort_by(f64::total_cmp);
-            v.dedup_by(|a, b| (*a - *b).abs() < EPS_MM);
+            v.dedup_by(|a, b| (*a - *b).abs() <= eps);
             v
         };
         Self { xs: cuts(|p| p.x.0), ys: cuts(|p| p.y.0) }
@@ -192,7 +193,9 @@ impl Half {
             }
             if a * b < 0.0 {
                 let t = a / (a - b);
-                out.push(Point::new(p.x.0 + (q.x.0 - p.x.0) * t, p.y.0 + (q.y.0 - p.y.0) * t));
+                let (x, y) = (p.x.0 + (q.x.0 - p.x.0) * t, p.y.0 + (q.y.0 - p.y.0) * t);
+                // 区切る線の上の座標は、割り算の端数を出さずに、線の位置そのものにする
+                out.push(if self.by_x { Point::new(self.at.0, y) } else { Point::new(x, self.at.0) });
             }
         }
         out
@@ -447,6 +450,19 @@ mod tests {
         assert!(
             (area(&Half { by_x: true, at: Mm(1000.), upper: true }.clip(&triangle)).0 - 4.5).abs() < 1e-12
         );
+    }
+
+    /// 区切る位置が離れた座標から求めた値でも、切り口は線の位置と同じ値になる
+    #[test]
+    fn a_cut_is_exactly_on_the_line() {
+        let wide = square(-7280., -7280., 14560., 14560.);
+        for at in [1820., 910.1, 0.1] {
+            let on_line = |by_x| {
+                let cut = Half { by_x, at: Mm(at), upper: false }.clip(&wide);
+                cut.iter().filter(|p| if by_x { p.x.0 == at } else { p.y.0 == at }).count()
+            };
+            assert_eq!([on_line(true), on_line(false)], [2, 2]);
+        }
     }
 
     #[test]

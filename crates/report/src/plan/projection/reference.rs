@@ -8,10 +8,8 @@ type Segment = [Point; 2];
 /// 線に沿う位置の範囲
 type Range = [f64; 2];
 
-/// 同じ線とみなす離れ mm。面と面の間に許すすき間([`bd_model::envelope::GAP`])は、外形とみなさない
-const NEAR: f64 = bd_model::envelope::GAP;
 /// 線のすぐ外を調べる位置 mm
-const BESIDE: f64 = NEAR + 1.0;
+const BESIDE: f64 = 1.0;
 /// 厚みを書く位置の候補の数
 const SPOTS: usize = 24;
 
@@ -49,8 +47,8 @@ fn exposed(segment: Segment, polygons: &[&[Point]]) -> Vec<Range> {
     without(0.0, length, &covered)
 }
 
-/// 同じ直線の上の線分をまとめ、重なりとつなぎ目をなくす。直線ごとの組を返す
-fn merged(mut segments: Vec<Segment>) -> Vec<Vec<Segment>> {
+/// 同じ直線の上の線分をまとめ、重なりとつなぎ目をなくす。直線ごとの組を返す。`near` は同じ線とみなす離れ mm
+fn merged(mut segments: Vec<Segment>, near: f64) -> Vec<Vec<Segment>> {
     // 長い線分の向きを、直線の向きとする
     segments.sort_by(|a, b| along(*b).0.total_cmp(&along(*a).0));
     let mut lines: Vec<(Point, Point, Vec<Range>)> = Vec::new();
@@ -59,7 +57,7 @@ fn merged(mut segments: Vec<Segment>) -> Vec<Vec<Segment>> {
             s.map(|q| [q[0] - from[0], q[1] - from[1]])
                 .map(|d| (u[0] * d[1] - u[1] * d[0], u[0] * d[0] + u[1] * d[1]))
         };
-        let same = lines.iter_mut().find(|l| place(l.0, l.1).iter().all(|(off, _)| off.abs() <= NEAR));
+        let same = lines.iter_mut().find(|l| place(l.0, l.1).iter().all(|(off, _)| off.abs() <= near));
         if let Some((from, u, runs)) = same {
             let [(_, a), (_, b)] = place(*from, *u);
             runs.push([a.min(b), a.max(b)]);
@@ -73,7 +71,7 @@ fn merged(mut segments: Vec<Segment>) -> Vec<Vec<Segment>> {
         let mut joined: Vec<Range> = Vec::new();
         for [a, b] in runs {
             match joined.last_mut() {
-                Some(last) if a <= last[1] + NEAR => last[1] = last[1].max(b),
+                Some(last) if a <= last[1] + near => last[1] = last[1].max(b),
                 _ => joined.push([a, b]),
             }
         }
@@ -106,7 +104,7 @@ pub fn outline(p: &Projection) -> Vec<Segment> {
     let bases: Vec<&[Point]> = p.faces.iter().map(|f| &f.base[..]).collect();
     let finished: Vec<&[Point]> = p.polygons.iter().map(|q| &q[..]).collect();
     let parts = p.faces.iter().flat_map(edges).flat_map(|s| sides(s, BESIDE).map(|side| (s, side)));
-    let lines = merged(parts.flat_map(|(s, side)| exposed_at(s, side, &bases)).collect()).concat();
+    let lines = merged(parts.flat_map(|(s, side)| exposed_at(s, side, &bases)).collect(), p.gap).concat();
     let inside = |s: Segment| {
         let (length, u) = along(s);
         let mut edge: Vec<Range> =
@@ -139,7 +137,7 @@ pub fn offsets(p: &Projection) -> Vec<Offset> {
             None => groups.push((offset, parts.collect())),
         }
     }
-    let lines = groups.into_iter().flat_map(|(o, s)| merged(s).into_iter().map(move |runs| (o, runs)));
+    let lines = groups.into_iter().flat_map(|(o, s)| merged(s, p.gap).into_iter().map(move |runs| (o, runs)));
     lines.map(|(offset, runs)| Offset { offset, spots: spots(&runs) }).collect()
 }
 
@@ -194,7 +192,7 @@ mod tests {
     }
     fn projection(polygons: Vec<Vec<Point>>, faces: Vec<ProjectedFace>) -> Projection {
         let direction = bd_model::Direction::X;
-        Projection { direction, polygons, faces, bottoms: Vec::new(), areas: Vec::new() }
+        Projection { direction, polygons, faces, bottoms: Vec::new(), areas: Vec::new(), gap: 1e-10 }
     }
     /// 端の座標を整数に丸め、向きと順をそろえる
     fn rounded(segments: Vec<Segment>) -> Vec<[[i64; 2]; 2]> {
@@ -208,10 +206,10 @@ mod tests {
 
     #[test]
     fn seams_between_faces_are_not_part_of_the_outline() {
-        // 上下の階の壁。間に 10 mm のすき間がある。線にしか見えない屋根が、壁の外へ 500 出る
+        // 上下の階の壁。間に、計算機の端数とみなすすき間がある。線にしか見えない屋根が、壁の外へ 500 出る
         let roof = vec![[-500., 6000.], [4500., 6000.], [4500., 6000.], [-500., 6000.]];
-        let faces =
-            [rect(0., 0., 4000., 3000.), rect(0., 3010., 4000., 2990.), roof].map(|base| face(base, None));
+        let faces = [rect(0., 0., 4000., 3000.), rect(0., 3000. + 1e-11, 4000., 3000. - 1e-11), roof]
+            .map(|base| face(base, None));
         // 仕上げ面は、右の壁だけが基準線と同じ位置にある
         let p =
             projection(vec![rect(-600., -100., 4600., 6200.), rect(3900., 5900., 700., 200.)], faces.into());

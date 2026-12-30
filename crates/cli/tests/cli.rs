@@ -197,6 +197,24 @@ fn tells_which_path_failed() {
     assert!(o.err.contains("out.ifc: "), "{}", o.err);
 }
 
+/// 同じ面を二重に書いた物件は、警告を標準エラーに出し、計算は続ける
+#[test]
+fn a_face_written_twice_is_a_warning() {
+    let dir = edited("twice", |t| {
+        let row = t.lines().find(|l| l.starts_with("A1 = ")).unwrap();
+        t.replace(row, &format!("{row}\n{}", row.replace("A1 = ", "E99 = ")))
+    });
+    let is_warned = |o: &Outcome| {
+        o.err.starts_with("警告: project.toml:") && o.err.contains("surfaces.A1: 面 E99 と、同じ所で重なって")
+    };
+    let o = run(&["check", &dir]);
+    assert!(o.code == 0 && o.out.contains("警告があります") && is_warned(&o), "{} {}", o.out, o.err);
+    let o = run(&["calc", &dir]);
+    assert!(o.code < 2 && !o.out.contains("警告") && is_warned(&o), "{} {}", o.out, o.err);
+    let o = run(&["check", &dir, "--json"]);
+    assert_eq!(json(&o)["warnings"][0]["item"], "surfaces.A1");
+}
+
 #[test]
 fn calc_tells_when_the_columns_are_too_thin() {
     let o = run(&["calc", SAMPLE]);

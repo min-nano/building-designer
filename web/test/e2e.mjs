@@ -511,6 +511,17 @@ try {
   assert.ok(await page.isHidden('#labels span >> nth=0'));
   await layer('通り芯');
 
+  // 同じ所に重ねて書いた面は、行を示して警告するだけで、計算と書き出しは止めない。数値は式でも書ける
+  const asWritten = await page.inputValue('#text');
+  const doubled = asWritten.replace(/^A1 = (.*)$/m, '$&\nA9 = $1').replace(/^height = 7\.2/m, 'height = "36/5"');
+  assert.ok(doubled.includes('A9 = ') && doubled.includes('"36/5"'));
+  await page.fill('#text', doubled);
+  await page.waitForFunction(() => /警告 project\.toml \d+行目/.test(document.getElementById('problems').textContent));
+  assert.match(await page.textContent('#result'), /書き誤りかもしれない所が 1 件/);
+  assert.ok(await page.isEnabled('#ifc') && await page.isEnabled('#pdf') && await page.isHidden('#stale'));
+  await page.fill('#text', asWritten);
+  await page.waitForFunction(() => !/警告/.test(document.getElementById('problems').textContent));
+
   // 誤りを書くと行を示し、計算と書き出しを止める。直すと戻る
   const good = await page.inputValue('#text');
   await page.fill('#text', good.replace('W2 = { spec = "A", from = ["X4", "Y1"]', 'W2 = { spec = "A", from = ["X9", "Y1"]'));

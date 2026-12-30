@@ -126,6 +126,8 @@ export interface Building {
 }
 export interface Analysis {
   version: string; input_hash: string; files: string[]; diagnostics: Diagnostic[]; stops: Stop[];
+  /** 計算を止めない注意 */
+  warnings: Stop[];
   /** [report] が書かれた場所。なければ null */
   report_place: { file: string; path: string[] } | null;
   /** 重さの集計の仕方が書かれた場所 */

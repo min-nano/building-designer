@@ -5,7 +5,7 @@
 
 use bd_model::finish::{Finished, finished};
 use bd_model::units::{Mm, SquareMeter};
-use bd_model::{Building, Direction, WindArea};
+use bd_model::{Building, Direction, WindArea, round_off};
 use serde::Serialize;
 
 /// 見付面積から除く、階の床からの高さ mm
@@ -29,6 +29,9 @@ pub struct Projection {
     pub bottoms: Vec<Mm>,
     /// 1階、2階の見付面積
     pub areas: Vec<SquareMeter>,
+    /// 位置に含まれる計算機の端数 mm
+    #[serde(skip)]
+    pub gap: f64,
 }
 
 /// 角を書いた面の投影
@@ -54,7 +57,8 @@ pub(crate) fn projections(b: &Building) -> [Projection; 2] {
         let polygons: Vec<Vec<Point>> = solids.iter().flat_map(|s| shadow(s, flat)).collect();
         let faces = solids.iter().map(|s| face(s, flat, 1 - across)).collect();
         let areas = bottoms.iter().map(|z| SquareMeter(union_above(&polygons, *z) / 1e6)).collect();
-        Projection { direction, polygons, faces, bottoms: bottoms.iter().map(|z| Mm(*z)).collect(), areas }
+        let bottoms = bottoms.iter().map(|z| Mm(*z)).collect();
+        Projection { direction, polygons, faces, bottoms, areas, gap: b.gap() }
     })
 }
 
@@ -70,8 +74,8 @@ pub(crate) fn area_of(given: Option<WindArea>, found: &Projection, storey: usize
 fn face(s: &Finished, flat: impl Fn([f64; 3]) -> Point, depth: usize) -> ProjectedFace {
     let offset = flat(s.offset);
     let size = offset[0].hypot(offset[1]);
-    // 角を mm に丸めて書いた面のわずかな傾きは、真横とみなす
-    let is_edge_on = size > 0.0 && s.offset[depth].abs() < size * 2e-3;
+    // 計算機の端数によるわずかな傾きは、真横とみなす
+    let is_edge_on = size > 0.0 && s.offset[depth].abs() < size * 1e-9;
     ProjectedFace { base: s.base.iter().map(|p| flat(*p)).collect(), offset: is_edge_on.then_some(offset) }
 }
 
@@ -141,7 +145,8 @@ fn union_above(polygons: &[Vec<Point>], bottom: f64) -> f64 {
         }
     }
     cuts.sort_by(f64::total_cmp);
-    cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    let eps = round_off(cuts.iter().copied());
+    cuts.dedup_by(|a, b| (*a - *b).abs() <= eps);
     edges.sort_by(|a, b| a.ends[0][0].total_cmp(&b.ends[0][0]));
     let mut covered = Vec::new();
     let mut total = 0.0;

@@ -129,6 +129,11 @@ impl House {
         assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
         a
     }
+    /// 面の誤りか、壁量計算を止める理由があるか
+    fn is_stopped(&self) -> bool {
+        let a = analyze(&self.files());
+        !a.diagnostics.is_empty() || !a.stops.is_empty()
+    }
     fn judge(&self) -> Enclosure {
         self.analyze().building.unwrap().enclosure.unwrap()
     }
@@ -366,12 +371,121 @@ fn an_opening_is_reported_with_its_place() {
 }
 
 #[test]
-fn small_gaps_from_rounding_do_not_leak() {
-    // 妻壁の頂点と屋根の角が、数 mm ずれている
+fn corners_a_few_millimetres_apart_stop() {
     let mut h = plain().gable();
     h.faces = h.faces.replace("910] }]", "906] }]").replace("682.5]", "679.5]");
     assert_ne!(h.faces, plain().gable().faces);
-    check(&h.judge(), [16., 16.], 0.);
+    assert!(h.is_stopped());
+    // 妻壁の頂点だけが低い
+    let mut h = plain().gable();
+    h.faces = h.faces.lines().fold(String::new(), |all, l| {
+        let row = if l.starts_with("G1") {
+            l.replace("910] }]", "906] }]").replace(", 910] }", ", 906] }")
+        } else {
+            l.into()
+        };
+        all + &row + "\n"
+    });
+    assert_ne!(h.faces, plain().gable().faces);
+    assert!(h.is_stopped());
+}
+
+/// 軒天のある、勾配が `slope` の切妻。高さは `write` で書く
+fn sloped(slope: &str, write: impl Fn(f64) -> String) -> House {
+    let south = [(0.5, 3.), (1., 3.), (1., 1.), (5., 1.), (5., 3.), (5.5, 3.), (5.5, 0.5), (0.5, 0.5)];
+    let north = south.map(|(x, y)| (6. - x, 6. - y));
+    let point = |(x, y): (f64, f64)| (x, y, ROOF, (2.0 - (y - 3.0).abs()) * 910.0);
+    let mut h = plain()
+        .face("R1", "屋根", &[(0.5, 0.5), (5.5, 0.5), (5.5, 3.), (0.5, 3.)].map(point))
+        .face("R2", "屋根", &[(0.5, 3.), (5.5, 3.), (5.5, 5.5), (0.5, 5.5)].map(point))
+        .face("G1", "外壁", &[(1., 1.), (1., 3.), (1., 5.)].map(point))
+        .face("G2", "外壁", &[(5., 1.), (5., 3.), (5., 5.)].map(point))
+        .face("S1", SOFFIT, &south.map(point))
+        .face("S2", SOFFIT, &north.map(point));
+    // 勾配 1 の高さを、勾配を掛けた値に書き換える
+    for run in [1820.0, -455.0] {
+        let old = format!(", {run}] }}");
+        assert!(h.faces.contains(&old));
+        let value = run * ratio(slope);
+        let new = write(value).replace('#', &format!("{run}*{slope}"));
+        h.faces = h.faces.replace(&old, &format!(", {new}] }}"));
+    }
+    h
+}
+
+/// "a/b" の値
+fn ratio(text: &str) -> f64 {
+    let (a, b) = text.split_once('/').unwrap();
+    a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap()
+}
+
+/// 割り切れない高さは、式で書けば閉じ、途中の桁で切れば止まる
+#[test]
+fn heights_that_do_not_divide_evenly_close_when_written_as_formulas() {
+    for slope in ["1/3", "0.45/1.1", "5/11"] {
+        let h = sloped(slope, |_| "\"#\"".into());
+        check(&h.judge(), [16., 16.], 0.);
+        assert!(h.analyze().stops.is_empty(), "{slope}: {:?}", h.analyze().stops);
+        for digits in [0, 1, 3, 6] {
+            assert!(sloped(slope, |v| format!("{v:.digits$}")).is_stopped(), "{slope} {digits}");
+        }
+    }
+}
+
+/// 原点から離れた小数の座標では、足し算の端数が出る。同じ値で書いた角は、同じ位置とみなす
+#[test]
+fn round_off_of_decimal_coordinates_does_not_open_the_envelope() {
+    let mut rounded = 0;
+    for (x, y) in [(2988.3, 0.1), (-3942.7, 104_729.7), (987_654.1, -912_345.3)] {
+        for h in [plain().gable(), sloped("1/3", |_| "\"#\"".into()), lean_to(), leaning("外壁")] {
+            let before = h.analyze();
+            let messages = |a: &Analysis| a.stops.iter().map(|s| s.message.clone()).collect::<Vec<_>>();
+            let mut f = h.files();
+            let t = f.get_mut("frame.toml").unwrap();
+            for (axis, from) in [("X", x), ("Y", y)] {
+                for i in 0..5 {
+                    let old = format!("{axis}{} = {}", i + 1, i * 910);
+                    assert_eq!(t.matches(&old).count(), 1, "{old}");
+                    let at = ((from + f64::from(i) * 910.0) * 10.0_f64).round() / 10.0;
+                    rounded += i32::from(at != from + f64::from(i) * 910.0);
+                    *t = t.replace(&old, &format!("{axis}{} = {at}", i + 1));
+                }
+            }
+            let a = analyze(&f);
+            assert!(a.diagnostics.is_empty(), "{x}: {:?}", a.diagnostics);
+            assert_eq!(messages(&a), messages(&before), "{x}");
+            let [e, expected] = [a, before].map(|a| a.building.unwrap().enclosure.unwrap());
+            for (s, t) in e.storeys.iter().zip(&expected.storeys) {
+                assert_near(
+                    &[s.floor.0, s.void.0, s.wall.0, s.gable.0, s.roof.0],
+                    &[t.floor.0, t.void.0, t.wall.0, t.gable.0, t.roof.0],
+                );
+            }
+        }
+    }
+    assert!(rounded > 0, "端数の出る座標を1つも試していない");
+}
+
+/// 向きの違う線が1点に集まると、交点の位置が線ごとに端数だけ違う。1枚欠けたときのほかは、すき間とみなさない
+#[test]
+fn hips_meeting_at_an_uneven_point_leave_no_gap() {
+    for i in 1..8 {
+        let (x, y) = (1. + f64::from(i) * 0.47, 5. - f64::from(i) * 0.31);
+        let corners = [(1., 1.), (5., 1.), (5., 5.), (1., 5.)].map(|(x, y)| (x, y, ROOF, 0.));
+        let h = (0..4).fold(plain(), |h, k| {
+            let (a, b) = (corners[k], corners[(k + 1) % 4]);
+            let middle = (a.0 + (b.0 - a.0) * 0.37, a.1 + (b.1 - a.1) * 0.37, ROOF, 0.);
+            let top = (x, y, ROOF, 700.);
+            h.face(&format!("R{k}"), "屋根", &[a, middle, top]).face(
+                &format!("Q{k}"),
+                "屋根",
+                &[middle, b, top],
+            )
+        });
+        check(&h.judge(), [16., 16.], 0.);
+        assert!(h.analyze().stops.is_empty(), "{i}: {:?}", h.analyze().stops);
+        assert!(without(h, &["R2"]).is_stopped(), "{i}");
+    }
 }
 
 #[test]
@@ -408,7 +522,7 @@ fn mistakes_in_a_face_are_reported() {
 
 #[test]
 fn a_hipped_roof_with_diagonal_edges_encloses_the_attic() {
-    // 寄棟。隅棟が斜めなので、升は三角形にも分かれる。頂部の高さは 1/3 勾配を丸めた値
+    // 寄棟。隅棟が斜めなので、升は三角形にも分かれる。どの屋根も3つの角で決まるので、頂部の高さは mm に丸めてよい
     let (low, high) = ((ROOF, 0.), (ROOF, 607.));
     let at = |x: f64, y: f64, (level, z): (&'static str, f64)| (x, y, level, z);
     let ridge = at(3., 3., high);
@@ -434,7 +548,7 @@ fn without(mut h: House, ids: &[&str]) -> House {
 }
 
 #[test]
-fn faces_a_few_millimetres_apart_in_plan_are_closed_but_never_hide_an_opening() {
+fn only_round_off_in_plan_is_closed_and_it_never_hides_an_opening() {
     let mm = |v: f64| v / 910.0;
     let house = || without(plain().gable(), &["B1"]);
     // 2階の東の壁の、X の両端のずれと、南の端の Y のずれ
@@ -446,6 +560,19 @@ fn faces_a_few_millimetres_apart_in_plan_are_closed_but_never_hide_an_opening() 
         (-0.5, 0.5, 0.0),
         (3.0, -4.0, 0.0),
         (-8.0, 2.0, 3.0),
+        (0.0, 0.0, 1e-6),
+        (1e-6, 1e-6, 0.0),
+        (-1e-6, -1e-6, 0.0),
+    ] {
+        let wall = [5. + mm(a), 1. + mm(start), 5. + mm(b), 5.];
+        assert!(house().wall("B1", wall, SECOND, ROOF).is_stopped(), "{a} {b} {start}");
+    }
+    for (a, b, start) in [
+        (0.0, 0.0, 5e-12),
+        (5e-12, 5e-12, 0.0),
+        (-5e-12, -5e-12, 0.0),
+        (3e-12, -4e-12, 0.0),
+        (-4e-12, 2e-12, 3e-12),
     ] {
         let wall = [5. + mm(a), 1. + mm(start), 5. + mm(b), 5.];
         let h = house().wall("B1", wall, SECOND, ROOF);
@@ -457,14 +584,47 @@ fn faces_a_few_millimetres_apart_in_plan_are_closed_but_never_hide_an_opening() 
         let e = without(h, &["A1"]).judge();
         assert!(e.storeys[0].leak.is_some() && e.storeys[1].leak.is_none(), "{a} {b} {start}: {e:?}");
     }
-    // 30 mm 空いていれば、閉じていない
-    let e = house().wall("B1", [5., 1. + mm(30.), 5., 5.], SECOND, ROOF).judge();
-    assert!(e.storeys[1].leak.is_some());
+}
+
+/// 短い辺のある面は、書き誤りかもしれないと知らせるだけで、計算は続ける。止めるのは、端数のために面の形が決まらないときだけ
+#[test]
+fn faces_with_a_narrow_part_are_warned_about() {
+    // 1階の南の壁を、西の端から `width` mm の所で2枚に分ける
+    let split = |width: f64| {
+        let x = 1. + width / 910.0;
+        let h = without(plain().gable(), &["A0"]);
+        h.wall("N", [1., 1., x, 1.], FIRST, SECOND).wall("A0", [x, 1., 5., 1.], FIRST, SECOND)
+    };
+    for (width, shown) in [(9.0, "9.0 mm"), (0.5, "0.5 mm"), (0.02, "0.0200 mm")] {
+        let h = split(width);
+        check(&h.judge(), [16., 16.], 0.);
+        let a = h.analyze();
+        assert!(a.wall_quantity.is_some(), "{width}: {:?}", a.stops);
+        assert!(a.warnings.len() == 1 && a.warnings[0].item == "surfaces.N", "{:?}", a.warnings);
+        assert!(a.warnings[0].message.contains(shown), "{}", a.warnings[0].message);
+        // 狭い面があっても、書き忘れた面は見つける
+        assert!(without(h, &["N"]).is_stopped(), "{width}");
+    }
+    assert!(split(10.5).analyze().warnings.is_empty());
+    let a = analyze(&split(1e-4).files());
+    assert!(
+        a.diagnostics.len() == 1 && a.diagnostics[0].message.contains("離れた位置"),
+        "{:?}",
+        a.diagnostics
+    );
+    // 辺は長くても、辺と辺の間が狭い面
+    let blade = [(1., 1., ROOF, 300.), (5., 1., ROOF, 300.), (5., 1., ROOF, 304.)];
+    let a = plain().gable().face("Z", "外壁", &blade).analyze();
+    assert!(
+        a.warnings.iter().any(|w| w.item == "surfaces.Z" && w.message.contains("4.0 mm")),
+        "{:?}",
+        a.warnings
+    );
 }
 
 #[test]
-fn a_roof_a_few_millimetres_under_the_roof_beams_is_still_above_them() {
-    for z in [-9., -5., -2., -1., 0., 1., 5.] {
+fn a_roof_moved_off_its_walls_stops() {
+    for z in [-9., -5., -2., -1., -1e-6, -5e-12, 0., 5e-12, 1e-6, 1., 5.] {
         let mut h = plain().gable();
         // 屋根2枚だけを下げる
         h.faces = h
@@ -477,12 +637,17 @@ fn a_roof_a_few_millimetres_under_the_roof_beams_is_still_above_them() {
                 if l.starts_with('R') { row } else { format!("{l}\n") }
             })
             .collect();
+        // 小屋梁面にそろえた陸屋根
+        let flat = [(1., 1., ROOF, z), (5., 1., ROOF, z), (5., 5., ROOF, z), (1., 5., ROOF, z)];
+        let flat = plain().face("R", "屋根", &flat);
+        if z.abs() >= 1e-6 {
+            assert!(h.is_stopped() && flat.is_stopped(), "{z}");
+            continue;
+        }
         let e = h.judge();
         check(&e, [16., 16.], 0.);
         assert_eq!(uses(&e, "RF"), [(FloorUse::UnderAttic, 16.)], "{z}");
-        // 小屋梁面にそろえた陸屋根
-        let flat = [(1., 1., ROOF, z), (5., 1., ROOF, z), (5., 5., ROOF, z), (1., 5., ROOF, z)];
-        let e = plain().face("R", "屋根", &flat).judge();
+        let e = flat.judge();
         check(&e, [16., 16.], 0.);
         assert_eq!(uses(&e, "RF"), [(FloorUse::UnderAttic, 16.)], "{z}");
     }
@@ -684,7 +849,7 @@ fn a_room_left_open_stops_the_calculation() {
 }
 
 #[test]
-fn faces_written_twice_at_one_place_stop() {
+fn faces_written_twice_at_one_place_are_warned_about() {
     let overlaps = |h: House| h.judge().overlaps;
     // 1階から小屋までの外壁と、同じ線の2階の外壁
     let twice = plain().gable().wall("T", [1., 1., 5., 1.], FIRST, ROOF);
@@ -693,12 +858,203 @@ fn faces_written_twice_at_one_place_stop() {
     let copy = roof.faces.lines().find(|l| l.starts_with("R1 ")).unwrap().replace("R1 ", "R9 ");
     let mut h = roof;
     writeln!(h.faces, "{copy}").unwrap();
-    let a = h.analyze();
-    assert!(a.stops.len() == 1 && a.stops[0].item == "surfaces.R1", "{:?}", a.stops);
-    assert!(a.stops[0].message.contains("面 R9 と、同じ所で重なって"));
+    // 計算は止めず、両方の重さを数える
+    let load = |a: &Analysis| {
+        let w = a.wall_quantity.as_ref().unwrap_or_else(|| panic!("{:?}", a.stops));
+        w.steps.iter().find(|s| s.id == "weight-2").unwrap().value
+    };
+    let (once, a) = (plain().gable().analyze(), h.analyze());
+    assert!(once.warnings.is_empty());
+    assert!(a.warnings.len() == 1 && a.warnings[0].item == "surfaces.R1", "{:?}", a.warnings);
+    assert!(a.warnings[0].message.contains("面 R9 と、同じ所で重なって"));
+    assert!(a.warnings[0].message.contains("両方を数えています"));
+    let roof = a.building.as_ref().unwrap().enclosure.as_ref().unwrap().storeys[1].roof.0;
+    let single = once.building.as_ref().unwrap().enclosure.as_ref().unwrap().storeys[1].roof.0;
+    assert_near(&[roof], &[single * 1.5]);
+    assert!(load(&a) > load(&once) + 1.0, "{} {}", load(&a), load(&once));
+    // 長方形と仮定する集計では、面の重さを使わない
+    let mut f = h.files();
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
+    let a = analyze(&f);
+    assert!(a.wall_quantity.is_some() && a.warnings[0].message.contains("変わりません"), "{:?}", a.stops);
     for h in [plain().gable(), lean_to(), leaning("外壁")] {
         assert!(overlaps(h).is_empty());
     }
+}
+
+/// 面 `id` を `by` mm ずらして写した面 `to` を足す
+fn copied(h: House, id: &str, to: &str, by: [f64; 3]) -> House {
+    let head = format!("{id} ");
+    let line = h.faces.lines().find(|l| l.starts_with(&head)).unwrap().replacen(id, to, 1);
+    let mut parts = line.split("offset = [");
+    let mut copy = parts.next().unwrap().to_string();
+    for part in parts {
+        let (offset, rest) = part.split_once(']').unwrap();
+        let moved: Vec<String> = offset
+            .split(',')
+            .zip(by)
+            .map(|(v, d)| (v.trim().parse::<f64>().unwrap() + d).to_string())
+            .collect();
+        write!(copy, "offset = [{}]{rest}", moved.join(", ")).unwrap();
+    }
+    House { faces: format!("{}{copy}\n", h.faces), ..h }
+}
+
+/// どの面を、どの向きに数 mm ずらして二重に書いても、警告だけで計算する
+#[test]
+fn a_shifted_copy_of_any_face_only_warns() {
+    let house = || {
+        let slope = |y: f64| 910.0 - (y - 3.0).abs() * 455.0;
+        plain()
+            .gable()
+            .face(
+                "C1",
+                INNER,
+                &[
+                    (1., 1., ROOF, 0.),
+                    (1., 3., ROOF, slope(3.)),
+                    (5., 3., ROOF, slope(3.)),
+                    (5., 1., ROOF, 0.),
+                ],
+            )
+            .face("I1", INNER, &upright([5., 1., 1., 1.], (SECOND, 0.), (ROOF, 0.)))
+            .face("P1", PARTITION, &upright([1., 3., 5., 3.], (FIRST, 0.), (SECOND, 0.)))
+    };
+    let once = house().analyze();
+    assert!(once.stops.is_empty() && once.warnings.is_empty(), "{:?} {:?}", once.stops, once.warnings);
+    let ids: Vec<String> = house().faces.lines().map(|l| l.split(' ').next().unwrap().to_string()).collect();
+    let mut wrong = Vec::new();
+    for id in &ids {
+        for k in 0..3 {
+            for d in [-9., 5.] {
+                let mut by = [0.; 3];
+                by[k] = d;
+                let a = copied(house(), id, "Z9", by).analyze();
+                if !a.stops.is_empty() || a.warnings.is_empty() {
+                    wrong.push(format!(
+                        "{id} {by:?} {:?} {}",
+                        a.stops.iter().map(|s| (&s.item, &s.message)).collect::<Vec<_>>(),
+                        a.warnings.len()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // 斜めにずらしても同じ
+    for id in &ids {
+        for by in [[8., 8., 0.], [-8., -8., 4.], [8., -8., 4.]] {
+            let a = copied(house(), id, "Z9", by).analyze();
+            assert!(a.stops.is_empty() && !a.warnings.is_empty(), "{id} {by:?} {:?}", a.stops);
+        }
+    }
+    // 2枚に分けた間仕切壁と同じ所に、1枚の壁をずらして書く
+    let part = |x0: f64, x1: f64, d: f64| upright([x0, 3., x1, 3.], (SECOND, d), (ROOF, d));
+    let h = plain().gable().face("P1", PARTITION, &part(1., 3., 0.)).face("P2", PARTITION, &part(3., 5., 0.));
+    let a = h.face("P3", PARTITION, &part(1., 5., -5.)).analyze();
+    assert!(a.stops.is_empty() && !a.warnings.is_empty(), "{:?}", a.stops);
+    // 平面で斜めの間仕切壁を、縦にも横にもずらす
+    for (x, y) in [(5., 5.), (5., 3.3), (3.3, 5.)] {
+        let slanted = upright([1., 1., x, y], (SECOND, 0.), (ROOF, 0.));
+        let a = copied(plain().gable().face("P1", PARTITION, &slanted), "P1", "Z9", [9., 9., 0.]).analyze();
+        assert!(a.stops.is_empty() && a.warnings.len() == 1, "{x} {y} {:?}", a.stops);
+    }
+    // 急な勾配に沿い、下の縁に段のある間仕切壁
+    let steep = || {
+        let roof = |x: f64| (x - 1.) * 910. * 2.5;
+        let top = roof(5.);
+        let at = |x: f64, y: f64| (x, y, ROOF, roof(x));
+        let low = |x: f64, z: f64| (x, 3., ROOF, z);
+        plain()
+            .face("R1", "屋根", &[at(1., 1.), at(5., 1.), at(5., 5.), at(1., 5.)])
+            .face(
+                "P1",
+                PARTITION,
+                &[low(2., 0.), low(3.3, 0.), low(3.3, 500.), low(4., 500.), at(4., 3.), at(2., 3.)],
+            )
+            .face(
+                "G1",
+                "外壁",
+                &[(5., 1., ROOF, 0.), (5., 5., ROOF, 0.), (5., 5., ROOF, top), (5., 1., ROOF, top)],
+            )
+            .face("G2", "外壁", &[(1., 1., ROOF, 0.), (5., 1., ROOF, 0.), (5., 1., ROOF, top)])
+            .face("G3", "外壁", &[(5., 5., ROOF, 0.), (1., 5., ROOF, 0.), (5., 5., ROOF, top)])
+    };
+    let known: Vec<String> = steep().analyze().stops.into_iter().map(|s| s.message).collect();
+    for by in [[0., 0., 5.], [-9., 0., 0.], [0., 0., 0.], [-5., 5., 5.]] {
+        let a = copied(steep(), "P1", "Z9", by).analyze();
+        assert!(a.stops.iter().all(|s| known.contains(&s.message)), "{by:?} {:?}", a.stops);
+        assert_eq!(a.warnings.len(), 1, "{by:?}");
+    }
+    // 数 mm の範囲を超えてはみ出す写しは、今までどおり止まる
+    let a = copied(steep(), "P1", "Z9", [-30., 0., 0.]).analyze();
+    assert!(a.stops.iter().any(|s| s.item == "surfaces.Z9"), "{:?}", a.stops);
+    let a = copied(house(), "P1", "Z9", [12., 0., 0.]).analyze();
+    assert_eq!(a.stops.iter().map(|s| s.item.as_str()).collect::<Vec<_>>(), ["surfaces.Z9"]);
+    // 急な傾きの外壁では、数 mm ずらすと高さが 10 mm より大きく変わる
+    let known: Vec<String> = leaning("外壁").analyze().stops.into_iter().map(|s| s.message).collect();
+    for by in [[-4., 5., 3.], [-1., -5., 4.]] {
+        let a = copied(leaning("外壁"), "S", "Z9", by).analyze();
+        assert!(a.stops.iter().all(|s| known.contains(&s.message)), "{by:?} {:?}", a.stops);
+        assert_eq!(a.warnings.len(), 1);
+    }
+}
+
+/// 屋根や軒天を二重に書いても、軒天の足りない帯は見つける
+#[test]
+fn a_copy_does_not_hide_a_missing_strip_of_soffit() {
+    let short = || {
+        let h = plain().gable();
+        // 軒天のけらばの側だけを 12 mm 短くする
+        let shorten = |l: &str| {
+            if l.starts_with("S1 ") { l.replace("offset = [4095, ", "offset = [4083, ") } else { l.into() }
+        };
+        let faces = h.faces.lines().map(|l| shorten(l) + "\n").collect();
+        House { faces, ..h }
+    };
+    let bare = |h: House| h.analyze().stops.iter().map(|s| s.item.clone()).collect::<Vec<_>>();
+    assert_eq!(bare(short()), ["surfaces.R1"]);
+    for by in [[0.; 3], [0., 0., 5.], [0., 0., -5.], [5., 0., 0.], [0., -5., 0.]] {
+        let found = bare(copied(short(), "R1", "R9", by));
+        assert!(found.contains(&"surfaces.R1".to_string()), "{by:?} {found:?}");
+        let found = bare(copied(short(), "S1", "S9", by));
+        assert_eq!(found, ["surfaces.R1"], "{by:?}");
+    }
+    // 短い軒天に合わせて、屋根をもう1枚短く書いても、もとの屋根の裏の空きは残る
+    let slope = |y: f64| (ROOF, 910.0 - (y - 3.0).abs() * 455.0);
+    let end = 5.5 - 12. / 910.;
+    let copy = [(0.5, 0.5), (end, 0.5), (end, 3.), (0.5, 3.)].map(|(x, y)| (x, y, slope(y).0, slope(y).1));
+    assert_eq!(bare(short().face("R9", "屋根", &copy)), ["surfaces.R1"]);
+    // 切り欠きのある屋根を重ねても、切り欠きの所の軒天の不足は残る
+    let notched = |x0: f64, x1: f64| {
+        let at = [(0.5, 0.5), (x0, 0.5), (x0, 0.8), (x1, 0.8), (x1, 0.5), (5.5, 0.5), (5.5, 3.), (0.5, 3.)];
+        at.map(|(x, y)| (x, y, slope(y).0, slope(y).1))
+    };
+    let bared = || {
+        let h = plain().bare_gable();
+        let mut south = [
+            (0.5, 0.5),
+            (2., 0.5),
+            (2., 0.8),
+            (3., 0.8),
+            (3., 0.5),
+            (5.5, 0.5),
+            (5.5, 3.),
+            (5., 3.),
+            (5., 1.),
+            (1., 1.),
+            (1., 3.),
+            (0.5, 3.),
+        ];
+        let whole = plain().gable();
+        let s2 = whole.faces.lines().find(|l| l.starts_with("S2 ")).unwrap();
+        let h = House { faces: format!("{}{s2}\n", h.faces), ..h };
+        south.reverse();
+        h.face("S1", SOFFIT, &south.map(|(x, y)| (x, y, slope(y).0, slope(y).1)))
+    };
+    assert_eq!(bare(bared()), ["surfaces.R1"]);
+    assert_eq!(bare(bared().face("R9", "屋根", &notched(2., 3.))), ["surfaces.R1"]);
 }
 
 #[test]
@@ -724,13 +1080,17 @@ fn an_open_ceiling_does_not_change_the_gables() {
     assert!((e.storeys[1].wall.0 - 4.0 * 3.64 * 2.7).abs() < 1e-6);
 }
 
-/// 上端が数 mm ずれた外壁も、鉛直な外壁と同じに囲み、重さに入れる
+/// 上端が数 mm ずれた外壁は、屋根や床と離れるので止める。数値の端数なら、鉛直な外壁と同じに扱う
 #[test]
-fn a_wall_a_few_millimetres_out_of_plumb_is_a_wall() {
-    for z in [0.5, 2., 5., -9.] {
+fn a_wall_a_few_millimetres_out_of_plumb_stops() {
+    for z in [1e-6, 0.01, 0.5, 2., 5., -9., 5e-12, -5e-12] {
         let x = 5. + z / 910.;
         let lean = [(5., 1., SECOND, 0.), (5., 5., SECOND, 0.), (x, 5., ROOF, 0.), (x, 1., ROOF, 0.)];
         let h = without(plain().gable(), &["B1"]).face("B1", "外壁", &lean);
+        if z.abs() >= 1e-6 {
+            assert!(h.is_stopped(), "{z}");
+            continue;
+        }
         let a = h.analyze();
         assert!(a.stops.is_empty(), "{z}: {:?}", a.stops);
         let e = a.building.unwrap().enclosure.unwrap();
@@ -846,12 +1206,16 @@ fn partitions_that_cannot_be_weighed_stop_with_a_reason() {
     // 東の外壁から 0.91 m 出ている。床の下に 0.1 m 出ている
     one(&upright([1., 3., 6., 3.], full, (SECOND, 0.)), "surfaces.P: 間仕切壁のうち 2.55 m²");
     one(&upright([1., 3., 5., 3.], (FIRST, -100.), (SECOND, 0.)), "surfaces.P: 間仕切壁のうち 0.37 m²");
-    // 数 mm のはみ出しは許す
-    let mm = 1.0 / 910.0;
-    let wide = upright([1. - 5. * mm, 3., 5. + 5. * mm, 3.], (FIRST, -5.), (ROOF, 915.));
-    assert_eq!(stops(&wide), [""; 0]);
+    // はみ出しは、数値の端数の分だけ許す
+    let wide = |by: f64| {
+        let along = by / 910.;
+        upright([1. - along, 3., 5. + along, 3.], (FIRST, -by), (ROOF, 910. + by))
+    };
+    assert_eq!(stops(&wide(5e-12)), [""; 0]);
+    one(&wide(5.), "surfaces.P: 間仕切壁のうち 0.11 m²");
     // 外壁と同じ所
-    one(&upright([1., 1., 3., 1.], full, (SECOND, 0.)), "同じ所で重なって");
+    let a = plain().gable().face("P", PARTITION, &upright([1., 1., 3., 1.], full, (SECOND, 0.))).analyze();
+    assert!(a.stops.is_empty() && a.warnings.len() == 1, "{:?} {:?}", a.stops, a.warnings);
     // 間仕切壁どうし。線の向きが逆でも、斜めでも見つける
     for line in [[2., 1., 2., 4.], [2., 1., 3., 2.]] {
         let back = [line[2], line[3], line[0], line[1]];
@@ -862,7 +1226,7 @@ fn partitions_that_cannot_be_weighed_stop_with_a_reason() {
         );
         assert_eq!(h.judge().overlaps, [["P", "Q"].map(String::from)]);
     }
-    // 端数の丸めで向きがわずかに違う、短い斜めの壁
+    // 数 mm ずらして二重に書いた、短い斜めの壁
     let at = |x: f64, y: f64| (1. + x / 910., 1. + y / 910.);
     let short = |(c, d): (f64, f64)| {
         let (a, b) = at(500., 500.);
@@ -871,6 +1235,14 @@ fn partitions_that_cannot_be_weighed_stop_with_a_reason() {
     let h = plain().gable().face("P", PARTITION, &short(at(1000., 1366.)));
     let h = h.face("Q", PARTITION, &short(at(1002., 1365.)));
     assert_eq!(h.judge().overlaps, [["P", "Q"].map(String::from)]);
+    // 数 mm ずらして二重に書いた外壁と屋根
+    let h = plain().gable().wall("B9", [5. + 5. / 910., 1., 5. + 5. / 910., 5.], SECOND, ROOF);
+    assert_eq!(h.judge().overlaps, [["B1", "B9"].map(String::from)]);
+    assert!(h.analyze().stops.is_empty(), "{:?}", h.analyze().stops);
+    let lifted = [(0.5, 0.5, -222.5), (5.5, 0.5, -222.5), (5.5, 3., 915.), (0.5, 3., 915.)];
+    let h = plain().gable().face("R9", "屋根", &lifted.map(|(x, y, z)| (x, y, ROOF, z)));
+    assert_eq!(h.judge().overlaps, [["R1", "R9"].map(String::from)]);
+    assert!(h.analyze().stops.is_empty(), "{:?}", h.analyze().stops);
     // 直角からわずかにずれて交わるだけの壁は、重なりではない
     for x in [15., -15., 12.] {
         let (from, to) = (at(1820., 0.), at(1820. + x, 3640.));
@@ -1209,11 +1581,22 @@ fn eaves_and_balconies_need_a_soffit() {
     assert_eq!(s.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["surfaces.R1", "surfaces.R2"]);
     // 屋根1枚につき 4.5 マスに、勾配の伸びを掛けた面積
     assert!(s[0].1.contains("裏が屋外に出ている所が 4.17 m²") && s[0].1.contains("軒天"), "{s:?}");
-    // 屋根と軒天の向きがどちらも上なら、重なり
+    // 屋根と軒天の向きがどちらも上なら、裏の面がないのと同じ。屋根を二重に書いても、軒天の書き忘れは見つける
     let mut f = plain().gable().files();
     let t = f.get_mut("surfaces.toml").unwrap();
     *t = turned(t, "S1");
-    assert!(stops(&f).iter().any(|s| s.1.contains("同じ所で重なって")), "{:?}", stops(&f));
+    let s = stops(&f);
+    assert_eq!(s.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["surfaces.R1", "surfaces.S1"]);
+    assert!(s[0].1.contains("裏が屋外に出ている所が 4.17 m²"), "{s:?}");
+    assert_eq!(analyze(&f).warnings.len(), 1);
+    let mut twice = plain().bare_gable();
+    let copy = twice.faces.lines().find(|l| l.starts_with("R1 ")).unwrap().replace("R1 ", "R9 ");
+    writeln!(twice.faces, "{copy}").unwrap();
+    let s = stops(&twice.files());
+    assert_eq!(
+        s.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(),
+        ["surfaces.R1", "surfaces.R2", "surfaces.R9"]
+    );
 
     // 水平な軒天を軒先の高さに張り、破風で妻側を閉じる。軒先では屋根と軒天が接する
     let eave =

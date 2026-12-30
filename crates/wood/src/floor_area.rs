@@ -1,12 +1,11 @@
 //! 床面積に入れた範囲。長方形に分けて、寸法と面積をたどれるようにする。
 
-use bd_model::envelope::GAP;
 use bd_model::units::{Mm, SquareMeter};
 use bd_model::{Area, Building, Point, Rectangle, Region};
 use serde::Serialize;
 
 /// 階の床面積の算定範囲
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct FloorArea {
     /// 計算に使う床面積
     pub area: SquareMeter,
@@ -45,8 +44,9 @@ pub(crate) fn floor_areas(b: &Building) -> [FloorArea; 2] {
         let corners: Vec<[Point; 4]> = parts.iter().map(Rectangle::corners).collect();
         let floor: Region = corners.iter().map(<[Point; 4]>::as_slice).collect();
         let void = Area::of([&b.indoor(storey), &floor], |[inside, floor]| inside && !floor);
-        // 床の縁と外壁の、数 mm のずれの分は、床のない所とみなさない
-        let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > GAP);
+        // 床の縁と外壁の、計算機の端数によるずれの分は、床のない所とみなさない
+        let gap = b.gap();
+        let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > gap);
         let voids = Some(void.rectangles()).filter(|v| v.iter().any(is_wide));
         FloorArea {
             area,

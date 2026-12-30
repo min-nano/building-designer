@@ -19,7 +19,7 @@ pub use load_area::{LoadAreas, LoadCell};
 pub use seismic::{SurfaceLoad, number};
 pub use wind::{EXCLUDED_HEIGHT, ProjectedFace, Projection};
 
-use bd_model::envelope::{FloorSpace, FloorUse};
+use bd_model::envelope::{FloorSpace, FloorUse, SLIP, narrow_faces, shown};
 use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
@@ -210,7 +210,7 @@ pub struct WallQuantity {
     pub ok: bool,
 }
 
-/// 計算できない理由。入力は読めても、この版の対応範囲の外にある場合など。
+/// 計算できない理由か、計算はできても確かめてほしい点。入力は読めても、この版の対応範囲の外にある場合など。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Stop {
     pub file: String,
@@ -258,6 +258,48 @@ impl Step {
 /// 式に書く見付面積。入力した値は書いたとおりに、求めた値は小数第3位まで切り上げる
 fn area_text(area: SquareMeter, is_given: bool) -> String {
     if is_given { area.0.to_string() } else { ceil_text(area.0, 3) }
+}
+
+/// 計算は止めないが、書き誤りかもしれない所。計算できないときも調べる
+pub fn warnings(b: &Building) -> Vec<Stop> {
+    let effect = if b.loads.aggregation == Aggregation::Actual {
+        "このまま計算し、重さは両方を数えています"
+    } else {
+        "このまま計算しています。重さは床面積から求めるので、変わりません"
+    };
+    let warning = |item: String, message: String| {
+        let at = b.place(&item);
+        Stop { file: at.file, line: at.line, item, message }
+    };
+    let overlaps = b.enclosure.iter().flat_map(|e| &e.overlaps).map(|[a, other]| {
+        let message = format!(
+            "面 {other} と、同じ所で重なっています。{effect}。二重に書いたのなら片方を消し、向きの誤りなら outline の順を直してください"
+        );
+        warning(format!("surfaces.{a}"), message)
+    });
+    let narrow = narrow_faces(b).into_iter().map(|(id, width)| {
+        let message = format!(
+            "辺の長さか、辺と辺の間が {} mm しかない所があります({SLIP} mm 未満)。このまま計算しています。角の位置とずれを確かめてください",
+            shown(width)
+        );
+        warning(format!("surfaces.{id}"), message)
+    });
+    let grids = [("x", &b.grid_x), ("y", &b.grid_y)].into_iter().flat_map(|(axis, lines)| {
+        lines.windows(2).filter_map(move |w| match w {
+            [a, b] if b.position.0 - a.position.0 < SLIP => Some((format!("grid.{axis}.{}", b.label), a, b)),
+            _ => None,
+        })
+    });
+    let close = grids.map(|(item, a, next)| {
+        let message = format!(
+            "通り芯 {} と {} の間が {} mm しかありません({SLIP} mm 未満)。このまま計算しています。位置を確かめてください",
+            a.label,
+            next.label,
+            shown(next.position.0 - a.position.0)
+        );
+        warning(item, message)
+    });
+    overlaps.chain(narrow).chain(close).collect()
 }
 
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
@@ -674,13 +716,15 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         let [x, y, z] = p.map(|v| v.round() + 0.0);
         format!("X = {x} mm、Y = {y} mm、設計GLからの高さ {z} mm のあたり")
     };
-    for s in found.storeys.iter().filter(|s| s.floor.0 < 1e-4) {
+    // 計算機の端数の分は数えない
+    let sliver = b.sliver().0;
+    for s in found.storeys.iter().filter(|s| s.floor.0 <= sliver) {
         stops.push(match s.leak {
             Some(at) => {
                 // 外皮が1階の床まで囲んでいれば、床のない所から床下を通って屋外に出る
                 let is_floor = at[2] <= b.layer_range(b.storeys[0].lower_layer)[1].0;
                 let hint = if is_floor { "。1階の床の書き忘れなら、土間なども床として surfaces に書いてください" } else { "" };
-                let message = format!("外皮が閉じていないので、{} が屋外とつながっています。{}に、面のない所があります{hint}", s.name, place(at));
+                let message = format!("外皮が閉じていないので、{} が屋外とつながっています。{}に、面のない所があります。接する面の角は、同じ値で書いてください(わずかでも離れていれば、すき間とみなします){hint}", s.name, place(at));
                 ("surfaces".into(), message)
             }
             None => (
@@ -691,12 +735,6 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     }
     if !stops.is_empty() {
         return stops;
-    }
-    for [a, other] in &found.overlaps {
-        let message = format!(
-            "面 {other} と、同じ所で重なっています。重さを二重に数えるので、どちらかの範囲を直してください"
-        );
-        stops.push((format!("surfaces.{a}"), message));
     }
     let actual = b.loads.aggregation == Aggregation::Actual;
     let floors = b.floors.iter().map(|f| (&f.id, &f.loads));
@@ -724,7 +762,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     let mut floors = found.floors.iter().zip(&b.floors).filter(|(_, floor)| floor.role == FloorRole::Floor);
     let is_open = floors.any(|(f, floor)| {
         let is_first = b.layer_of(floor.height) == Some(b.storeys[0].lower_layer);
-        open(f) - if is_first { f.open_below.0 } else { 0.0 } > 1e-4
+        open(f) - if is_first { f.open_below.0 } else { 0.0 } > sliver
     });
     for (id, area) in found.bare.iter().filter(|_| !is_open) {
         let message = format!(
@@ -740,8 +778,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         );
         stops.push((format!("storeys.{}", s.name), message));
     }
-    // 升の面積の和なので、計算機の丸めの分は数えない
-    let some = |area: SquareMeter| area.0 > 1e-4;
+    let some = |area: SquareMeter| area.0 > sliver;
     let size = |area: SquareMeter| format!("{} m²", ceil_text(area.0, 2));
     for (f, floor) in found.floors.iter().zip(&b.floors) {
         let layer = b.layer_of(floor.height);
@@ -775,7 +812,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         }
         if actual && is_floor {
             let live = floor.loads.live.is_some();
-            stops.extend(check_live(f, live).into_iter().map(|message| (on(&f.id), message)));
+            stops.extend(check_live(f, live, sliver).into_iter().map(|message| (on(&f.id), message)));
         }
         // 囲む面に数えるのは、外壁、屋根、屋外床と1階の床だけ。ほかの床の片側だけが屋外なら、外側の面が足りない
         if some(f.open_below) && !is_floor {
@@ -827,8 +864,8 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
 
 /// 実荷重を拾うときに、1階の床より上の面 `f` の積載を決められない理由。`live` は積載を選んでいるか。
 /// 部屋の床と小屋梁面にまたがる面は、使われ方で区切って集計する
-fn check_live(f: &FloorSpace, live: bool) -> Option<String> {
-    let has = |of| Some(f.wide_area(of).0).filter(|a| *a > 1e-4);
+fn check_live(f: &FloorSpace, live: bool, sliver: f64) -> Option<String> {
+    let has = |of| Some(f.area(of).0).filter(|a| *a > sliver);
     match (has(FloorUse::Floor), has(FloorUse::UnderAttic)) {
         (Some(area), _) if !live => Some(format!(
             "2階の床の積載 live_load がありません。2階の部屋の床になる所が {} m² あるので、loads.actual.live の名前を選んで書いてください。下屋の小屋梁面のつもりなら、2階の外壁の位置までにしてください",

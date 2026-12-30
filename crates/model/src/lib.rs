@@ -10,6 +10,7 @@ mod doc;
 pub mod edit;
 pub mod envelope;
 pub mod finish;
+mod formula;
 mod geometry;
 mod line;
 mod parse;
@@ -42,6 +43,12 @@ use wall::WallElement;
 
 /// 長さの一致とみなす許容差 mm
 pub const EPS_MM: f64 = 0.01;
+
+/// 計算機の端数とみなす差 mm。`values` は、比べる長さの元になった座標と高さ。寸法の許容差は設けず、小数の寸法も書いたとおりに扱う。
+/// 計算機イプシロンは値の大きさに対する比なので、いちばん大きい値を掛け、足し算と割り算の数回分として 16 倍する
+pub fn round_off(values: impl IntoIterator<Item = f64>) -> f64 {
+    16.0 * f64::EPSILON * values.into_iter().fold(0.0, |most, v| v.abs().max(most))
+}
 
 /// この版が読める入力形式
 pub const FORMAT: i64 = 1;
@@ -115,6 +122,9 @@ pub struct Building {
     /// 項目の場所(例 "members.C1")→ 書かれたファイルと行
     #[serde(skip)]
     pub places: BTreeMap<String, Place>,
+    /// 同じ長さ、同じ位置とみなす差 mm。入力に出てくるいちばん大きい座標から [`round_off`] で決める
+    #[serde(skip)]
+    pub eps: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -242,6 +252,12 @@ impl Height {
     /// 基準のレベルも高さも同じか
     fn is(self, other: Height) -> bool {
         self.level == other.level && self.same(other.z)
+    }
+}
+
+impl End {
+    fn coordinates(&self) -> [f64; 3] {
+        [self.at.x.0, self.at.y.0, self.height.z.0]
     }
 }
 
@@ -450,6 +466,25 @@ impl Wall {
 }
 
 impl Building {
+    /// 入力に出てくる座標と高さのうち、絶対値がいちばん大きいもの mm
+    pub fn farthest(&self) -> f64 {
+        self.coordinates().fold(0.0, |most, v| v.abs().max(most))
+    }
+    /// 入力に出てくる座標と高さのすべて
+    fn coordinates(&self) -> impl Iterator<Item = f64> {
+        let lines = self.grid_x.iter().chain(&self.grid_y).map(|l| l.position.0);
+        let levels = self.levels.iter().map(|l| l.z.0);
+        let floors =
+            self.floors.iter().flat_map(|f| f.outline.iter().map(|at| End { at: *at, height: f.height }));
+        let faces = self.surfaces.iter().flat_map(|f| f.outline.iter().copied());
+        let members = self.members.iter().flat_map(|m| [m.from, m.to]);
+        let walls = self
+            .walls
+            .iter()
+            .flat_map(|w| [End { at: w.from, height: w.bottom }, End { at: w.to, height: w.top }]);
+        let ends = floors.chain(faces).chain(members).chain(walls);
+        lines.chain(levels).chain(ends.flat_map(|e| e.coordinates()))
+    }
     /// 項目が書かれた場所。表の名前なら、その最初の行。分からなければ `project.toml` の先頭
     pub fn place(&self, item: &str) -> Place {
         let unknown = || Place { file: ENTRY.into(), line: 1, path: Vec::new() };

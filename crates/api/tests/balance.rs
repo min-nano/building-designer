@@ -152,7 +152,7 @@ fn partly_upstairs(x: f64) -> Files {
 /// 2階が少しでもかかる側端部分は、平屋とみなさない
 #[test]
 fn a_side_is_one_storey_only_without_any_floor_upstairs() {
-    for (x, one_storey) in [(2000.0, true), (2730.5, true), (2780.0, false)] {
+    for (x, one_storey) in [(2000.0, true), (2730.0, true), (2730.000001, false), (2730.5, false)] {
         let w = ok(&partly_upstairs(x));
         let sides = |d| balance(&w, 1, d).sides.each_ref().map(|s| s.is_one_storey);
         assert_eq!(sides(Direction::Y), [false, one_storey], "{x}");
