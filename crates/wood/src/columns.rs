@@ -200,10 +200,6 @@ fn clear_length(b: &Building, storey: usize, m: &Member) -> Result<f64, String> 
     let [bottom, top] = m.range().map(|v| v.0);
     let [lower, upper] = b.storeys[storey].layers();
     let name = |layer: usize| &b.layers[layer].name;
-    let under = |layer| {
-        let beams = beams_at(b, layer, m.from.at).into_iter();
-        beams.map(|[_, top]| top).filter(|z| *z > bottom - EPS_MM).reduce(f64::min)
-    };
     let over = beams_at(b, upper, m.from.at).into_iter().map(|[low, _]| low);
     // 柱が届かない高さの横架材には、支えられていない
     let over = over.filter(|z| bottom < *z && *z < top + EPS_MM).reduce(f64::max);
@@ -215,7 +211,15 @@ fn clear_length(b: &Building, storey: usize, m: &Member) -> Result<f64, String> 
     };
     // 土台のない柱脚は、柱の下端から測る
     let [low, _] = b.layer_range(lower);
-    let foot = under(lower).or_else(|| (bottom > low.0 - EPS_MM && storey == 0).then_some(bottom));
+    // この階から立つ柱は、柱の下端に掛かる横架材だけが足元になる。途中の高さの横架材(窓台など)では測らない
+    let is_from_here = storey == 0 || b.storey_columns(0).all(|o| o.id != m.id);
+    let under = beams_at(b, lower, m.from.at).into_iter();
+    let under =
+        under.filter(|[low, top]| *top > bottom - EPS_MM && !(is_from_here && *low > bottom + EPS_MM));
+    let foot = under
+        .map(|[_, top]| top)
+        .reduce(f64::min)
+        .or_else(|| (bottom > low.0 - EPS_MM && storey == 0).then_some(bottom));
     let Some(foot) = foot else {
         return Err(format!(
             "層 {} の高さで、柱を支える横架材が見つからないので、横架材の間の距離を決められません。横架材のない所(吹抜けなど)を通る柱には、まだ対応していません",
@@ -386,6 +390,12 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
     for m in b.members.iter().filter(|m| m.role == MemberRole::Column && !m.is_vertical()) {
         let message = "傾いた柱です。柱の小径の検討は、鉛直な柱だけに対応しています";
         stop(format!("members.{}", m.id), message.into());
+    }
+    for m in b.members.iter().filter(|m| m.role == MemberRole::Column && m.is_vertical()) {
+        if (0..2).all(|i| b.storey_columns(i).all(|o| o.id != m.id)) {
+            let message = "1階にも2階にもかからない柱です。柱の小径の検討は、階の柱だけに対応しています";
+            stop(format!("members.{}", m.id), message.into());
+        }
     }
     let mut storeys: [Vec<ColumnCheck>; 2] = Default::default();
     for (i, out) in storeys.iter_mut().enumerate() {

@@ -401,12 +401,36 @@ fn beams_moved_off_the_level_are_measured() {
     }
 }
 
+/// 土台のレベルから持ち上げた横架材(窓台など)を、柱の足元とみなして短く測らない
+#[test]
+fn a_rail_above_the_foot_does_not_shorten_the_column() {
+    let mut f = sample();
+    let t = f.get_mut("floor-1.toml").unwrap();
+    let raised = |l: &str| match l.starts_with("D1 = ") || l.starts_with("D4 = ") {
+        true => l.replace("alignment", "offset = [0, 0, 900], alignment"),
+        false => l.into(),
+    };
+    *t = t.lines().map(raised).collect::<Vec<_>>().join("\n");
+    assert_eq!(t.matches("[0, 0, 900]").count(), 2);
+    let c = columns(&f);
+    assert!(c.undecided.is_empty(), "{:?}", c.undecided);
+    for (id, length) in [("C1", 2620.0), ("C5", 2560.0)] {
+        near(find(&c, 1, id).length.0, length, 1e-12);
+    }
+}
+
 #[test]
 fn unchecked_columns_are_never_called_enough() {
     let row = "C99 = { role = \"柱\", from = [\"X2\", \"Y2\", \"2F梁\"], to = [\"X3\", \"Y2\", \"RFL\"], alignment = \"center\", section = \"120x120\" }";
     let c = columns(&change(sample(), "\nC29 = ", &format!("\n{row}\nC29 = ")));
     assert!(!c.ok && c.undecided.len() == 1, "{:?}", c.undecided);
     assert!(c.undecided[0].item == "members.C99" && c.undecided[0].message.contains("傾いた柱"));
+
+    // 小屋の上に立ち、どの階にもかからない柱
+    let row = "C99 = { role = \"柱\", from = [\"X3\", \"Y3\", \"RFL\"], to = { at = [\"X3\", \"Y3\", \"RFL\"], offset = [0, 0, 600] }, section = \"120x120\" }";
+    let c = columns(&change(sample(), "\nC29 = ", &format!("\n{row}\nC29 = ")));
+    assert!(!c.ok && c.undecided.len() == 1, "{:?}", c.undecided);
+    assert!(c.undecided[0].item == "members.C99" && c.undecided[0].message.contains("かからない柱"));
 
     // 柱も壁もない建物
     let mut f = sample();

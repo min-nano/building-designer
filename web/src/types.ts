@@ -121,6 +121,8 @@ export interface Building {
   };
   /** 外皮が書かれていなければ null */
   enclosure: Enclosure | null;
+  /** 柱の小径の求め方。書かれていなければ null。load_area は、算定式で省かれていれば null */
+  column_sizing: { method: ColumnMethod; load_area: 'nearest' | { fixed: number } | null } | null;
 }
 export interface Analysis {
   version: string; input_hash: string; files: string[]; diagnostics: Diagnostic[]; stops: Stop[];

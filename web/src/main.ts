@@ -262,7 +262,11 @@ const stepDetails = (s: Step, id: string, open: Set<string>, part = '') => el('d
 function columnMethod(now: ColumnMethod): HTMLElement {
   const place = analysis.column_method_place!;
   const options: [ColumnMethod, string][] = [['formula', '告示の算定式'], ['buckling', '座屈の理論式(表計算ツールの方法)']];
-  const select = el('select', { id: 'column-method' }, ...options.map(([value, name]) => el('option', { value, selected: value === now }, name))) as HTMLSelectElement;
+  const select = el('select', { id: 'column-method' }, ...options.map(([value, name]) => {
+    // 負担する床面積は、算定式なら省ける。ないまま切り替えると、入力の誤りになる
+    const ready = value === 'formula' || analysis.building!.column_sizing!.load_area !== null;
+    return el('option', { value, selected: value === now, disabled: !ready }, ready ? name : `${name}。[column_size] に load_area がありません`);
+  })) as HTMLSelectElement;
   select.onchange = () => {
     change({ ...files, [place.file]: engine.setValue(files[place.file]!, place.path, JSON.stringify(select.value)) });
     document.getElementById('column-method')?.focus();
