@@ -867,7 +867,7 @@ fn faces_written_twice_at_one_place_are_warned_about() {
     assert!(once.warnings.is_empty());
     assert!(a.warnings.len() == 1 && a.warnings[0].item == "surfaces.R1", "{:?}", a.warnings);
     assert!(a.warnings[0].message.contains("面 R9 と、同じ所で重なって"));
-    assert!(a.warnings[0].message.contains("両方を数えています"));
+    assert!(a.warnings[0].message.contains("重さは両方を足して計算します。屋内外の判定と見付面積では、"));
     let roof = a.building.as_ref().unwrap().enclosure.as_ref().unwrap().storeys[1].roof.0;
     let single = once.building.as_ref().unwrap().enclosure.as_ref().unwrap().storeys[1].roof.0;
     assert_near(&[roof], &[single * 1.5]);
@@ -1045,6 +1045,40 @@ fn a_partition_jutting_into_another_storey_is_warned_about() {
         let w = slip(-8.);
         assert!(w.len() == 1 && w[0].contains("1Fへ 8.0 mm だけ"), "{w:?}");
     }
+}
+
+/// 警告は、どう扱って計算したかまで書く。書いたとおりに扱っていることも確かめる
+#[test]
+fn warnings_tell_how_the_part_is_treated() {
+    let wall =
+        |z: f64| plain().gable().face("P1", PARTITION, &upright([1., 3., 5., 3.], (FIRST, 0.), (SECOND, z)));
+    let rectangle = |h: &House| {
+        let mut f = h.files();
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
+        f
+    };
+    let (flush, over) = (wall(0.).analyze(), wall(5.).analyze());
+    assert!(
+        over.warnings[0].message.contains("突き出した部分の重さは 2F の壁として、残りは元の階の壁として")
+    );
+    // 突き出した 5 mm の分だけが、2階の間仕切壁になる
+    let partition = |a: &Analysis| {
+        let e = a.building.as_ref().unwrap().enclosure.as_ref().unwrap();
+        [0, 1].map(|i| e.storeys[i].partition.0)
+    };
+    let [first, second] = partition(&flush);
+    assert_near(&partition(&over), &[first, second + 3.64 * 0.005]);
+    // 床面積から重さを求めるなら、突き出しても必要壁量は同じ
+    let [flush, over] = [wall(0.), wall(5.)].map(|h| analyze(&rectangle(&h)));
+    assert!(over.warnings[0].message.contains("突き出していても変わりません"), "{:?}", over.warnings);
+    let numbers =
+        |a: &Analysis| serde_json::to_string(&a.wall_quantity.as_ref().unwrap().judgements).unwrap();
+    assert_eq!(numbers(&flush), numbers(&over));
+    // 屋内外の判定に関わらない間仕切壁どうしでは、そのことに触れない
+    let twice = copied(wall(0.), "P1", "P2", [0.; 3]).analyze();
+    let message = &twice.warnings[0].message;
+    assert!(message.contains("両方を足して") && !message.contains("屋内外"), "{message}");
 }
 
 /// 屋根や軒天を二重に書いても、軒天の足りない帯は見つける
