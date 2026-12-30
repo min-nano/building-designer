@@ -7,7 +7,7 @@ use crate::doc::Table;
 use crate::parse::{Places, number};
 use crate::storey::{MAX_FLOOR_DEPTH, reference_heights};
 use crate::units::Mm;
-use crate::{End, FloorLayer, GridLine, Height, Level, Point, Storey};
+use crate::{End, FloorLayer, GridLine, Height, Level, Point, Storey, round_off};
 use toml_edit::Value;
 
 /// ずれの絶対値の上限 mm
@@ -71,6 +71,13 @@ impl Frame {
         self.levels[level].z
     }
 
+    /// 通り芯、レベル、`ends` の座標から決めた、計算機の端数とみなす差
+    pub fn round_off(&self, ends: &[End]) -> f64 {
+        let lines = [&self.x, &self.y].into_iter().flatten().flatten().map(|l| l.position.0);
+        let levels = self.levels.iter().filter_map(|l| l.z).map(|z| z.0);
+        round_off(lines.chain(levels).chain(ends.iter().flat_map(End::coordinates)))
+    }
+
     pub fn level_name(&self, level: usize) -> &str {
         &self.levels[level].name
     }
@@ -91,6 +98,7 @@ impl Frame {
     /// 層に入れたレベルと階の床の基準、それを基準にしたものはその階、ほかは高さで決める
     fn owner(&self, level: usize, layers: &[FloorLayer], storeys: &[Storey]) -> usize {
         let heights = reference_heights(layers, storeys);
+        let eps = self.round_off(&[]);
         // 同じレベルを基準にした高さがいくつかあれば、レベルにいちばん近いもの。離れていれば、レベルはその階のものではない
         let of_level = |l: usize| {
             let from = |h: &Height| self.z(l).map_or(0.0, |z| (h.z.0 - z.0).abs());
@@ -98,7 +106,7 @@ impl Frame {
                 heights.iter().enumerate().filter(|(_, h)| h.level == l && from(h) <= MAX_FLOOR_DEPTH);
             based.min_by(|a, b| from(a.1).total_cmp(&from(b.1))).map(|(i, _)| i)
         };
-        let of_layer = |i: usize| heights.iter().position(|r| r.is(layers[i].reference()));
+        let of_layer = |i: usize| heights.iter().position(|r| r.is(layers[i].reference(), eps));
         let direct = |l: usize| {
             let layer = layers.iter().position(|layer| layer.levels.contains(&l));
             layer.map_or_else(|| of_level(l), of_layer)

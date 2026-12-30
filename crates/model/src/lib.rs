@@ -39,8 +39,11 @@ use std::sync::Arc;
 use units::{Meter, Mm, SquareMeter};
 use wall::WallElement;
 
-/// 長さの一致とみなす許容差 mm
-pub const EPS_MM: f64 = 0.01;
+/// 計算機の端数とみなす差 mm。`values` は、比べる長さの元になった座標と高さ。寸法の許容差は設けず、小数の寸法も書いたとおりに扱う。
+/// 計算機イプシロンは値の大きさに対する比なので、いちばん大きい値を掛け、足し算と割り算の数回分として 16 倍する
+pub fn round_off(values: impl IntoIterator<Item = f64>) -> f64 {
+    16.0 * f64::EPSILON * values.into_iter().fold(0.0, |most, v| v.abs().max(most))
+}
 
 /// この版が読める入力形式
 pub const FORMAT: i64 = 1;
@@ -110,6 +113,9 @@ pub struct Building {
     /// 項目の場所(例 "members.C1")→ 書かれたファイルと行
     #[serde(skip)]
     pub places: BTreeMap<String, Place>,
+    /// 同じ長さ、同じ位置とみなす差 mm。入力に出てくるいちばん大きい座標から [`round_off`] で決める
+    #[serde(skip)]
+    pub eps: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -231,18 +237,24 @@ pub struct Height {
 }
 
 impl Height {
-    pub fn same(self, z: Mm) -> bool {
-        (self.z.0 - z.0).abs() < EPS_MM
+    pub fn same(self, z: Mm, eps: f64) -> bool {
+        (self.z.0 - z.0).abs() <= eps
     }
     /// 基準のレベルも高さも同じか
-    fn is(self, other: Height) -> bool {
-        self.level == other.level && self.same(other.z)
+    fn is(self, other: Height, eps: f64) -> bool {
+        self.level == other.level && self.same(other.z, eps)
+    }
+}
+
+impl End {
+    fn coordinates(&self) -> [f64; 3] {
+        [self.at.x.0, self.at.y.0, self.height.z.0]
     }
 }
 
 /// 上下の範囲が、端で触れるだけでなく重なっているか
-fn overlaps(a: [Mm; 2], b: [Mm; 2]) -> bool {
-    a[1].0.min(b[1].0) - a[0].0.max(b[0].0) > EPS_MM
+fn overlaps(a: [Mm; 2], b: [Mm; 2], eps: f64) -> bool {
+    a[1].0.min(b[1].0) - a[0].0.max(b[0].0) > eps
 }
 
 /// 見付面積。この階の床から 1.35 m 以下の部分を除き、上の階を含む。
@@ -325,14 +337,14 @@ impl Member {
         self.section.shape.bounds()
     }
     pub fn is_vertical(&self) -> bool {
-        self.from.at.same(self.to.at)
+        self.from.at == self.to.at
     }
     pub fn is_horizontal(&self) -> bool {
-        self.from.height.same(self.to.height.z)
+        self.from.height.z == self.to.height.z
     }
     /// 低い方の端と高い方の端。水平なら from、to の順
     pub fn low_high(&self) -> [End; 2] {
-        let turned = self.to.height.z.0 < self.from.height.z.0 - EPS_MM;
+        let turned = self.to.height.z.0 < self.from.height.z.0;
         if turned { [self.to, self.from] } else { [self.from, self.to] }
     }
     /// 両端の高さ。低い順
@@ -343,7 +355,7 @@ impl Member {
     fn at_height(&self, z: Mm) -> Point {
         let [low, high] = self.low_high();
         let rise = high.height.z.0 - low.height.z.0;
-        let t = if rise < EPS_MM { 0.0 } else { ((z.0 - low.height.z.0) / rise).clamp(0.0, 1.0) };
+        let t = if rise == 0.0 { 0.0 } else { ((z.0 - low.height.z.0) / rise).clamp(0.0, 1.0) };
         let between = |a: Mm, b: Mm| a.0 + (b.0 - a.0) * t;
         Point::new(between(low.at.x, high.at.x), between(low.at.y, high.at.y))
     }
@@ -433,16 +445,35 @@ impl Wall {
         ([a.min(b), a.max(b)], line)
     }
     /// 同じ線の上で、長さも高さも重なるか
-    pub fn overlaps(&self, other: &Wall) -> bool {
+    pub fn overlaps(&self, other: &Wall, eps: f64) -> bool {
         let (([a0, a1], a), ([b0, b1], b)) = (self.span(), other.span());
         self.direction == other.direction
-            && (a - b).abs() < EPS_MM
-            && a1.min(b1) - a0.max(b0) > EPS_MM
-            && overlaps([self.bottom.z, self.top.z], [other.bottom.z, other.top.z])
+            && (a - b).abs() <= eps
+            && a1.min(b1) - a0.max(b0) > eps
+            && overlaps([self.bottom.z, self.top.z], [other.bottom.z, other.top.z], eps)
     }
 }
 
 impl Building {
+    /// 入力に出てくる座標と高さのうち、絶対値がいちばん大きいもの mm
+    pub fn farthest(&self) -> f64 {
+        self.coordinates().fold(0.0, |most, v| v.abs().max(most))
+    }
+    /// 入力に出てくる座標と高さのすべて
+    fn coordinates(&self) -> impl Iterator<Item = f64> {
+        let lines = self.grid_x.iter().chain(&self.grid_y).map(|l| l.position.0);
+        let levels = self.levels.iter().map(|l| l.z.0);
+        let floors =
+            self.floors.iter().flat_map(|f| f.outline.iter().map(|at| End { at: *at, height: f.height }));
+        let faces = self.surfaces.iter().flat_map(|f| f.outline.iter().copied());
+        let members = self.members.iter().flat_map(|m| [m.from, m.to]);
+        let walls = self
+            .walls
+            .iter()
+            .flat_map(|w| [End { at: w.from, height: w.bottom }, End { at: w.to, height: w.top }]);
+        let ends = floors.chain(faces).chain(members).chain(walls);
+        lines.chain(levels).chain(ends.flat_map(|e| e.coordinates()))
+    }
     /// 項目が書かれた場所。表の名前なら、その最初の行。分からなければ `project.toml` の先頭
     pub fn place(&self, item: &str) -> Place {
         let unknown = || Place { file: ENTRY.into(), line: 1, path: Vec::new() };
@@ -466,7 +497,7 @@ impl Building {
             let shared = heights.iter().filter(|h| h.level == height.level).count() > 1;
             let mut name = base.name.clone();
             let offset = ((height.z.0 - base.z.0) * 100.0).round() / 100.0;
-            if (shared || offset.abs() > storey::MAX_FLOOR_DEPTH) && !height.same(base.z) {
+            if (shared || offset.abs() > storey::MAX_FLOOR_DEPTH) && !height.same(base.z, self.eps) {
                 name = format!("{name}{offset:+}");
                 while self.levels.iter().any(|l| l.name == name) {
                     name.push('\'');
@@ -478,7 +509,7 @@ impl Building {
     }
     /// 階高が、実際の横架材の天端の間の距離と違うことがあるか。段差があるか、代表の高さをずらしている
     pub fn has_representative_heights(&self) -> bool {
-        let shifted = |l: &FloorLayer| !l.beam_level.same(self.levels[l.beam_level.level].z);
+        let shifted = |l: &FloorLayer| !l.beam_level.same(self.levels[l.beam_level.level].z, self.eps);
         self.layers.iter().enumerate().any(|(i, l)| self.is_stepped(i) || shifted(l))
     }
     /// 高さの基準にしたレベルが属する階([`Building::storey_levels`] の番号)
@@ -528,20 +559,20 @@ impl Building {
     }
     /// 上下の範囲の中に少しでもある、鉛直な柱。耐力壁の端や途中の柱になれるもの
     pub fn columns_between(&self, range: [Mm; 2]) -> impl Iterator<Item = &Member> {
-        self.members
-            .iter()
-            .filter(move |m| m.role == MemberRole::Column && m.is_vertical() && overlaps(m.range(), range))
+        self.members.iter().filter(move |m| {
+            m.role == MemberRole::Column && m.is_vertical() && overlaps(m.range(), range, self.eps)
+        })
     }
     /// 階に少しでもかかる部材か。端が層にあれば層で、階の途中にあれば、その位置の床と天井の高さで決める
     fn passes(&self, m: &Member, storey: usize) -> bool {
         let [low, high] = m.low_high();
         let [lower, upper] = self.storeys[storey].layers();
         let from = self.layer_of(low.height).map_or_else(
-            || self.layer_near(upper, low)[1].0 > low.height.z.0 + EPS_MM,
+            || self.layer_near(upper, low)[1].0 > low.height.z.0 + self.eps,
             |layer| self.leads(layer, lower),
         );
         let to = self.layer_of(high.height).map_or_else(
-            || self.layer_near(lower, high)[0].0 < high.height.z.0 - EPS_MM,
+            || self.layer_near(lower, high)[0].0 < high.height.z.0 - self.eps,
             |layer| self.leads(upper, layer),
         );
         from && to

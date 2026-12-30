@@ -59,7 +59,7 @@ impl Extent {
 /// 階の床になる層の高さ。小屋の高さは含めない
 fn floors(b: &Building) -> Vec<Level> {
     let heights = || b.storeys.iter().map(|s| &b.layers[s.lower_layer]).filter_map(|l| l.floor_level);
-    b.storey_levels().into_iter().filter(|l| heights().any(|h| h.same(l.z))).collect()
+    b.storey_levels().into_iter().filter(|l| heights().any(|h| h.same(l.z, b.eps))).collect()
 }
 
 /// 幅の限度を超える名前を、途中までにして「…」を付ける

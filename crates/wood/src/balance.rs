@@ -19,13 +19,6 @@ pub const UNCAPPED: Source =
 /// 壁率比の下限
 const LEAST_RATIO: f64 = 0.5;
 
-/// 平面の外まで十分に届く長さ mm
-const FAR: f64 = 1e7;
-
-/// 1/4 の線の位置の計算に出る、計算機の端数 mm。1/4 の線にかかるかは、寸法の許容差を設けず、これだけを無視して決める。
-/// 計算機イプシロンは値の大きさに対する比なので、入力できる一番大きい座標(1 km)を掛け、足し算と割り算の数回分として 16 倍する
-const ROUND_OFF: f64 = 16.0 * f64::EPSILON * 1e6;
-
 /// 側端部分1つ
 #[derive(Debug, Clone, Serialize)]
 pub struct BalanceSide {
@@ -33,6 +26,9 @@ pub struct BalanceSide {
     pub name: String,
     /// 端から 1/4 の線と、この部分のある側
     pub half: Half,
+    /// 同じ位置とみなす差 mm。[`Building::eps`]
+    #[serde(skip)]
+    eps: f64,
     /// 床のある範囲を分けた長方形。平面図で上から、左から
     pub parts: Vec<Rectangle>,
     pub area: SquareMeter,
@@ -48,7 +44,7 @@ pub struct BalanceSide {
 impl BalanceSide {
     /// 線の位置(壁に直交する向き)が、この側端部分にあるか
     pub fn holds(&self, position: Mm) -> bool {
-        holds(&self.half, position)
+        holds(&self.half, position, self.eps)
     }
 }
 
@@ -97,27 +93,27 @@ fn halves(b: &Building, storey: usize, direction: Direction) -> [Half; 2] {
 }
 
 /// 側端部分の呼び方。`ends` は屋内の範囲の両端。その端に一番近い通りの名前を借りる。両側で同じ通りになるときだけ、通りからのずれも書いて見分ける
-fn side_names(grid: &[GridLine], ends: [f64; 2]) -> [String; 2] {
+fn side_names(grid: &[GridLine], ends: [f64; 2], eps: f64) -> [String; 2] {
     let away = |v: f64| move |g: &&GridLine| (g.position.0 - v).abs();
     let nearest = ends.map(|v| {
         let line = grid.iter().min_by(|a, b| away(v)(a).total_cmp(&away(v)(b)));
         line.map_or("", |g| g.label.as_str())
     });
     if nearest[0] == nearest[1] {
-        return ends.map(|v| format!("{}側", line_label(grid, Mm(v))));
+        return ends.map(|v| format!("{}側", line_label(grid, Mm(v), eps)));
     }
     nearest.map(|t| format!("{t}側"))
 }
 
-/// 平面の片側を覆う多角形
-fn cover(half: &Half) -> Vec<Point> {
-    let square = [(-FAR, -FAR), (FAR, -FAR), (FAR, FAR), (-FAR, FAR)].map(|(x, y)| Point::new(x, y));
+/// 平面の片側を覆う多角形。`far` は、どの座標よりも小さくない長さ mm
+fn cover(half: &Half, far: f64) -> Vec<Point> {
+    let square = [(-far, -far), (far, -far), (far, far), (-far, far)].map(|(x, y)| Point::new(x, y));
     half.clip(&square)
 }
 
 /// 線の位置(壁に直交する向き)が、側端部分にあるか。1/4 の線の上も入れる
-fn holds(half: &Half, position: Mm) -> bool {
-    half.depth(Point { x: position, y: position }) >= -ROUND_OFF
+fn holds(half: &Half, position: Mm, eps: f64) -> bool {
+    half.depth(Point { x: position, y: position }) >= -eps
 }
 
 /// 告示の判定。側端部分ごとの必要壁量と存在壁量の組は、同じ順
@@ -179,10 +175,10 @@ pub(crate) fn balances(
             let [low, high] = halves.map(|h| h.at.0);
             let quarter = (high - low) / 2.0;
             let grid = if direction == Direction::Y { &b.grid_x } else { &b.grid_y };
-            let names = side_names(grid, [low - quarter, high + quarter]);
+            let names = side_names(grid, [low - quarter, high + quarter], b.eps);
             let sides = [0, 1].map(|i| {
                 let (half, name) = (halves[i], names[i].clone());
-                let cover = cover(&half);
+                let cover = cover(&half, b.farthest());
                 let within: Region = [cover.as_slice()].into_iter().collect();
                 let parts = Area::of([&floor, &within], |[a, b]| a && b).rectangles();
                 // 床がないときに、負の 0 にしない
@@ -190,16 +186,17 @@ pub(crate) fn balances(
                 // 一番上の階で決め、間の階がここにかかるかは問わない
                 let is_over = |i: &usize| {
                     let found = b.enclosure.iter().flat_map(|e| &e.storeys[*i].indoor);
-                    found.flatten().any(|p| half.depth(*p) > ROUND_OFF)
+                    found.flatten().any(|p| half.depth(*p) > b.eps)
                 };
                 let storeys = (storey + 1..count).rev().find(is_over).unwrap_or(storey) + 1;
                 let as_storeys = Some(storeys).filter(|n| *n < count);
-                let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position);
+                let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position, b.eps);
                 let lines =
                     lines[storey].iter().filter(here).map(|l| (l.label.clone(), l.quantity)).collect();
                 BalanceSide {
                     name,
                     half,
+                    eps: b.eps,
                     parts,
                     area,
                     as_storeys,
@@ -226,8 +223,9 @@ pub(crate) fn balances(
     }
     for x in &mut out {
         let (direction, all) = (x.direction, &segments[x.storey - 1]);
-        let here =
-            |half: Half| all.iter().filter(move |s| s.direction == direction && holds(&half, s.position));
+        let here = |half: Half| {
+            all.iter().filter(move |s| s.direction == direction && holds(&half, s.position, b.eps))
+        };
         let halves = x.sides.each_ref().map(|s| s.half);
         let required = x.sides.each_ref().map(|s| s.required);
         let is_over = |half: &Half| here(*half).any(|s| uncapped(s) > s.multiplier + TOLERANCE);
@@ -259,7 +257,7 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::Fl
     for x in balances {
         for side in &x.sides {
             let is_on = |w: &&bd_model::Wall| {
-                w.direction == x.direction && (w.span().1 - side.half.at.0).abs() <= ROUND_OFF
+                w.direction == x.direction && (w.span().1 - side.half.at.0).abs() <= b.eps
             };
             on_line.extend(b.storey_walls(x.storey - 1).filter(is_on).map(|w| w.id.clone()));
         }
@@ -317,8 +315,8 @@ mod tests {
     fn sides_borrow_the_nearest_grid_line() {
         let line = |label: &str, v| GridLine { label: label.into(), position: Mm(v) };
         let grid = [line("い", 0.0), line("ろ", 3640.0)];
-        assert_eq!(side_names(&grid, [-100.0, 3000.0]), ["い側", "ろ側"]);
-        assert_eq!(side_names(&grid, [0.0, 1500.0]), ["い側", "い+1500側"]);
+        assert_eq!(side_names(&grid, [-100.0, 3000.0], 1e-9), ["い側", "ろ側"]);
+        assert_eq!(side_names(&grid, [0.0, 1500.0], 1e-9), ["い側", "い+1500側"]);
     }
 
     #[test]

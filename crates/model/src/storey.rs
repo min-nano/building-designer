@@ -8,8 +8,8 @@ use crate::parse::Places;
 use crate::position::Frame;
 use crate::units::{Mm, SquareMeter};
 use crate::{
-    Building, Direction, EPS_MM, End, Floor, FloorLayer, Height, Member, Point, Region, Storey, Wall,
-    WindArea,
+    Building, Direction, End, Floor, FloorLayer, Height, Member, Point, Region, Storey, Wall, WindArea,
+    round_off,
 };
 
 /// 横架材の天端どうしの距離(階高)として受け付ける範囲 mm
@@ -189,7 +189,7 @@ fn check_floor_level(t: &Table, s: &Storey, layers: &[FloorLayer]) {
         );
         return t.error("lower_layer", message);
     };
-    if upper.reference().z.0 - floor.z.0 < EPS_MM {
+    if upper.reference().z.0 - floor.z.0 <= round_off([upper.reference().z.0, floor.z.0]) {
         let message = format!(
             "層 {} の高さ(floor_level。なければ beam_level)が、階の床(層 {} の floor_level)より高くありません",
             upper.name, lower.name
@@ -243,10 +243,11 @@ impl FloorLayer {
 
 /// 層を代表する高さ(重複なし)。階の下の層を低い階から並べ、上に階のない層を続ける
 pub(crate) fn reference_heights(layers: &[FloorLayer], storeys: &[Storey]) -> Vec<Height> {
+    let eps = round_off(layers.iter().map(|l| l.reference().z.0));
     let tops = (0..layers.len()).filter(|i| !storeys.iter().any(|s| s.lower_layer == *i));
     let ordered = storeys.iter().map(|s| s.lower_layer).chain(tops);
     ordered.map(|i| layers[i].reference()).fold(Vec::new(), |mut found: Vec<Height>, height| {
-        if !found.iter().any(|f| f.is(height)) {
+        if !found.iter().any(|f| f.is(height, eps)) {
             found.push(height);
         }
         found
@@ -275,7 +276,7 @@ impl Building {
         let only = |found: &mut dyn Iterator<Item = usize>| found.next().filter(|_| found.next().is_none());
         let mut own = all().filter(|&i| self.names(i, height.level)).filter(has).peekable();
         // 層に書いていないレベルそのものは、高さが同じでも層とみなさない
-        if own.peek().is_some() || height.same(self.levels[height.level].z) {
+        if own.peek().is_some() || height.same(self.levels[height.level].z, self.eps) {
             return only(&mut own);
         }
         only(&mut all().filter(has))
@@ -300,11 +301,11 @@ impl Building {
         cuts.sort_by(f64::total_cmp);
         let above = self.covered(lower);
         let mut known = true;
-        for (a, b) in cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > EPS_MM) {
+        for (a, b) in cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > self.eps) {
             let middle = (a + b) / 2.0;
             // 線の両側をわずかに外れた点で調べる
             let sides = [-2.0, 2.0].map(|v| {
-                let side = line + v * EPS_MM;
+                let side = line + v * self.eps;
                 if along_x { [middle, side] } else { [side, middle] }
             });
             let mut bottom = self.ends_at(lower, wall.bottom, sides);
@@ -345,7 +346,7 @@ impl Building {
             self.layers_under(layer).any(|below| self.layer_region(below).contains_point(x, y))
         };
         [0, 1].map(|i| match floors[i] {
-            Some(f) => Some(f.height.same(z.z)),
+            Some(f) => Some(f.height.same(z.z, self.eps)),
             None if nowhere || open(sides[i]) => None,
             None => Some(false),
         })
@@ -372,7 +373,7 @@ impl Building {
 
     /// 平面の位置にある、層の床の高さ。境界では両側
     fn floors_near(&self, layer: usize, at: Point) -> Vec<f64> {
-        let around = [-2.0, 2.0].map(|v| v * EPS_MM);
+        let around = [-2.0, 2.0].map(|v| v * self.eps);
         let corners = around.map(|dx| around.map(|dy| [at.x.0 + dx, at.y.0 + dy]));
         let near = |f: &&Floor| corners.iter().flatten().any(|[x, y]| f.region().contains_point(*x, *y));
         self.layer_floors(layer).filter(near).map(|f| f.height.z.0).collect()
@@ -412,7 +413,7 @@ impl Building {
             let [_, ceiling] = near(layers[1], [high, low]);
             floor.0 < z && z < ceiling.0
         };
-        let mut parts = cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > EPS_MM);
+        let mut parts = cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > self.eps);
         parts.find(|(a, b)| inside((*a + *b) / 2.0)).map(|(a, _)| Mm(*a))
     }
 
@@ -421,7 +422,7 @@ impl Building {
     pub(crate) fn region_at_or_below(&self, height: Height) -> Region<'_> {
         let heights = reference_heights(&self.layers, &self.storeys);
         let of_storey =
-            |layer: usize, h: Height| self.layers[layer].reference().is(heights[self.storey_of(h)]);
+            |layer: usize, h: Height| self.layers[layer].reference().is(heights[self.storey_of(h)], self.eps);
         let mut layers = self.layer_of(height).map_or_else(
             || (0..self.layers.len()).filter(|&l| of_storey(l, height)).collect(),
             |layer| vec![layer],
@@ -478,7 +479,7 @@ impl Building {
             let away = |f: Height| (f.z.0 - self.levels[level].z.0).abs();
             l.floor_level.is_some_and(|f| f.level == level && away(f) <= within)
         };
-        let owns = |l: &FloorLayer| floor(l, EPS_MM) || l.levels.contains(&level);
+        let owns = |l: &FloorLayer| floor(l, self.eps) || l.levels.contains(&level);
         let l = &self.layers[layer];
         owns(l) || floor(l, MAX_FLOOR_DEPTH) && !self.layers.iter().any(owns)
     }
@@ -493,7 +494,7 @@ impl Building {
     }
 
     fn layer_has(&self, layer: usize, height: Height) -> bool {
-        self.layers[layer].levels.iter().any(|&i| height.same(self.levels[i].z))
+        self.layers[layer].levels.iter().any(|&i| height.same(self.levels[i].z, self.eps))
     }
 
     /// 層の、いちばん低いレベルといちばん高いレベルの高さ
@@ -507,7 +508,7 @@ impl Building {
     /// 層に高さの違うレベルがあるか
     pub fn is_stepped(&self, layer: usize) -> bool {
         let [low, high] = self.layer_range(layer);
-        high.0 - low.0 > EPS_MM
+        high.0 - low.0 > self.eps
     }
 
     /// 階高。上下の層の、横架材の天端の代表の高さの間の距離。段差のある所の高さは、設計者が代表の高さの決め方で考える

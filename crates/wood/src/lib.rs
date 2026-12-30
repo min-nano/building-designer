@@ -21,8 +21,8 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Area, Building, Direction, EPS_MM, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole,
-    STOREY_HEIGHTS, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
+    Area, Building, Direction, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole, STOREY_HEIGHTS,
+    SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
 };
 use serde::Serialize;
 
@@ -318,7 +318,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     }
     // 半階ずれた段差の境界では、1階の壁と2階の壁が、同じ線の上で高さも重なりうる
     for (n, upper) in (1..count).flat_map(|n| b.storey_walls(n).map(move |w| (n, w))) {
-        if let Some(lower) = b.storey_walls(n - 1).find(|w| w.overlaps(upper)) {
+        if let Some(lower) = b.storey_walls(n - 1).find(|w| w.overlaps(upper, b.eps)) {
             stops.push(stop(
                 format!("walls.{}", upper.id),
                 format!(
@@ -399,7 +399,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             judgements.push(judge(storey, direction, seismic[storey], wind, existing));
         }
     }
-    let lines: Vec<Vec<WallLine>> = segments.iter().map(|s| wall_lines(s)).collect();
+    let lines: Vec<Vec<WallLine>> = segments.iter().map(|s| wall_lines(s, b.eps)).collect();
     let (balances, balance_steps) = balance::balances(b, &steps, &segments, &lines);
     if balances.iter().any(|x| x.checks.len() > 1) {
         used.push(UNCAPPED);
@@ -459,7 +459,7 @@ fn find_segments(
     let mut lines: Vec<(Direction, f64)> = Vec::new();
     for w in &walls {
         let line = w.span().1;
-        if !lines.iter().any(|l| l.0 == w.direction && (l.1 - line).abs() < EPS_MM) {
+        if !lines.iter().any(|l| l.0 == w.direction && (l.1 - line).abs() <= b.eps) {
             lines.push((w.direction, line));
         }
     }
@@ -476,12 +476,12 @@ fn find_segments(
             .iter()
             .copied()
             .zip(rows)
-            .filter(|(w, _)| w.direction == direction && (w.span().1 - position).abs() < EPS_MM)
+            .filter(|(w, _)| w.direction == direction && (w.span().1 - position).abs() <= b.eps)
             .collect();
         on_line.sort_by_key(|(w, _)| order(&w.spec));
         let mut cuts: Vec<f64> = on_line.iter().flat_map(|(w, _)| w.span().0).collect();
         cuts.sort_by(f64::total_cmp);
-        cuts.dedup_by(|a, b| (*a - *b).abs() < EPS_MM);
+        cuts.dedup_by(|p, q| (*p - *q).abs() <= b.eps);
         for (start, end) in cuts.iter().zip(cuts.iter().skip(1)) {
             let middle = (start + end) / 2.0;
             let here: Vec<_> = on_line
@@ -492,7 +492,7 @@ fn find_segments(
                 })
                 .collect();
             let Some((first, _)) = here.first() else { continue };
-            let apart = |w: &Wall| !w.bottom.same(first.bottom.z) || !w.top.same(first.top.z);
+            let apart = |w: &Wall| !w.bottom.same(first.bottom.z, b.eps) || !w.top.same(first.top.z, b.eps);
             if let Some((other, _)) = here.iter().find(|(w, _)| apart(w)) {
                 errors.push((
                     other.id.clone(),
@@ -504,7 +504,7 @@ fn find_segments(
                 continue;
             }
             let symbols: Vec<String> = here.iter().map(|(w, _)| w.spec.clone()).collect();
-            let ends = [*start, *end].map(|v| line_label(along, Mm(v)));
+            let ends = [*start, *end].map(|v| line_label(along, Mm(v), b.eps));
             let (combination, max) = match limit(b, &symbols) {
                 Ok(v) => v,
                 Err(m) => {
@@ -518,7 +518,7 @@ fn find_segments(
             let multiplier = max.map_or(sum, |max| sum.min(max));
             out.push(Segment {
                 direction,
-                line: line_label(across, Mm(position)),
+                line: line_label(across, Mm(position), b.eps),
                 ends,
                 span: [*start, *end],
                 position: Mm(position),
@@ -576,10 +576,10 @@ fn matches(slots: &[Vec<String>], ids: &[String]) -> bool {
 }
 
 /// 区間を通りごとに集計する。`segments` は位置の順
-fn wall_lines(segments: &[Segment]) -> Vec<WallLine> {
+fn wall_lines(segments: &[Segment], eps: f64) -> Vec<WallLine> {
     let mut lines: Vec<WallLine> = Vec::new();
     for s in segments {
-        let same = |l: &WallLine| l.direction == s.direction && (l.position.0 - s.position.0).abs() < EPS_MM;
+        let same = |l: &WallLine| l.direction == s.direction && (l.position.0 - s.position.0).abs() <= eps;
         let i = lines.iter().position(same).unwrap_or_else(|| {
             lines.push(WallLine {
                 direction: s.direction,
@@ -605,14 +605,15 @@ fn wall_lines(segments: &[Segment]) -> Vec<WallLine> {
 }
 
 /// 位置を通りの名前で表す。ずれていれば、手前の通り(なければ最初の通り)からの mm を付ける。
-fn line_label(grid: &[GridLine], position: Mm) -> String {
-    let before = grid.iter().rfind(|g| g.position.0 <= position.0 + EPS_MM).or(grid.first());
+fn line_label(grid: &[GridLine], position: Mm, eps: f64) -> String {
+    let before = grid.iter().rfind(|g| g.position.0 <= position.0 + eps).or(grid.first());
     let Some(line) = before else { return String::new() };
     let offset = position.0 - line.position.0;
-    if offset.abs() < EPS_MM {
+    if offset.abs() <= eps {
         line.label.clone()
     } else {
-        format!("{}{:+}", line.label, (offset * 100.0).round() / 100.0)
+        // 違う通りとみなした位置が、丸めて同じ名前にならないようにする
+        format!("{}{:+}", line.label, (offset * 1e8).round() / 1e8)
     }
 }
 
@@ -912,7 +913,7 @@ fn assumptions(
     // 告示の壁の仕様が丸い柱にも使えるかは確かめていない。倍率を黙って変えず、設計者に知らせる
     let on_round = |w: &&Wall| {
         let mut columns = b.columns_between([w.bottom.z, w.top.z]);
-        columns.any(|c| is_round(c) && on_segment(c.from.at, w.from, w.to))
+        columns.any(|c| is_round(c) && on_segment(c.from.at, w.from, w.to, b.eps))
     };
     let on_round = b.walls.iter().filter(|w| !uncounted.contains(&w.id)).filter(on_round);
     let on_round: Vec<&str> = on_round.map(|w| w.id.as_str()).collect();
@@ -994,7 +995,7 @@ mod tests {
         for (v, name) in
             [(0.0, "X1"), (910.0, "X2"), (455.0, "X1+455"), (1000.5, "X2+90.5"), (-300.0, "X1-300")]
         {
-            assert_eq!(line_label(&grid, Mm(v)), name);
+            assert_eq!(line_label(&grid, Mm(v), 1e-9), name);
         }
     }
 

@@ -76,12 +76,12 @@ fn beams_at(b: &Building, z: Mm) -> impl Iterator<Item = &Member> {
         Alignment::Top => m.from.height.z,
         Alignment::Center => m.from.height.z + Mm(m.size()[1].0 / 2.0),
     };
-    b.members.iter().filter(move |m| m.is_horizontal() && (top(m).0 - z.0).abs() < EPS_MM)
+    b.members.iter().filter(move |m| m.is_horizontal() && (top(m).0 - z.0).abs() <= b.eps)
 }
 
 /// 高さ `z` に天端をそろえて、柱の上に載る横架材のせい。なければ 0。
 pub(crate) fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
-    let over = beams_at(b, z).filter(|m| on_segment(p, m.from.at, m.to.at));
+    let over = beams_at(b, z).filter(|m| on_segment(p, m.from.at, m.to.at, b.eps));
     over.map(|g| g.size()[1].0).fold(0.0, f64::max)
 }
 
@@ -95,9 +95,10 @@ fn beam_depth_over_wall(b: &Building, w: &Wall, along: [f64; 2], across: f64) ->
     let mut ends = [(flat(w.from)[0], along[0] / 2.0), (flat(w.to)[0], along[1] / 2.0)];
     ends.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (low, high, n) = (ends[0].0 + ends[0].1, ends[1].0 - ends[1].1, flat(w.from)[1]);
+    let eps = b.eps;
     let line = |m: &Member| [flat(m.from.at), flat(m.to.at)];
-    let is_parallel = |m: &Member| (line(m)[0][1] - line(m)[1][1]).abs() < EPS_MM;
-    let on_end = |m: &Member| [w.from, w.to].iter().any(|p| on_segment(*p, m.from.at, m.to.at));
+    let is_parallel = |m: &Member| (line(m)[0][1] - line(m)[1][1]).abs() <= b.eps;
+    let on_end = |m: &Member| [w.from, w.to].iter().any(|p| on_segment(*p, m.from.at, m.to.at, b.eps));
     // 2つの長方形は、どちらの辺の向きに投影しても重なるときだけ重なる
     let is_inside = |m: &Member| {
         let ([[s, p], [t, q]], half) = (line(m), m.size()[0].0 / 2.0);
@@ -113,7 +114,7 @@ fn beam_depth_over_wall(b: &Building, w: &Wall, along: [f64; 2], across: f64) ->
         };
         [[1.0, 0.0], [0.0, 1.0], [dx, dy], [-dy, dx]].into_iter().all(|axis| {
             let ([a, b], [c, d]) = (range(&beam, axis), range(&room, axis));
-            b.min(d) - a.max(c) > EPS_MM
+            b.min(d) - a.max(c) > eps
         })
     };
     // 柱どうしが重なる短い壁では、間に何もかからない
@@ -147,7 +148,7 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
     let (a, n) = if w.direction == Direction::X { (0, 1) } else { (1, 0) };
     // 途中で継いでいれば、大きい方の寸法に合わせる
     let column = |p: Point| {
-        let at = b.columns_between([w.bottom.z, w.top.z]).filter(|c| c.from.at.same(p));
+        let at = b.columns_between([w.bottom.z, w.top.z]).filter(|c| c.from.at.same(p, b.eps));
         at.map(Member::size).fold([0.0f64; 2], |s, c| [s[0].max(c[0].0), s[1].max(c[1].0)])
     };
     let (c0, c1) = (column(w.from), column(w.to));
@@ -178,15 +179,20 @@ pub fn placement(b: &Building, w: &Wall) -> Placement {
     // 途中の柱の、壁に沿う位置と幅の半分
     let along = |p: Point| (p.x.0 - w.from.x.0) * f.along[0] + (p.y.0 - w.from.y.0) * f.along[1];
     let axis = usize::from(w.direction == Direction::Y);
+    let eps = b.eps;
     let mut between: Vec<(f64, f64)> = b
         .columns_between([w.bottom.z, w.top.z])
-        .filter(|c| on_segment(c.from.at, w.from, w.to) && !c.from.at.same(w.from) && !c.from.at.same(w.to))
+        .filter(|c| {
+            on_segment(c.from.at, w.from, w.to, b.eps)
+                && !c.from.at.same(w.from, b.eps)
+                && !c.from.at.same(w.to, b.eps)
+        })
         .map(|c| (along(c.from.at), c.size()[axis].0 / 2.0))
         .collect();
     between.sort_by(|a, b| a.0.total_cmp(&b.0));
     let starts = std::iter::once(f.inner[0]).chain(between.iter().map(|(s, half)| s + half));
     let ends = between.iter().map(|(s, half)| s - half).chain(std::iter::once(f.inner[1]));
-    let bays = starts.zip(ends).map(|(a, b)| [a, b]).filter(|[a, b]| b - a > EPS_MM).collect();
+    let bays = starts.zip(ends).map(|(a, b)| [a, b]).filter(|[a, b]| b - a > eps).collect();
     Placement {
         length: w.length().0,
         storey_height: w.top.z.0 - w.bottom.z.0,
@@ -202,11 +208,12 @@ pub fn placement(b: &Building, w: &Wall) -> Placement {
 /// 横架材の間が低すぎて、立体が壁の下端から上端までに納まらないか、つぶれるか
 pub(crate) fn is_too_low(spec: &WallSpec, at: &Placement) -> bool {
     let [bottom, top] = at.beam_tops;
-    let inside = |z: f64| (bottom - EPS_MM..=top + EPS_MM).contains(&z);
+    let eps = round_off([bottom, top]);
+    let inside = |z: f64| (bottom - eps..=top + eps).contains(&z);
     spec.element.solids(at).iter().any(|s| {
         let [along, rise] = [0, 1].map(|i| s.to[i] - s.from[i]);
-        s.depth < EPS_MM
-            || along.hypot(rise) < EPS_MM
+        s.depth <= eps
+            || along.hypot(rise) <= eps
             // 筋かいは傾くので、少なくとも断面のせいだけの高さが要る
             || (s.role == Role::Brace && rise < s.depth)
             || !(inside(s.from[1]) && inside(s.to[1]))
