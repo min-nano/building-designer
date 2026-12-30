@@ -28,6 +28,10 @@ pub(crate) fn summary(s: &mut String, columns: &Columns) -> Result {
 
 pub(crate) fn section(s: &mut String, b: &Building, columns: &Columns, scale: u32) -> Result {
     writeln!(s, "#pagebreak(weak: true)\n= 柱の小径\n")?;
+    if !columns.is_supported() {
+        // 対応していない階数の建物。理由だけを書く
+        return undecided(s, b, columns);
+    }
     let how = match columns.method {
         ColumnMethod::Formula => "告示の算定式で求めた必要な小径 de と、柱の小径 d(円では直径)を比べます",
         ColumnMethod::Buckling => {
@@ -90,6 +94,11 @@ pub(crate) fn section(s: &mut String, b: &Building, columns: &Columns, scale: u3
     for i in [1, 0] {
         table(s, &columns.storeys[i], i)?;
     }
+    undecided(s, b, columns)
+}
+
+/// 確かめられない柱と、その理由
+fn undecided(s: &mut String, b: &Building, columns: &Columns) -> Result {
     if !columns.undecided.is_empty() {
         writeln!(s, "#text(fill: ng)[*確かめられない所*]\n")?;
         for x in &columns.undecided {

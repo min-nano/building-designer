@@ -9,7 +9,7 @@ use crate::geometry::{edges, on_segment};
 use crate::position::Frame;
 use crate::section::Sections;
 use crate::shape::{dot, is_too_low, placement, sub, unit};
-use crate::trim::trim;
+use crate::trim::{tolerance, trim};
 use crate::units::{KnPerM2, Meter, Mm};
 use crate::wall::{Layer, SpecInput, WallType};
 use crate::*;
@@ -349,7 +349,8 @@ fn floor_outline(t: &Table, frame: &Frame, corners: &[End]) -> Option<(Height, V
         t.error("outline", SHAPE);
         return None;
     };
-    if let Some(other) = corners.iter().find(|e| !e.height.is(height)) {
+    let eps = frame.round_off(corners);
+    if let Some(other) = corners.iter().find(|e| !e.height.is(height, eps)) {
         let name = |h: Height| format!("{}({} mm)", frame.level_name(h.level), h.z.0);
         t.error(
             "outline",
@@ -363,8 +364,7 @@ fn floor_outline(t: &Table, frame: &Frame, corners: &[End]) -> Option<(Height, V
     }
     let points: Vec<Point> = corners.iter().map(|e| e.at).collect();
     let n = points.len();
-    let parallel =
-        |(a, b): (Point, Point)| ((a.x.0 - b.x.0).abs() < EPS_MM) != ((a.y.0 - b.y.0).abs() < EPS_MM);
+    let parallel = |(a, b): (Point, Point)| ((a.x.0 - b.x.0).abs() <= eps) != ((a.y.0 - b.y.0).abs() <= eps);
     if n < 4 || !edges(&points).all(parallel) {
         t.error("outline", SHAPE);
         return None;
@@ -374,7 +374,11 @@ fn floor_outline(t: &Table, frame: &Frame, corners: &[End]) -> Option<(Height, V
     let crossing = (0..n).any(|i| {
         (i + 1..n).any(|j| {
             let next_to = j == i + 1 || (i == 0 && j == n - 1);
-            if next_to { backtracks(e[i], e[j], i == 0 && j == n - 1 && n > 2) } else { touch(e[i], e[j]) }
+            if next_to {
+                backtracks(e[i], e[j], i == 0 && j == n - 1 && n > 2, eps)
+            } else {
+                touch(e[i], e[j], eps)
+            }
         })
     });
     if crossing {
@@ -387,17 +391,17 @@ fn floor_outline(t: &Table, frame: &Frame, corners: &[End]) -> Option<(Height, V
 type Edge = (Point, Point);
 
 /// 軸に平行な線分どうしが触れるか
-fn touch(a: Edge, b: Edge) -> bool {
-    let range = |p: f64, q: f64| (p.min(q) - EPS_MM, p.max(q) + EPS_MM);
+fn touch(a: Edge, b: Edge, eps: f64) -> bool {
+    let range = |p: f64, q: f64| (p.min(q) - eps, p.max(q) + eps);
     let overlap = |a: (f64, f64), b: (f64, f64)| a.0 <= b.1 && b.0 <= a.1;
     overlap(range(a.0.x.0, a.1.x.0), range(b.0.x.0, b.1.x.0))
         && overlap(range(a.0.y.0, a.1.y.0), range(b.0.y.0, b.1.y.0))
 }
 
 /// 隣り合う辺が折り返して重なっているか
-fn backtracks(a: Edge, b: Edge, wraps: bool) -> bool {
+fn backtracks(a: Edge, b: Edge, wraps: bool, eps: f64) -> bool {
     let (first, second) = if wraps { (b, a) } else { (a, b) };
-    on_segment(second.1, first.0, first.1) || on_segment(first.0, second.0, second.1)
+    on_segment(second.1, first.0, first.1, eps) || on_segment(first.0, second.0, second.1, eps)
 }
 
 /// 仕様の id の長さの上限(半角で数えた文字数)。図の壁のそばに書ける長さ
@@ -503,7 +507,13 @@ fn read_member(id: &str, m: &Table, frame: &Frame, sections: &Sections, material
     let alignment = m.optional_string("alignment");
     let (shift, from, to) = (shift?, from?, to?);
     let [from, to] = [from, to].map(|e| End { at: shift.point(e.at), height: shift.height(e.height) });
-    let (vertical, horizontal) = (from.at.same(to.at), from.height.same(to.height.z));
+    let eps = frame.round_off(&[from, to]);
+    let (vertical, horizontal) = (from.at.same(to.at, eps), from.height.same(to.height.z, eps));
+    // 端数の差は消し、鉛直か水平かを、両端の値が等しいことだけで決められるようにする
+    let to = End {
+        at: if vertical { from.at } else { to.at },
+        height: Height { z: if horizontal { from.height.z } else { to.height.z }, ..to.height },
+    };
     if vertical && horizontal {
         m.error("to", "from と同じ位置です");
         return None;
@@ -555,8 +565,9 @@ fn read_wall(id: &str, w: &Table, frame: &Frame, specs: &Specs) -> Option<Wall> 
         above
     });
     let (shift, from, to) = (shift?, shift?.point(from?), shift?.point(to?));
+    let eps = frame.round_off(&[]).max(round_off([from.x.0, from.y.0, to.x.0, to.y.0]));
     let (dx, dy) = ((to.x.0 - from.x.0).abs(), (to.y.0 - from.y.0).abs());
-    let direction = match (dx < EPS_MM, dy < EPS_MM) {
+    let direction = match (dx <= eps, dy <= eps) {
         (false, true) => Direction::X,
         (true, false) => Direction::Y,
         (true, true) => {
@@ -621,7 +632,7 @@ fn check_walls(b: &Building, docs: &Docs) {
         let error = |m: String| error_on(b, docs, format!("walls.{}", w.id), m);
         let range = [w.bottom.z, w.top.z];
         for (key, p) in [("from", w.from), ("to", w.to)] {
-            if !b.columns_between(range).any(|c| c.from.at.same(p)) {
+            if !b.columns_between(range).any(|c| c.from.at.same(p, b.eps)) {
                 error(format!("{key} の位置に柱がありません"));
             } else if !covered(b, p, range) {
                 error(format!("{key} の位置の柱が、壁の下端から上端まで続いていません"));
@@ -633,7 +644,7 @@ fn check_walls(b: &Building, docs: &Docs) {
         {
             let clear = at.clear[1] - at.clear[0];
             let over = at.storey_height - clear;
-            let left = if over > EPS_MM {
+            let left = if over > b.eps {
                 format!("上に載る横架材のせい {over} mm を引くと {clear} mm で")
             } else {
                 format!("{clear} mm で")
@@ -643,13 +654,15 @@ fn check_walls(b: &Building, docs: &Docs) {
                 spec.id
             ));
         }
-        let between = b
-            .columns_between(range)
-            .any(|c| on_segment(c.from.at, w.from, w.to) && !c.from.at.same(w.from) && !c.from.at.same(w.to));
+        let between = b.columns_between(range).any(|c| {
+            on_segment(c.from.at, w.from, w.to, b.eps)
+                && !c.from.at.same(w.from, b.eps)
+                && !c.from.at.same(w.to, b.eps)
+        });
         if layer(w) == Some(Layer::Brace) && between {
             error("途中に柱があります。筋かいは柱と柱の間ごとに分けて書いてください".into());
         }
-        for other in b.walls[..i].iter().filter(|o| w.overlaps(o)) {
+        for other in b.walls[..i].iter().filter(|o| w.overlaps(o, b.eps)) {
             if w.side.is_some() && w.side == other.side {
                 error(format!("{} と同じ面で重なっています", other.id));
             } else if layer(w) == Some(Layer::Brace) && layer(other) == Some(Layer::Brace) {
@@ -667,16 +680,16 @@ fn check_walls(b: &Building, docs: &Docs) {
 /// その位置の柱が、継ぎ足したものも含めて、上下の範囲を切れ目なく占めるか
 fn covered(b: &Building, p: Point, [bottom, top]: [Mm; 2]) -> bool {
     let mut columns: Vec<[Mm; 2]> =
-        b.columns_between([bottom, top]).filter(|c| c.from.at.same(p)).map(Member::range).collect();
+        b.columns_between([bottom, top]).filter(|c| c.from.at.same(p, b.eps)).map(Member::range).collect();
     columns.sort_by(|a, b| a[0].0.total_cmp(&b[0].0));
     let reach =
-        columns.iter().fold(bottom.0, |z, [low, high]| if low.0 < z + EPS_MM { high.0.max(z) } else { z });
-    reach > top.0 - EPS_MM
+        columns.iter().fold(bottom.0, |z, [low, high]| if low.0 < z + b.eps { high.0.max(z) } else { z });
+    reach > top.0 - b.eps
 }
 
 /// 代表の高さは実際の横架材の高さとは限らないので、そこに床や壁の端を置いていれば、層に入れるように知らせる
 fn check_beam_level(b: &Building, docs: &Docs, item: String, height: Height) {
-    let at = |l: &&FloorLayer| l.beam_level.is(height);
+    let at = |l: &&FloorLayer| l.beam_level.is(height, b.eps);
     if b.layer_of(height).is_none()
         && let Some(layer) = b.layers.iter().find(at)
     {
@@ -693,7 +706,7 @@ fn check_floors(b: &Building, docs: &Docs) {
         check_beam_level(b, docs, format!("surfaces.{}", f.id), f.height);
     }
     for (i, f) in b.floors.iter().enumerate() {
-        let over = |o: &&Floor| o.height.same(f.height.z) && o.region().overlaps(&f.region());
+        let over = |o: &&Floor| o.height.same(f.height.z, b.eps) && o.region().overlaps(&f.region());
         let layer = b.layer_of(f.height);
         let stacked =
             |o: &&Floor| layer.is_some() && b.layer_of(o.height) == layer && o.region().overlaps(&f.region());
@@ -730,16 +743,18 @@ fn check_members(b: &Building, docs: &Docs) {
     for (i, (m, t)) in b.members.iter().zip(&b.trimmed).enumerate() {
         // 両端で勝った材に切られて、長さが残らなければ形にできない
         let [low, high] = m.low_high().map(|e| [e.at.x.0, e.at.y.0, e.height.z.0]);
-        if dot(sub(t.ends[1], t.ends[0]), unit(sub(high, low))) < EPS_MM {
+        if dot(sub(t.ends[1], t.ends[0]), unit(sub(high, low))) <= tolerance(b) {
             let message = "端の取り付く材の面で切ると、部材が残りません。from と to の位置か、取り付く材の断面を確かめてください";
             error_on(b, docs, format!("members.{}", m.id), message.into());
         }
         let same = |o: &&Member| {
-            let ends = |a: End, b: End| a.at.same(b.at) && a.height.same(b.height.z);
-            let ([a, b], [c, d]) = ([o.from, o.to], [m.from, m.to]);
-            let stacked =
-                o.is_vertical() && m.is_vertical() && a.at.same(c.at) && overlaps(o.range(), m.range());
-            stacked || (ends(a, c) && ends(b, d)) || (ends(a, d) && ends(b, c))
+            let ends = |p: End, q: End| p.at.same(q.at, b.eps) && p.height.same(q.height.z, b.eps);
+            let ([p, q], [r, s]) = ([o.from, o.to], [m.from, m.to]);
+            let stacked = o.is_vertical()
+                && m.is_vertical()
+                && p.at.same(r.at, b.eps)
+                && overlaps(o.range(), m.range(), b.eps);
+            stacked || (ends(p, r) && ends(q, s)) || (ends(p, s) && ends(q, r))
         };
         if let Some(o) = b.members[..i].iter().find(same) {
             error_on(

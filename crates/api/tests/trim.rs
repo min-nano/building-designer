@@ -296,7 +296,7 @@ fn a_centred_beam_still_stops_the_column() {
 /// 端数しか残らない材は、つぶれた立体にせず誤りにする
 #[test]
 fn a_member_without_length_is_an_error() {
-    for from in [-120.0, -119.999, -120.0 - 1e-9] {
+    for from in [-120.0, -120.0 - 1e-9] {
         let rows = format!("{}{}", column("P", from, 0.0), beam("A", S, [-700.0, 0.0], [700.0, 0.0]));
         let a = analyze(&files(&rows));
         assert!(

@@ -358,10 +358,14 @@ fn neighbors(sticks: &[Stick], eps: f64) -> Vec<[usize; 2]> {
     out
 }
 
+/// 端の位置の端数とみなす長さ mm。向きや交点を求める分だけ、座標の端数より大きくなる
+pub fn tolerance(b: &Building) -> f64 {
+    b.eps * 1e3
+}
+
 /// 線材の端の形を、`Building::members` と同じ順に返す。決まらない所と、書き誤りかもしれない所も返す
 pub fn trim(b: &Building) -> (Vec<Trimmed>, Vec<Note>) {
-    // 向きや交点を求める分だけ、座標の端数より大きくなる
-    let eps = b.eps * 1e3;
+    let eps = tolerance(b);
     let sticks: Vec<Stick> = b.members.iter().map(Stick::new).collect();
     let pairs = neighbors(&sticks, eps);
     let mut s = Solver {

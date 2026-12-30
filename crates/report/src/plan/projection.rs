@@ -7,8 +7,8 @@ use bd_wood::Projection;
 mod reference;
 use reference::{clear_spot, offsets, outline};
 
-/// 数えない所、1階だけで数える所、1階と2階の両方で数える所の色
-const COLORS: [&str; 3] = ["#eeeeee", "#d3e5f5", "#a3c9e8"];
+/// 数えない所と、1階、2階、3階から上でも数える所の色
+const COLORS: [&str; 4] = ["#eeeeee", "#d3e5f5", "#a3c9e8", "#6ea6d4"];
 /// 投影の輪郭
 const OUTLINE: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
 /// 見付面積に入れる、いちばん低い高さ
@@ -59,7 +59,7 @@ impl Extent {
 /// 階の床になる層の高さ。小屋の高さは含めない
 fn floors(b: &Building) -> Vec<Level> {
     let heights = || b.storeys.iter().map(|s| &b.layers[s.lower_layer]).filter_map(|l| l.floor_level);
-    b.storey_levels().into_iter().filter(|l| heights().any(|h| h.same(l.z))).collect()
+    b.storey_levels().into_iter().filter(|l| heights().any(|h| h.same(l.z, b.eps))).collect()
 }
 
 /// 幅の限度を超える名前を、途中までにして「…」を付ける

@@ -287,7 +287,7 @@ function columnTables(c: Columns, open: Set<string>): Node[] {
     ...c.undecided.map((u) => el('p', { className: 'ng' }, `${u.item}: ${u.message}`)),
     ...c.steps.map((s) => stepDetails(s, `column-${s.id}`, open)),
     ...c.rules.map((r) => el('p', {}, `${r.symbol} = ${r.formula}`, el('br'), el('span', { className: 'src' }, `根拠: ${r.source.title}`))),
-    el('p', {}, '「—」は、面材の耐力壁がその向きに付くので、小径の検討を要しない向きです。有効細長比は、どの向きでも確かめます。' + (c.storeys.flat().some((x) => x.is_outer === false) ? '(内部)は、外壁に面しない柱です。外壁の重さを除いた荷重 Wni で確かめます。' : '')),
+    ...(c.rules.length === 0 ? [] : [el('p', {}, '「—」は、面材の耐力壁がその向きに付くので、小径の検討を要しない向きです。有効細長比は、どの向きでも確かめます。' + (c.storeys.flat().some((x) => x.is_outer === false) ? '(内部)は、外壁に面しない柱です。外壁の重さを除いた荷重 Wni で確かめます。' : ''))]),
     ...[1, 0].flatMap((i) => (c.storeys[i]!.length ? [table([`${i + 1}階の柱`, '位置', '断面', '方向', 'l [mm]', '有効細長比', '判定', ...(c.method === 'formula' ? ['必要な小径 [mm]', '柱の小径 [mm]'] : ['負担する床面積 [m²]', '負担できる床面積 [m²]']), '判定'],
       c.storeys[i]!.flatMap((x) => x.checks.map((k) => [
         x.column, x.at.join(' ') + (x.is_outer === false ? '(内部)' : ''),
@@ -302,14 +302,15 @@ function balanceRows(b: Balance): (string | Node)[][] {
   const order: (0 | 1)[] = b.direction === 'x' ? [1, 0] : [0, 1];
   return b.checks.flatMap((c) => order.map((i, row) => [
     row ? '' : `${b.storey}階 ${b.direction.toUpperCase()}${c.is_uncapped ? '(倍率の上限なし)' : ''}`,
-    b.sides[i].name + (b.sides[i].is_one_storey ? '(平屋の値)' : ''),
+    b.sides[i].name + (b.sides[i].as_storeys === null ? '' : b.sides[i].as_storeys === 1 ? '(平屋の値)' : `(${b.sides[i].as_storeys}階建ての値)`),
     up(b.sides[i].required), down(c.existing[i]), c.sufficiency_text[i],
     ...(row ? ['', ''] : [c.ratio_text, el('span', { className: c.ok ? 'ok' : 'ng' }, c.ok ? 'OK' : 'NG')]),
   ]));
 }
 
 /** 柱頭と柱脚の接合部。式と途中の値は計算書に書く */
-function jointTables({ columns, undecided }: Joints): Node[] {
+function jointTables({ columns, undecided, unsupported }: Joints): Node[] {
+  if (unsupported) return [];
   const n = (v: number) => (Math.ceil(v * 100 - 1e-6) / 100).toFixed(2);
   const end = (c: Connection | null) => (!c ? '—' : c.symbol ? `${c.symbol}(${c.strength.toFixed(1)} kN)`
     : el('span', { className: 'ng' }, `表の範囲を超える(${up(c.strength)} kN)`));
@@ -340,9 +341,9 @@ function drawResult() {
   const nodes: Node[] = [
     el('h2', { className: short ? 'ng' : 'ok' }, short ? `壁量が足りません(${short})` : '壁量は足りています'),
     ...(unbalanced ? [el('h2', { className: 'ng' }, `壁の配置が偏っています(${unbalanced})`)] : []),
-    el('p', {}, `確かめたのは壁量、壁の配置(四分割法)${w.columns ? '、柱の小径' : ''}と、柱頭・柱脚の接合部だけです。${w.columns ? '' : '柱の小径は、入力に column_size がないので計算していません。'}基礎は計算していません。`),
+    el('p', {}, `確かめたのは壁量、壁の配置(四分割法)${w.columns?.rules.length ? '、柱の小径' : ''}${w.joints.unsupported ? '' : '、柱頭・柱脚の接合部'}だけです。${w.columns ? '' : '柱の小径は、入力に column_size がないので計算していません。'}基礎は計算していません。`),
     ...(analysis.warnings.length ? [el('p', { className: 'ng' }, `入力に、書き誤りかもしれない所が ${analysis.warnings.length} 件あります。「入力」の下の警告を見てください。`)] : []),
-    ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
+    ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, w.joints.unsupported ?? '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
     ...(w.columns ? [el('p', { id: 'columns', className: w.columns.ok ? 'ok' : 'ng' }, w.columns.ok ? '柱の小径は足りています。'
       : '柱の小径が足りないか、確かめられない柱があります。下の「柱の小径」を見てください。')] : []),
     loadAggregation(),
@@ -357,7 +358,7 @@ function drawResult() {
       el('summary', {}, '面ごとの荷重'), table(['面', '固定荷重', '積載(地震用)', '地震力に入れる重さ [kN/m²]'], loadRows()), ...sharedChoices())] : []),
     el('h3', {}, '必要壁量の計算過程'),
     ...w.steps.map((s) => stepDetails(s, `step-${s.id}`, open)),
-    ...w.balance_steps.map((s) => stepDetails(s, `step-${s.id}`, open, '平屋建ての部分 ')),
+    ...w.balance_steps.map((s) => stepDetails(s, `step-${s.id}`, open, `${s.as_storeys === 1 ? '平屋' : `${s.as_storeys}階`}建ての部分 `)),
     el('h3', {}, '存在壁量'),
     table(['符号', '仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier.toFixed(2)])), el('br'),
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
