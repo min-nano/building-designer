@@ -1101,7 +1101,7 @@ impl Model {
         let line = &self.wall_lines[other.line];
         let at = self.wall_lines[w.line].point(p.x.0);
         // 斜めの壁に沿うずれも、平面の縦と横のずれで測る
-        let scale = line.n[0].abs().max(line.n[1].abs());
+        let scale = 1.0 / (line.n[0].abs() + line.n[1].abs());
         let (s, z) = (line.along(at) * scale, p.y.0);
         let outline: Vec<Point> = other.outline.iter().map(|p| Point::new(p.x.0 * scale, p.y.0)).collect();
         let is_on = inside(s, z, &outline) || distance(&outline, [s, z]) < SLIP;
@@ -1288,7 +1288,8 @@ impl Model {
                     let plan = b.surfaces[*f].plan();
                     let Cell { corners, .. } = &self.cells[space.cell];
                     // 切り欠きのように角だけが縁にある所は、幅で除く。縦にも横にもずらすと、斜めの縁の幅は √2 倍になる
-                    let is_narrow = self.cells[space.cell].width() < SLIP * SQRT_2;
+                    let is_narrow =
+                        self.cells[space.cell].width() < SLIP * SQRT_2 && distance(&plan, center) < SLIP;
                     !has(*f) && is_narrow && corners.iter().all(|p| distance(&plan, *p) < SLIP)
                 };
                 column().any(|k| k != i && is_copy(self.spaces[k].above) && is_closed(k))
