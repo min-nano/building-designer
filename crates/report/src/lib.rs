@@ -122,10 +122,10 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     }
     writeln!(s, ")\n")?;
     balances(s, &w.balances);
+    joints::summary(s, &w.joints)?;
     if let Some(columns) = &w.columns {
         columns::summary(s, columns)?;
     }
-    joints::summary(s, &w.joints)?;
 
     writeln!(s, "= 建物の概要と入力値\n")?;
     let h = |i| (b.storey_height(i).0 * 100.0).round() / 100.0;
@@ -165,7 +165,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
 
     writeln!(s, "= 前提と、この版で確かめていないこと\n")?;
     let of_columns = w.columns.iter().flat_map(|c| &c.assumptions);
-    for a in w.assumptions.iter().chain(of_columns).chain(&w.joints.assumptions) {
+    for a in w.assumptions.iter().chain(&w.joints.assumptions).chain(of_columns) {
         writeln!(s, "- #{}", text(a))?;
     }
     for (note, titles) in unverified(w.steps.iter().map(|x| (x.source, x.source.title))) {
@@ -216,10 +216,10 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     }
     corrections(s, w)?;
     placement_section(s, b, w, scale);
+    joints::section(s, b, w, scale)?;
     if let Some(columns) = &w.columns {
         columns::section(s, b, columns, scale)?;
     }
-    joints::section(s, b, w, scale)?;
     writeln!(s, "= 作成に使ったプログラムと入力\n")?;
     writeln!(s, "- みんなの建築設計 {version}(行列計算は使っていません)")?;
     writeln!(s, "- 入力ファイルの SHA-256: #{}", text(&spaced(meta.input_hash)))
@@ -806,7 +806,7 @@ mod tests {
     fn typesets_without_warnings() {
         let (doc, warnings) = typeset::typeset(body(&sample())).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert!((2..=16).contains(&doc.pages().len()));
+        assert!((2..=17).contains(&doc.pages().len()));
     }
 
     #[test]
@@ -1015,6 +1015,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
             *t = t.replace("scale = \"auto\"", &format!("scale = \"{scale}\""));
             let whole = body(&f);
             let s = whole.split("= 柱頭・柱脚の接合部").nth(1).unwrap();
+            let s = s.split("= 柱の小径").next().unwrap();
             assert_eq!(s.matches(&format!("S={scale}")).count(), 2);
             assert!(s.contains("text(size: 7pt, \"ろ/へ\")") && s.contains("text(size: 7pt, \"—/ぬ\")"));
             let (_, warnings) = typeset::typeset(whole).unwrap();
@@ -1262,7 +1263,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         let (_, warnings) = typeset::typeset(whole.clone()).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         let (before, section) = whole.split_once("= 柱の小径\n").unwrap();
-        let (section, _) = section.split_once("= 柱頭・柱脚の接合部").unwrap();
+        let (section, _) = section.split_once("= 作成に使ったプログラムと入力").unwrap();
         (before.into(), section.into())
     }
 
@@ -1281,7 +1282,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         // 柱ごとの面積は図に書く。外周の柱だけなので、区分の説明と内部の柱の荷重は出さない
         assert_eq!(s.matches("\"1.71\"").count(), 4, "{s}");
         assert!(s.contains("どの柱も外周の柱") && !s.contains("濃い茶色"));
-        assert!(s.contains("[#\"X1 Y3\"], [120×120], [外周], [#\"すぎ無等級\" 17.7], [2620], [*2.42*], [75.7], [7.53], [OK], [75.7], [7.53], [OK(面材)],\n"));
+        assert!(s.contains("[#\"X1 Y3\"], [#\"120x120\"], [外周], [#\"すぎ無等級\" 17.7], [2620], [*2.42*], [75.7], [7.53], [OK], [75.7], [7.53], [OK(面材)],\n"));
         // 部材の id は図にないので書かない
         assert!(!s.contains("C5") && !s.contains("NG"));
         assert!(s.find("*2階*").unwrap() < s.find("*1階*").unwrap());
@@ -1313,7 +1314,11 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
             ),
         ]);
         assert!(before.contains("確かめられない所が 1 か所あります"));
-        assert!(before.contains("P\" + std.sub") && s.contains("[105×150]") && s.contains("φ150"));
+        assert!(
+            before.contains("P\" + std.sub")
+                && s.contains("[#\"平\"], [長方形 105×150], [15750], [30.31], [43.30]")
+                && s.contains("[#\"丸\"], [円 φ150], [17671], [37.50], [37.50]")
+        );
         assert!(s.contains("X5 Y2 の柱。木材の名前 material がありません"));
 
         // どの柱も同じ面積と仮定すれば、図と区分を書かない

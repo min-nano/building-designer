@@ -45,7 +45,7 @@ export interface Judgement {
 }
 /** 柱1本の、1つの階の小径の検討。長さは mm */
 export interface ColumnCheck {
-  column: string; at: [string, string]; length: number; material: [string, number] | null; required: number | null;
+  column: string; at: [string, string]; section: Section; length: number; material: [string, number] | null; required: number | null;
   /** 負担する床面積 m²。外周の柱かは、床を柱ごとに割り振ったときだけ */
   load_area: number | null; is_outer: boolean | null;
   /** allowable は負担できる床面積 m²。is_braced なら、面材の耐力壁が付くので、小径の検討を要しない */

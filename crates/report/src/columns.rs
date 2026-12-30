@@ -2,9 +2,9 @@
 
 use crate::typeset::{math, text};
 use crate::{plan, storey_items, storey_table, unverified};
-use bd_model::Building;
 use bd_model::column::ColumnMethod;
 use bd_model::seismic::Weights;
+use bd_model::{Building, Section, SectionShape};
 use bd_wood::{ColumnCheck, Columns, LoadAreas, ceil_text, floor_text, number};
 use std::fmt::{Result, Write};
 
@@ -81,6 +81,7 @@ pub(crate) fn section(s: &mut String, b: &Building, columns: &Columns, scale: u3
              「面材」は、面材の耐力壁がその向きに取り付くので、小径の検討を要しない向きです。有効細長比は、どの向きでも確かめています。\n\n",
         );
     }
+    sections(s, columns)?;
     for i in [1, 0] {
         table(s, &columns.storeys[i], i)?;
     }
@@ -133,6 +134,32 @@ fn load_areas(s: &mut String, b: &Building, areas: &[LoadAreas; 2], scale: u32) 
     writeln!(s, "{}", plan::load_area_plans(b, areas, scale, title))
 }
 
+/// 柱に使った断面の名称と、計算に使う値
+fn sections(s: &mut String, columns: &Columns) -> Result {
+    let mut used: Vec<&Section> = Vec::new();
+    for c in columns.storeys.iter().rev().flatten() {
+        if !used.iter().any(|x| x.id == c.section.id) {
+            used.push(&c.section);
+        }
+    }
+    if used.is_empty() {
+        return Ok(());
+    }
+    let table = "#block(breakable: false)[#set text(size: 8pt)\n#table(columns: 5, align: center + horizon, table.header([断面], [形と寸法 X×Y \\[mm\\]], [断面積 A \\[mm²\\]], [X方向の i \\[mm\\]], [Y方向の i \\[mm\\]]),";
+    writeln!(s, "{table}")?;
+    for x in used {
+        let form = match x.shape {
+            SectionShape::Rectangle { .. } => "長方形",
+            SectionShape::Circle { .. } => "円",
+        };
+        let area = floor_text(x.shape.area(), 0);
+        let [along_x, along_y] = x.shape.radii_of_gyration().map(|v| floor_text(v, 2));
+        let name = text(&x.id);
+        writeln!(s, "[#{name}], [{form} {}], [{area}], [{along_x}], [{along_y}],", x.shape.label())?;
+    }
+    writeln!(s, ")]\n")
+}
+
 /// 1本を1行に書く。並びは図の左上から順
 fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
     let Some(first) = checks.first() else { return Ok(()) };
@@ -144,7 +171,7 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
             if unit.is_empty() { String::new() } else { format!(" \\ #{}", text(&format!("[{unit}"))) };
         format!("[#{}{unit}]", math(name))
     };
-    let mut common = vec!["柱の位置", "断面 X×Y [mm]"];
+    let mut common = vec!["柱の位置", "断面"];
     common.extend(is_split.then_some("区分"));
     common.extend(is_buckling.then_some("木材と Fc [N/mm²]"));
     common.extend(["l [mm]", if is_buckling { "Ae [m²]" } else { "de [mm]" }]);
@@ -154,9 +181,9 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
     let tall: String = common.iter().map(|t| format!("table.cell(rowspan: 2, {}), ", head(t))).collect();
     let wide: String =
         ["X方向", "Y方向"].map(|t| format!("table.cell(colspan: {}, {}), ", each.len(), head(t))).concat();
-    let low: String = each.iter().chain(&each).map(|t| head(t) + ", ").collect();
+    let low: String = each.iter().chain(&each).map(|t| head(t).replace(" \\ ", " ") + ", ").collect();
     let table = format!(
-        "*{}階*\n#[#set text(size: 8pt)\n#table(columns: (..(auto,) * {}, ..(1fr,) * {}), align: center + horizon,",
+        "#block(sticky: true)[*{}階*]\n#[#set text(size: 8pt)\n#table(columns: (..(auto,) * {}, ..(1fr,) * {}), align: center + horizon,",
         storey + 1,
         common.len(),
         2 * each.len()
@@ -164,7 +191,7 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
     writeln!(s, "{table}")?;
     writeln!(s, "table.header({tall}{wide}{low}),")?;
     for c in checks {
-        let mut row = vec![format!("#{}", text(&c.at.join(" "))), c.section.label()];
+        let mut row = vec![format!("#{}", text(&c.at.join(" "))), format!("#{}", text(&c.section.id))];
         row.extend(c.is_outer.map(|v| if v { "外周" } else { "内部" }.to_string()));
         row.extend(c.material.as_ref().map(|(name, v)| format!("#{} {}", text(name), number(v.0))));
         row.push(number(c.length.0));

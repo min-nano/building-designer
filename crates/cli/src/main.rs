@@ -114,18 +114,18 @@ fn run(command: Command) -> Result<ExitCode> {
                         );
                     }
                 }
-                let columns = match &w.columns {
-                    Some(c) if c.ok => "柱の小径は、すべての柱で足りています。",
-                    Some(_) => "柱の小径が足りないか、確かめられない柱があります。",
-                    None => "柱の小径は、入力に column_size がないので計算していません。",
-                };
-                println!("{columns}");
                 let joints = if w.joints.ok {
                     "柱頭・柱脚の接合方法は、すべて告示の表から選べました。"
                 } else {
                     "柱頭・柱脚の接合方法に、告示の表から選べない所があります。"
                 };
-                println!("{joints}柱ごとの結果と前提は計算書を見てください。");
+                println!("{joints}");
+                let columns = match &w.columns {
+                    Some(c) if c.ok => "柱の小径は、すべての柱で足りています。",
+                    Some(_) => "柱の小径が足りないか、確かめられない柱があります。",
+                    None => "柱の小径は、入力に column_size がないので計算していません。",
+                };
+                println!("{columns}柱ごとの結果と前提は計算書を見てください。");
                 let and = if w.columns.is_some() { "、柱の小径" } else { "" };
                 println!("確かめたのは壁量、壁の配置{and}と、柱頭・柱脚の接合部だけです。");
             }

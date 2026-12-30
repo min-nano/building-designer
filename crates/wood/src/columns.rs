@@ -12,8 +12,8 @@ use bd_model::seismic::Weights;
 use bd_model::units::{Mm, NPerMm2, SquareMeter};
 use bd_model::wall::Layer;
 use bd_model::{
-    Alignment, Area, Building, Direction, EPS_MM, FloorLayer, Member, MemberRole, Point, SectionShape,
-    Source, on_segment,
+    Alignment, Area, Building, Direction, EPS_MM, FloorLayer, Member, MemberRole, Point, Section, Source,
+    on_segment,
 };
 use serde::Serialize;
 
@@ -111,7 +111,8 @@ pub struct ColumnCheck {
     /// X通りとY通りの名前
     pub at: [String; 2],
     pub position: Point,
-    pub section: SectionShape,
+    /// 断面の名前と形
+    pub section: Section,
     /// 横架材の間の垂直距離
     pub length: Mm,
     /// 木材の名前と基準強度。座屈の理論式だけで使う
@@ -444,7 +445,7 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
                 column: m.id.clone(),
                 at: position_name(b, m.from.at),
                 position: m.from.at,
-                section: shape,
+                section: m.section.clone(),
                 length: Mm(length),
                 material: material.filter(|_| held.is_some()).map(|x| (x.id.clone(), x.compressive_strength)),
                 required: required.map(Mm),

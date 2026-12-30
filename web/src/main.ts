@@ -284,10 +284,10 @@ function columnTables(c: Columns, open: Set<string>): Node[] {
     ...c.steps.map((s) => stepDetails(s, `column-${s.id}`, open)),
     ...c.rules.map((r) => el('p', {}, `${r.symbol} = ${r.formula}`, el('br'), el('span', { className: 'src' }, `根拠: ${r.source.title}`))),
     el('p', {}, '「面材」は、面材の耐力壁がその向きに付くので、小径の検討を要しない向きです。' + (c.storeys.flat().some((x) => x.is_outer === false) ? '(内部)は、外壁に面しない柱です。外壁の重さを除いた荷重 Wni で確かめます。' : '')),
-    ...[1, 0].flatMap((i) => (c.storeys[i]!.length ? [table([`${i + 1}階の柱`, '位置', 'l [mm]', c.method === 'formula' ? '必要な小径 [mm]' : '負担する床面積 [m²]', '方向', '寸法 [mm]', '有効細長比', ...(c.method === 'formula' ? [] : ['負担できる床面積 [m²]']), '判定'],
+    ...[1, 0].flatMap((i) => (c.storeys[i]!.length ? [table([`${i + 1}階の柱`, '位置', 'l [mm]', c.method === 'formula' ? '必要な小径 [mm]' : '負担する床面積 [m²]', '断面', '方向', '有効細長比', ...(c.method === 'formula' ? [] : ['負担できる床面積 [m²]']), '判定'],
       c.storeys[i]!.flatMap((x) => x.checks.map((k) => [
         x.column, x.at.join(' ') + (x.is_outer === false ? '(内部)' : ''), down(x.length), x.required === null ? areaUp(x.load_area!) : up(x.required),
-        k.direction.toUpperCase(), down(k.size), up(k.slenderness), ...(k.allowable === null ? [] : [areaDown(k.allowable)]), verdict(k)]))), el('br')] : [])),
+        x.section.id, k.direction.toUpperCase(), up(k.slenderness), ...(k.allowable === null ? [] : [areaDown(k.allowable)]), verdict(k)]))), el('br')] : [])),
   ];
 }
 
@@ -335,9 +335,9 @@ function drawResult() {
     el('h2', { className: short ? 'ng' : 'ok' }, short ? `壁量が足りません(${short})` : '壁量は足りています'),
     ...(unbalanced ? [el('h2', { className: 'ng' }, `壁の配置が偏っています(${unbalanced})`)] : []),
     el('p', {}, `確かめたのは壁量、壁の配置(四分割法)${w.columns ? '、柱の小径' : ''}と、柱頭・柱脚の接合部だけです。${w.columns ? '' : '柱の小径は、入力に column_size がないので計算していません。'}基礎は計算していません。`),
+    ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
     ...(w.columns ? [el('p', { id: 'columns', className: w.columns.ok ? 'ok' : 'ng' }, w.columns.ok ? '柱の小径は足りています。'
       : '柱の小径が足りないか、確かめられない柱があります。下の「柱の小径」を見てください。')] : []),
-    ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
     loadAggregation(),
     reportSetup(),
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
@@ -356,11 +356,11 @@ function drawResult() {
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
       r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),
-    ...(w.columns ? columnTables(w.columns, open) : []),
     ...jointTables(w.joints),
+    ...(w.columns ? columnTables(w.columns, open) : []),
     ...enclosure(),
     el('h3', {}, '前提と、確かめていないこと'),
-    el('ul', {}, ...[...w.assumptions, ...(w.columns?.assumptions ?? []), ...w.joints.assumptions].map((a) => el('li', {}, a))),
+    el('ul', {}, ...[...w.assumptions, ...w.joints.assumptions, ...(w.columns?.assumptions ?? [])].map((a) => el('li', {}, a))),
   ];
   box.replaceChildren(...nodes);
 }
