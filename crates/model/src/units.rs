@@ -39,6 +39,9 @@ unit!(/// 重さ kN
 unit!(/// 面積あたりの重さ kN/m²
     KnPerM2);
 
+unit!(/// 応力度と強度 N/mm²
+    NPerMm2);
+
 impl std::ops::Mul<SquareMeter> for KnPerM2 {
     type Output = KiloNewton;
     fn mul(self, a: SquareMeter) -> KiloNewton {

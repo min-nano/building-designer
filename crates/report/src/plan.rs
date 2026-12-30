@@ -8,14 +8,18 @@ mod area;
 mod balance;
 mod foundation;
 mod joint;
+mod load_area;
 mod projection;
+mod section;
 mod sides;
 
 pub use area::area_plan;
 pub use balance::{balance_plan, on_paper};
 pub use foundation::foundation_section;
 pub use joint::joint_plans;
+pub use load_area::load_area_plans;
 pub use projection::projection_plan;
+pub use section::{section_figure, section_scale};
 pub use sides::{per_area_text, required, side_area_plan};
 
 use crate::direction;

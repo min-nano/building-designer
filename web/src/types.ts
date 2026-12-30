@@ -43,6 +43,20 @@ export interface Judgement {
   storey: number; direction: 'x' | 'y'; seismic: number; wind: number; required: number; existing: number;
   sufficiency: number | null; sufficiency_text: string; ok: boolean;
 }
+/** 柱1本の、1つの階の小径の検討。長さは mm */
+export interface ColumnCheck {
+  column: string; at: [string, string]; section: Section; length: number; material: [string, number] | null; required: number | null;
+  /** 負担する床面積 m²。外周の柱かは、床を柱ごとに割り振ったときだけ */
+  load_area: number | null; is_outer: boolean | null;
+  /** allowable は負担できる床面積 m²。is_stocky は有効細長比の判定。is_enough は小径か床面積の判定で、面材の耐力壁が付いて検討を要しない向きでは null */
+  checks: { direction: 'x' | 'y'; size: number; slenderness: number; is_stocky: boolean; allowable: number | null; is_enough: boolean | null; ok: boolean }[]; ok: boolean;
+}
+export type ColumnMethod = 'formula' | 'buckling';
+/** 柱の小径の検討 */
+export interface Columns {
+  method: ColumnMethod; load_area: number | null; steps: Step[]; rules: { symbol: string; formula: string; source: Source }[];
+  storeys: [ColumnCheck[], ColumnCheck[]]; undecided: Stop[]; assumptions: string[]; ok: boolean;
+}
 /** 平面の端から 1/4 の側端部分 */
 export interface BalanceSide {
   /** 端に一番近い通りの名前を借りた呼び方。X1側 など */
@@ -68,6 +82,8 @@ export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: St
 export interface WallQuantity {
   balances: Balance[]; balance_steps: Step[];
   steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
+  /** 柱の小径の求め方が入力に書かれていなければ null */
+  columns: Columns | null;
   sources: Source[]; uncounted: string[]; assumptions: string[]; joints: Joints; foundation: FoundationCheck | null; ok: boolean;
 }
 export type FoundationType = 'べた基礎' | '布基礎';
@@ -112,6 +128,8 @@ export interface Building {
   };
   /** 外皮が書かれていなければ null */
   enclosure: Enclosure | null;
+  /** 柱の小径の求め方。書かれていなければ null。load_area は、算定式で省かれていれば null */
+  column_sizing: { method: ColumnMethod; load_area: 'nearest' | { fixed: number } | null } | null;
 }
 export interface Analysis {
   version: string; input_hash: string; files: string[]; diagnostics: Diagnostic[]; stops: Stop[];
@@ -119,6 +137,8 @@ export interface Analysis {
   report_place: { file: string; path: string[] } | null;
   /** 重さの集計の仕方が書かれた場所 */
   aggregation_place: { file: string; path: string[] } | null;
+  /** 柱の小径の求め方が書かれた場所。書かれていなければ null */
+  column_method_place: { file: string; path: string[] } | null;
   /** 基礎の種類と地耐力が書かれた場所。[foundation] がなければ null */
   foundation_places: [Place, Place] | null;
   /** 面の id と、荷重が書かれた場所 */

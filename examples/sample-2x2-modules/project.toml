@@ -33,7 +33,7 @@ aggregation = "actual"    # actual は実荷重(面と床の実際の面積か�
 "合板24" = 0.61            # 床の自重
 
 [loads.actual.live]        # 積載。2階の床で必ず選ぶ
-"居室" = { seismic = 0.60 }  # seismic は地震用
+"居室" = { seismic = 0.60, frame = 1.30 }  # seismic は地震用、frame は架構用(大ばり、柱、基礎の計算に使う値)。frame は柱の小径の検討に使う
 
 # 長方形と仮定するときの重さ kN/m²。床と積載も、建物全体で1つずつ書く
 [loads.rectangle]
@@ -48,6 +48,16 @@ window = 0.40              # D4 窓。開口面あたり
 inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m のときの値
 floor = 0.61               # G4 床の自重。床面積あたり
 live = 0.60                # P1 積載(地震用)。床面積あたり
+frame_live = 1.30          # P2 架構用の積載。床面積あたり。柱の小径の検討に使う
+
+# 柱の小径の検討(施行令第43条、平12建告1349号)。表ごと省くと、柱の小径は計算しない
+[column_size]
+method = "buckling"        # formula は告示の算定式、buckling は座屈の理論式(表計算ツールの方法)
+load_area = "nearest"      # 柱が負担する床面積。いちばん近い柱に割り振る。5.0 のように書けば、どの柱も 5 m² と仮定する。buckling だけで使う
+
+# 木材。柱の material で選ぶ。buckling だけで使う
+[materials]
+"すぎ無等級" = { compressive_strength = 17.7 }  # 繊維方向の圧縮の基準強度 Fc N/mm²。樹種と等級に合わせる
 
 # 柱と横架材の断面。名前を付けて並べ、members から section で選ぶ。shape は形で、circle(丸太)なら diameter に直径を書く。
 # width と depth は、鉛直な部材では X方向とY方向、ほかでは幅とせい。単位は mm
