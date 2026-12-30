@@ -1,5 +1,5 @@
+use crate::round_off;
 use crate::units::{Mm, SquareMeter};
-use crate::{EPS_MM, round_off};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,8 +13,8 @@ impl Point {
     pub fn new(x: f64, y: f64) -> Self {
         Self { x: Mm(x), y: Mm(y) }
     }
-    pub fn same(self, o: Self) -> bool {
-        (self.x.0 - o.x.0).abs() < EPS_MM && (self.y.0 - o.y.0).abs() < EPS_MM
+    pub fn same(self, o: Self, eps: f64) -> bool {
+        (self.x.0 - o.x.0).abs() <= eps && (self.y.0 - o.y.0).abs() <= eps
     }
 }
 
@@ -29,15 +29,15 @@ pub(crate) fn edges(p: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
 }
 
 /// 点が線分の上(端を含む)にあるか
-pub fn on_segment(p: Point, a: Point, b: Point) -> bool {
+pub fn on_segment(p: Point, a: Point, b: Point, eps: f64) -> bool {
     let (dx, dy) = (b.x.0 - a.x.0, b.y.0 - a.y.0);
     let len = dx.hypot(dy);
-    if len < EPS_MM {
-        return p.same(a);
+    if len <= eps {
+        return p.same(a, eps);
     }
     let (px, py) = (p.x.0 - a.x.0, p.y.0 - a.y.0);
     let t = (px * dx + py * dy) / len;
-    (px * dy - py * dx).abs() / len < EPS_MM && t > -EPS_MM && t < len + EPS_MM
+    (px * dy - py * dx).abs() / len <= eps && t >= -eps && t <= len + eps
 }
 
 /// 点が多角形の内側にあるか(辺の上は対象にしない)
@@ -100,6 +100,11 @@ impl Cells {
 }
 
 impl Region<'_> {
+    /// 2つを合わせた範囲
+    pub fn joined(mut self, other: Self) -> Self {
+        self.0.extend(other.0);
+        self
+    }
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -118,9 +123,10 @@ impl Region<'_> {
             .map(|c| cells.center(c))
             .all(|[x, y]| !inner.contains_point(x, y) || self.contains_point(x, y))
     }
-    /// 軸に平行な線分のどこでも、両側のどちらかが範囲に入るか
-    pub fn is_beside(&self, a: Point, b: Point) -> bool {
-        let along_x = (a.y.0 - b.y.0).abs() < EPS_MM;
+    /// 軸に平行な線分のどこでも、両側のどちらかが範囲に入るか。
+    /// `gap` は、範囲の縁に出る計算機の端数の幅([`crate::Building::gap`])
+    pub fn is_beside(&self, a: Point, b: Point, gap: f64) -> bool {
+        let along_x = (a.y.0 - b.y.0).abs() <= gap;
         let (along, across): (fn(&Point) -> f64, _) =
             if along_x { (|p| p.x.0, a.y.0) } else { (|p| p.y.0, a.x.0) };
         let (start, end) = (along(&a).min(along(&b)), along(&a).max(along(&b)));
@@ -128,9 +134,9 @@ impl Region<'_> {
         let mut cuts: Vec<f64> = corners.filter(|v| start < *v && *v < end).collect();
         cuts.extend([start, end]);
         cuts.sort_by(f64::total_cmp);
-        let parts = cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > EPS_MM);
+        let parts = cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > gap);
         parts.map(|(a, b)| (a + b) / 2.0).all(|middle| {
-            [-2.0, 2.0].map(|v| across + v * EPS_MM).iter().any(|&side| {
+            [-2.0, 2.0].map(|v| across + v * gap).iter().any(|&side| {
                 if along_x { self.contains_point(middle, side) } else { self.contains_point(side, middle) }
             })
         })
@@ -466,6 +472,20 @@ mod tests {
     }
 
     #[test]
+    fn a_point_is_on_a_segment_within_round_off() {
+        let (a, b) = (Point::new(0., 0.), Point::new(3000., 4000.));
+        let eps = round_off([4000.]);
+        let on = |x, y| on_segment(Point::new(x, y), a, b, eps);
+        assert!(on(300.3, 400.4) && on(0., 0.) && on(3000., 4000.));
+        // 割り切れない位置も、計算で求めた値なら線の上にある
+        assert!(on(910. / 3., 910. / 3. * 4. / 3.));
+        assert!(!on(300.3, 400.400001) && !on(-0.0003, -0.0004) && !on(3000.0003, 4000.0004));
+        // 長さのない線分では、その点と同じ位置だけ
+        let point = |x| on_segment(Point::new(x, 0.), a, a, eps);
+        assert!(point(0.) && !point(0.000001));
+    }
+
+    #[test]
     fn a_part_of_a_region_is_traced() {
         // 4 m × 4 m から、右上の 2 m × 2 m を除いた L 形
         let (all, corner) = (square(0., 0., 4000., 4000.), square(2000., 2000., 3000., 3000.));
@@ -526,7 +546,7 @@ mod tests {
             Area::of([&region(&[&all]), &region(&[&middle, &diagonal])], |[a, b]| a && !b).outlines();
         assert!((pinched.iter().map(|p| area(p).0).sum::<f64>() - 14.0).abs() < 1e-12);
         for p in &pinched {
-            assert!(p.iter().enumerate().all(|(i, a)| !p[..i].iter().any(|b| b.same(*a))));
+            assert!(p.iter().enumerate().all(|(i, a)| !p[..i].iter().any(|b| b.same(*a, 1e-9))));
         }
         // 外から奥まで続く切り欠きは、囲まれた空きではない
         let slit = square(1000., 1000., 3000., 1000.);

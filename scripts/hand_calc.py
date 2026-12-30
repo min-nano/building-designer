@@ -322,3 +322,37 @@ show("見本の1階の X4〜X5 を屋外にし、2階の張り出しを1階の�
 show("上階が出隅で、当該階が平部の柱。上下とも同じ壁が片側に付く(L = 1.6、1.0)", {
     f"倍率 {m}": [round(tension(l, (m, 0.5, 2.7), (m, 0.8, 2.7)), 6) for l in (1.6, 1.0)] for m in (2.5, 3.0, 4.0)
 })
+
+
+def stacked(tops: list[float], walls: list[float], t: float, areas: list[float]) -> list[dict[str, float]]:
+    """何階建てでも使う実荷重の集計。1階からの順。tops は階の上の層に全部入る重さ、walls は階の壁の重さ kN"""
+    loaded = [sum(tops[i:]) + walls[i] / 2 + sum(walls[i + 1 :]) for i in range(len(tops))]
+    out = []
+    for w, a in zip(loaded, areas):
+        alpha = w / loaded[0]
+        ai = 1 + (1 / sqrt(alpha) - alpha) * 2 * t / (1 + 3 * t)
+        out.append({"Σw kN": w, "α": alpha, "Ai": ai, "Lw": ai * CO * w / (0.0196 * a), "必要 cm": ai * CO * w / 0.0196})
+    return out
+
+
+print("以下は3階建ての見本(examples/sample-three-storeys)。東の端が1階から順に 0.91 m ずつ引っ込み、どれも陸屋根")
+WIDTHS, HEIGHTS = [3.64, 2.73, 1.82], [2.8, 2.8, 2.7]
+AREAS = [w * 3.64 for w in WIDTHS]
+STEPS = [AREAS[0] - AREAS[1], AREAS[1] - AREAS[2], AREAS[2]]  # 階の上の屋根の面積
+COVER, ON_FLOOR = ROOF + CEILING, FLOOR + LIVE
+WALLS3 = [shell(2 * (w + 3.64) * h) + PARTITION * w * h for w, h in zip(WIDTHS, HEIGHTS)]
+r1, r2, r3 = (a * COVER for a in STEPS)
+f2, f3 = AREAS[1] * ON_FLOOR, AREAS[2] * ON_FLOOR
+T3 = 0.03 * 9.0
+BY_STOREYS = {
+    3: stacked([r1 + f2, r2 + f3, r3], WALLS3, T3, AREAS),
+    2: stacked([r1 + f2, r2 + r3], WALLS3[:2], T3, AREAS[:2]),  # 3階の床と壁を除き、屋根を2階に載せる
+    1: stacked([r1 + r2 + r3], WALLS3[:1], T3, AREAS[:1]),  # 2階と3階の床と壁を除き、屋根を1階に載せる
+}
+for storeys, rows in BY_STOREYS.items():
+    for i, row in enumerate(rows):
+        show(f"{storeys}階建ての部分の {i + 1}階", row)
+LW3 = {(n, i + 1): row["Lw"] for n, rows in BY_STOREYS.items() for i, row in enumerate(rows)}
+for i, (west, east) in {1: (4 * PLY, 2 * (PLY + CROSS)), 2: (4 * PLY, 2 * PLY), 3: (4 * PLY, 2 * PLY)}.items():
+    side = AREAS[i - 1] / 4
+    print(f"{i}階 Y方向", balance((LW3[3, i] * side, LW3[i, i] * side), (west, east)))

@@ -1601,9 +1601,9 @@ fn a_side_under_a_lean_to_is_balanced_as_one_storey() {
         let a = analyze(&f);
         let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?}", a.stops));
         let x = w.balances.iter().find(|x| x.storey == 1 && x.direction == bd_api::Direction::Y).unwrap();
-        assert_eq!(x.sides.each_ref().map(|s| s.is_one_storey), [false, true]);
+        assert_eq!(x.sides.each_ref().map(|s| s.as_storeys), [None, Some(1)]);
         assert!((x.sides[1].per_area - per_area).abs() < 1e-6, "{}", x.sides[1].per_area);
-        let step = w.balance_steps.iter().find(|s| s.id == "side-weight-1").map(|s| s.value);
+        let step = w.balance_steps.iter().find(|s| s.id == "side-weight-1-1").map(|s| s.value);
         assert_eq!(step.is_some(), weight.is_some());
         assert!(step.zip(weight).is_none_or(|(a, b)| (a - b).abs() < 1e-6), "{step:?}");
         let c = &x.checks[0];

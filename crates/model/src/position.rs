@@ -98,6 +98,7 @@ impl Frame {
     /// 層に入れたレベルと階の床の基準、それを基準にしたものはその階、ほかは高さで決める
     fn owner(&self, level: usize, layers: &[FloorLayer], storeys: &[Storey]) -> usize {
         let heights = reference_heights(layers, storeys);
+        let eps = self.round_off(&[]);
         // 同じレベルを基準にした高さがいくつかあれば、レベルにいちばん近いもの。離れていれば、レベルはその階のものではない
         let of_level = |l: usize| {
             let from = |h: &Height| self.z(l).map_or(0.0, |z| (h.z.0 - z.0).abs());
@@ -105,7 +106,7 @@ impl Frame {
                 heights.iter().enumerate().filter(|(_, h)| h.level == l && from(h) <= MAX_FLOOR_DEPTH);
             based.min_by(|a, b| from(a.1).total_cmp(&from(b.1))).map(|(i, _)| i)
         };
-        let of_layer = |i: usize| heights.iter().position(|r| r.is(layers[i].reference()));
+        let of_layer = |i: usize| heights.iter().position(|r| r.is(layers[i].reference(), eps));
         let direct = |l: usize| {
             let layer = layers.iter().position(|layer| layer.levels.contains(&l));
             layer.map_or_else(|| of_level(l), of_layer)
