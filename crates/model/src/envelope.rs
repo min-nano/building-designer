@@ -17,6 +17,9 @@ use crate::{Area, Building, End, Floor, FloorRole, Point, Rectangle, SurfaceLoad
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// 角から平面、平面から交線、交線から交点と、求めた位置からさらに位置を求める間に端数が増える分の倍率
+const STEPS: f64 = 16.0;
+
 /// 計算機の端数とみなす大きさ。寸法の許容差は設けず、書いた値のとおりに、閉じているかを決める
 #[derive(Debug, Clone, Copy)]
 struct Near {
@@ -39,7 +42,7 @@ impl Near {
         let size = length([side(0), side(1), side(2)]);
         let ends = |o: &'a [Vec3]| (0..o.len()).map(move |i| length(sub(o[i], o[(i + 1) % o.len()])));
         let (shortest, _) = range(outlines.clone().flat_map(ends));
-        let turn = eps / shortest.clamp(SHORT, size.max(SHORT));
+        let turn = STEPS * eps / shortest.clamp(SHORT, size.max(SHORT));
         Self { gap: eps.max(turn * size), turn, size }
     }
     fn of(b: &Building) -> Self {
@@ -282,10 +285,9 @@ impl Sheet {
     fn at(&self, [x, y]: [f64; 2]) -> f64 {
         self.z[0] * x + self.z[1] * y + self.z[2]
     }
-    /// 平面の点が、投影の中か、`margin` までの近くにあるか
-    fn covers(&self, [x, y]: [f64; 2], margin: f64) -> bool {
-        let near = |p: &Vec<Point>| edges(p).any(|(a, b)| distance([x, y], a, b) <= margin);
-        self.plan.as_ref().is_none_or(|p| inside(x, y, p) || margin > 0.0 && near(p))
+    /// 平面の点が、投影の中にあるか
+    fn covers(&self, [x, y]: [f64; 2]) -> bool {
+        self.plan.as_ref().is_none_or(|p| inside(x, y, p))
     }
     fn is_level(&self) -> bool {
         self.z[0] == 0.0 && self.z[1] == 0.0
@@ -308,14 +310,6 @@ impl Sheet {
         };
         (crossed(self) && crossed(other)).then_some(line)
     }
-}
-
-/// 平面の点から線分までの距離
-fn distance([x, y]: [f64; 2], a: Point, b: Point) -> f64 {
-    let (dx, dy) = (b.x.0 - a.x.0, b.y.0 - a.y.0);
-    let t = ((x - a.x.0) * dx + (y - a.y.0) * dy) / (dx * dx + dy * dy);
-    let t = t.clamp(0.0, 1.0);
-    (x - a.x.0 - dx * t).hypot(y - a.y.0 - dy * t)
 }
 
 /// 鉛直な面。線に沿う位置と高さで表す
@@ -354,10 +348,6 @@ impl Cell {
             let (dx, dy) = (bx - ax, by - ay);
             dx * (y - ay) - dy * (x - ax) >= -gap * dx.hypot(dy)
         })
-    }
-    /// 幅がすき間より狭いか
-    fn is_thin(&self, gap: f64) -> bool {
-        self.width() <= gap
     }
     /// 細長い升の幅 mm
     fn width(&self) -> f64 {
@@ -438,9 +428,6 @@ pub struct FloorSpace {
     pub id: String,
     /// 使われ方ごとの面積
     pub parts: Vec<(FloorUse, SquareMeter)>,
-    /// `parts` のうち、計算機の端数でできた、すき間とみなす細い所の面積
-    #[serde(skip)]
-    pub thin: Vec<(FloorUse, SquareMeter)>,
     /// 上が屋内か、面が屋外床なのに、真下が屋外の面積。軒天(下向きの外壁)か、下の階の床の書き忘れ。
     /// 真下の床の上も屋外のときは、外壁の書き忘れとして、その床で数えるので入れない
     pub open_below: SquareMeter,
@@ -451,10 +438,6 @@ pub struct FloorSpace {
 impl FloorSpace {
     pub fn area(&self, of: FloorUse) -> SquareMeter {
         sum(&self.parts, of)
-    }
-    /// すき間とみなす細い所を除いた面積
-    pub fn wide_area(&self, of: FloorUse) -> SquareMeter {
-        SquareMeter(self.area(of).0 - sum(&self.thin, of).0)
     }
 }
 
@@ -685,10 +668,8 @@ impl Model {
             (b.floors.iter()).map(|f| b.layer_of(f.height).map(|l| b.under(l)).unwrap_or_default()).collect();
         for (cell, c) in self.cells.iter().enumerate() {
             let center = c.center();
-            // 面と面の間の細いすき間では、両側の面が続いているとみなす
-            let margin = if c.is_thin(gap) { gap } else { 0.0 };
             let here: Vec<usize> =
-                (0..self.sheets.len()).filter(|&i| self.sheets[i].covers(center, margin)).collect();
+                (0..self.sheets.len()).filter(|&i| self.sheets[i].covers(center)).collect();
             let floors: Vec<(usize, f64)> =
                 here.iter().filter_map(|&i| Some((self.sheets[i].floor?, self.sheets[i].z[2]))).collect();
             // 高さと、同じ高さの中での順。塞がない面は、階の空間に床の下のすき間を入れないように、床の下にする
@@ -896,7 +877,6 @@ impl Model {
             .map(|f| FloorSpace {
                 id: f.id.clone(),
                 parts: Vec::new(),
-                thin: Vec::new(),
                 open_below: SquareMeter(0.0),
                 opening: None,
             })
@@ -908,10 +888,6 @@ impl Model {
         for (i, space) in self.spaces.iter().enumerate() {
             let Some(f) = self.floor_of(space.below) else { continue };
             let cell = &self.cells[space.cell];
-            // 細いすき間に続いているとみなした床は、面積に数えない
-            if !self.sheets[f].covers(cell.center(), 0.0) {
-                continue;
-            }
             let area = cell.area();
             // 面のすぐ下の空間は、1つ前にある
             let under = i - 1;
@@ -927,10 +903,6 @@ impl Model {
                 storeys[s].floor.0 += area;
                 indoor[s].push(space.cell);
             }
-            // 床の縁と外壁の、計算機の端数によるずれの分は、床でなければ数えない
-            if matches!(is, FloorUse::Terrace | FloorUse::Outdoor) && cell.is_thin(gap) {
-                continue;
-            }
             let part = &mut floors[f];
             let is_indoor = matches!(is, FloorUse::Floor | FloorUse::UnderAttic);
             // 真下に、同じ屋外に面する床があるか。あいだに下屋の屋根などがあれば、その床では知らせない
@@ -939,13 +911,10 @@ impl Model {
                 .find_map(|i| Some((i, self.floor_of(self.spaces[i].below)?)))
                 .is_some_and(|(i, f)| b.floors[f].role == FloorRole::Floor && outside[i].is_some());
             let needs_back = is_indoor || b.floors[f].role == FloorRole::Outdoor;
-            if needs_back && outside[under].is_some() && !is_told_below && !cell.is_thin(gap) {
+            if needs_back && outside[under].is_some() && !is_told_below {
                 part.open_below.0 += area;
             }
             add(&mut part.parts, is, area);
-            if cell.is_thin(gap) {
-                add(&mut part.thin, is, area);
-            }
             if outside[i].is_some() && part.opening.is_none() {
                 let on = &b.floors[f].outline;
                 part.opening = self.entrance(&outside, i, |cell| {
@@ -981,7 +950,7 @@ impl Model {
                 };
                 storeys[s].leak = (0..self.spaces.len())
                     .filter(above_floor)
-                    .filter(|&i| outside[i].is_some() && !self.cells[self.spaces[i].cell].is_thin(gap))
+                    .filter(|&i| outside[i].is_some())
                     .find_map(|i| self.entrance(&outside, i, covered));
             }
             let (merged, is_slanted) = self.merged(&indoor[s]);
@@ -1028,11 +997,11 @@ impl Model {
         let gap = self.near.gap;
         let mut found = BTreeSet::new();
         let mut add = |a: usize, b: usize| found.insert([a.min(b), a.max(b)]);
-        for (i, c) in self.cells.iter().enumerate().filter(|(_, c)| !c.is_thin(gap)) {
+        for (i, c) in self.cells.iter().enumerate() {
             let center = c.center();
             let limit = c.limit(gap);
             let on = self.of_cell[i].clone().filter_map(|i| Some((i, self.spaces[i].above?)));
-            let on = on.filter(|&(_, s)| self.sheets[s].covers(center, 0.0));
+            let on = on.filter(|&(_, s)| self.sheets[s].covers(center));
             // 面と、その下の空間の番号
             let faces: Vec<(usize, f64, usize)> =
                 on.filter_map(|(i, s)| Some((self.sheets[s].face?, self.sheets[s].at(center), i))).collect();
@@ -1117,7 +1086,6 @@ impl Model {
 
     /// 升を合わせた範囲を、軸に平行な線だけで区切り直す。斜めの縁で区切り直せない所があれば、後の値が true
     fn merged(&self, inside: &[usize]) -> (Area, bool) {
-        let gap = self.near.gap;
         let cuts = |k: usize| {
             let on = self.lines.iter().filter(|l| l.n[1 - k].abs() <= self.near.turn);
             let mut v: Vec<f64> = on.map(|l| l.d / l.n[k] + 0.0).collect();
@@ -1142,10 +1110,9 @@ impl Model {
             }
         }
         let is_filled = |t: &[usize; 2]| tiles.get(t).is_some_and(|v| *v > 0.0);
-        // 区画と違う側にあってよいのは、面どうしのすき間とみなす細い升だけ
-        let is_slanted = (self.cells.iter().zip(&is_inside)).any(|(cell, is_inside)| {
-            !cell.is_thin(gap) && tile(cell).is_some_and(|t| is_filled(&t)) != *is_inside
-        });
+        // 斜めの縁があれば、区画と違う側にある升ができる
+        let is_slanted = (self.cells.iter().zip(&is_inside))
+            .any(|(cell, is_inside)| tile(cell).is_some_and(|t| is_filled(&t)) != *is_inside);
         let filled = tiles.keys().copied().filter(is_filled).collect();
         (Area::tiles(xs, ys, filled), is_slanted)
     }
@@ -1233,47 +1200,41 @@ impl Model {
         for (i, space) in self.spaces.iter().enumerate() {
             let Some(sheet) = space.above.map(|s| &self.sheets[s]) else { continue };
             let (Some(face), center) = (sheet.face, self.cells[space.cell].center()) else { continue };
-            // 細いすき間に続いているとみなした面は、面積に数えない
-            if !sheet.covers(center, 0.0) {
-                continue;
-            }
             let slope = (1.0 + sheet.z[0].powi(2) + sheet.z[1].powi(2)).sqrt();
             let area = self.cells[space.cell].area() * slope;
             let sides = if fronts[face][2] > 0.0 { [i + 1, i] } else { [i, i + 1] };
-            if !self.cells[space.cell].is_thin(gap) {
-                // 同じ向きの面を重ねて書いていれば、間は屋内でも屋外でもないので、重なりの全体の上と下で確かめる
-                let limit = self.cells[space.cell].limit(gap);
-                let is_copy = |s: Option<usize>| {
-                    s.map(|s| &self.sheets[s]).is_some_and(|o| {
-                        let gap = (o.at(center) - sheet.at(center)).abs();
-                        o.solid && o.face.is_some() && o.is_up == sheet.is_up && gap <= limit
-                    })
+            // 同じ向きの面を重ねて書いていれば、間は屋内でも屋外でもないので、重なりの全体の上と下で確かめる
+            let limit = self.cells[space.cell].limit(gap);
+            let is_copy = |s: Option<usize>| {
+                s.map(|s| &self.sheets[s]).is_some_and(|o| {
+                    let gap = (o.at(center) - sheet.at(center)).abs();
+                    o.solid && o.face.is_some() && o.is_up == sheet.is_up && gap <= limit
+                })
+            };
+            let (mut low, mut high) = (i, i + 1);
+            while is_copy(self.spaces[low].below) {
+                low -= 1;
+            }
+            while is_copy(self.spaces[high].above) {
+                high += 1;
+            }
+            if !sheet.solid && outside[sides[0]].is_some() {
+                // 上を向いて屋根の上に出ている内壁は、裏返しに書いた勾配天井。下を向くものは、張り出しの下などへ出た天井
+                let touches = |s: Option<usize>| {
+                    s.is_some_and(|s| (self.sheets[s].at(center) - sheet.at(center)).abs() <= gap)
                 };
-                let (mut low, mut high) = (i, i + 1);
-                while is_copy(self.spaces[low].below) {
-                    low -= 1;
-                }
-                while is_copy(self.spaces[high].above) {
-                    high += 1;
-                }
-                if !sheet.solid && outside[sides[0]].is_some() {
-                    // 上を向いて屋根の上に出ている内壁は、裏返しに書いた勾配天井。下を向くものは、張り出しの下などへ出た天井
-                    let touches = |s: Option<usize>| {
-                        s.is_some_and(|s| (self.sheets[s].at(center) - sheet.at(center)).abs() <= gap)
-                    };
-                    let mut below = (self.of_cell[space.cell].start..=i).rev();
-                    let behind = below.find(|&k| !touches(self.spaces[k].below));
-                    let is_reversed = sheet.is_up && behind.is_some_and(|k| outside[k].is_none());
-                    let found = &mut faces[face];
-                    (if is_reversed { &mut found.reversed } else { &mut found.bare }).0 += area;
-                }
-                if sheet.solid {
-                    let ends = if fronts[face][2] > 0.0 { [high, low] } else { [low, high] };
-                    match ends.map(|i| outside[i].is_some()) {
-                        [false, true] => faces[face].reversed.0 += area,
-                        [true, true] => faces[face].bare.0 += area,
-                        _ => {}
-                    }
+                let mut below = (self.of_cell[space.cell].start..=i).rev();
+                let behind = below.find(|&k| !touches(self.spaces[k].below));
+                let is_reversed = sheet.is_up && behind.is_some_and(|k| outside[k].is_none());
+                let found = &mut faces[face];
+                (if is_reversed { &mut found.reversed } else { &mut found.bare }).0 += area;
+            }
+            if sheet.solid {
+                let ends = if fronts[face][2] > 0.0 { [high, low] } else { [low, high] };
+                match ends.map(|i| outside[i].is_some()) {
+                    [false, true] => faces[face].reversed.0 += area,
+                    [true, true] => faces[face].bare.0 += area,
+                    _ => {}
                 }
             }
             // 外へ傾いた壁のように、面の上が屋内のこともある

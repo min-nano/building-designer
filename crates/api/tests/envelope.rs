@@ -466,6 +466,28 @@ fn round_off_of_decimal_coordinates_does_not_open_the_envelope() {
     assert!(rounded > 0, "端数の出る座標を1つも試していない");
 }
 
+/// 向きの違う線が1点に集まると、交点の位置が線ごとに端数だけ違う。1枚欠けたときのほかは、すき間とみなさない
+#[test]
+fn hips_meeting_at_an_uneven_point_leave_no_gap() {
+    for i in 1..8 {
+        let (x, y) = (1. + f64::from(i) * 0.47, 5. - f64::from(i) * 0.31);
+        let corners = [(1., 1.), (5., 1.), (5., 5.), (1., 5.)].map(|(x, y)| (x, y, ROOF, 0.));
+        let h = (0..4).fold(plain(), |h, k| {
+            let (a, b) = (corners[k], corners[(k + 1) % 4]);
+            let middle = (a.0 + (b.0 - a.0) * 0.37, a.1 + (b.1 - a.1) * 0.37, ROOF, 0.);
+            let top = (x, y, ROOF, 700.);
+            h.face(&format!("R{k}"), "屋根", &[a, middle, top]).face(
+                &format!("Q{k}"),
+                "屋根",
+                &[middle, b, top],
+            )
+        });
+        check(&h.judge(), [16., 16.], 0.);
+        assert!(h.analyze().stops.is_empty(), "{i}: {:?}", h.analyze().stops);
+        assert!(without(h, &["R2"]).is_stopped(), "{i}");
+    }
+}
+
 #[test]
 fn mistakes_in_a_face_are_reported() {
     let base = |corners: &[Corner]| {

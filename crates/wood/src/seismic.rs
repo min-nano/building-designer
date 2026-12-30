@@ -101,11 +101,8 @@ fn surface_loads_in(b: &Building, found: &Enclosure) -> Vec<SurfaceLoad> {
         if here.contains(&true) {
             let area = area(&f.outline).0;
             // 小屋裏の下の部分は、部屋の床と1枚で書いてあっても小屋梁面なので、積載を除く
-            let attic = found
-                .floors
-                .iter()
-                .find(|s| s.id == f.id)
-                .map_or(0.0, |s| s.wide_area(FloorUse::UnderAttic).0);
+            let attic =
+                found.floors.iter().find(|s| s.id == f.id).map_or(0.0, |s| s.area(FloorUse::UnderAttic).0);
             let attic = if f.loads.live.is_some() { attic } else { 0.0 };
             let tops = |area: f64| here.map(|here| if here { area } else { 0.0 });
             add(f.role.label(), &f.id, &f.loads, tops(area - attic), [0.0; 2]);

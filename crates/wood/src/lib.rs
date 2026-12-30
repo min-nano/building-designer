@@ -829,7 +829,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
 /// 実荷重を拾うときに、1階の床より上の面 `f` の積載を決められない理由。`live` は積載を選んでいるか。
 /// 部屋の床と小屋梁面にまたがる面は、使われ方で区切って集計する
 fn check_live(f: &FloorSpace, live: bool, sliver: f64) -> Option<String> {
-    let has = |of| Some(f.wide_area(of).0).filter(|a| *a > sliver);
+    let has = |of| Some(f.area(of).0).filter(|a| *a > sliver);
     match (has(FloorUse::Floor), has(FloorUse::UnderAttic)) {
         (Some(area), _) if !live => Some(format!(
             "2階の床の積載 live_load がありません。2階の部屋の床になる所が {} m² あるので、loads.actual.live の名前を選んで書いてください。下屋の小屋梁面のつもりなら、2階の外壁の位置までにしてください",
