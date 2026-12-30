@@ -307,31 +307,61 @@ fn a_member_without_length_is_an_error() {
     }
 }
 
-/// せいの大きい傾いた梁が、せいの小さい梁に負けても、下面でなく手前の面で切る
+/// 傾いた梁が、せいの小さい梁に負けても、下面でなく手前の面で切る。芯が相手の下を通っても、途中で下面へ入っても同じ
 #[test]
 fn a_deep_sloping_beam_is_cut_by_the_near_face() {
-    let rows = [
-        row("A", "top", S, [0.0, -700.0, 0.0], [0.0, 700.0, 0.0]),
-        row("B", "top", "120x270", [-900.0, 0.0, -90.0], [0.0, 0.0, 0.0]),
-    ];
-    let a = drawn(&rows.concat());
-    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
-    let b = bar(&a, "B");
-    assert!((b.end[0] - X + 60.0).abs() < 1e-6, "{:?}", b.end);
-    // 鉛直な面で切るので、切り口の傾きは材の勾配と同じ 0.1
-    let [side, up] = b.cuts[1][0].slope;
-    assert!(side.abs() < 1e-9 && (up.abs() - 0.1).abs() < 1e-9, "{:?}", b.cuts);
+    for section in ["120x120", "120x180", "120x240", "120x270"] {
+        let rows = [
+            row("A", "top", S, [0.0, -700.0, 0.0], [0.0, 700.0, 0.0]),
+            row("B", "top", section, [-900.0, 0.0, -90.0], [0.0, 0.0, 0.0]),
+        ];
+        let a = drawn(&rows.concat());
+        assert!(a.warnings.is_empty(), "{section}: {:?}", a.warnings);
+        let b = bar(&a, "B");
+        assert!((b.end[0] - X + 60.0).abs() < 1e-6, "{section}: {:?}", b.end);
+        // 鉛直な面で切るので、切り口の傾きは材の勾配と同じ 0.1
+        let [side, up] = b.cuts[1][0].slope;
+        assert!(side.abs() < 1e-9 && (up.abs() - 0.1).abs() < 1e-9, "{section}: {:?}", b.cuts);
+    }
 }
 
-/// 傾いた梁の芯が相手の下を通っていても、奥の面に届いたとはみなさない
+/// 傾いた梁の芯が相手の下を通ったり、下面へ抜けたりしていても、奥の面に届いたとはみなさない
 #[test]
 fn a_sloping_beam_does_not_win_by_passing_below() {
+    for (section, rise) in [(S, 90.0), ("120x240", 90.0), ("120x240", 270.0), ("120x270", 90.0)] {
+        let rows = [
+            row("A", "top", S, [0.0, 0.0, 0.0], [0.0, 700.0, 0.0]),
+            row("B", "top", section, [0.0, 0.0, 0.0], [900.0, 0.0, rise]),
+        ];
+        let w = warned(&rows.concat());
+        assert!(w.len() == 1 && w[0].1.contains("どちらが勝つか決まりません"), "{section} {rise}: {w:?}");
+    }
+}
+
+/// 同じ鉛直面の中で、傾いた梁が相手の端を越えて下へ抜けていれば、届いていないとは知らせない
+#[test]
+fn a_sloping_beam_past_the_end_of_a_beam_is_not_short() {
     let rows = [
-        row("A", "top", S, [0.0, 0.0, 0.0], [0.0, 700.0, 0.0]),
-        row("B", "top", "120x270", [0.0, 0.0, 0.0], [900.0, 0.0, 90.0]),
+        beam("A", S, [0.0, 0.0], [900.0, 0.0]),
+        row("B", "top", "120x270", [-600.0, 0.0, 240.0], [300.0, 0.0, -120.0]),
     ];
-    let w = warned(&rows.concat());
-    assert!(w.len() == 1 && w[0].1.contains("どちらが勝つか決まりません"), "{w:?}");
+    let a = drawn(&rows.concat());
+    assert!(a.warnings.iter().all(|w| !w.message.contains("届いていません")), "{:?}", a.warnings);
+}
+
+/// 斜材の角だけが梁の下面に触れるなら、手前の面でなく、触れた下面で切る
+#[test]
+fn a_brace_touching_the_underside_is_cut_by_the_underside() {
+    let slope = 40f64.to_radians().tan();
+    let rows = [
+        row("A", "top", S, [0.0, -700.0, 0.0], [0.0, 700.0, 0.0]),
+        row("B", "center", "120x180", [-700.0, 0.0, -180.0 - 700.0 * slope], [0.0, 0.0, -180.0]),
+    ];
+    let a = drawn(&rows.concat());
+    let b = bar(&a, "B");
+    assert!((b.end[0] - X).abs() < 1e-6, "{:?}", b.end);
+    let cut = b.cuts[1].iter().find(|c| c.offset > 0.0).unwrap();
+    assert!((cut.slope[1].abs() - 1.0 / slope).abs() < 1e-9, "{:?}", b.cuts);
 }
 
 /// 斜めの梁の材軸が柱の芯から横へそれていても、梁が当たる手前の面で切る
@@ -347,4 +377,19 @@ fn a_diagonal_beam_beside_the_column_centre_is_cut_by_the_face_it_meets() {
     // 柱の x = -60 の面に平行な切り口。梁の芯は、その面に当たる前に書いた端で終わる
     let [side, up] = b.cuts[1][0].slope;
     assert!((side.abs() - (sin / cos)).abs() < 1e-9 && up.abs() < 1e-9, "{:?}", b.cuts);
+}
+
+/// 斜材が梁の角へ45度で突き当たり、横の面と下面の切り落とす量が同じなら、横の面で切る
+#[test]
+fn a_brace_into_the_edge_of_a_beam_is_cut_by_the_side() {
+    let rows = [
+        beam("A", S, [-700.0, 0.0], [700.0, 0.0]),
+        row("B", "center", S, [-500.0, -500.0, -560.0], [0.0, 0.0, -60.0]),
+    ];
+    let a = drawn(&rows.concat());
+    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
+    let b = bar(&a, "B");
+    // y = -60 の面。材の横方向にも傾く(下面なら横には傾かない)
+    assert!((b.end[1] - Y + 60.0).abs() < 1e-6, "{:?}", b.end);
+    assert!(b.cuts[1][0].slope[0].abs() > 0.1, "{:?}", b.cuts);
 }
