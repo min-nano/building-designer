@@ -1,6 +1,6 @@
 import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Balance, Bar, Connection, Files, Joints, Place, Section } from './types';
+import type { Aggregation, Analysis, Balance, Bar, ColumnMethod, Columns, Connection, Files, Joints, Place, Section, Step } from './types';
 import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -253,6 +253,48 @@ function enclosure(): Node[] {
   ];
 }
 
+const stepDetails = (s: Step, id: string, open: Set<string>, part = '') => el('details', { id, open: open.has(id) },
+  el('summary', {}, part + (s.storey ? `${s.storey}階 ` : '') + s.title, el('b', {}, s.result)),
+  el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
+  el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`));
+
+/** 柱の小径の確かめ方。書き方は「重さの集計」と同じ */
+function columnMethod(now: ColumnMethod): HTMLElement {
+  const place = analysis.column_method_place!;
+  const options: [ColumnMethod, string][] = [['formula', '告示の算定式'], ['buckling', '座屈の理論式(表計算ツールの方法)']];
+  const select = el('select', { id: 'column-method' }, ...options.map(([value, name]) => {
+    // 負担する床面積は、算定式なら省ける。ないまま切り替えると、入力の誤りになる
+    const ready = value === 'formula' || analysis.building!.column_sizing!.load_area !== null;
+    return el('option', { value, selected: value === now, disabled: !ready }, ready ? name : `${name}。[column_size] に load_area がありません`);
+  })) as HTMLSelectElement;
+  select.onchange = () => {
+    change({ ...files, [place.file]: engine.setValue(files[place.file]!, place.path, JSON.stringify(select.value)) });
+    document.getElementById('column-method')?.focus();
+  };
+  return el('div', { className: 'size' }, el('label', {}, '小径の確かめ方', select));
+}
+
+/** 柱の小径 */
+function columnTables(c: Columns, open: Set<string>): Node[] {
+  const verdict = (ok: boolean | null) => ok === null ? '—' : el('span', { className: ok ? 'ok' : 'ng' }, ok ? 'OK' : 'NG');
+  // 負担する面積は切り上げ、負担できる面積は切り捨てる
+  const areaUp = (v: number) => (Math.ceil(v * 100 - 1e-6) / 100).toFixed(2);
+  const areaDown = (v: number) => (Math.floor(v * 100 + 1e-6) / 100).toFixed(2);
+  return [
+    el('h3', {}, '柱の小径'),
+    columnMethod(c.method),
+    ...c.undecided.map((u) => el('p', { className: 'ng' }, `${u.item}: ${u.message}`)),
+    ...c.steps.map((s) => stepDetails(s, `column-${s.id}`, open)),
+    ...c.rules.map((r) => el('p', {}, `${r.symbol} = ${r.formula}`, el('br'), el('span', { className: 'src' }, `根拠: ${r.source.title}`))),
+    el('p', {}, '「—」は、面材の耐力壁がその向きに付くので、小径の検討を要しない向きです。有効細長比は、どの向きでも確かめます。' + (c.storeys.flat().some((x) => x.is_outer === false) ? '(内部)は、外壁に面しない柱です。外壁の重さを除いた荷重 Wni で確かめます。' : '')),
+    ...[1, 0].flatMap((i) => (c.storeys[i]!.length ? [table([`${i + 1}階の柱`, '位置', 'l [mm]', c.method === 'formula' ? '必要な小径 [mm]' : '負担する床面積 [m²]', '断面', '方向', '有効細長比', '判定', c.method === 'formula' ? '柱の小径 [mm]' : '負担できる床面積 [m²]', '判定'],
+      c.storeys[i]!.flatMap((x) => x.checks.map((k) => [
+        x.column, x.at.join(' ') + (x.is_outer === false ? '(内部)' : ''), down(x.length), x.required === null ? areaUp(x.load_area!) : up(x.required),
+        x.section.id, k.direction.toUpperCase(), up(k.slenderness), verdict(k.is_stocky),
+        k.is_enough === null ? '—' : k.allowable === null ? down(k.size) : areaDown(k.allowable), verdict(k.is_enough)]))), el('br')] : [])),
+  ];
+}
+
 /** 四分割法の行。平面図で上から、左から並べ、壁率比と判定は2行に1つ書く */
 function balanceRows(b: Balance): (string | Node)[][] {
   const order: (0 | 1)[] = b.direction === 'x' ? [1, 0] : [0, 1];
@@ -296,8 +338,10 @@ function drawResult() {
   const nodes: Node[] = [
     el('h2', { className: short ? 'ng' : 'ok' }, short ? `壁量が足りません(${short})` : '壁量は足りています'),
     ...(unbalanced ? [el('h2', { className: 'ng' }, `壁の配置が偏っています(${unbalanced})`)] : []),
-    el('p', {}, '確かめたのは壁量、壁の配置(四分割法)と、柱頭・柱脚の接合部だけです。柱の小径や基礎は計算していません。'),
+    el('p', {}, `確かめたのは壁量、壁の配置(四分割法)${w.columns ? '、柱の小径' : ''}と、柱頭・柱脚の接合部だけです。${w.columns ? '' : '柱の小径は、入力に column_size がないので計算していません。'}基礎は計算していません。`),
     ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
+    ...(w.columns ? [el('p', { id: 'columns', className: w.columns.ok ? 'ok' : 'ng' }, w.columns.ok ? '柱の小径は足りています。'
+      : '柱の小径が足りないか、確かめられない柱があります。下の「柱の小径」を見てください。')] : []),
     loadAggregation(),
     reportSetup(),
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
@@ -309,19 +353,18 @@ function drawResult() {
     ...(w.surface_loads.length ? [el('details', { id: 'surface-loads', open: open.has('surface-loads') },
       el('summary', {}, '面ごとの荷重'), table(['面', '固定荷重', '積載(地震用)', '地震力に入れる重さ [kN/m²]'], loadRows()), ...sharedChoices())] : []),
     el('h3', {}, '必要壁量の計算過程'),
-    ...[...w.steps.map((s) => ({ s, part: '' })), ...w.balance_steps.map((s) => ({ s, part: '平屋建ての部分 ' }))].map(({ s, part }) => el('details', { id: `step-${s.id}`, open: open.has(`step-${s.id}`) },
-      el('summary', {}, part + (s.storey ? `${s.storey}階 ` : '') + s.title, el('b', {}, s.result)),
-      el('p', {}, s.formula, el('br'), `= ${s.substitution}`),
-      el('p', { className: 'src' }, `根拠: ${s.source.title}${s.source.unverified ? `(未確認: ${s.source.unverified})` : ''}`))),
+    ...w.steps.map((s) => stepDetails(s, `step-${s.id}`, open)),
+    ...w.balance_steps.map((s) => stepDetails(s, `step-${s.id}`, open, '平屋建ての部分 ')),
     el('h3', {}, '存在壁量'),
     table(['符号', '仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier.toFixed(2)])), el('br'),
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
       r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),
     ...jointTables(w.joints),
+    ...(w.columns ? columnTables(w.columns, open) : []),
     ...enclosure(),
     el('h3', {}, '前提と、確かめていないこと'),
-    el('ul', {}, ...[...w.assumptions, ...w.joints.assumptions].map((a) => el('li', {}, a))),
+    el('ul', {}, ...[...w.assumptions, ...w.joints.assumptions, ...(w.columns?.assumptions ?? [])].map((a) => el('li', {}, a))),
   ];
   box.replaceChildren(...nodes);
 }

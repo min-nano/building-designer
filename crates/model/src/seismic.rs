@@ -53,12 +53,14 @@ pub struct DeadLoad {
     pub weight: KnPerM2,
 }
 
-/// 室の用途ごとに決まる積載。床用、架構用の値とは別に、地震用の値を持つ
+/// 室の用途ごとに決まる積載。構造計算の対象ごとに違う値を持つ
 #[derive(Debug, Clone, Serialize)]
 pub struct LiveLoad {
     pub id: String,
     /// 地震用
     pub seismic: KnPerM2,
+    /// 架構用(大ばり、柱、基礎の計算に使う値)。柱の小径の検討に要る
+    pub frame: Option<KnPerM2>,
 }
 
 /// 長方形と仮定するときの、部位の面積あたりの重さ。建物全体で1つずつ。記号は国土交通省の補足資料に合わせる
@@ -84,8 +86,10 @@ pub struct RectangleWeights {
     pub inner_wall: KnPerM2,
     /// G4 床の自重(床面積)
     pub floor: KnPerM2,
-    /// P1 積載(床面積)
+    /// P1 積載(床面積)。地震用
     pub live: KnPerM2,
+    /// 架構用の積載(床面積)。柱の小径の検討に要る
+    pub frame_live: Option<KnPerM2>,
 }
 
 /// 内壁の重さが表す階高 m。ほかの階高では比例させる
@@ -153,7 +157,8 @@ impl ActualLoads {
         };
         let live = live.map_or_else(Vec::new, |t| {
             t.rows(&mut Default::default(), |id, l| {
-                Some(LiveLoad { id: id.to_string(), seismic: l.weight("seismic")? })
+                let (seismic, frame) = (l.weight("seismic"), l.optional_weight("frame"));
+                Some(LiveLoad { id: id.to_string(), seismic: seismic?, frame })
             })
         });
         t.finish();
@@ -173,6 +178,7 @@ impl RectangleWeights {
         let (roof, solar, ceiling_insulation) = (v("roof"), v("solar"), v("ceiling_insulation"));
         let (outer_wall, wall_insulation, window) = (v("outer_wall"), v("wall_insulation"), v("window"));
         let (inner_wall, floor, live) = (v("inner_wall"), v("floor"), v("live"));
+        let frame_live = t.optional_weight("frame_live");
         t.finish();
         Some(Self {
             roof_area_ratio: roof_area_ratio?,
@@ -186,6 +192,7 @@ impl RectangleWeights {
             inner_wall: inner_wall?,
             floor: floor?,
             live: live?,
+            frame_live,
         })
     }
 }

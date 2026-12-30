@@ -47,6 +47,22 @@ impl SectionShape {
         }
     }
 
+    /// 断面積 mm²
+    pub fn area(self) -> f64 {
+        match self {
+            Self::Rectangle { width, depth } => width.0 * depth.0,
+            Self::Circle { diameter } => std::f64::consts::PI / 4.0 * diameter.0 * diameter.0,
+        }
+    }
+
+    /// 幅の向きと、せいの向きにたわむときの断面二次半径 mm
+    pub fn radii_of_gyration(self) -> [f64; 2] {
+        match self {
+            Self::Rectangle { width, depth } => [width, depth].map(|v| v.0 / 12f64.sqrt()),
+            Self::Circle { diameter } => [diameter.0 / 4.0; 2],
+        }
+    }
+
     /// 材軸まわりに 90 度回した形
     pub(crate) fn turned(self) -> Self {
         match self {

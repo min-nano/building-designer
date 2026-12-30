@@ -196,3 +196,19 @@ fn tells_which_path_failed() {
     assert_eq!(o.code, 2);
     assert!(o.err.contains("out.ifc: "), "{}", o.err);
 }
+
+#[test]
+fn calc_tells_when_the_columns_are_too_thin() {
+    let o = run(&["calc", SAMPLE]);
+    assert!(o.code == 0 && o.out.contains("柱の小径は、すべての柱で足りています"), "{}", o.out);
+    // 壁量が足りていても、柱が細ければ NG
+    let formula = edited("thin-columns", |t| t.replace("method = \"buckling\"", "method = \"formula\""));
+    let o = run(&["calc", &formula]);
+    assert!(o.code == 1 && o.out.contains("柱の小径が足りないか"), "{}", o.out);
+    let without = edited("no-column-method", |t| {
+        let (head, rest) = t.split_once("[column_size]").unwrap();
+        format!("{head}{}", &rest[rest.find("# 木材").unwrap()..])
+    });
+    let o = run(&["calc", &without]);
+    assert!(o.code == 0 && o.out.contains("column_size がないので計算していません"), "{}", o.out);
+}
