@@ -1018,6 +1018,25 @@ fn a_partition_jutting_into_another_storey_is_warned_about() {
     for top in [(SECOND, 0.), (SECOND, -5.), (SECOND, 1e-9), (SECOND, 10.5), (ROOF, 0.)] {
         assert!(warned((FIRST, 0.), top).is_empty(), "{top:?}");
     }
+    let of = |outline: &[Corner]| {
+        let a = plain().gable().face("P1", PARTITION, outline).analyze();
+        assert!(a.stops.is_empty(), "{:?}", a.stops);
+        a.warnings.into_iter().map(|w| w.message).collect::<Vec<_>>()
+    };
+    // 上端が斜めなら、いちばん高い所の突き出しで比べる
+    let slanted =
+        |z: f64| of(&[(1., 3., FIRST, 0.), (5., 3., FIRST, 0.), (5., 3., SECOND, z), (1., 3., SECOND, 0.)]);
+    let w = slanted(8.);
+    assert!(w.len() == 1 && w[0].contains("2Fへ 8.0 mm だけ"), "{w:?}");
+    assert!(slanted(15.).is_empty() && slanted(900.).is_empty());
+    // 2階にも続く壁の、1階だけの部分の上端
+    let stepped = |z: f64| {
+        let low = [(1., 3., FIRST, 0.), (5., 3., FIRST, 0.), (5., 3., SECOND, z), (3., 3., SECOND, z)];
+        of(&[&low[..], &[(3., 3., ROOF, 0.), (1., 3., ROOF, 0.)]].concat())
+    };
+    let w = stepped(5.);
+    assert!(w.len() == 1 && w[0].contains("2Fへ 5.0 mm だけ"), "{w:?}");
+    assert!(stepped(0.).is_empty() && stepped(20.).is_empty());
 }
 
 /// 屋根や軒天を二重に書いても、軒天の足りない帯は見つける
