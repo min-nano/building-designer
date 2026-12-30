@@ -60,6 +60,15 @@ fn json(o: &Outcome) -> serde_json::Value {
     serde_json::from_str(&o.out).unwrap()
 }
 
+/// 3階建てでは、接合部を計算していない理由を示し、確かめたことに入れない
+#[test]
+fn calc_tells_that_joints_of_three_storeys_are_not_checked() {
+    let o = run(&["calc", concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sample-three-storeys")]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.out.contains("接合部は計算していません") && !o.out.contains("告示の表から"), "{}", o.out);
+    assert!(o.out.contains("確かめたのは壁量、壁の配置だけです。"), "{}", o.out);
+}
+
 #[test]
 fn check_reports_mistakes_with_their_lines() {
     let o = run(&["check", SAMPLE]);
@@ -207,6 +216,24 @@ fn tells_which_path_failed() {
     let o = run(&["export", "ifc", SAMPLE, "-o", dir.join("ない/out.ifc").to_str().unwrap()]);
     assert_eq!(o.code, 2);
     assert!(o.err.contains("out.ifc: "), "{}", o.err);
+}
+
+/// 同じ面を二重に書いた物件は、警告を標準エラーに出し、計算は続ける
+#[test]
+fn a_face_written_twice_is_a_warning() {
+    let dir = edited("twice", |t| {
+        let row = t.lines().find(|l| l.starts_with("A1 = ")).unwrap();
+        t.replace(row, &format!("{row}\n{}", row.replace("A1 = ", "E99 = ")))
+    });
+    let is_warned = |o: &Outcome| {
+        o.err.starts_with("警告: project.toml:") && o.err.contains("surfaces.A1: 面 E99 と、同じ所で重なって")
+    };
+    let o = run(&["check", &dir]);
+    assert!(o.code == 0 && o.out.contains("警告があります") && is_warned(&o), "{} {}", o.out, o.err);
+    let o = run(&["calc", &dir]);
+    assert!(o.code < 2 && !o.out.contains("警告") && is_warned(&o), "{} {}", o.out, o.err);
+    let o = run(&["check", &dir, "--json"]);
+    assert_eq!(json(&o)["warnings"][0]["item"], "surfaces.A1");
 }
 
 #[test]

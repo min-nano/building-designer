@@ -28,7 +28,7 @@ use crate::typeset::{self, text};
 use bd_model::shape::placement;
 use bd_model::units::Mm;
 use bd_model::wall::{Paper, Placement, Shape, WallElement};
-use bd_model::{Building, Direction, EPS_MM, LineWidth, Point, SectionShape, Side, Wall};
+use bd_model::{Building, Direction, LineWidth, Point, SectionShape, Side, Wall, round_off};
 use bd_wood::{Balance, Judgement, MultiplierGroup, Segment, WallLine, WallQuantity, ceil_text, floor_text};
 use std::fmt::{Result, Write};
 
@@ -348,8 +348,9 @@ fn held(b: &Building, storey: usize, of: fn(&Point) -> f64) -> Vec<f64> {
 
 /// 位置を、重なりを除いて小さい順に並べる
 fn in_order(mut all: Vec<f64>) -> Vec<f64> {
+    let eps = round_off(all.iter().copied());
     all.sort_by(f64::total_cmp);
-    all.dedup_by(|a, b| (*a - *b).abs() < EPS_MM);
+    all.dedup_by(|a, b| (*a - *b).abs() <= eps);
     all
 }
 
@@ -852,8 +853,7 @@ impl Plane {
             c.bubble(center, diameter, label)?;
         }
         // 通り芯にない柱と壁の端にも、基準線と同じように反対側まで補助線を引く。こちらは寸法線で止める
-        let off =
-            |grid: &[bd_model::GridLine], v: f64| grid.iter().all(|g| (g.position.0 - v).abs() >= EPS_MM);
+        let off = |grid: &[bd_model::GridLine], v: f64| grid.iter().all(|g| (g.position.0 - v).abs() > b.eps);
         for at in dims_x.held.iter().filter(|x| off(&b.grid_x, **x)) {
             let x = left + (at - x0) * k;
             c.guide((x, top - OVERRUN), (x, top + height + dims_x.reach(*at)), GRID, labels)?;

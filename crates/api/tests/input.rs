@@ -329,7 +329,7 @@ fn wrong_loads() {
         ("outer_wall = 0.60", "outer_wall = 600", "outer_wall", "範囲外"),
         ("\"瓦屋根\" = 0.74", "\"瓦屋根\" = 740", "瓦屋根", "範囲外"),
         ("\"外壁\" = 0.67", "\"外壁\" = { weight = 0.67 }", "外壁", "数値"),
-        ("\"瓦屋根\" = 0.74", "\"瓦屋根\" = \"0.74\"", "瓦屋根", "数値"),
+        ("\"瓦屋根\" = 0.74", "\"瓦屋根\" = \"0.74 kN\"", "瓦屋根", "数値"),
     ] {
         // 重さは集計の仕方ごとの表にあるので、先に書いた表の1か所だけを書き換える
         let mut f = sample();
@@ -412,12 +412,28 @@ fn wrong_grids() {
         ("x = { X1 = 0 }", "2本以上"),
         ("x = 0", "表("),
         (r#"x = { X1 = 0, X2 = 910, X3 = 1820, X4 = 2730, X5 = 3640, " " = 4550 }"#, "空の名前"),
+        ("x = { X1 = 0, X2 = 910, X3 = 1820, X4 = 2730, X5 = 3640, X6 = 3640 }", "違う位置"),
+        ("x = { X1 = 0, X2 = 910, X3 = 1820, X4 = 2730, X5 = 3640, X6 = 3000 }", "小さい順"),
     ] {
         let a = analyze(&edited("frame.toml", x, to));
         let found = a.diagnostics.iter().find(|d| d.message.contains(message));
         let found = found.unwrap_or_else(|| panic!("{to} {:?}", a.diagnostics));
         assert_eq!((found.file.as_str(), found.line), ("frame.toml", 3));
         assert!(a.building.is_none());
+    }
+}
+
+/// 近すぎる通り芯は、書き誤りかもしれないと知らせるだけで、計算は続ける
+#[test]
+fn grid_lines_close_together_are_warned_about() {
+    for (at, warned) in [("3640.5", Some("0.5 mm")), ("3649.9", Some("9.9 mm")), ("3650", None)] {
+        let a = analyze(&edited("frame.toml", "X5 = 3640", &format!("X5 = 3640, X6 = {at}")));
+        assert!(a.wall_quantity.is_some(), "{:?} {:?}", a.diagnostics, a.stops);
+        assert_eq!(a.warnings.len(), usize::from(warned.is_some()), "{at} {:?}", a.warnings);
+        for (w, width) in a.warnings.iter().zip(warned) {
+            assert_eq!((w.item.as_str(), w.file.as_str(), w.line), ("grid.x.X6", "frame.toml", 3));
+            assert!(w.message.contains("X5 と X6 の間") && w.message.contains(width), "{}", w.message);
+        }
     }
 }
 
@@ -540,4 +556,70 @@ fn a_thickness_is_asked_only_where_a_face_has_a_finish() {
         "floor-2.toml",
         "surfaces.F2.thickness がありません",
     );
+}
+
+/// 引用符と注記の外にある数を、`write` で書き換える
+fn rewrite_numbers(text: &str, write: impl Fn(&str) -> String) -> (String, usize) {
+    let mut count = 0;
+    let mut line = |line: &str| {
+        let mut out = String::new();
+        let mut rest = line;
+        while let Some(c) = rest.chars().next() {
+            let is_start = out.is_empty() || out.ends_with([' ', '[', ',', '=']);
+            let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-').unwrap_or(rest.len());
+            let step = if c == '#' {
+                rest.len()
+            } else if c == '"' {
+                rest[1..].find('"').unwrap() + 2
+            } else if is_start && end > 0 && rest[end..].chars().next().is_none_or(|c| " ,]}".contains(c)) {
+                out += &write(&rest[..end]);
+                rest = &rest[end..];
+                count += 1;
+                continue;
+            } else {
+                c.len_utf8()
+            };
+            out += &rest[..step];
+            rest = &rest[step..];
+        }
+        out + "\n"
+    };
+    let out = text.lines().map(&mut line).collect();
+    (out, count)
+}
+
+/// 数値を書く所にはどこでも、式を書ける。値が同じなら結果も同じになる
+#[test]
+fn every_number_can_be_a_formula() {
+    let plain = serde_json::to_string(&analyze(&sample()).wall_quantity).unwrap();
+    let mut f = sample();
+    let mut count = 0;
+    for text in f.values_mut() {
+        let (new, n) = rewrite_numbers(text, |n| format!("\"({n}) * 2 / 2 + 0\""));
+        // 形式の番号は、量ではないので式にしない
+        *text = new.replace("format = \"(1) * 2 / 2 + 0\"", "format = 1");
+        count += n;
+    }
+    assert!(count > 100, "{count}");
+    let a = analyze(&f);
+    assert!(a.diagnostics.is_empty() && a.stops.is_empty(), "{:?} {:?}", a.diagnostics, a.stops);
+    let numbers = serde_json::to_string(&a.wall_quantity).unwrap();
+    assert_eq!(numbers, plain);
+}
+
+#[test]
+fn wrong_formulas() {
+    let height = "height = 7.2 ";
+    for (to, message) in [
+        ("height = \"7.2/0\" ", "\"1820/3\" のように"),
+        ("height = \"7.2 m\" ", "\"1820/3\" のように"),
+        ("height = \"\" ", "\"1820/3\" のように"),
+        ("height = 21.6/3 ", "引用符で囲みます"),
+        ("height = \"7.2*1000\" ", "範囲外"),
+    ] {
+        one(&edited("project.toml", height, to), "project.toml", "height", message);
+    }
+    // 式と関係のない書き誤りには、式の書き方を案内しない
+    let a = analyze(&edited("project.toml", height, "height = 7.2.1 # 1/3 "));
+    assert!(!a.diagnostics[0].message.contains("引用符"), "{:?}", a.diagnostics);
 }

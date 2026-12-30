@@ -99,3 +99,20 @@ fn wrong_foundations() {
         assert!(d[0].message.contains(message), "{to} {d:?}");
     }
 }
+
+/// 3階建ての見本に、基礎を書き足したもの
+fn three_storeys(kind: &str) -> bd_api::Analysis {
+    let mut f = common::read("sample-three-storeys");
+    let t = f.get_mut("project.toml").unwrap();
+    t.push_str(&format!("\n[foundation]\ntype = \"{kind}\"\nlong_term_bearing_capacity = 50\n"));
+    analyze(&f)
+}
+
+#[test]
+fn three_storeys_take_a_mat_but_not_a_strip() {
+    let w = three_storeys("べた基礎").wall_quantity.unwrap();
+    assert!(w.foundation.as_ref().unwrap().ok);
+    assert_eq!(w.checked(), "壁量、壁の配置と、基礎の仕様");
+    let a = three_storeys("布基礎");
+    assert!(a.wall_quantity.is_none() && a.stops[0].message.contains("3階建ての布基礎"), "{:?}", a.stops);
+}

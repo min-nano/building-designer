@@ -21,6 +21,8 @@ export interface Source { title: string; checked_on: string; unverified: string 
 export interface Step {
   /** 階ごとに同じ式で求める段の、階(1から)。題名には階が入らない */
   storey: number | null;
+  /** 建物より階数の少ない側端部分に使う段の、みなす階数 */
+  as_storeys: number | null;
   id: string; title: string; formula: string; substitution: string; value: number; result: string; source: Source;
 }
 /** 使った壁の仕様 */
@@ -60,7 +62,7 @@ export interface Columns {
 /** 平面の端から 1/4 の側端部分 */
 export interface BalanceSide {
   /** 端に一番近い通りの名前を借りた呼び方。X1側 など */
-  name: string; area: number; is_one_storey: boolean; per_area: number; required: number;
+  name: string; area: number; as_storeys: number | null; per_area: number; required: number;
 }
 /** 値の組は sides の順 */
 export interface BalanceCheck {
@@ -78,10 +80,10 @@ export interface ColumnJoint {
   checks: { direction: 'x' | 'y'; n: number }[]; n: number; head: Connection | null; foot: Connection | null; is_foot_undecided: boolean;
 }
 /** N値計算法で求めた、柱頭と柱脚の接合部 */
-export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: Stop[]; unresolved: { columns: string[]; at: [string, string] }[]; sources: Source[]; assumptions: string[]; ok: boolean }
+export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: Stop[]; /** 計算できない建物なら、その理由 */ unsupported: string | null; unresolved: { columns: string[]; at: [string, string] }[]; sources: Source[]; assumptions: string[]; ok: boolean }
 export interface WallQuantity {
   balances: Balance[]; balance_steps: Step[];
-  steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
+  steps: Step[]; surface_loads: SurfaceLoad[]; walls: WallRow[][]; segments: Segment[][]; specs: WallSpec[]; lines: WallLine[][]; judgements: Judgement[];
   /** 柱の小径の求め方が入力に書かれていなければ null */
   columns: Columns | null;
   sources: Source[]; uncounted: string[]; assumptions: string[]; joints: Joints; foundation: FoundationCheck | null; ok: boolean;
@@ -133,6 +135,8 @@ export interface Building {
 }
 export interface Analysis {
   version: string; input_hash: string; files: string[]; diagnostics: Diagnostic[]; stops: Stop[];
+  /** 計算を止めない注意 */
+  warnings: Stop[];
   /** [report] が書かれた場所。なければ null */
   report_place: { file: string; path: string[] } | null;
   /** 重さの集計の仕方が書かれた場所 */

@@ -42,7 +42,7 @@ fn sample_matches_hand_calculation() {
         for side in &x.sides {
             near(side.area.0, 0.91 * 3.64);
             near(side.required.0, required);
-            assert!(!side.is_one_storey);
+            assert_eq!(side.as_storeys, None);
         }
         assert_eq!(x.checks.len(), 1);
         is(&x.checks[0], sufficiency, ratio);
@@ -111,14 +111,17 @@ fn a_wall_on_the_quarter_line_is_counted_and_reported() {
     // 455 と、長さ 91 cm × 倍率 2.0
     near(on, 455.0 + 182.0);
     assert!(is_told);
-    let (off, is_told) = of(&build(1.0));
+    let (off, is_told) = of(&build(0.0001));
     near(off, 455.0);
     assert!(!is_told);
 }
 
 /// 2階が X1 から `x` mm まで載る、1階が 3.64 m 角の建物。残りは下屋
 fn partly_upstairs(x: f64) -> Files {
-    let mut f = sample();
+    partly_upstairs_in(sample(), x)
+}
+
+fn partly_upstairs_in(mut f: Files, x: f64) -> Files {
     let whole = r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#;
     // 平面の `from` を、X1 から x の位置へ動かす
     let moved = |from: &str, level: &str| {
@@ -152,9 +155,16 @@ fn partly_upstairs(x: f64) -> Files {
 /// 2階が少しでもかかる側端部分は、平屋とみなさない
 #[test]
 fn a_side_is_one_storey_only_without_any_floor_upstairs() {
-    for (x, one_storey) in [(2000.0, true), (2730.5, true), (2780.0, false)] {
+    for (x, one_storey) in [
+        (2000.0, true),
+        (2729.0, true),
+        (2730.0, true),
+        (2730.000001, false),
+        (2730.25, false),
+        (2780.0, false),
+    ] {
         let w = ok(&partly_upstairs(x));
-        let sides = |d| balance(&w, 1, d).sides.each_ref().map(|s| s.is_one_storey);
+        let sides = |d| balance(&w, 1, d).sides.each_ref().map(|s| s.as_storeys == Some(1));
         assert_eq!(sides(Direction::Y), [false, one_storey], "{x}");
         assert_eq!(sides(Direction::X), [false, false], "{x}");
         assert_eq!(w.balance_steps.len(), if one_storey { 6 } else { 0 }, "{x}");
@@ -185,4 +195,32 @@ fn a_side_without_a_floor_is_ng_with_a_reason() {
     assert_eq!([x.sides[0].area.0, x.sides[0].required.0].map(|v| v.to_string()), ["0", "0"]);
     assert_eq!((x.checks[0].sufficiency[0], x.checks[0].ratio), (None, None));
     assert!(w.assumptions.iter().any(|a| a.starts_with("2階 X1側 の側端部分には床がなく")));
+}
+
+/// 小数の寸法で 1/4 の線の位置に計算機の端数が出ても、線の上の壁と階は、線の上にあると判定する
+#[test]
+fn round_off_of_decimal_dimensions_is_ignored() {
+    // X1 と、通りの間隔を小数にする。どちらも計算機では正確に表せないので、X4 と 1/4 の線の位置に端数が出る
+    let mut rounded = 0;
+    for (first, pitch) in [(2988.3, 895.3), (2988.5, 913.1), (1047.8, 910.1), (-3942.7, 910.1), (0.1, 910.1)]
+    {
+        // 入力に書くとおりの、小数第1位までの値
+        let tenth = |v: f64| (v * 10.0).round() / 10.0;
+        let mut f = sample();
+        let t = f.get_mut("frame.toml").unwrap();
+        for (label, i) in [("X1", 0.0), ("X2", 1.0), ("X3", 2.0), ("X4", 3.0), ("X5", 4.0)] {
+            let from = format!("{label} = {}", i * 910.0);
+            assert_eq!(t.matches(&from).count(), 1, "{from}");
+            *t = t.replace(&from, &format!("{label} = {}", tenth(first + i * pitch)));
+        }
+        let f = partly_upstairs_in(f, tenth(3.0 * pitch));
+        let a = analyze(&f);
+        let w = a.wall_quantity.unwrap_or_else(|| panic!("{first}: {:?} {:?}", a.diagnostics, a.stops));
+        let x = balance(&w, 1, Direction::Y);
+        // 端数の分だけ、2階が線を越えて見える建物
+        let upstairs = &a.building.unwrap().enclosure.unwrap().storeys[1].indoor;
+        rounded += i32::from(upstairs.iter().flatten().any(|p| x.sides[1].half.depth(*p) > 0.0));
+        assert_eq!(x.sides[1].as_storeys, Some(1), "{first}");
+    }
+    assert!(rounded > 0, "端数の出る寸法を1つも試していない");
 }

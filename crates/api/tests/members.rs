@@ -282,9 +282,9 @@ fn a_wall_needs_height_below_the_beam() {
     assert!(messages(&low("A", 200.0)).is_empty());
 }
 
-/// 3階建てでは、通し柱が何階までかを区別できる。壁量計算は対応していないと知らせる
+/// 3階建てでは、通し柱が何階までかを区別できる。この入力には3階の面がないので、壁量計算は止まる
 #[test]
-fn three_storeys_are_read_but_not_calculated() {
+fn through_columns_are_told_apart_in_three_storeys() {
     let mut f = sample();
     let p = f.get_mut("project.toml").unwrap();
     *p = p.replace("height = 7.2 ", "height = 10.2 ");
@@ -308,7 +308,7 @@ fn three_storeys_are_read_but_not_calculated() {
     assert_eq!(heights(&a, "members.C1")[1], 6022.0 - 180.0);
     assert_eq!(heights(&a, "members.C2")[1], 8800.0);
     assert!(a.wall_quantity.is_none());
-    assert!(a.stops[0].message.contains("3階建て"), "{:?}", a.stops);
+    assert!(a.stops[0].message.contains("3F の小屋梁面がありません"), "{:?}", a.stops);
 }
 
 /// 見本の1階のファイルに書き足した線材の、軸の両端
@@ -392,4 +392,17 @@ fn an_inclined_column_is_drawn_at_its_lowest_point_of_the_storey() {
     assert_eq!(on(0), (910.0, [120.0, 90.0]));
     let (x, _) = on(1);
     assert!((x - (910.0 + 1820.0 * 2800.0 / 5500.0)).abs() < 1e-9);
+}
+
+/// 斜めの梁の線の上の位置は割り切れない(ここでは 910/3)。計算機の端数だけの違いなら、柱は梁の下で止まる
+#[test]
+fn a_column_stops_under_a_diagonal_beam() {
+    let beam = r#"G9 = { role = "床小梁", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y4", "2F梁"], alignment = "top", section = "120x240" }"#;
+    for (offset, depth) in [("\"910/3\"", 240.0), ("303.333", 0.0), ("304", 0.0)] {
+        let column = format!(
+            r#"P1 = {{ role = "柱", from = ["X2", "Y2", "1F土台"], to = ["X2", "Y2", "2F梁"], offset = [{offset}, 0, 0], section = "120x120" }}"#
+        );
+        let f = with(&format!("{beam}\n{column}"), "");
+        assert_eq!(heights(&analyze(&f), "members.P1"), [TOPS[0], TOPS[1] - depth], "{offset}");
+    }
 }

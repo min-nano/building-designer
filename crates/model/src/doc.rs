@@ -93,6 +93,15 @@ pub fn used_files(files: &Files) -> Vec<String> {
     Docs::read(files).order.iter().map(|s| s.to_string()).collect()
 }
 
+/// 行の値に、引用符で囲まない式があるか。数字のすぐ後に演算の記号があれば、式とみなす
+fn has_bare_formula(line: &str) -> bool {
+    let value = line.split_once('=').map_or(line, |(_, value)| value);
+    let bare: String = value.split('"').step_by(2).collect::<Vec<_>>().join("\"");
+    let bare: Vec<char> =
+        bare.split('#').next().unwrap_or("").chars().filter(|c| !c.is_whitespace()).collect();
+    bare.windows(2).any(|w| w[0].is_ascii_digit() && "+-*/".contains(w[1]))
+}
+
 impl<'a> Docs<'a> {
     pub fn read(files: &'a Files) -> Self {
         let mut out = Docs {
@@ -118,7 +127,14 @@ impl<'a> Docs<'a> {
                 }
                 Err(e) => {
                     let first = e.message().lines().next().unwrap_or("").to_string();
-                    out.error(file, doc.line(e.span()), format!("TOML として読めません: {first}"));
+                    let line = doc.line(e.span());
+                    let is_formula = text.lines().nth(line - 1).is_some_and(has_bare_formula);
+                    let hint = if is_formula {
+                        "。式は \"1820/3\" のように引用符で囲みます"
+                    } else {
+                        ""
+                    };
+                    out.error(file, line, format!("TOML として読めません: {first}{hint}"));
                 }
             }
             out.order.push(file);

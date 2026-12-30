@@ -1,10 +1,9 @@
 //! 壁の配置の検討(四分割法)。階と方向ごとに、両端 1/4 の側端部分の壁量充足率と壁率比を求める。
 
-use crate::seismic::one_storey;
+use crate::seismic::as_lower;
 use crate::{MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label};
-use bd_model::envelope::GAP;
 use bd_model::units::{Mm, SquareMeter, WallCm};
-use bd_model::{Area, Building, Direction, EPS_MM, GridLine, Half, Point, Rectangle, Region, Source};
+use bd_model::{Area, Building, Direction, GridLine, Half, Point, Rectangle, Region, Source};
 use serde::Serialize;
 
 /// 側端部分の取り方と、壁率比の判定の根拠。令和7年告示第976号までを反映した法令集の条文で、第四に改正がないことを確かめた
@@ -20,9 +19,6 @@ pub const UNCAPPED: Source =
 /// 壁率比の下限
 const LEAST_RATIO: f64 = 0.5;
 
-/// 平面の外まで十分に届く長さ mm
-const FAR: f64 = 1e7;
-
 /// 側端部分1つ
 #[derive(Debug, Clone, Serialize)]
 pub struct BalanceSide {
@@ -30,11 +26,14 @@ pub struct BalanceSide {
     pub name: String,
     /// 端から 1/4 の線と、この部分のある側
     pub half: Half,
+    /// 計算機の端数とみなす差 mm。[`Building::gap`]
+    #[serde(skip)]
+    gap: f64,
     /// 床のある範囲を分けた長方形。平面図で上から、左から
     pub parts: Vec<Rectangle>,
     pub area: SquareMeter,
-    /// 上に2階がないので、平屋の必要壁量を使うか
-    pub is_one_storey: bool,
+    /// 建物より低いので、何階建ての必要壁量を使うか。建物全体と同じ階数なら None
+    pub as_storeys: Option<usize>,
     /// 単位面積あたりの必要壁量 cm/m²
     pub per_area: f64,
     pub required: WallCm,
@@ -45,7 +44,7 @@ pub struct BalanceSide {
 impl BalanceSide {
     /// 線の位置(壁に直交する向き)が、この側端部分にあるか
     pub fn holds(&self, position: Mm) -> bool {
-        holds(&self.half, position)
+        holds(&self.half, position, self.gap)
     }
 }
 
@@ -94,27 +93,27 @@ fn halves(b: &Building, storey: usize, direction: Direction) -> [Half; 2] {
 }
 
 /// 側端部分の呼び方。`ends` は屋内の範囲の両端。その端に一番近い通りの名前を借りる。両側で同じ通りになるときだけ、通りからのずれも書いて見分ける
-fn side_names(grid: &[GridLine], ends: [f64; 2]) -> [String; 2] {
+fn side_names(grid: &[GridLine], ends: [f64; 2], eps: f64) -> [String; 2] {
     let away = |v: f64| move |g: &&GridLine| (g.position.0 - v).abs();
     let nearest = ends.map(|v| {
         let line = grid.iter().min_by(|a, b| away(v)(a).total_cmp(&away(v)(b)));
         line.map_or("", |g| g.label.as_str())
     });
     if nearest[0] == nearest[1] {
-        return ends.map(|v| format!("{}側", line_label(grid, Mm(v))));
+        return ends.map(|v| format!("{}側", line_label(grid, Mm(v), eps)));
     }
     nearest.map(|t| format!("{t}側"))
 }
 
-/// 平面の片側を覆う多角形
-fn cover(half: &Half) -> Vec<Point> {
-    let square = [(-FAR, -FAR), (FAR, -FAR), (FAR, FAR), (-FAR, FAR)].map(|(x, y)| Point::new(x, y));
+/// 平面の片側を覆う多角形。`far` は、どの座標よりも小さくない長さ mm
+fn cover(half: &Half, far: f64) -> Vec<Point> {
+    let square = [(-far, -far), (far, -far), (far, far), (-far, far)].map(|(x, y)| Point::new(x, y));
     half.clip(&square)
 }
 
 /// 線の位置(壁に直交する向き)が、側端部分にあるか。1/4 の線の上も入れる
-fn holds(half: &Half, position: Mm) -> bool {
-    half.depth(Point { x: position, y: position }) > -EPS_MM
+fn holds(half: &Half, position: Mm, eps: f64) -> bool {
+    half.depth(Point { x: position, y: position }) >= -eps
 }
 
 /// 告示の判定。側端部分ごとの必要壁量と存在壁量の組は、同じ順
@@ -156,15 +155,16 @@ fn uncapped(s: &Segment) -> f64 {
     if s.sum > MAX_MULTIPLIER + TOLERANCE { s.sum } else { s.multiplier }
 }
 
-/// 階と方向ごとの検討と、平屋とみなした側端部分の必要壁量の段。`whole` は建物全体の必要壁量の段
+/// 階と方向ごとの検討と、建物より階数の少ない側端部分の必要壁量の段。`whole` は建物全体の必要壁量の段
 pub(crate) fn balances(
     b: &Building,
     whole: &[Step],
-    segments: &[Vec<Segment>; 2],
-    lines: &[Vec<WallLine>; 2],
+    segments: &[Vec<Segment>],
+    lines: &[Vec<WallLine>],
 ) -> (Vec<Balance>, Vec<Step>) {
     let mut out = Vec::new();
-    for storey in [0, 1] {
+    let count = b.storeys.len();
+    for storey in 0..count {
         let parts = b.enclosure.iter().flat_map(|e| &e.storeys[storey].floor_parts);
         let corners: Vec<[Point; 4]> = parts.map(Rectangle::corners).collect();
         let floor: Region = corners.iter().map(<[Point; 4]>::as_slice).collect();
@@ -175,27 +175,33 @@ pub(crate) fn balances(
             let [low, high] = halves.map(|h| h.at.0);
             let quarter = (high - low) / 2.0;
             let grid = if direction == Direction::Y { &b.grid_x } else { &b.grid_y };
-            let names = side_names(grid, [low - quarter, high + quarter]);
+            let names = side_names(grid, [low - quarter, high + quarter], b.gap());
             let sides = [0, 1].map(|i| {
                 let (half, name) = (halves[i], names[i].clone());
-                let cover = cover(&half);
+                let cover = cover(&half, b.farthest());
                 let within: Region = [cover.as_slice()].into_iter().collect();
                 let parts = Area::of([&floor, &within], |[a, b]| a && b).rectangles();
                 // 床がないときに、負の 0 にしない
                 let area = SquareMeter(parts.iter().fold(0.0, |sum, r| sum + r.area().0));
-                // 2階の外壁の、数 mm のずれの分は、2階がかかっているとみなさない
-                let upstairs = Area::of([&b.indoor(1), &within], |[a, b]| a && b).rectangles();
-                let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > GAP);
-                let is_one_storey = storey == 0 && !upstairs.iter().any(is_wide);
-                let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position);
+                // 屋内の範囲の縁は、外皮の判定で出る端数の分だけずれる
+                let gap = b.gap();
+                // 一番上の階で決め、間の階がここにかかるかは問わない
+                let is_over = |i: &usize| {
+                    let found = b.enclosure.iter().flat_map(|e| &e.storeys[*i].indoor);
+                    found.flatten().any(|p| half.depth(*p) > gap)
+                };
+                let storeys = (storey + 1..count).rev().find(is_over).unwrap_or(storey) + 1;
+                let as_storeys = Some(storeys).filter(|n| *n < count);
+                let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position, b.gap());
                 let lines =
                     lines[storey].iter().filter(here).map(|l| (l.label.clone(), l.quantity)).collect();
                 BalanceSide {
                     name,
                     half,
+                    gap,
                     parts,
                     area,
-                    is_one_storey,
+                    as_storeys,
                     per_area,
                     required: WallCm(per_area * area.0),
                     lines,
@@ -205,20 +211,23 @@ pub(crate) fn balances(
         }
     }
     let mut steps = Vec::new();
-    let lean_to = |s: &&mut BalanceSide| s.is_one_storey && s.area.0 > 0.0;
-    let mut lean_to = out.iter_mut().flat_map(|x| &mut x.sides).filter(lean_to).peekable();
-    if lean_to.peek().is_some() {
-        let (per_area, found) = one_storey(b, whole);
-        steps = found;
-        for side in lean_to {
-            side.per_area = per_area;
-            side.required = WallCm(per_area * side.area.0);
+    for storeys in (1..count).rev() {
+        let sides = out.iter_mut().flat_map(|x| x.sides.iter_mut().map(|s| (x.storey, s)));
+        let mut sides = sides.filter(|(_, s)| s.as_storeys == Some(storeys) && s.area.0 > 0.0).peekable();
+        if sides.peek().is_some() {
+            let (per_area, found) = as_lower(b, storeys, whole);
+            steps.extend(found);
+            for (storey, side) in sides {
+                side.per_area = per_area[storey - 1];
+                side.required = WallCm(side.per_area * side.area.0);
+            }
         }
     }
     for x in &mut out {
         let (direction, all) = (x.direction, &segments[x.storey - 1]);
-        let here =
-            |half: Half| all.iter().filter(move |s| s.direction == direction && holds(&half, s.position));
+        let here = |half: Half| {
+            all.iter().filter(move |s| s.direction == direction && holds(&half, s.position, b.gap()))
+        };
         let halves = x.sides.each_ref().map(|s| s.half);
         let required = x.sides.each_ref().map(|s| s.required);
         let is_over = |half: &Half| here(*half).any(|s| uncapped(s) > s.multiplier + TOLERANCE);
@@ -234,13 +243,23 @@ pub(crate) fn balances(
 }
 
 /// 検討の前提
-pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::FloorArea; 2]) -> Vec<String> {
-    let mut v = vec!["壁の配置(四分割法)の側端部分は、各階の床の高さでの屋内の範囲(吹抜けを含む)の両端から 1/4 の範囲です。必要壁量は地震力に対するもので、風圧力は見込みません。上に2階が少しでもかかる側端部分には、2階建ての1階の値を使います。偏心率を計算して確かめる方法には対応していません。".to_string()];
+pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::FloorArea]) -> Vec<String> {
+    // 3階建てでは、2階までの側端部分と、1階だけの側端部分がある
+    let is_three = b.storeys.len() > 2;
+    let (upper, below) = if is_three { ("3階", "その階") } else { ("2階", "1階") };
+    let lower = if is_three {
+        "間の2階がかからなくても同じです(この扱いは明文が見つからない、独自の解釈です)。3階がかからない側端部分は、上にある階だけの建物とみなします。"
+    } else {
+        ""
+    };
+    let mut v = vec![format!(
+        "壁の配置(四分割法)の側端部分は、各階の床の高さでの屋内の範囲(吹抜けを含む)の両端から 1/4 の範囲です。必要壁量は地震力に対するもので、風圧力は見込みません。上に{upper}が少しでもかかる側端部分には、{upper}建ての{below}の値を使います。{lower}偏心率を計算して確かめる方法には対応していません。"
+    )];
     let mut on_line = Vec::new();
     for x in balances {
         for side in &x.sides {
             let is_on = |w: &&bd_model::Wall| {
-                w.direction == x.direction && (w.span().1 - side.half.at.0).abs() <= EPS_MM
+                w.direction == x.direction && (w.span().1 - side.half.at.0).abs() <= b.gap()
             };
             on_line.extend(b.storey_walls(x.storey - 1).filter(is_on).map(|w| w.id.clone()));
         }
@@ -261,15 +280,26 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::Fl
             empty.join("、")
         ));
     }
-    if areas.iter().any(crate::FloorArea::has_rest) {
-        v.push("側端部分の床面積には、面と面の細いすき間の分を入れていません。".into());
-    }
+    v.extend(rest_note(areas));
     v
+}
+
+/// 長方形に分けた残りがあるときの前提
+fn rest_note(areas: &[crate::FloorArea]) -> Option<String> {
+    let has_rest = areas.iter().any(crate::FloorArea::has_rest);
+    has_rest.then(|| "側端部分の床面積には、面と面の細いすき間の分を入れていません。".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remainder_of_the_floor_area_is_told() {
+        let area = |rest| crate::FloorArea { rest: SquareMeter(rest), ..Default::default() };
+        assert_eq!(rest_note(&[area(0.0), area(1e-9)]), None);
+        assert!(rest_note(&[area(0.0), area(0.0121)]).is_some_and(|t| t.contains("細いすき間")));
+    }
 
     fn judge(required: [f64; 2], existing: [f64; 2]) -> BalanceCheck {
         check(required.map(WallCm), existing.map(WallCm), false)
@@ -298,8 +328,8 @@ mod tests {
     fn sides_borrow_the_nearest_grid_line() {
         let line = |label: &str, v| GridLine { label: label.into(), position: Mm(v) };
         let grid = [line("い", 0.0), line("ろ", 3640.0)];
-        assert_eq!(side_names(&grid, [-100.0, 3000.0]), ["い側", "ろ側"]);
-        assert_eq!(side_names(&grid, [0.0, 1500.0]), ["い側", "い+1500側"]);
+        assert_eq!(side_names(&grid, [-100.0, 3000.0], 1e-9), ["い側", "ろ側"]);
+        assert_eq!(side_names(&grid, [0.0, 1500.0], 1e-9), ["い側", "い+1500側"]);
     }
 
     #[test]

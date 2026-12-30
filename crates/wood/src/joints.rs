@@ -6,7 +6,7 @@ use crate::{Stop, TOLERANCE, WallRow, is_round, line_label};
 use bd_model::shape::placement;
 use bd_model::wall::{Brace, BraceClass};
 use bd_model::{
-    Alignment, BraceFoot, Building, Direction, EPS_MM, Member, MemberRole, Point, Region, Source, Wall,
+    Alignment, BraceFoot, Building, Direction, Member, MemberRole, Point, Region, Source, Wall, on_segment,
 };
 use serde::Serialize;
 use std::fmt::Write;
@@ -192,6 +192,8 @@ pub struct Joints {
     /// 1階、2階の、耐力壁の付く柱と、耐力壁の付く2階の柱を受ける1階の柱
     pub columns: [Vec<ColumnJoint>; 2],
     pub undecided: Vec<Undecided>,
+    /// 計算できない建物なら、その理由。このとき、ほかの欄は空
+    pub unsupported: Option<&'static str>,
     /// undecided のために `columns` に入れなかった1階の柱
     pub unresolved: Vec<Unresolved>,
     pub sources: Vec<Source>,
@@ -249,28 +251,23 @@ fn beams(b: &Building, layer: usize) -> impl Iterator<Item = (&Member, f64)> {
             let rise = if m.alignment == Alignment::Center { m.size()[1].0 / 2.0 } else { 0.0 };
             (m, m.from.height.z.0 + rise)
         })
-        .filter(move |(_, top)| low.0 - EPS_MM < *top && *top < high.0 + EPS_MM)
+        .filter(move |(_, top)| low.0 - b.eps < *top && *top < high.0 + b.eps)
 }
 
 /// 位置 `p` を通る、層の横架材の下端と天端の高さ mm
 fn beams_at(b: &Building, layer: usize, p: Point) -> impl Iterator<Item = [f64; 2]> {
-    let is_on = move |m: &Member| {
-        let [(ax, ay), (bx, by)] = [m.from.at, m.to.at].map(|q| (q.x.0 - p.x.0, q.y.0 - p.y.0));
-        let length = (bx - ax).hypot(by - ay);
-        // 柱の芯が、横架材の両端の間にあり、横架材の線の上にある
-        (ax * by - ay * bx).abs() < EPS_MM * length && ax.hypot(ay) + bx.hypot(by) < length + EPS_MM
-    };
+    let is_on = move |m: &Member| on_segment(p, m.from.at, m.to.at, b.eps);
     beams(b, layer).filter(move |(m, _)| is_on(m)).map(|(m, top)| [top - m.size()[1].0, top])
 }
 
 /// 柱の端が、横架材の下端から天端までの間にあるか
-fn is_within([bottom, top]: [f64; 2], end: f64) -> bool {
-    bottom < end + EPS_MM && top > end - EPS_MM
+fn is_within([bottom, top]: [f64; 2], end: f64, eps: f64) -> bool {
+    bottom < end + eps && top > end - eps
 }
 
 /// `p` に立つ柱の上端 `top` が、層の横架材まで届くか。天端のほか、横架材の下端で止めた柱も届くとみなす
 fn reaches(b: &Building, layer: usize, p: Point, top: f64) -> bool {
-    top > b.layer_range(layer)[0].0 - EPS_MM || beams_at(b, layer, p).any(|[bottom, _]| bottom < top + EPS_MM)
+    top > b.layer_range(layer)[0].0 - b.eps || beams_at(b, layer, p).any(|[bottom, _]| bottom < top + b.eps)
 }
 
 /// 2階の床の高さが、梁の天端より高い分 mm。床の高さから書いた柱も、その下の梁に載るとみなす幅
@@ -278,7 +275,7 @@ fn floor_rise(b: &Building) -> f64 {
     let layer = &b.layers[b.storeys[0].upper_layer];
     let Some(floor) = &layer.floor_level else { return 0.0 };
     // 代表の高さ beam_level は設計者がずらせるので、実際の天端のうち、床のすぐ下のものから測る
-    let tops = layer.levels.iter().map(|i| b.levels[*i].z.0).filter(|top| *top < floor.z.0 + EPS_MM);
+    let tops = layer.levels.iter().map(|i| b.levels[*i].z.0).filter(|top| *top < floor.z.0 + b.eps);
     tops.reduce(f64::max).map_or(0.0, |top| (floor.z.0 - top).max(0.0))
 }
 
@@ -286,11 +283,11 @@ fn floor_rise(b: &Building) -> f64 {
 fn seat(b: &Building, upper: &Post) -> f64 {
     let foot = upper.foot();
     let beams: Vec<[f64; 2]> = beams_at(b, b.storeys[0].upper_layer, upper.position).collect();
-    if beams.iter().any(|beam| is_within(*beam, foot)) {
+    if beams.iter().any(|beam| is_within(*beam, foot, b.eps)) {
         return foot;
     }
     let below = beams.iter().map(|[_, top]| *top);
-    let below = below.filter(|top| *top < foot && foot - top < floor_rise(b) + EPS_MM);
+    let below = below.filter(|top| *top < foot && foot - top < floor_rise(b) + b.eps);
     below.reduce(f64::max).unwrap_or(foot)
 }
 
@@ -298,11 +295,11 @@ fn seat(b: &Building, upper: &Post) -> f64 {
 /// 途中で終わる束や、段差の低い側の高さで終わる柱は、支えない
 fn carries(b: &Building, lower: &Post, upper: &Post) -> bool {
     let foot = seat(b, upper);
-    let reach = upper.foot() - floor_rise(b) - EPS_MM;
+    let reach = upper.foot() - floor_rise(b) - b.eps;
     let mut under =
-        beams_at(b, b.storeys[0].upper_layer, upper.position).filter(|beam| is_within(*beam, foot));
-    lower.position.same(upper.position)
-        && lower.risen.is_some_and(|top| top > reach || under.any(|[bottom, _]| bottom < top + EPS_MM))
+        beams_at(b, b.storeys[0].upper_layer, upper.position).filter(|beam| is_within(*beam, foot, b.eps));
+    lower.position.same(upper.position, b.eps)
+        && lower.risen.is_some_and(|top| top > reach || under.any(|[bottom, _]| bottom < top + b.eps))
 }
 
 fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
@@ -310,31 +307,35 @@ fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
     let other: Vec<&str> = b.storey_columns(1 - storey).map(|m| m.id.as_str()).collect();
     // 1階の下から、上下に切れ目なく続く柱をたどる
     let risen = |p: Point| {
-        let mut here: Vec<[f64; 2]> =
-            b.storey_columns(0).filter(|m| m.from.at.same(p)).map(|m| m.range().map(|z| z.0)).collect();
+        let mut here: Vec<[f64; 2]> = b
+            .storey_columns(0)
+            .filter(|m| m.from.at.same(p, b.eps))
+            .map(|m| m.range().map(|z| z.0))
+            .collect();
         here.sort_by(|a, b| a[0].total_cmp(&b[0]));
         // 床の上や高い基礎から立つ柱も数える。階の半分より上から始まるものは、2階の柱の下端とみなす
         let [ground, beam] =
             [b.layer_range(b.storeys[0].lower_layer)[1], b.layer_range(b.storeys[0].upper_layer)[0]];
         let ground = (ground.0 + beam.0) / 2.0;
         here.iter().fold(None, |high: Option<f64>, [foot, top]| {
-            let is_joined = *foot < high.unwrap_or(ground) + EPS_MM;
+            let is_joined = *foot < high.unwrap_or(ground) + b.eps;
             if is_joined { Some(high.map_or(*top, |v| v.max(*top))) } else { high }
         })
     };
     // 2階の梁の中から立ち上がる柱は、1階にわたっていても、通し柱ではない
-    let starts_above =
-        |m: &Member| beams_at(b, b.storeys[0].upper_layer, m.from.at).any(|x| is_within(x, m.range()[0].0));
+    let starts_above = |m: &Member| {
+        beams_at(b, b.storeys[0].upper_layer, m.from.at).any(|x| is_within(x, m.range()[0].0, b.eps))
+    };
     let mut out: Vec<Post> = Vec::new();
     // 下端が梁の中に入った2階の柱を、1階の柱に数えない
     for m in b.storey_columns(storey).filter(|m| storey == 1 || risen(m.from.at).is_some()) {
-        let i = out.iter().position(|p| p.position.same(m.from.at)).unwrap_or_else(|| {
+        let i = out.iter().position(|p| p.position.same(m.from.at, b.eps)).unwrap_or_else(|| {
             // 2階の張り出しを支える屋外の柱は、まわりに1階の屋内がないので、支える2階で決める
             let is_outdoor = !around(&indoor, m.from.at).contains(&true);
             let is_corner = is_corner(if is_outdoor { &above } else { &indoor }, m.from.at);
             out.push(Post {
                 position: m.from.at,
-                at: [line_label(&b.grid_x, m.from.at.x), line_label(&b.grid_y, m.from.at.y)],
+                at: [line_label(&b.grid_x, m.from.at.x, b.eps), line_label(&b.grid_y, m.from.at.y, b.eps)],
                 members: Vec::new(),
                 is_through: false,
                 risen: risen(m.from.at),
@@ -345,7 +346,7 @@ fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
         out[i].members.push(m);
         // 上の階の途中で終わる柱は、通し柱にしない
         out[i].is_through |= other.contains(&m.id.as_str())
-            && out[i].risen.is_some_and(|top| top > m.range()[1].0 - EPS_MM)
+            && out[i].risen.is_some_and(|top| top > m.range()[1].0 - b.eps)
             && !starts_above(m)
             && reaches(b, b.storeys[1].upper_layer, m.from.at, m.range()[1].0);
     }
@@ -383,17 +384,17 @@ fn term(b: &Building, walls: &[(&Wall, &WallRow)], post: &Post, direction: Direc
     let mut height: Option<f64> = None;
     for (w, row) in walls.iter().filter(|(w, _)| w.direction == direction) {
         let ([start, end], line) = w.span();
-        if (line - across).abs() >= EPS_MM {
+        if (line - across).abs() > b.eps {
             continue;
         }
         // 途中の柱では、同じ壁が両側に付く
         let is_beside =
-            [start < along - EPS_MM && along < end + EPS_MM, start < along + EPS_MM && along < end - EPS_MM];
+            [start < along - b.eps && along < end + b.eps, start < along + b.eps && along < end - b.eps];
         for (side, _) in sides.iter_mut().zip(is_beside).filter(|(_, is)| *is) {
             side.multiplier += row.multiplier;
             side.walls.push(w.id.clone());
             let brace = b.wall_spec(&w.spec).and_then(|s| s.element.brace());
-            side.brace = brace.map(|x| (x.class, brace_end(x, w, post.position))).or(side.brace);
+            side.brace = brace.map(|x| (x.class, brace_end(x, w, post.position, b.eps))).or(side.brace);
             // 段差のある所で両側の高さが違えば、高い方による
             let h = placement(b, w).storey_height;
             height = Some(height.map_or(h, |v| v.max(h)));
@@ -402,7 +403,7 @@ fn term(b: &Building, walls: &[(&Wall, &WallRow)], post: &Post, direction: Direc
     let correction = correction(sides[0].brace, sides[1].brace);
     // 負の値で押さえの効果を増やさない
     let a = ((sides[0].multiplier - sides[1].multiplier).abs() + correction).max(0.0);
-    let height_ratio = height.filter(|h| *h > TALL + EPS_MM).map_or(1.0, |h| h / STANDARD_HEIGHT);
+    let height_ratio = height.filter(|h| *h > TALL + b.eps).map_or(1.0, |h| h / STANDARD_HEIGHT);
     let b = if post.is_corner { 0.8 } else { 0.5 };
     Term {
         columns: post.ids(),
@@ -417,13 +418,13 @@ fn term(b: &Building, walls: &[(&Wall, &WallRow)], post: &Post, direction: Direc
     }
 }
 
-fn brace_end(brace: Brace, w: &Wall, at: Point) -> End {
+fn brace_end(brace: Brace, w: &Wall, at: Point, eps: f64) -> End {
     let foot = match w.foot {
         Some(BraceFoot::From) if !brace.is_crossed => w.from,
         Some(BraceFoot::To) if !brace.is_crossed => w.to,
         _ => return End::Both,
     };
-    if foot.same(at) { End::Foot } else { End::Top }
+    if foot.same(at, eps) { End::Foot } else { End::Top }
 }
 
 /// 筋かいの補正値(表3-14)。左右を入れ替えても同じ
@@ -464,29 +465,30 @@ fn correction(left: Option<(BraceClass, End)>, right: Option<(BraceClass, End)>)
 /// 天端の高さが違う梁は、つながっていないとみなす
 fn supports(b: &Building, posts: &[Post], upper: &Post, direction: Direction) -> [Option<usize>; 2] {
     let (along, across) = split(direction, upper.position);
+    let eps = b.eps;
     // 梁の両端の位置と、下端と天端の高さ
     let on_line: Vec<([f64; 2], [f64; 2])> = beams(b, b.storeys[0].upper_layer)
         .filter_map(|(m, top)| {
             let ((a, p), (b, q)) = (split(direction, m.from.at), split(direction, m.to.at));
-            let is_on = (p - across).abs() < EPS_MM && (q - across).abs() < EPS_MM;
+            let is_on = (p - across).abs() <= eps && (q - across).abs() <= eps;
             is_on.then_some(([a.min(b), a.max(b)], [top - m.size()[1].0, top]))
         })
         .collect();
     // 柱の下端が載る梁の天端
     let foot = seat(b, upper);
     let holds = |([a, b], beam): &&([f64; 2], [f64; 2])| {
-        *a < along + EPS_MM && *b > along - EPS_MM && is_within(*beam, foot)
+        *a < along + eps && *b > along - eps && is_within(*beam, foot, eps)
     };
     let tops = on_line.iter().filter(holds).map(|(_, [_, top])| *top);
     let Some(level) = tops.min_by(|a, b| (a - foot).abs().total_cmp(&(b - foot).abs())) else {
         return [None, None];
     };
-    let level: Vec<_> = on_line.into_iter().filter(|(_, [_, top])| (top - level).abs() < EPS_MM).collect();
+    let level: Vec<_> = on_line.into_iter().filter(|(_, [_, top])| (top - level).abs() <= b.eps).collect();
     let beams: Vec<[f64; 2]> = level.iter().map(|(ends, _)| *ends).collect();
     // 梁が切れ目なく届く範囲
     let mut reach = [along, along];
     loop {
-        let touching = beams.iter().filter(|[a, b]| *a < reach[1] + EPS_MM && *b > reach[0] - EPS_MM);
+        let touching = beams.iter().filter(|[a, b]| *a < reach[1] + eps && *b > reach[0] - eps);
         let next = touching.fold(reach, |[low, high], [a, b]| [low.min(*a), high.max(*b)]);
         if next == reach {
             break;
@@ -496,12 +498,12 @@ fn supports(b: &Building, posts: &[Post], upper: &Post, direction: Direction) ->
     // たどる梁の下端まで届く柱だけが、梁を支える
     let on_line = posts.iter().enumerate().filter_map(|(i, p)| {
         let (s, t) = split(direction, p.position);
-        let mut here = level.iter().filter(|([a, b], _)| *a < s + EPS_MM && *b > s - EPS_MM);
-        let is_under = (t - across).abs() < EPS_MM
-            && here.any(|(_, [bottom, _])| p.risen.is_some_and(|top| top > bottom - EPS_MM));
+        let mut here = level.iter().filter(|([a, b], _)| *a < s + eps && *b > s - eps);
+        let is_under = (t - across).abs() <= b.eps
+            && here.any(|(_, [bottom, _])| p.risen.is_some_and(|top| top > bottom - b.eps));
         is_under.then_some((i, s))
     });
-    nearest(on_line.filter(|(_, s)| reach[0] - EPS_MM < *s && *s < reach[1] + EPS_MM), along)
+    nearest(on_line.filter(|(_, s)| reach[0] - b.eps < *s && *s < reach[1] + b.eps), along)
 }
 
 /// 線の上の位置 `along` の両側で、それぞれ一番近い柱の番号
@@ -523,14 +525,28 @@ fn suspects(
     let on_line = posts.iter().enumerate().filter_map(|(i, p)| {
         let (s, t) = split(direction, p.position);
         let is_full = p.risen.is_some_and(|top| reaches(b, b.storeys[0].upper_layer, p.position, top));
-        ((t - across).abs() < EPS_MM && is_full).then_some((i, s))
+        ((t - across).abs() <= b.eps && is_full).then_some((i, s))
     });
     let on_line: Vec<(usize, f64)> = on_line.collect();
-    let under = on_line.iter().find(|(_, s)| (s - along).abs() < EPS_MM).map(|(i, _)| *i);
+    let under = on_line.iter().find(|(_, s)| (s - along).abs() <= b.eps).map(|(i, _)| *i);
     (under, nearest(on_line.into_iter(), along))
 }
 
-pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
+/// 2階建てのほかで、N値を求めない理由
+const TWO_STOREYS_ONLY: &str = "この版のN値計算法は2階建てだけに対応しているので、柱頭・柱脚の接合部は計算していません。3階建てでは、構造計算で求めた引抜き力で、別に検討してください。";
+
+pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>]) -> Joints {
+    if b.storeys.len() != 2 {
+        return Joints {
+            columns: Default::default(),
+            undecided: Vec::new(),
+            unsupported: Some(TWO_STOREYS_ONLY),
+            unresolved: Vec::new(),
+            sources: Vec::new(),
+            assumptions: Vec::new(),
+            ok: false,
+        };
+    }
     let walls = [0, 1].map(|i| b.storey_walls(i).zip(&rows[i]).collect::<Vec<_>>());
     let posts = [0, 1].map(|i| posts(b, i));
     const BOTH: [Direction; 2] = [Direction::X, Direction::Y];
@@ -661,7 +677,7 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
         let Some(joint) = joint else { continue };
         let below = posts[0].iter().position(|o| carries(b, o, p));
         // 届かずに止まる1階の柱が真下にあり、その柱を決められないなら、柱脚も決めない
-        let mut stopped = posts[0].iter().zip(&raised).filter(|(o, _)| o.position.same(p.position));
+        let mut stopped = posts[0].iter().zip(&raised).filter(|(o, _)| o.position.same(p.position, b.eps));
         let below = match below {
             Some(i) => raised[i],
             None if stopped.any(|(_, n)| n.is_none()) => None,
@@ -689,7 +705,15 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>; 2]) -> Joints {
         sources.push(CORRECTION);
     }
     sources.push(CONNECTION);
-    Joints { assumptions: assumptions(b, &columns, &posts), columns, undecided, unresolved, sources, ok }
+    Joints {
+        assumptions: assumptions(b, &columns, &posts),
+        columns,
+        undecided,
+        unsupported: None,
+        unresolved,
+        sources,
+        ok,
+    }
 }
 
 /// 壁の付かない柱なら None。柱頭と柱脚は、この階だけで決めた値にしておく
