@@ -4,7 +4,7 @@ use crate::typeset::{math, text};
 use crate::{plan, storey_items, storey_table, unverified};
 use bd_model::column::ColumnMethod;
 use bd_model::seismic::Weights;
-use bd_model::{Building, Section, SectionShape};
+use bd_model::{Building, Section};
 use bd_wood::{ColumnCheck, Columns, LoadAreas, ceil_text, floor_text, number};
 use std::fmt::{Result, Write};
 
@@ -78,7 +78,7 @@ pub(crate) fn section(s: &mut String, b: &Building, columns: &Columns, scale: u3
     if columns.storeys.iter().any(|c| !c.is_empty()) {
         s.push_str(
             "柱の位置は、図の通りの名前で表します。通りから外れた柱は、手前の通りからのずれ [mm] を付けて、X2+455 のように書きます。\
-             「面材」は、面材の耐力壁がその向きに取り付くので、小径の検討を要しない向きです。有効細長比は、どの向きでも確かめています。\n\n",
+             「—」は、面材の耐力壁がその向きに取り付くので、小径の検討を要しない向きです。有効細長比 λ が 150 以下であることは、どの向きでも確かめています。\n\n",
         );
     }
     sections(s, columns)?;
@@ -134,7 +134,7 @@ fn load_areas(s: &mut String, b: &Building, areas: &[LoadAreas; 2], scale: u32) 
     writeln!(s, "{}", plan::load_area_plans(b, areas, scale, title))
 }
 
-/// 柱に使った断面の名称と、計算に使う値
+/// 柱に使った断面の名称、図、計算に使う値
 fn sections(s: &mut String, columns: &Columns) -> Result {
     let mut used: Vec<&Section> = Vec::new();
     for c in columns.storeys.iter().rev().flatten() {
@@ -145,17 +145,19 @@ fn sections(s: &mut String, columns: &Columns) -> Result {
     if used.is_empty() {
         return Ok(());
     }
-    let table = "#block(breakable: false)[#set text(size: 8pt)\n#table(columns: 5, align: center + horizon, table.header([断面], [形と寸法 X×Y \\[mm\\]], [断面積 A \\[mm²\\]], [X方向の i \\[mm\\]], [Y方向の i \\[mm\\]]),";
+    let scale = plan::section_scale(used.iter().map(|x| x.shape));
+    let table = format!(
+        "#[#set text(size: 8pt)\n#table(columns: 5, align: center + horizon, table.header([断面], [形と寸法 \\[mm\\] S=1/{scale} \\ 横がX方向、縦がY方向], [断面積 A \\ \\[mm²\\]], [X方向の i \\ \\[mm\\]], [Y方向の i \\ \\[mm\\]]),"
+    );
     writeln!(s, "{table}")?;
     for x in used {
-        let form = match x.shape {
-            SectionShape::Rectangle { .. } => "長方形",
-            SectionShape::Circle { .. } => "円",
-        };
         let area = floor_text(x.shape.area(), 0);
         let [along_x, along_y] = x.shape.radii_of_gyration().map(|v| floor_text(v, 2));
-        let name = text(&x.id);
-        writeln!(s, "[#{name}], [{form} {}], [{area}], [{along_x}], [{along_y}],", x.shape.label())?;
+        let (name, figure) = (text(&x.id), plan::section_figure(x.shape, scale));
+        writeln!(
+            s,
+            "[#{name}], table.cell(breakable: false)[#{figure}], [{area}], [{along_x}], [{along_y}],"
+        )?;
     }
     writeln!(s, ")]\n")
 }
@@ -242,9 +244,10 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
         row.push(format!("*{}*", demand.unwrap_or_default()));
         for k in &c.checks {
             row.push(ceil_text(k.slenderness, 1));
-            row.extend(k.allowable.map(|v| floor_text(v.0, 2)));
+            // 面材の耐力壁が付く向きは検討しない。有効細長比だけは確かめ、満たさなければ NG を書く
+            row.extend(k.allowable.map(|v| if k.is_braced { "—".into() } else { floor_text(v.0, 2) }));
             row.push(match (k.ok, k.is_braced) {
-                (true, true) => "OK(面材)".into(),
+                (true, true) => "—".into(),
                 (ok, _) => crate::verdict(ok).into(),
             });
         }

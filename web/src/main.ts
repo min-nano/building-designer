@@ -273,7 +273,7 @@ function columnMethod(now: ColumnMethod): HTMLElement {
 /** 柱の小径 */
 function columnTables(c: Columns, open: Set<string>): Node[] {
   const verdict = (k: Columns['storeys'][0][0]['checks'][0]) =>
-    el('span', { className: k.ok ? 'ok' : 'ng' }, !k.ok ? 'NG' : k.is_braced ? 'OK(面材)' : 'OK');
+    el('span', { className: k.ok ? 'ok' : 'ng' }, !k.ok ? 'NG' : k.is_braced ? '—' : 'OK');
   // 負担する面積は切り上げ、負担できる面積は切り捨てる
   const areaUp = (v: number) => (Math.ceil(v * 100 - 1e-6) / 100).toFixed(2);
   const areaDown = (v: number) => (Math.floor(v * 100 + 1e-6) / 100).toFixed(2);
@@ -283,11 +283,11 @@ function columnTables(c: Columns, open: Set<string>): Node[] {
     ...c.undecided.map((u) => el('p', { className: 'ng' }, `${u.item}: ${u.message}`)),
     ...c.steps.map((s) => stepDetails(s, `column-${s.id}`, open)),
     ...c.rules.map((r) => el('p', {}, `${r.symbol} = ${r.formula}`, el('br'), el('span', { className: 'src' }, `根拠: ${r.source.title}`))),
-    el('p', {}, '「面材」は、面材の耐力壁がその向きに付くので、小径の検討を要しない向きです。' + (c.storeys.flat().some((x) => x.is_outer === false) ? '(内部)は、外壁に面しない柱です。外壁の重さを除いた荷重 Wni で確かめます。' : '')),
+    el('p', {}, '「—」は、面材の耐力壁がその向きに付くので、小径の検討を要しない向きです。有効細長比は、どの向きでも確かめます。' + (c.storeys.flat().some((x) => x.is_outer === false) ? '(内部)は、外壁に面しない柱です。外壁の重さを除いた荷重 Wni で確かめます。' : '')),
     ...[1, 0].flatMap((i) => (c.storeys[i]!.length ? [table([`${i + 1}階の柱`, '位置', 'l [mm]', c.method === 'formula' ? '必要な小径 [mm]' : '負担する床面積 [m²]', '断面', '方向', '有効細長比', ...(c.method === 'formula' ? [] : ['負担できる床面積 [m²]']), '判定'],
       c.storeys[i]!.flatMap((x) => x.checks.map((k) => [
         x.column, x.at.join(' ') + (x.is_outer === false ? '(内部)' : ''), down(x.length), x.required === null ? areaUp(x.load_area!) : up(x.required),
-        x.section.id, k.direction.toUpperCase(), up(k.slenderness), ...(k.allowable === null ? [] : [areaDown(k.allowable)]), verdict(k)]))), el('br')] : [])),
+        x.section.id, k.direction.toUpperCase(), up(k.slenderness), ...(k.allowable === null ? [] : [k.is_braced ? '—' : areaDown(k.allowable)]), verdict(k)]))), el('br')] : [])),
   ];
 }
 

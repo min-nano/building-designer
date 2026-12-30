@@ -925,8 +925,8 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
             .replace("[sections]\n", "[sections]\n\"丸太\" = { shape = \"circle\", diameter = 120 }\n");
         let after = body(&f);
         let posts = |s: &str| s.matches("mm, fill: white, stroke:").count();
-        // 存在壁量の図、四分割法の図、負担する床面積の図、接合部の図に1つずつ
-        assert_eq!(posts(&after), posts(&before) + 4);
+        // 存在壁量の図、四分割法の図、負担する床面積の図、接合部の図、断面の表の図に1つずつ
+        assert_eq!(posts(&after), posts(&before) + 5);
         assert!(before.contains("対角線入りの四角が柱") && after.contains("対角線入りの四角と丸が柱"));
         let (_, warnings) = typeset::typeset(after).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -1284,7 +1284,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         assert_eq!(s.matches("\"1.71\"").count(), 4, "{s}");
         assert!(s.contains("どの柱も外周の柱") && !s.contains("濃い茶色"));
         // どの柱も同じなので、断面、材料、区分が続き、組版のときに1つに結合される
-        let row = "((\"120x120\", \"すぎ無等級 17.7\", \"外周\",), ([#\"X1 Y3\"], [2620], [*2.42*], [75.7], [7.53], [OK], [75.7], [7.53], [OK(面材)],)),\n";
+        let row = "((\"120x120\", \"すぎ無等級 17.7\", \"外周\",), ([#\"X1 Y3\"], [2620], [*2.42*], [75.7], [7.53], [OK], [75.7], [—], [—],)),\n";
         assert!(s.contains(row), "{s}");
         // 部材の id は図にないので書かない
         assert!(!s.contains("C5") && !s.contains("NG"));
@@ -1319,8 +1319,9 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         assert!(before.contains("確かめられない所が 1 か所あります"));
         assert!(
             before.contains("P\" + std.sub")
-                && s.contains("[#\"平\"], [長方形 105×150], [15750], [30.31], [43.30]")
-                && s.contains("[#\"丸\"], [円 φ150], [17671], [37.50], [37.50]")
+                && s.contains("[15750], [30.31], [43.30]")
+                && s.contains("\"φ150\"")
+                && s.contains("[17671], [37.50], [37.50]")
         );
         assert!(s.contains("X5 Y2 の柱。木材の名前 material がありません"));
 
