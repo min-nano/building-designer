@@ -11,8 +11,8 @@ const INNER: &str = "#ead9c0";
 /// 図と図の間 mm
 const GAP: f64 = 8.0;
 /// 面積の文字を動かす刻みと、限度 mm
-const STEP: f64 = 0.5;
-const FAR: i32 = 16;
+const STEP: f64 = 0.25;
+const FAR: i32 = 32;
 
 /// 1階と2階の図。用紙に収まれば横に並べ、収まらなければ1つずつ分ける。`title` は階の番号から図の題名を作る
 pub fn load_area_plans(
@@ -56,13 +56,23 @@ fn draw(
         .collect();
     let posts: Vec<Rect> = columns.iter().map(|(p, _, size)| Rect::around(*p, *size)).collect();
     let lines: Vec<[At; 2]> = areas.lines.iter().map(|l| l.map(|p| plane.at(p))).collect();
+    // 文字を避ける線。柱どうしの境と、外壁の線
+    let walls = areas.boundary.iter().map(|l| l.map(|p| plane.at(p)));
+    let avoid: Vec<[At; 2]> = lines.iter().copied().chain(walls).collect();
     let labels: Vec<Label> = areas
         .cells
         .iter()
         .map(|c| {
             let t = ceil_text(c.area.0, 2);
-            let size = [typeset::width(LABEL_TEXT, false, &t) + SLACK, LABEL];
-            (place(plane.at(c.center), size, &posts, &lines), size, plain(LABEL_TEXT, &t))
+            let own: Vec<Vec<At>> =
+                c.outlines.iter().map(|o| o.iter().map(|p| plane.at(*p)).collect()).collect();
+            // 狭い範囲で線に重なるなら、下限の大きさにする
+            let sizes = [LABEL_TEXT, typeset::MIN_SIZE].map(|pt| {
+                let size = [typeset::width(pt, false, &t), LABEL * pt / LABEL_TEXT];
+                (place(plane.at(c.center), size, &own, &posts, &avoid), size[0], pt)
+            });
+            let ((_, center), width, pt) = if sizes[1].0.0 < sizes[0].0.0 { sizes[1] } else { sizes[0] };
+            (center, [width + SLACK, LABEL], plain(pt, &t))
         })
         .collect();
     writeln!(s, "box(width: {:.3}mm, height: {:.3}mm, {{", size[0], size[1])?;
@@ -89,17 +99,26 @@ fn draw(
     write!(c.s, "}})")
 }
 
-/// 面積の文字の中心。範囲の図心に近く、柱にも境の線にも重ならない所にする
-fn place(center: At, size: [f64; 2], posts: &[Rect], lines: &[[At; 2]]) -> At {
+/// 面積の文字の、柱や線に重なる数と中心。その柱の範囲 `own` の中で、図心に近く、重なりの少ない所にする
+fn place(center: At, size: [f64; 2], own: &[Vec<At>], posts: &[Rect], lines: &[[At; 2]]) -> (usize, At) {
     let steps = (-FAR..=FAR).flat_map(|i| (-FAR..=FAR).map(move |j| [i, j].map(|v| f64::from(v) * STEP)));
-    let places = steps.map(|[dx, dy]| {
-        let at = (center.0 + dx, center.1 + dy);
+    let places = steps.map(|[dx, dy]| (dx.hypot(dy), (center.0 + dx, center.1 + dy)));
+    let places = places.filter(|(_, at)| own.iter().any(|o| is_inside(*at, o))).map(|(far, at)| {
         let here = Rect::around(at, size);
         let hits = posts.iter().filter(|o| here.overlap(o) > 0.0).count()
             + lines.iter().filter(|l| crosses(&here, l)).count();
-        (hits, dx.hypot(dy), at)
+        (hits, far, at)
     });
-    places.min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))).map_or(center, |p| p.2)
+    let best = places.min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    best.map_or((0, center), |p| (p.0, p.2))
+}
+
+/// 点が凸な多角形の中にあるか。縁の上は中とみなす
+fn is_inside(p: At, outline: &[At]) -> bool {
+    let sides = outline.iter().zip(outline.iter().cycle().skip(1));
+    let turns = sides.map(|(a, b)| (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0));
+    let (low, high) = turns.fold((0.0_f64, 0.0_f64), |(low, high), v| (low.min(v), high.max(v)));
+    low == 0.0 || high == 0.0
 }
 
 /// 線分が四角の中を通るか
@@ -132,9 +151,15 @@ mod tests {
         assert!(crosses(&Rect::around((-4.5, 4.5), [1.0, 1.0]), &lines[2]));
         assert!(!crosses(&Rect::around((-8.0, 8.0), [1.0, 1.0]), &lines[2]));
         let size = [5.0, 2.5];
-        let here = Rect::around(place((0.0, 0.0), size, &[post], &lines), size);
-        assert!(here.overlap(&post) == 0.0 && !lines.iter().any(|l| crosses(&here, l)));
-        // 妨げるものがなければ動かさない
-        assert_eq!(place((1.0, 2.0), size, &[], &[]), (1.0, 2.0));
+        let square = |v: f64| vec![vec![(-v, -v), (v, -v), (v, v), (-v, v)]];
+        let (hits, at) = place((0.0, 0.0), size, &square(20.0), &[post], &lines);
+        let here = Rect::around(at, size);
+        assert!(here.overlap(&post) == 0.0 && !lines.iter().any(|l| crosses(&here, l)) && hits == 0);
+        // 妨げるものがなければ動かさない。面積のない範囲では、図心のままにする
+        assert_eq!(place((1.0, 2.0), size, &square(20.0), &[], &[]), (0, (1.0, 2.0)));
+        assert_eq!(place((1.0, 2.0), size, &[], &[post], &[]), (0, (1.0, 2.0)));
+        // 避けきれなくても、その柱の範囲から出さない
+        let (hits, at) = place((0.0, 0.0), size, &square(1.0), &[post], &lines);
+        assert!(hits > 0 && at.0.abs() <= 1.0 && at.1.abs() <= 1.0);
     }
 }

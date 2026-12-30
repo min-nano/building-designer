@@ -91,6 +91,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         title = text(&format!("壁量計算書 {}", b.name)),
         name = text(&b.name),
     )?;
+    s.push_str(columns::MERGED_TABLE);
 
     writeln!(s, "= 判定\n")?;
     let head = if w.judgements.iter().all(|j| j.ok) {
@@ -1282,7 +1283,9 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         // 柱ごとの面積は図に書く。外周の柱だけなので、区分の説明と内部の柱の荷重は出さない
         assert_eq!(s.matches("\"1.71\"").count(), 4, "{s}");
         assert!(s.contains("どの柱も外周の柱") && !s.contains("濃い茶色"));
-        assert!(s.contains("[#\"X1 Y3\"], [#\"120x120\"], [外周], [#\"すぎ無等級\" 17.7], [2620], [*2.42*], [75.7], [7.53], [OK], [75.7], [7.53], [OK(面材)],\n"));
+        // どの柱も同じなので、断面、材料、区分が続き、組版のときに1つに結合される
+        let row = "((\"120x120\", \"すぎ無等級 17.7\", \"外周\",), ([#\"X1 Y3\"], [2620], [*2.42*], [75.7], [7.53], [OK], [75.7], [7.53], [OK(面材)],)),\n";
+        assert!(s.contains(row), "{s}");
         // 部材の id は図にないので書かない
         assert!(!s.contains("C5") && !s.contains("NG"));
         assert!(s.find("*2階*").unwrap() < s.find("*1階*").unwrap());
@@ -1334,7 +1337,13 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         };
         let rows = row("C91", "1F土台", "2F梁") + &row("C92", "2F梁", "RFL") + "\nC29 = ";
         let (_, s) = column_section(&[("\nC29 = ", &rows)]);
-        assert!(s.contains("濃い茶色は内部の柱") && s.contains("#ead9c0") && s.contains("[内部]"));
+        assert!(s.contains("濃い茶色は内部の柱") && s.contains("#ead9c0"));
+        // 内部の柱は外周の柱の後にまとめ、同じ断面と材料は分けない
+        let last =
+            |storey: &str| s.split(storey).nth(1).unwrap().split("\n)]").next().unwrap().lines().last();
+        for storey in ["*2階*", "*1階*"] {
+            assert!(last(storey).unwrap().contains("\"内部\",), ([#\"X3 Y3\"]"), "{s}");
+        }
         assert!(s.contains("[*#\"3594\"*]") && s.contains("[*3.39*]"), "{s}");
 
         // 荷重が決まらなければ、表を書かずに理由だけを書く

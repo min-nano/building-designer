@@ -160,9 +160,48 @@ fn sections(s: &mut String, columns: &Columns) -> Result {
     writeln!(s, ")]\n")
 }
 
-/// 1本を1行に書く。並びは図の左上から順
+/// 断面、材料、区分の順に、同じものを続けて並べた柱。順番は、図の左上から見て初めて現れた順。
+/// 並びの中の1つの組は、左の欄から順に細かく分かれる
+fn grouped(checks: &[ColumnCheck]) -> Vec<&ColumnCheck> {
+    let mut out: Vec<&ColumnCheck> = checks.iter().collect();
+    out.sort_by_cached_key(|c| {
+        let first = |is_same: &dyn Fn(&ColumnCheck) -> bool| checks.iter().position(is_same);
+        (
+            first(&|o| o.section.id == c.section.id),
+            first(&|o| o.material == c.material),
+            first(&|o| o.is_outer == c.is_outer),
+        )
+    });
+    out
+}
+
+/// 左の欄の、同じ値の続く所を結合する表。`rows` は、結合する欄の文字と、ほかの欄の中身の組。
+/// 左の欄が変わる所では、右の欄も分ける。改ページでも分けて、どのページにも値を書く。`id` は表ごとに変える
+pub(crate) const MERGED_TABLE: &str = r#"#let merged-table(id, columns, header, ..rows) = context {
+  let rows = rows.pos()
+  let marks = query(label(id)).map(m => m.location().page())
+  let page(i) = marks.at(i, default: 0)
+  let cells = ()
+  for (i, (keys, rest)) in rows.enumerate() {
+    for (k, name) in keys.enumerate() {
+      let same(j) = page(j) == page(i) and rows.at(j).first().slice(0, k + 1) == keys.slice(0, k + 1)
+      if i > 0 and same(i - 1) { continue }
+      let count = 1
+      while i + count < rows.len() and same(i + count) { count += 1 }
+      cells.push(table.cell(rowspan: count, name))
+    }
+    let (first, ..others) = rest
+    cells.push([#first#metadata(none)#label(id)])
+    cells += others
+  }
+  table(columns: columns, align: center + horizon, header, ..cells)
+}
+"#;
+
+/// 1本を1行に書く。断面、材料、区分は、同じ値の続く所を結合する
 fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
-    let Some(first) = checks.first() else { return Ok(()) };
+    let rows = grouped(checks);
+    let Some(first) = rows.first() else { return Ok(()) };
     // 座屈の理論式だけで使う欄と、柱ごとに床面積を割り振るときだけの欄
     let (is_buckling, is_split) = (first.load_area.is_some(), first.is_outer.is_some());
     let head = |t: &str| {
@@ -171,9 +210,10 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
             if unit.is_empty() { String::new() } else { format!(" \\ #{}", text(&format!("[{unit}"))) };
         format!("[#{}{unit}]", math(name))
     };
-    let mut common = vec!["柱の位置", "断面"];
+    let mut common = vec!["断面"];
+    common.extend(is_buckling.then_some("材料と Fc [N/mm²]"));
     common.extend(is_split.then_some("区分"));
-    common.extend(is_buckling.then_some("木材と Fc [N/mm²]"));
+    common.push("柱の位置");
     common.extend(["l [mm]", if is_buckling { "Ae [m²]" } else { "de [mm]" }]);
     let mut each = vec!["λ"];
     each.extend(is_buckling.then_some("Aa [m²]"));
@@ -183,17 +223,20 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
         ["X方向", "Y方向"].map(|t| format!("table.cell(colspan: {}, {}), ", each.len(), head(t))).concat();
     let low: String = each.iter().chain(&each).map(|t| head(t).replace(" \\ ", " ") + ", ").collect();
     let table = format!(
-        "#block(sticky: true)[*{}階*]\n#[#set text(size: 8pt)\n#table(columns: (..(auto,) * {}, ..(1fr,) * {}), align: center + horizon,",
+        "#block(sticky: true)[*{}階*]\n#[#set text(size: 8pt)\n#merged-table(\"columns-{}\", (..(auto,) * {}, ..(..(auto,) * {}, 1fr) * 2),",
+        storey + 1,
         storey + 1,
         common.len(),
-        2 * each.len()
+        each.len() - 1
     );
     writeln!(s, "{table}")?;
     writeln!(s, "table.header({tall}{wide}{low}),")?;
-    for c in checks {
-        let mut row = vec![format!("#{}", text(&c.at.join(" "))), format!("#{}", text(&c.section.id))];
-        row.extend(c.is_outer.map(|v| if v { "外周" } else { "内部" }.to_string()));
-        row.extend(c.material.as_ref().map(|(name, v)| format!("#{} {}", text(name), number(v.0))));
+    for c in rows {
+        // 結合する欄。どの行を結合するかは、改ページの位置によるので、組版のときに決める
+        let mut keys = vec![text(&c.section.id)];
+        keys.extend(c.material.as_ref().map(|(name, v)| text(&format!("{name} {}", number(v.0)))));
+        keys.extend(c.is_outer.map(|v| text(if v { "外周" } else { "内部" })));
+        let mut row = vec![format!("#{}", text(&c.at.join(" ")))];
         row.push(number(c.length.0));
         let demand = c.load_area.map(|v| ceil_text(v.0, 2)).or(c.required.map(|v| ceil_text(v.0, 1)));
         row.push(format!("*{}*", demand.unwrap_or_default()));
@@ -205,7 +248,7 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
                 (ok, _) => crate::verdict(ok).into(),
             });
         }
-        writeln!(s, "[{}],", row.join("], ["))?;
+        writeln!(s, "(({},), ([{}],)),", keys.join(", "), row.join("], ["))?;
     }
     writeln!(s, ")]\n")
 }
