@@ -680,7 +680,9 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         let [x, y, z] = p.map(|v| v.round() + 0.0);
         format!("X = {x} mm、Y = {y} mm、設計GLからの高さ {z} mm のあたり")
     };
-    for s in found.storeys.iter().filter(|s| s.floor.0 < 1e-4) {
+    // 計算機の端数の分は数えない
+    let sliver = b.sliver().0;
+    for s in found.storeys.iter().filter(|s| s.floor.0 <= sliver) {
         stops.push(match s.leak {
             Some(at) => {
                 // 外皮が1階の床まで囲んでいれば、床のない所から床下を通って屋外に出る
@@ -724,7 +726,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     let mut floors = found.floors.iter().zip(&b.floors).filter(|(_, floor)| floor.role == FloorRole::Floor);
     let is_open = floors.any(|(f, floor)| {
         let is_first = b.layer_of(floor.height) == Some(b.storeys[0].lower_layer);
-        open(f) - if is_first { f.open_below.0 } else { 0.0 } > 1e-4
+        open(f) - if is_first { f.open_below.0 } else { 0.0 } > sliver
     });
     for (id, area) in found.bare.iter().filter(|_| !is_open) {
         let message = format!(
@@ -740,8 +742,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         );
         stops.push((format!("storeys.{}", s.name), message));
     }
-    // 升の面積の和なので、計算機の丸めの分は数えない
-    let some = |area: SquareMeter| area.0 > 1e-4;
+    let some = |area: SquareMeter| area.0 > sliver;
     let size = |area: SquareMeter| format!("{} m²", ceil_text(area.0, 2));
     for (f, floor) in found.floors.iter().zip(&b.floors) {
         let layer = b.layer_of(floor.height);
@@ -775,7 +776,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         }
         if actual && is_floor {
             let live = floor.loads.live.is_some();
-            stops.extend(check_live(f, live).into_iter().map(|message| (on(&f.id), message)));
+            stops.extend(check_live(f, live, sliver).into_iter().map(|message| (on(&f.id), message)));
         }
         // 囲む面に数えるのは、外壁、屋根、屋外床と1階の床だけ。ほかの床の片側だけが屋外なら、外側の面が足りない
         if some(f.open_below) && !is_floor {
@@ -827,8 +828,8 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
 
 /// 実荷重を拾うときに、1階の床より上の面 `f` の積載を決められない理由。`live` は積載を選んでいるか。
 /// 部屋の床と小屋梁面にまたがる面は、使われ方で区切って集計する
-fn check_live(f: &FloorSpace, live: bool) -> Option<String> {
-    let has = |of| Some(f.wide_area(of).0).filter(|a| *a > 1e-4);
+fn check_live(f: &FloorSpace, live: bool, sliver: f64) -> Option<String> {
+    let has = |of| Some(f.wide_area(of).0).filter(|a| *a > sliver);
     match (has(FloorUse::Floor), has(FloorUse::UnderAttic)) {
         (Some(area), _) if !live => Some(format!(
             "2階の床の積載 live_load がありません。2階の部屋の床になる所が {} m² あるので、loads.actual.live の名前を選んで書いてください。下屋の小屋梁面のつもりなら、2階の外壁の位置までにしてください",

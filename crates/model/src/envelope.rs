@@ -24,6 +24,8 @@ struct Near {
     gap: f64,
     /// 平行とみなす、向きの差(単位ベクトルの成分)か勾配の差
     turn: f64,
+    /// 面と床の全体の大きさ mm
+    size: f64,
 }
 
 impl Near {
@@ -38,7 +40,7 @@ impl Near {
         let ends = |o: &'a [Vec3]| (0..o.len()).map(move |i| length(sub(o[i], o[(i + 1) % o.len()])));
         let (shortest, _) = range(outlines.clone().flat_map(ends));
         let turn = eps / shortest.clamp(SHORT, size.max(SHORT));
-        Self { gap: eps.max(turn * size), turn }
+        Self { gap: eps.max(turn * size), turn, size }
     }
     fn of(b: &Building) -> Self {
         let outlines: Vec<Vec<Vec3>> = (b.surfaces.iter().map(Face::corners))
@@ -52,6 +54,11 @@ impl Building {
     /// 面と床の角から決めた平面や線の位置に含まれる、計算機の端数 mm。これより近い位置は同じとみなす
     pub fn gap(&self) -> f64 {
         Near::of(self).gap
+    }
+    /// 端数だけの幅で、建物の端から端まで続くすき間の面積。これより狭い所は、ないものとみなす
+    pub fn sliver(&self) -> SquareMeter {
+        let near = Near::of(self);
+        SquareMeter(near.gap * near.size / 1e6)
     }
 }
 
