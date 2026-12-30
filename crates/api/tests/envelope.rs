@@ -942,6 +942,18 @@ fn a_shifted_copy_of_any_face_only_warns() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // 斜めにずらしても同じ
+    for id in &ids {
+        for by in [[8., 8., 0.], [-8., -8., 4.], [8., -8., 4.]] {
+            let a = copied(house(), id, "Z9", by).analyze();
+            assert!(a.stops.is_empty() && !a.warnings.is_empty(), "{id} {by:?} {:?}", a.stops);
+        }
+    }
+    // 2枚に分けた間仕切壁と同じ所に、1枚の壁をずらして書く
+    let part = |x0: f64, x1: f64, d: f64| upright([x0, 3., x1, 3.], (SECOND, d), (ROOF, d));
+    let h = plain().gable().face("P1", PARTITION, &part(1., 3., 0.)).face("P2", PARTITION, &part(3., 5., 0.));
+    let a = h.face("P3", PARTITION, &part(1., 5., -5.)).analyze();
+    assert!(a.stops.is_empty() && !a.warnings.is_empty(), "{:?}", a.stops);
     // 急な勾配に沿い、下の縁に段のある間仕切壁
     let steep = || {
         let roof = |x: f64| (x - 1.) * 910. * 2.5;
@@ -1006,6 +1018,35 @@ fn a_copy_does_not_hide_a_missing_strip_of_soffit() {
     let end = 5.5 - 15. / 910.;
     let copy = [(0.5, 0.5), (end, 0.5), (end, 3.), (0.5, 3.)].map(|(x, y)| (x, y, slope(y).0, slope(y).1));
     assert_eq!(bare(short().face("R9", "屋根", &copy)), ["surfaces.R1"]);
+    // 切り欠きのある屋根を重ねても、切り欠きの所の軒天の不足は残る
+    let notched = |x0: f64, x1: f64| {
+        let at = [(0.5, 0.5), (x0, 0.5), (x0, 0.8), (x1, 0.8), (x1, 0.5), (5.5, 0.5), (5.5, 3.), (0.5, 3.)];
+        at.map(|(x, y)| (x, y, slope(y).0, slope(y).1))
+    };
+    let bared = || {
+        let h = plain().bare_gable();
+        let mut south = [
+            (0.5, 0.5),
+            (2., 0.5),
+            (2., 0.8),
+            (3., 0.8),
+            (3., 0.5),
+            (5.5, 0.5),
+            (5.5, 3.),
+            (5., 3.),
+            (5., 1.),
+            (1., 1.),
+            (1., 3.),
+            (0.5, 3.),
+        ];
+        let whole = plain().gable();
+        let s2 = whole.faces.lines().find(|l| l.starts_with("S2 ")).unwrap();
+        let h = House { faces: format!("{}{s2}\n", h.faces), ..h };
+        south.reverse();
+        h.face("S1", SOFFIT, &south.map(|(x, y)| (x, y, slope(y).0, slope(y).1)))
+    };
+    assert_eq!(bare(bared()), ["surfaces.R1"]);
+    assert_eq!(bare(bared().face("R9", "屋根", &notched(2., 3.))), ["surfaces.R1"]);
 }
 
 #[test]

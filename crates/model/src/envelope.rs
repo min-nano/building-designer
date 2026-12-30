@@ -16,6 +16,7 @@ use crate::units::{Mm, SquareMeter};
 use crate::{Area, Building, End, Floor, FloorRole, Point, Rectangle, SurfaceLoads, area};
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::f64::consts::SQRT_2;
 
 /// 角から平面、平面から交線、交線から交点と、求めた位置からさらに位置を求める間に端数が増える分の倍率
 const STEPS: f64 = 16.0;
@@ -1095,12 +1096,12 @@ impl Model {
         })
     }
 
-    /// 鉛直な面 `w` の線に沿う位置と高さで表した点が、もう1枚の面の上か、面から [`SLIP`] 未満の所にあるか
+    /// 鉛直な面 `w` の線に沿う位置と高さで表した点が、もう1枚の面の上か、縦にも横にも [`SLIP`] 未満ずらした範囲にあるか
     fn is_beside(&self, w: &Upright, p: &Point, other: &Upright) -> bool {
         let line = &self.wall_lines[other.line];
         let at = self.wall_lines[w.line].point(p.x.0);
         let (s, z) = (line.along(at), p.y.0);
-        let is_on = inside(s, z, &other.outline) || distance(&other.outline, [s, z]) < SLIP;
+        let is_on = inside(s, z, &other.outline) || distance(&other.outline, [s, z]) < SLIP * SQRT_2;
         is_on && line.distance(at).abs() < SLIP
     }
 
@@ -1282,8 +1283,10 @@ impl Model {
                 };
                 let juts = |f: &usize| {
                     let plan = b.surfaces[*f].plan();
+                    // 角は、縦と横の両方のずれの分だけ離れうる。切り欠きのように角だけが縁にある所は、中央で除く
+                    let is_near = |p: &[f64; 2]| distance(&plan, *p) < SLIP * SQRT_2;
                     let corners = &self.cells[space.cell].corners;
-                    !has(*f) && corners.iter().all(|p| distance(&plan, *p) < SLIP)
+                    !has(*f) && distance(&plan, center) < SLIP && corners.iter().all(is_near)
                 };
                 column().any(|k| k != i && is_copy(self.spaces[k].above) && is_closed(k))
                     || copies[face].iter().any(juts)
@@ -1458,12 +1461,13 @@ impl Model {
             let twins: Vec<&Upright> = (self.partitions.iter().enumerate())
                 .filter(|(k, o)| {
                     let is_same = b.surfaces[o.face].role == b.surfaces[w.face].role;
-                    let is_twin = is_same && copies[w.face].contains(&o.face) && !is_out(*k);
-                    is_twin && w.outline.iter().all(|p| self.is_beside(w, p, o))
+                    is_same && copies[w.face].contains(&o.face) && !is_out(*k)
                 })
                 .map(|(_, o)| o)
                 .collect();
-            let is_spare = |at: &Point| twins.iter().any(|o| self.is_beside(w, at, o));
+            let is_near = |at: &Point| twins.iter().any(|o| self.is_beside(w, at, o));
+            let is_twin = w.outline.iter().all(is_near);
+            let is_spare = |at: &Point| is_twin && is_near(at);
             let parts: Vec<Part> = found[k].0.iter().filter(|(at, _)| !is_spare(at)).cloned().collect();
             if total(&parts) > found[k].1 {
                 wrong.push((b.surfaces[w.face].id.clone(), SquareMeter(total(&parts))));
