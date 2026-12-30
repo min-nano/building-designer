@@ -443,3 +443,19 @@ fn a_beam_does_not_silently_beat_a_steep_brace() {
     let w = warned(&rows.concat());
     assert!(w.len() == 1 && w[0].1.contains("どちらが勝つか決まりません"), "{w:?}");
 }
+
+/// 隅の同じ点まで書いた緩い2本は、場所(座標の端数)によらず、勝ち負けが決まらない
+#[test]
+fn gentle_beams_to_the_same_corner_stay_open_wherever_they_are() {
+    for o in [7.7, -21.9, 0.0, 13.3, -4.1] {
+        let c = [o, o, o];
+        for a in [[o, o + 900.0, o + 180.0], [o + 900.0, o + 900.0, o]] {
+            let rows = [
+                row("A", "top", "120x240", c, a),
+                row("B", "center", S, [o - 636.4, o - 600.0, o - 180.0], c),
+            ];
+            let w = warned(&rows.concat());
+            assert!(w.len() == 1 && w[0].1.contains("どちらが勝つか決まりません"), "{o} {a:?}: {w:?}");
+        }
+    }
+}

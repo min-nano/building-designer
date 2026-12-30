@@ -168,18 +168,29 @@ fn reach(m: &Stick, other: &Stick) -> Reach {
     Reach { end, beyond: past(end) }
 }
 
-/// 端 `end` へ向かって進んだときに、相手に入る面と、相手から出る所までの長さ(端から測り、外が正)。
+/// 端へ向かって進んだときの、相手への入り方と抜け方。長さは端から測り、外が正
+struct Passage {
+    /// 相手に入る面
+    enter: Option<Plane>,
+    /// 相手から出る所までの長さ
+    leave: f64,
+    /// 奥の面までの長さ。横に延びる材では、上面や下面へ抜けても、奥の面に届いたことにはしない
+    far: f64,
+}
+
+/// 端 `end` へ向かって進んだときに、相手をどう通るか。
 /// 相手のどの面で切っても重なりはなくなるので、切り落とす量が最も少ない面を、入る面とする。
 /// 材軸だけで選ぶと、せいや高さが違って芯がすれ違うときに、材を縦に裂く面を選ぶことがある
-fn faces(m: &Stick, end: usize, other: &Stick) -> (Option<Plane>, f64) {
+fn passage(m: &Stick, end: usize, other: &Stick, eps: f64) -> Passage {
     let (from, direction) = (m.ends[end], m.outward(end));
     let [w, d] = m.half;
     let corners = [[w, d], [w, -d], [-w, d], [-w, -d]].map(|[x, y]| add(add(from, m.side, x), m.up, y));
     // ちょうど45度は、端数によらず立っている側とする
     let upright = |v: Vec3| v[2].abs() > v[0].hypot(v[1]) * (1.0 - 1e-6);
     let (mut enter, mut exits) = (None::<(f64, Plane, bool)>, Vec::new());
-    // 相手の端の面から入るのは、書いた端より手前のときだけ。ほぼ直交する面は、はるか先で交わる
-    let caps = [0, 1].map(|e| (other.cap(e), 0.0));
+    // 相手の端の面から入るのは、書いた端より手前のときだけ。ほぼ直交する面は、はるか先で交わる。
+    // 隅では2本の端が同じ点にあるので、ちょうど端の所は含めない
+    let caps = [0, 1].map(|e| (other.cap(e), -eps));
     let sides = other.sides().map(|f| (f, f64::INFINITY));
     for (face, limit) in sides.into_iter().chain(caps) {
         let slant = dot(face.normal, direction);
@@ -201,14 +212,12 @@ fn faces(m: &Stick, end: usize, other: &Stick) -> (Option<Plane>, f64) {
             exits.push((t, reached, upright(face.normal)));
         }
     }
-    // 横に延びる材が横の面から入ったら、上面や下面へ抜けても、奥の面に届いたことにはならない
-    let is_across = !upright(direction) && enter.is_some_and(|(_, f, is_side)| is_side && !upright(f.normal));
-    let leave = exits.iter().filter_map(|&(t, reached, is_level)| match (is_across, is_level) {
-        (true, true) => None,
-        (true, false) => Some(reached),
-        _ => Some(t),
-    });
-    (enter.map(|e| e.1), leave.fold(f64::INFINITY, f64::min))
+    let nearest = |it: &mut dyn Iterator<Item = f64>| it.fold(f64::INFINITY, f64::min);
+    let any = nearest(&mut exits.iter().map(|e| e.0));
+    let far = if upright(direction) { any } else { nearest(&mut exits.iter().filter(|e| !e.2).map(|e| e.1)) };
+    // 端の面や、上面や下面から入った材は、相手の横の面とほぼ平行なことがあるので、どの面から出てもよい
+    let is_across = enter.is_some_and(|(_, f, is_side)| is_side && !upright(f.normal));
+    Passage { enter: enter.map(|e| e.1), leave: if is_across { far } else { any }, far }
 }
 
 /// 線材の端の相手
@@ -294,7 +303,7 @@ impl Solver<'_> {
             }
             let face = match meeting {
                 Meeting::Follows(..) => Some(self.sticks[o].cap(other)),
-                _ => faces(&self.sticks[i], end, &self.sticks[o]).0,
+                _ => passage(&self.sticks[i], end, &self.sticks[o], self.eps).enter,
             };
             cuts.extend(face.map(|f| (Cut { face: f.flipped(), by: o }, other_solid)));
         }
@@ -432,7 +441,7 @@ pub fn trim(b: &Building) -> (Vec<Trimmed>, Vec<Note>) {
                 continue;
             }
             // どちらも相手の線まで。相手の奥の面に届いている方が勝つ
-            _ => match (faces(a, x.end, c).1 < eps, faces(c, y.end, a).1 < eps) {
+            _ => match (passage(a, x.end, c, eps).far < eps, passage(c, y.end, a, eps).far < eps) {
                 (true, false) => true,
                 (false, true) => false,
                 _ => {
@@ -444,7 +453,7 @@ pub fn trim(b: &Building) -> (Vec<Trimmed>, Vec<Note>) {
         let ([w, l], [win, lose]) = if is_first { ([i, j], [x, y]) } else { ([j, i], [y, x]) };
         let across = |s: &Stick| s.half[0].hypot(s.half[1]);
         let is_near = win.beyond < across(&s.sticks[w]) + across(&s.sticks[l]);
-        if faces(&s.sticks[w], win.end, &s.sticks[l]).1 > eps {
+        if passage(&s.sticks[w], win.end, &s.sticks[l], eps).leave > eps {
             short.push([w, l]);
         }
         s.meetings[w][win.end].push(Meeting::Wins(l));
