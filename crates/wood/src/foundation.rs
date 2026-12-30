@@ -12,18 +12,18 @@ const AMENDED: &str = "平成12年の本文と、令和7年の改正(コンテ�
 const fn notification(title: &'static str) -> Source {
     Source { title, checked_on: "2026-12-30", unverified: AMENDED }
 }
-const fn order(title: &'static str) -> Source {
-    Source { title, checked_on: "2026-12-30", unverified: "" }
-}
 
 const SELECTION: Source = notification("平12建告1347号 第一第1項");
-const COVER: Source = order("令第79条第1項");
+const COVER: Source = Source { title: "令第79条第1項", checked_on: "2026-12-30", unverified: "" };
 /// 令第79条は、べた基礎の立上り部分を名指ししていない
 const MAT_STEM_COVER: Source = Source {
     unverified: "令第79条には、べた基礎の立上り部分の値が書かれていない。布基礎の立上り部分と同じ値とするのは独自の解釈",
     ..COVER
 };
-const HOOK: Source = order("木造軸組構法の確認申請・審査マニュアル(2024年11月 第3版)118〜119頁");
+const HOOK: Source = Source {
+    title: "木造軸組構法の確認申請・審査マニュアル(2024年11月 第3版)118〜119頁",
+    ..COVER
+};
 
 /// 異形鉄筋の呼び名と公称直径 mm(JIS G 3112)。細い順
 const BARS: [(&str, f64); 3] = [("D10", 9.53), ("D13", 12.7), ("D16", 15.9)];
@@ -315,6 +315,7 @@ mod tests {
                 assert_eq!(found.section.unwrap().base_width, Some(Mm(width)), "{capacity} {storeys}");
             }
         }
+        assert_eq!(strip_width(2, KnPerM2(29.9)), None);
         // 木造の欄にない階数では、近い値で代わりにしない
         assert!(check(Strip, KnPerM2(50.0), 3).unwrap_err().contains("3階建て"));
         assert!(check(Mat, KnPerM2(50.0), 3).unwrap().ok);
