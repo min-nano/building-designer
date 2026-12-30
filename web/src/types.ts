@@ -48,8 +48,8 @@ export interface ColumnCheck {
   column: string; at: [string, string]; section: Section; length: number; material: [string, number] | null; required: number | null;
   /** 負担する床面積 m²。外周の柱かは、床を柱ごとに割り振ったときだけ */
   load_area: number | null; is_outer: boolean | null;
-  /** allowable は負担できる床面積 m²。is_braced なら、面材の耐力壁が付くので、小径の検討を要しない */
-  checks: { direction: 'x' | 'y'; size: number; is_braced: boolean; slenderness: number; allowable: number | null; ok: boolean }[]; ok: boolean;
+  /** allowable は負担できる床面積 m²。is_stocky は有効細長比の判定。is_enough は小径か床面積の判定で、面材の耐力壁が付いて検討を要しない向きでは null */
+  checks: { direction: 'x' | 'y'; size: number; slenderness: number; is_stocky: boolean; allowable: number | null; is_enough: boolean | null; ok: boolean }[]; ok: boolean;
 }
 export type ColumnMethod = 'formula' | 'buckling';
 /** 柱の小径の検討 */

@@ -139,13 +139,13 @@ fn a_column_outside_the_floor_is_told() {
 #[test]
 fn a_board_on_the_wall_frees_only_its_direction() {
     let c = columns(&edited("project.toml", BUCKLING, FORMULA));
-    let braced = |id| find(&c, 1, id).checks.each_ref().map(|k| (k.is_braced, k.ok));
-    assert_eq!(braced("C1"), [(true, true); 2]);
+    let braced = |id| find(&c, 1, id).checks.each_ref().map(|k| k.is_enough);
+    assert_eq!(braced("C1"), [None; 2]);
     // X方向だけに面材が付く柱は、Y方向で足りない
-    assert_eq!(braced("C5"), [(true, true), (false, false)]);
+    assert_eq!(braced("C5"), [None, Some(false)]);
     // 筋かいだけの柱と、筋かいだけの向きは、省かない
-    assert_eq!(braced("C11"), [(false, false); 2]);
-    assert_eq!(braced("C3"), [(true, true), (false, false)]);
+    assert_eq!(braced("C11"), [Some(false); 2]);
+    assert_eq!(braced("C3"), [None, Some(false)]);
     // 面材の途中にある柱にも付く
     let f =
         edited("floor-1.toml", "from = [\"X1\", \"Y3\", \"1F土台\"]", "from = [\"X1\", \"Y2\", \"1F土台\"]");
@@ -156,7 +156,7 @@ fn a_board_on_the_wall_frees_only_its_direction() {
         "W5 = { spec = \"A\", from = [\"X1\", \"Y1\"], to = [\"X1\", \"Y5\"]",
     );
     let f = edited_out(f, "W6 = ");
-    assert!(find(&columns(&f), 1, "C9").checks[1].is_braced);
+    assert!(find(&columns(&f), 1, "C9").checks[1].is_enough.is_none());
 }
 
 /// `start` で始まる行を除く
@@ -199,7 +199,7 @@ fn a_round_column_is_weaker_than_its_square() {
             near(k.size.0, f64::from(diameter), 1e-12);
             near(k.allowable.unwrap().0, area, 1e-9);
             near(k.slenderness, 4.0 * 2620.0 / f64::from(diameter), 1e-12);
-            assert!(!k.is_braced && k.ok == ok, "{diameter}");
+            assert!(k.is_enough == Some(ok) && k.is_stocky && k.ok == ok, "{diameter}");
         }
     }
     // 直径 69 は 151.9 で、面材があっても細長い
@@ -223,7 +223,10 @@ fn slenderness_is_checked_even_behind_a_board() {
     // 60 角は √12×2620/60 = 151.3 で、両方向に面材があっても足りない
     let c = columns(&resized(sample(), r#"to = ["X1", "Y1", "RFL"]"#, &rectangle(60, 120)));
     let x = find(&c, 1, "C1");
-    assert!(x.checks[0].is_braced && !x.checks[0].ok && x.checks[1].ok && !x.ok && !c.ok);
+    assert!(
+        x.checks.iter().all(|k| k.is_enough.is_none()) && !x.checks[0].ok && x.checks[1].ok && !x.ok && !c.ok
+    );
+    assert_eq!(x.checks.each_ref().map(|k| k.is_stocky), [false, true]);
     // 2階は √12×2520/60 = 145.5
     assert!(find(&c, 2, "C1").ok);
 }

@@ -233,20 +233,20 @@ try {
 
   // 柱の小径。求め方を切り替えると、入力のその値だけが変わる
   assert.match(await page.textContent('#columns'), /足りています/);
-  assert.match(await page.textContent('#result'), /C5X2 Y12560\.01\.71120x120X74\.0——/);
+  assert.match(await page.textContent('#result'), /C5X2 Y12560\.01\.71120x120X74\.0OK——/);
   assert.equal(await page.inputValue('#column-method'), 'buckling');
   await page.selectOption('#column-method', 'formula');
   assert.equal(await page.inputValue('#text'), start.replace('method = "buckling"', 'method = "formula"'));
   assert.equal(await page.evaluate(() => document.activeElement.id), 'column-method');
   assert.match(await page.textContent('#columns'), /足りないか/);
-  assert.match(await page.textContent('#result'), /C5X2 Y12560\.0128\.5120x120X.*120x120Y74\.0NG/);
+  assert.match(await page.textContent('#result'), /C5X2 Y12560\.0128\.5120x120X.*120x120Y74\.0OK120\.0NG/);
   await page.locator('#column-method').scrollIntoViewIfNeeded();
   await shot(page, 'columns');
   await page.fill('#text', start.replace(', frame = 1.30', ''));
   assert.match(await page.textContent('#result'), /column_size: .*架構用の積載 frame がありません/);
   // 床を割り振らずに、どの柱も同じ面積と仮定する
   await page.fill('#text', start.replace('load_area = "nearest"', 'load_area = 5.0'));
-  assert.match(await page.textContent('#result'), /C5X2 Y12560\.05\.00120x120X74\.0——/);
+  assert.match(await page.textContent('#result'), /C5X2 Y12560\.05\.00120x120X74\.0OK——/);
   // 外壁に面しない柱を足す
   const post = (id, from, to) => `${id} = { role = "柱", from = ["X3", "Y3", "${from}"], to = ["X3", "Y3", "${to}"], section = "120x120", material = "すぎ無等級" }\n`;
   await page.fill('#text', start.replace('\nC29 = ', `\n${post('C91', '1F土台', '2F梁')}${post('C92', '2F梁', 'RFL')}C29 = `));

@@ -94,12 +94,15 @@ pub struct SizeCheck {
     pub direction: Direction,
     /// この方向の柱の寸法。円では直径
     pub size: Mm,
-    /// 面材の耐力壁がこの方向に取り付くか。取り付けば、小径の検討を要しない
-    pub is_braced: bool,
     /// 有効細長比
     pub slenderness: f64,
+    /// 有効細長比が上限以下か。面材の耐力壁によらず確かめる
+    pub is_stocky: bool,
     /// 柱が負担できる床面積。座屈の理論式だけで求める
     pub allowable: Option<SquareMeter>,
+    /// 小径か、負担できる床面積が足りるか。面材の耐力壁がこの方向に取り付けば、検討を要しないので `None`
+    pub is_enough: Option<bool>,
+    /// どちらの検討も満たすか
     pub ok: bool,
 }
 
@@ -428,7 +431,6 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
             let required = load_area.is_none().then(|| by_formula(wd, length));
             let check = |direction, size: Mm, radius: f64| {
                 let slenderness = length / radius;
-                let is_braced = is_braced(b, i, m.from.at, direction);
                 let allowable = material.filter(|_| held.is_some()).map(|x| {
                     SquareMeter(allowable_area(wd, shape.area(), x.compressive_strength.0, slenderness))
                 });
@@ -436,8 +438,9 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
                 let is_strong =
                     allowable.zip(held).is_none_or(|(most, (area, _))| area.0 <= most.0 * (1.0 + TOLERANCE));
                 let is_stocky = slenderness <= MAX_SLENDERNESS * (1.0 + TOLERANCE);
-                let ok = (is_braced || (is_thick && is_strong)) && is_stocky;
-                SizeCheck { direction, size, is_braced, slenderness, allowable, ok }
+                let is_enough = (!is_braced(b, i, m.from.at, direction)).then_some(is_thick && is_strong);
+                let ok = is_stocky && is_enough != Some(false);
+                SizeCheck { direction, size, slenderness, is_stocky, allowable, is_enough, ok }
             };
             let ([width, depth], [x, y]) = (m.size(), shape.radii_of_gyration());
             let checks = [check(Direction::X, width, x), check(Direction::Y, depth, y)];
@@ -498,7 +501,7 @@ fn assumptions(b: &Building, load_area: Option<LoadArea>, storeys: &[Vec<ColumnC
         "柱の小径に使う長さは、下の横架材の天端から、上の横架材の下端までの距離です。天端やせいの違う横架材が集まる所では、いちばん長くなる組み合わせで測り、向きによらず両方向に使っています。複数の横架材が集まる所の扱いは独自の解釈です。".into(),
         "柱の小径について、柱の切り欠き(施行令第43条第4項)、2階建ての隅柱を通し柱とすること(同第5項)、柱の下の横架材のめり込みは確かめていません。".into(),
     ];
-    if storeys.iter().flatten().flat_map(|c| &c.checks).any(|c| c.is_braced) {
+    if storeys.iter().flatten().flat_map(|c| &c.checks).any(|c| c.is_enough.is_none()) {
         v.push("階の高さいっぱいの面材の耐力壁が取り付く柱は、告示のただし書きにより、その壁の向きには小径の検討を要しないとしています。有効細長比は、壁によらず確かめています。片面だけの面材や、柱の片側だけに付く壁も同じに扱うことは、独自の解釈です。筋かいと、耐力壁でない壁(面だけを書いた外壁や間仕切壁)は、取り付いていても検討を省いていません。".into());
     }
     match load_area {

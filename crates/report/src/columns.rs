@@ -76,10 +76,15 @@ pub(crate) fn section(s: &mut String, b: &Building, columns: &Columns, scale: u3
         writeln!(s, "#{}\n", math(&given))?;
     }
     if columns.storeys.iter().any(|c| !c.is_empty()) {
-        s.push_str(
+        let compared = match columns.method {
+            ColumnMethod::Formula => "柱の小径 d ≧ de",
+            ColumnMethod::Buckling => "Aa ≧ Ae",
+        };
+        let guide = format!(
             "柱の位置は、図の通りの名前で表します。通りから外れた柱は、手前の通りからのずれ [mm] を付けて、X2+455 のように書きます。\
-             「—」は、面材の耐力壁がその向きに取り付くので、小径の検討を要しない向きです。有効細長比 λ が 150 以下であることは、どの向きでも確かめています。\n\n",
+             判定は、有効細長比 λ ≦ 150 と、{compared} で分けています。「—」は、面材の耐力壁がその向きに取り付くので、小径の検討を要しない向きです。λ は、どの向きでも確かめています。"
         );
+        writeln!(s, "#{}\n", math(&guide))?;
     }
     sections(s, columns)?;
     for i in [1, 0] {
@@ -217,19 +222,16 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
     common.extend(is_split.then_some("区分"));
     common.push("柱の位置");
     common.extend(["l [mm]", if is_buckling { "Ae [m²]" } else { "de [mm]" }]);
-    let mut each = vec!["λ"];
-    each.extend(is_buckling.then_some("Aa [m²]"));
-    each.push("判定");
+    let each = ["λ", "判定", if is_buckling { "Aa [m²]" } else { "d [mm]" }, "判定"];
     let tall: String = common.iter().map(|t| format!("table.cell(rowspan: 2, {}), ", head(t))).collect();
     let wide: String =
         ["X方向", "Y方向"].map(|t| format!("table.cell(colspan: {}, {}), ", each.len(), head(t))).concat();
     let low: String = each.iter().chain(&each).map(|t| head(t).replace(" \\ ", " ") + ", ").collect();
     let table = format!(
-        "#block(sticky: true)[*{}階*]\n#[#set text(size: 8pt)\n#merged-table(\"columns-{}\", (..(auto,) * {}, ..(..(auto,) * {}, 1fr) * 2),",
+        "#block(sticky: true)[*{}階*]\n#[#set text(size: 8pt)\n#merged-table(\"columns-{}\", (..(auto,) * {}, ..(auto, 1fr) * 4),",
         storey + 1,
         storey + 1,
-        common.len(),
-        each.len() - 1
+        common.len()
     );
     writeln!(s, "{table}")?;
     writeln!(s, "table.header({tall}{wide}{low}),")?;
@@ -244,11 +246,14 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
         row.push(format!("*{}*", demand.unwrap_or_default()));
         for k in &c.checks {
             row.push(ceil_text(k.slenderness, 1));
-            // 面材の耐力壁が付く向きは検討しない。有効細長比だけは確かめ、満たさなければ NG を書く
-            row.extend(k.allowable.map(|v| if k.is_braced { "—".into() } else { floor_text(v.0, 2) }));
-            row.push(match (k.ok, k.is_braced) {
-                (true, true) => "—".into(),
-                (ok, _) => crate::verdict(ok).into(),
+            row.push(crate::verdict(k.is_stocky).into());
+            // 面材の耐力壁が付く向きは、有効細長比だけを確かめる
+            row.extend(match k.is_enough {
+                Some(ok) => {
+                    let size = k.allowable.map_or_else(|| number(k.size.0), |v| floor_text(v.0, 2));
+                    [size, crate::verdict(ok).into()]
+                }
+                None => ["—".into(), "—".into()],
             });
         }
         writeln!(s, "(({},), ([{}],)),", keys.join(", "), row.join("], ["))?;
