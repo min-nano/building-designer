@@ -261,15 +261,26 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::Fl
             empty.join("、")
         ));
     }
-    if areas.iter().any(crate::FloorArea::has_rest) {
-        v.push("側端部分の床面積には、面と面の細いすき間の分を入れていません。".into());
-    }
+    v.extend(rest_note(areas));
     v
+}
+
+/// 長方形に分けた残りがあるときの前提
+fn rest_note(areas: &[crate::FloorArea]) -> Option<String> {
+    let has_rest = areas.iter().any(crate::FloorArea::has_rest);
+    has_rest.then(|| "側端部分の床面積には、面と面の細いすき間の分を入れていません。".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remainder_of_the_floor_area_is_told() {
+        let area = |rest| crate::FloorArea { rest: SquareMeter(rest), ..Default::default() };
+        assert_eq!(rest_note(&[area(0.0), area(1e-9)]), None);
+        assert!(rest_note(&[area(0.0), area(0.0121)]).is_some_and(|t| t.contains("細いすき間")));
+    }
 
     fn judge(required: [f64; 2], existing: [f64; 2]) -> BalanceCheck {
         check(required.map(WallCm), existing.map(WallCm), false)

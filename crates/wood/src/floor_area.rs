@@ -6,7 +6,7 @@ use bd_model::{Area, Building, Point, Rectangle, Region};
 use serde::Serialize;
 
 /// 階の床面積の算定範囲
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct FloorArea {
     /// 計算に使う床面積
     pub area: SquareMeter,
