@@ -152,7 +152,7 @@ fn sections(s: &mut String, columns: &Columns) -> Result {
     }
     let scale = plan::section_scale(used.iter().map(|x| x.shape));
     let table = format!(
-        "#[#set text(size: 8pt)\n#table(columns: 5, align: center + horizon, table.header([断面], [形と寸法 \\[mm\\] S=1/{scale} \\ 横がX方向、縦がY方向], [断面積 A \\ \\[mm²\\]], [X方向の i \\ \\[mm\\]], [Y方向の i \\ \\[mm\\]]),"
+        "#[#set text(size: 8pt)\n#table(columns: (auto, auto, auto, 17mm, 17mm), align: center + horizon, table.header(table.cell(rowspan: 2)[断面], table.cell(rowspan: 2)[形と寸法 \\[mm\\] S=1/{scale} \\ 横がX方向、縦がY方向], table.cell(rowspan: 2)[断面積 A \\ \\[mm²\\]], table.cell(colspan: 2)[断面二次半径 i \\[mm\\]], [X方向], [Y方向]),"
     );
     writeln!(s, "{table}")?;
     for x in used {
