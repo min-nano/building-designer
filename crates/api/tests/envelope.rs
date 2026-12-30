@@ -1001,6 +1001,25 @@ fn a_shifted_copy_of_any_face_only_warns() {
     }
 }
 
+/// ほかの階や小屋裏へ数 mm だけ突き出した間仕切壁は、警告だけで計算する
+#[test]
+fn a_partition_jutting_into_another_storey_is_warned_about() {
+    let warned = |bottom: (&'static str, f64), top: (&'static str, f64)| {
+        let a = plain().gable().face("P1", PARTITION, &upright([1., 3., 5., 3.], bottom, top)).analyze();
+        assert!(a.stops.is_empty() && a.warnings.iter().all(|w| w.item == "surfaces.P1"), "{:?}", a.stops);
+        a.warnings.into_iter().map(|w| w.message).collect::<Vec<_>>()
+    };
+    let up = warned((FIRST, 0.), (SECOND, 5.));
+    assert!(up.len() == 1 && up[0].contains("2Fへ 5.0 mm だけ突き出しています"), "{up:?}");
+    let down = warned((SECOND, -9.), (ROOF, 0.));
+    assert!(down.len() == 1 && down[0].contains("1Fへ 9.0 mm だけ突き出しています"), "{down:?}");
+    let attic = warned((SECOND, 0.), (ROOF, 0.5));
+    assert!(attic.len() == 1 && attic[0].contains("2Fの小屋裏へ 0.5 mm だけ突き出しています"), "{attic:?}");
+    for top in [(SECOND, 0.), (SECOND, -5.), (SECOND, 1e-9), (SECOND, 10.5), (ROOF, 0.)] {
+        assert!(warned((FIRST, 0.), top).is_empty(), "{top:?}");
+    }
+}
+
 /// 屋根や軒天を二重に書いても、軒天の足りない帯は見つける
 #[test]
 fn a_copy_does_not_hide_a_missing_strip_of_soffit() {

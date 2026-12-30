@@ -535,6 +535,19 @@ pub struct StoreySpace {
     pub leak: Option<Vec3>,
 }
 
+/// 面の、ほかの階か小屋裏へわずかに突き出した部分
+#[derive(Debug, Clone)]
+pub struct Stray {
+    /// 面の id
+    pub face: String,
+    /// 突き出した先の階。[`Building::storeys`] の番号
+    pub storey: usize,
+    /// 突き出した先が、その階の上の小屋裏か
+    pub attic: bool,
+    /// 突き出した長さ mm
+    pub by: f64,
+}
+
 /// 外皮から決めた屋内と屋外
 #[derive(Debug, Clone, Serialize)]
 pub struct Enclosure {
@@ -549,6 +562,9 @@ pub struct Enclosure {
     pub overlaps: Vec<[String; 2]>,
     /// 間仕切壁と内壁のうち、屋内にない部分のあるものの id と、その面積
     pub partitions_outside: Vec<(String, SquareMeter)>,
+    /// 間仕切壁と内壁のうち、ほかの階か小屋裏へ、[`SLIP`] 未満だけ突き出しているもの。書き誤りかもしれないので、警告する
+    #[serde(skip)]
+    pub strays: Vec<Stray>,
     /// 表と裏が逆の面の id
     pub reversed: Vec<String>,
     /// 屋根や軒天のうち、裏が屋外に出ている部分のあるものの id と、その面積
@@ -1007,7 +1023,8 @@ impl Model {
             .map(|i| partners(i).copied().filter(|&o| is_copy(i, o)).collect())
             .collect();
         self.weigh(b, &owners, &outside, &copies, &mut storeys, &mut faces);
-        let mut partitions_outside = self.weigh_partitions(b, &owners, &copies, &mut storeys, &mut faces);
+        let (mut partitions_outside, strays) =
+            self.weigh_partitions(b, &owners, &copies, &mut storeys, &mut faces);
         // 縁が計算機の端数だけはみ出す分は、誤りとしない
         let is_wide = |i: usize, area: SquareMeter| {
             let c = b.surfaces[i].corners();
@@ -1029,7 +1046,7 @@ impl Model {
         let [bare, inner] = [bare, inner]
             .map(|v| v.into_iter().map(|i| (b.surfaces[i].id.clone(), faces[i].bare)).collect::<Vec<_>>());
         partitions_outside.extend(inner);
-        Enclosure { storeys, floors, faces, overlaps, partitions_outside, reversed, bare }
+        Enclosure { storeys, floors, faces, overlaps, partitions_outside, strays, reversed, bare }
     }
 
     /// 同じ所に重なる面の番号の組。数 mm ずらして二重に書いた面も見つける。縁の重なりのうち、計算機の端数の分は数えない
@@ -1332,7 +1349,8 @@ impl Model {
         for (line, sides) in self.sides().into_iter().enumerate() {
             let walls: Vec<&Upright> = self.uprights.iter().filter(|w| w.line == line).collect();
             for (pair, span) in sides {
-                self.upright_parts(&walls, span, &pair, |w, spaces, at, area| {
+                self.upright_parts(&walls, span, &pair, |w, spaces, at, [width, height]| {
+                    let area = width * height / 1e6;
                     let [left, right] = [0, 1].map(|k| spaces[k].and_then(|i| owners[i]));
                     // `pair` の先の升は、線の左(法線の向き)にある
                     let n = fronts[w.face];
@@ -1382,12 +1400,15 @@ impl Model {
         copies: &[Vec<usize>],
         storeys: &mut [StoreySpace],
         faces: &mut [FaceSpace],
-    ) -> Vec<(String, SquareMeter)> {
+    ) -> (Vec<(String, SquareMeter)>, Vec<Stray>) {
         let gap = self.near.gap;
         /// 屋内にない部分の、位置と高さ、面積
         type Part = (Point, f64);
+        /// 線に沿う位置と、そこでの幅と高さ
+        type Span = (f64, [f64; 2]);
         // 面ごとの、屋内にない部分と、許す面積
         let mut found: Vec<(Vec<Part>, f64)> = Vec::new();
+        let mut strays = Vec::new();
         for w in &self.partitions {
             let line = &self.wall_lines[w.line];
             let (low, high) = range(w.outline.iter().map(|p| p.x.0));
@@ -1402,6 +1423,8 @@ impl Model {
             };
             let (mut outside, mut back_indoor) = (Vec::new(), 0.0);
             let mut rooms = vec![0.0; storeys.len()];
+            // 階と、小屋裏かどうかごとの、面のある範囲
+            let mut spans: BTreeMap<(usize, bool), Vec<Span>> = BTreeMap::new();
             for (from, to) in cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| b > a) {
                 // 升の境にある壁では、両側の升を見る
                 let at = line.point((from + to) / 2.0);
@@ -1420,7 +1443,8 @@ impl Model {
                 let owner_of = |spaces: &[Option<usize>]| {
                     spaces.iter().filter_map(|i| i.and_then(|i| owners[i])).max_by_key(prefer)
                 };
-                self.upright_parts(&[w], [*from, *to], &cells, |_, spaces, at, area| {
+                self.upright_parts(&[w], [*from, *to], &cells, |_, spaces, at, [width, height]| {
+                    let area = width * height / 1e6;
                     let (front, back) = spaces.split_at(ahead);
                     let (owner, behind) = (owner_of(front), owner_of(back));
                     let is_back_indoor = behind.is_some();
@@ -1429,7 +1453,13 @@ impl Model {
                         back_indoor += area;
                     }
                     match owner {
-                        Some(_) => {}
+                        Some(o) => {
+                            let spans = spans.entry((o.storey, o.attic)).or_default();
+                            match spans.last_mut().filter(|(s, _)| *s == at.x.0) {
+                                Some((_, size)) => size[1] += height,
+                                None => spans.push((at.x.0, [width, height])),
+                            }
+                        }
                         // 表が屋外で裏が屋内なら、角の順が逆
                         None if is_back_indoor => faces[w.face].reversed.0 += area,
                         None => outside.push((at, area)),
@@ -1456,6 +1486,15 @@ impl Model {
                 storey.has_partition |= divides && is_more(area, SLIP);
             }
             found.push((outside, around * gap / 1e6));
+            // 1つの階だけにある小さい面は、突き出しではない
+            for ((storey, attic), spans) in spans.iter().filter(|_| spans.len() > 1) {
+                let width: f64 = spans.iter().map(|(_, size)| size[0]).sum();
+                let by = spans.iter().map(|(_, size)| size[1]).fold(0.0, f64::max).min(width);
+                if by > gap && by < SLIP {
+                    let face = b.surfaces[w.face].id.clone();
+                    strays.push(Stray { face, storey: *storey, attic: *attic, by });
+                }
+            }
         }
         let total = |parts: &[Part]| parts.iter().map(|p| p.1).sum::<f64>();
         let is_out = |k: usize| total(&found[k].0) > found[k].1;
@@ -1477,7 +1516,7 @@ impl Model {
                 wrong.push((b.surfaces[w.face].id.clone(), SquareMeter(total(&parts))));
             }
         }
-        wrong
+        (wrong, strays)
     }
 
     /// 線ごとに、両側の升の組と、共有する範囲
@@ -1509,7 +1548,7 @@ impl Model {
         walls: &[&Upright],
         span: [f64; 2],
         cells: &[usize],
-        mut add: impl FnMut(&Upright, &[Option<usize>], Point, f64),
+        mut add: impl FnMut(&Upright, &[Option<usize>], Point, [f64; 2]),
     ) {
         let Some(first) = walls.first() else { return };
         let l = &self.wall_lines[first.line];
@@ -1533,7 +1572,7 @@ impl Model {
                             cell.clone().find(over)
                         };
                         let spaces: Vec<Option<usize>> = cells.iter().map(space).collect();
-                        add(w, &spaces, Point::new(s, middle), (c - a) * (to - from) / 1e6);
+                        add(w, &spaces, Point::new(s, middle), [to - from, c - a]);
                     }
                 }
             }

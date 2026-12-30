@@ -284,6 +284,15 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
         );
         warning(format!("surfaces.{id}"), message)
     });
+    let strays = b.enclosure.iter().flat_map(|e| &e.strays).map(|s| {
+        let to = if s.attic { "の小屋裏" } else { "" };
+        let message = format!(
+            "{}{to}へ {} mm だけ突き出しています({SLIP} mm 未満)。このまま計算しています。端の位置と高さを確かめてください",
+            b.storeys[s.storey].name,
+            shown(s.by)
+        );
+        warning(format!("surfaces.{}", s.face), message)
+    });
     let grids = [("x", &b.grid_x), ("y", &b.grid_y)].into_iter().flat_map(|(axis, lines)| {
         lines.windows(2).filter_map(move |w| match w {
             [a, b] if b.position.0 - a.position.0 < SLIP => Some((format!("grid.{axis}.{}", b.label), a, b)),
@@ -299,7 +308,7 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
         );
         warning(item, message)
     });
-    overlaps.chain(narrow).chain(close).collect()
+    overlaps.chain(narrow).chain(strays).chain(close).collect()
 }
 
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
