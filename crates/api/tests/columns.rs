@@ -131,6 +131,8 @@ fn floors_are_shared_by_the_nearest_columns() {
     // どの柱も同じ面積と仮定すれば、割り振らない
     let c = columns(&edited("project.toml", NEAREST, "load_area = 5.0"));
     assert!(c.ok && c.load_areas.is_none() && c.load_area.unwrap().0 == 5.0);
+    let formula = columns(&edited("project.toml", NEAREST, "load_area = \"10/2\""));
+    assert_eq!(formula.load_area.unwrap().0, 5.0);
     assert!(area(&c, 1, "C1") == 5.0 && find(&c, 1, "C1").is_outer.is_none());
     assert!(!columns(&edited("project.toml", NEAREST, "load_area = 7.6")).ok);
 }

@@ -2,6 +2,7 @@
 
 use crate::Place;
 use crate::doc::Table;
+use crate::formula;
 use crate::units::{NPerMm2, SquareMeter};
 use serde::Serialize;
 
@@ -56,14 +57,16 @@ impl ColumnSizing {
 }
 
 fn load_area(t: &Table, key: &str) -> Option<LoadArea> {
-    if !t.required(key)?.is_str() {
-        return t.number(key, 0.1..=100.0).map(|v| LoadArea::Fixed(SquareMeter(v)));
-    }
-    if t.string(key)? == "nearest" {
+    let text = t.required(key)?.as_str();
+    if text == Some("nearest") {
         return Some(LoadArea::Nearest);
     }
-    t.error(key, "\"nearest\"(いちばん近い柱に割り振る)か、面積 m² の数で書いてください");
-    None
+    // 数か、"10/2" のような式。それ以外の文字は書き誤り
+    if text.is_some_and(|text| formula::evaluate(text).is_none()) {
+        t.error(key, "\"nearest\"(いちばん近い柱に割り振る)か、面積 m² の数で書いてください");
+        return None;
+    }
+    t.number(key, 0.1..=100.0).map(|v| LoadArea::Fixed(SquareMeter(v)))
 }
 
 /// 木材。柱から名前で選ぶ

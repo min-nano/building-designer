@@ -883,6 +883,180 @@ fn faces_written_twice_at_one_place_are_warned_about() {
     }
 }
 
+/// 面 `id` を `by` mm ずらして写した面 `to` を足す
+fn copied(h: House, id: &str, to: &str, by: [f64; 3]) -> House {
+    let head = format!("{id} ");
+    let line = h.faces.lines().find(|l| l.starts_with(&head)).unwrap().replacen(id, to, 1);
+    let mut parts = line.split("offset = [");
+    let mut copy = parts.next().unwrap().to_string();
+    for part in parts {
+        let (offset, rest) = part.split_once(']').unwrap();
+        let moved: Vec<String> = offset
+            .split(',')
+            .zip(by)
+            .map(|(v, d)| (v.trim().parse::<f64>().unwrap() + d).to_string())
+            .collect();
+        write!(copy, "offset = [{}]{rest}", moved.join(", ")).unwrap();
+    }
+    House { faces: format!("{}{copy}\n", h.faces), ..h }
+}
+
+/// どの面を、どの向きに数 mm ずらして二重に書いても、警告だけで計算する
+#[test]
+fn a_shifted_copy_of_any_face_only_warns() {
+    let house = || {
+        let slope = |y: f64| 910.0 - (y - 3.0).abs() * 455.0;
+        plain()
+            .gable()
+            .face(
+                "C1",
+                INNER,
+                &[
+                    (1., 1., ROOF, 0.),
+                    (1., 3., ROOF, slope(3.)),
+                    (5., 3., ROOF, slope(3.)),
+                    (5., 1., ROOF, 0.),
+                ],
+            )
+            .face("I1", INNER, &upright([5., 1., 1., 1.], (SECOND, 0.), (ROOF, 0.)))
+            .face("P1", PARTITION, &upright([1., 3., 5., 3.], (FIRST, 0.), (SECOND, 0.)))
+    };
+    let once = house().analyze();
+    assert!(once.stops.is_empty() && once.warnings.is_empty(), "{:?} {:?}", once.stops, once.warnings);
+    let ids: Vec<String> = house().faces.lines().map(|l| l.split(' ').next().unwrap().to_string()).collect();
+    let mut wrong = Vec::new();
+    for id in &ids {
+        for k in 0..3 {
+            for d in [-9., 5.] {
+                let mut by = [0.; 3];
+                by[k] = d;
+                let a = copied(house(), id, "Z9", by).analyze();
+                if !a.stops.is_empty() || a.warnings.is_empty() {
+                    wrong.push(format!(
+                        "{id} {by:?} {:?} {}",
+                        a.stops.iter().map(|s| (&s.item, &s.message)).collect::<Vec<_>>(),
+                        a.warnings.len()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // 斜めにずらしても同じ
+    for id in &ids {
+        for by in [[8., 8., 0.], [-8., -8., 4.], [8., -8., 4.]] {
+            let a = copied(house(), id, "Z9", by).analyze();
+            assert!(a.stops.is_empty() && !a.warnings.is_empty(), "{id} {by:?} {:?}", a.stops);
+        }
+    }
+    // 2枚に分けた間仕切壁と同じ所に、1枚の壁をずらして書く
+    let part = |x0: f64, x1: f64, d: f64| upright([x0, 3., x1, 3.], (SECOND, d), (ROOF, d));
+    let h = plain().gable().face("P1", PARTITION, &part(1., 3., 0.)).face("P2", PARTITION, &part(3., 5., 0.));
+    let a = h.face("P3", PARTITION, &part(1., 5., -5.)).analyze();
+    assert!(a.stops.is_empty() && !a.warnings.is_empty(), "{:?}", a.stops);
+    // 平面で斜めの間仕切壁を、縦にも横にもずらす
+    for (x, y) in [(5., 5.), (5., 3.3), (3.3, 5.)] {
+        let slanted = upright([1., 1., x, y], (SECOND, 0.), (ROOF, 0.));
+        let a = copied(plain().gable().face("P1", PARTITION, &slanted), "P1", "Z9", [9., 9., 0.]).analyze();
+        assert!(a.stops.is_empty() && a.warnings.len() == 1, "{x} {y} {:?}", a.stops);
+    }
+    // 急な勾配に沿い、下の縁に段のある間仕切壁
+    let steep = || {
+        let roof = |x: f64| (x - 1.) * 910. * 2.5;
+        let top = roof(5.);
+        let at = |x: f64, y: f64| (x, y, ROOF, roof(x));
+        let low = |x: f64, z: f64| (x, 3., ROOF, z);
+        plain()
+            .face("R1", "屋根", &[at(1., 1.), at(5., 1.), at(5., 5.), at(1., 5.)])
+            .face(
+                "P1",
+                PARTITION,
+                &[low(2., 0.), low(3.3, 0.), low(3.3, 500.), low(4., 500.), at(4., 3.), at(2., 3.)],
+            )
+            .face(
+                "G1",
+                "外壁",
+                &[(5., 1., ROOF, 0.), (5., 5., ROOF, 0.), (5., 5., ROOF, top), (5., 1., ROOF, top)],
+            )
+            .face("G2", "外壁", &[(1., 1., ROOF, 0.), (5., 1., ROOF, 0.), (5., 1., ROOF, top)])
+            .face("G3", "外壁", &[(5., 5., ROOF, 0.), (1., 5., ROOF, 0.), (5., 5., ROOF, top)])
+    };
+    let known: Vec<String> = steep().analyze().stops.into_iter().map(|s| s.message).collect();
+    for by in [[0., 0., 5.], [-9., 0., 0.], [0., 0., 0.], [-5., 5., 5.]] {
+        let a = copied(steep(), "P1", "Z9", by).analyze();
+        assert!(a.stops.iter().all(|s| known.contains(&s.message)), "{by:?} {:?}", a.stops);
+        assert_eq!(a.warnings.len(), 1, "{by:?}");
+    }
+    // 数 mm の範囲を超えてはみ出す写しは、今までどおり止まる
+    let a = copied(steep(), "P1", "Z9", [-30., 0., 0.]).analyze();
+    assert!(a.stops.iter().any(|s| s.item == "surfaces.Z9"), "{:?}", a.stops);
+    let a = copied(house(), "P1", "Z9", [12., 0., 0.]).analyze();
+    assert_eq!(a.stops.iter().map(|s| s.item.as_str()).collect::<Vec<_>>(), ["surfaces.Z9"]);
+    // 急な傾きの外壁では、数 mm ずらすと高さが 10 mm より大きく変わる
+    let known: Vec<String> = leaning("外壁").analyze().stops.into_iter().map(|s| s.message).collect();
+    for by in [[-4., 5., 3.], [-1., -5., 4.]] {
+        let a = copied(leaning("外壁"), "S", "Z9", by).analyze();
+        assert!(a.stops.iter().all(|s| known.contains(&s.message)), "{by:?} {:?}", a.stops);
+        assert_eq!(a.warnings.len(), 1);
+    }
+}
+
+/// 屋根や軒天を二重に書いても、軒天の足りない帯は見つける
+#[test]
+fn a_copy_does_not_hide_a_missing_strip_of_soffit() {
+    let short = || {
+        let h = plain().gable();
+        // 軒天のけらばの側だけを 12 mm 短くする
+        let shorten = |l: &str| {
+            if l.starts_with("S1 ") { l.replace("offset = [4095, ", "offset = [4083, ") } else { l.into() }
+        };
+        let faces = h.faces.lines().map(|l| shorten(l) + "\n").collect();
+        House { faces, ..h }
+    };
+    let bare = |h: House| h.analyze().stops.iter().map(|s| s.item.clone()).collect::<Vec<_>>();
+    assert_eq!(bare(short()), ["surfaces.R1"]);
+    for by in [[0.; 3], [0., 0., 5.], [0., 0., -5.], [5., 0., 0.], [0., -5., 0.]] {
+        let found = bare(copied(short(), "R1", "R9", by));
+        assert!(found.contains(&"surfaces.R1".to_string()), "{by:?} {found:?}");
+        let found = bare(copied(short(), "S1", "S9", by));
+        assert_eq!(found, ["surfaces.R1"], "{by:?}");
+    }
+    // 短い軒天に合わせて、屋根をもう1枚短く書いても、もとの屋根の裏の空きは残る
+    let slope = |y: f64| (ROOF, 910.0 - (y - 3.0).abs() * 455.0);
+    let end = 5.5 - 12. / 910.;
+    let copy = [(0.5, 0.5), (end, 0.5), (end, 3.), (0.5, 3.)].map(|(x, y)| (x, y, slope(y).0, slope(y).1));
+    assert_eq!(bare(short().face("R9", "屋根", &copy)), ["surfaces.R1"]);
+    // 切り欠きのある屋根を重ねても、切り欠きの所の軒天の不足は残る
+    let notched = |x0: f64, x1: f64| {
+        let at = [(0.5, 0.5), (x0, 0.5), (x0, 0.8), (x1, 0.8), (x1, 0.5), (5.5, 0.5), (5.5, 3.), (0.5, 3.)];
+        at.map(|(x, y)| (x, y, slope(y).0, slope(y).1))
+    };
+    let bared = || {
+        let h = plain().bare_gable();
+        let mut south = [
+            (0.5, 0.5),
+            (2., 0.5),
+            (2., 0.8),
+            (3., 0.8),
+            (3., 0.5),
+            (5.5, 0.5),
+            (5.5, 3.),
+            (5., 3.),
+            (5., 1.),
+            (1., 1.),
+            (1., 3.),
+            (0.5, 3.),
+        ];
+        let whole = plain().gable();
+        let s2 = whole.faces.lines().find(|l| l.starts_with("S2 ")).unwrap();
+        let h = House { faces: format!("{}{s2}\n", h.faces), ..h };
+        south.reverse();
+        h.face("S1", SOFFIT, &south.map(|(x, y)| (x, y, slope(y).0, slope(y).1)))
+    };
+    assert_eq!(bare(bared()), ["surfaces.R1"]);
+    assert_eq!(bare(bared().face("R9", "屋根", &notched(2., 3.))), ["surfaces.R1"]);
+}
+
 #[test]
 fn a_small_cut_corner_is_not_taken_as_a_rectangle() {
     let cut = 5. - 0.1 / 0.91;
