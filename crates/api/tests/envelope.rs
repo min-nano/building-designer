@@ -390,31 +390,45 @@ fn corners_a_few_millimetres_apart_stop() {
     assert!(h.is_stopped());
 }
 
-/// 軒天のある、勾配が `slope` の切妻。高さを小数第 `digits` 位までで書く
-fn sloped(slope: f64, digits: usize) -> House {
-    let z = |y: f64| format!("{:.digits$}", (2.0 - (y - 3.0).abs()) * 910.0 * slope).parse().unwrap();
-    let point = |(x, y): (f64, f64)| (x, y, ROOF, z(y));
+/// 軒天のある、勾配が `slope` の切妻。高さは `write` で書く
+fn sloped(slope: &str, write: impl Fn(f64) -> String) -> House {
     let south = [(0.5, 3.), (1., 3.), (1., 1.), (5., 1.), (5., 3.), (5.5, 3.), (5.5, 0.5), (0.5, 0.5)];
     let north = south.map(|(x, y)| (6. - x, 6. - y));
-    plain()
+    let point = |(x, y): (f64, f64)| (x, y, ROOF, (2.0 - (y - 3.0).abs()) * 910.0);
+    let mut h = plain()
         .face("R1", "屋根", &[(0.5, 0.5), (5.5, 0.5), (5.5, 3.), (0.5, 3.)].map(point))
         .face("R2", "屋根", &[(0.5, 3.), (5.5, 3.), (5.5, 5.5), (0.5, 5.5)].map(point))
         .face("G1", "外壁", &[(1., 1.), (1., 3.), (1., 5.)].map(point))
         .face("G2", "外壁", &[(5., 1.), (5., 3.), (5., 5.)].map(point))
         .face("S1", SOFFIT, &south.map(point))
-        .face("S2", SOFFIT, &north.map(point))
+        .face("S2", SOFFIT, &north.map(point));
+    // 勾配 1 の高さを、勾配を掛けた値に書き換える
+    for run in [1820.0, -455.0] {
+        let old = format!(", {run}] }}");
+        assert!(h.faces.contains(&old));
+        let value = run * ratio(slope);
+        let new = write(value).replace('#', &format!("{run}*{slope}"));
+        h.faces = h.faces.replace(&old, &format!(", {new}] }}"));
+    }
+    h
 }
 
-/// 割り切れない高さは、小数第4位まで書けば閉じ、mm に丸めれば止まる
+/// "a/b" の値
+fn ratio(text: &str) -> f64 {
+    let (a, b) = text.split_once('/').unwrap();
+    a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap()
+}
+
+/// 割り切れない高さは、式で書けば閉じ、途中の桁で切れば止まる
 #[test]
-fn heights_that_do_not_divide_evenly_close_when_written_to_four_decimals() {
-    for slope in [1. / 3., 0.45 / 1.1, 2f64.sqrt() / 3.] {
-        for digits in [4, 6, 12] {
-            let h = sloped(slope, digits);
-            check(&h.judge(), [16., 16.], 0.);
-            assert!(h.analyze().stops.is_empty(), "{slope} {digits}: {:?}", h.analyze().stops);
+fn heights_that_do_not_divide_evenly_close_when_written_as_formulas() {
+    for slope in ["1/3", "0.45/1.1", "5/11"] {
+        let h = sloped(slope, |_| "\"#\"".into());
+        check(&h.judge(), [16., 16.], 0.);
+        assert!(h.analyze().stops.is_empty(), "{slope}: {:?}", h.analyze().stops);
+        for digits in [0, 1, 3, 6] {
+            assert!(sloped(slope, |v| format!("{v:.digits$}")).is_stopped(), "{slope} {digits}");
         }
-        assert!(sloped(slope, 0).is_stopped(), "{slope}");
     }
 }
 
@@ -423,7 +437,7 @@ fn heights_that_do_not_divide_evenly_close_when_written_to_four_decimals() {
 fn round_off_of_decimal_coordinates_does_not_open_the_envelope() {
     let mut rounded = 0;
     for (x, y) in [(2988.3, 0.1), (-3942.7, 104_729.7), (987_654.1, -912_345.3)] {
-        for h in [plain().gable(), sloped(1. / 3., 4), lean_to(), leaning("外壁")] {
+        for h in [plain().gable(), sloped("1/3", |_| "\"#\"".into()), lean_to(), leaning("外壁")] {
             let before = h.analyze();
             let messages = |a: &Analysis| a.stops.iter().map(|s| s.message.clone()).collect::<Vec<_>>();
             let mut f = h.files();
@@ -524,16 +538,20 @@ fn only_round_off_in_plan_is_closed_and_it_never_hides_an_opening() {
         (-0.5, 0.5, 0.0),
         (3.0, -4.0, 0.0),
         (-8.0, 2.0, 3.0),
-        (0.0, 0.0, 0.01),
-        (0.01, 0.01, 0.0),
-        (-0.01, -0.01, 0.0),
+        (0.0, 0.0, 1e-6),
+        (1e-6, 1e-6, 0.0),
+        (-1e-6, -1e-6, 0.0),
     ] {
         let wall = [5. + mm(a), 1. + mm(start), 5. + mm(b), 5.];
         assert!(house().wall("B1", wall, SECOND, ROOF).is_stopped(), "{a} {b} {start}");
     }
-    for (a, b, start) in
-        [(0.0, 0.0, 5e-4), (5e-4, 5e-4, 0.0), (-5e-4, -5e-4, 0.0), (3e-4, -4e-4, 0.0), (-4e-4, 2e-4, 3e-4)]
-    {
+    for (a, b, start) in [
+        (0.0, 0.0, 5e-12),
+        (5e-12, 5e-12, 0.0),
+        (-5e-12, -5e-12, 0.0),
+        (3e-12, -4e-12, 0.0),
+        (-4e-12, 2e-12, 3e-12),
+    ] {
         let wall = [5. + mm(a), 1. + mm(start), 5. + mm(b), 5.];
         let h = house().wall("B1", wall, SECOND, ROOF);
         let e = h.judge();
@@ -548,7 +566,7 @@ fn only_round_off_in_plan_is_closed_and_it_never_hides_an_opening() {
 
 #[test]
 fn a_roof_moved_off_its_walls_stops() {
-    for z in [-9., -5., -2., -1., -5e-4, 0., 5e-4, 1., 5.] {
+    for z in [-9., -5., -2., -1., -1e-6, -5e-12, 0., 5e-12, 1e-6, 1., 5.] {
         let mut h = plain().gable();
         // 屋根2枚だけを下げる
         h.faces = h
@@ -564,7 +582,7 @@ fn a_roof_moved_off_its_walls_stops() {
         // 小屋梁面にそろえた陸屋根
         let flat = [(1., 1., ROOF, z), (5., 1., ROOF, z), (5., 5., ROOF, z), (1., 5., ROOF, z)];
         let flat = plain().face("R", "屋根", &flat);
-        if z.abs() >= 1. {
+        if z.abs() >= 1e-6 {
             assert!(h.is_stopped() && flat.is_stopped(), "{z}");
             continue;
         }
@@ -833,11 +851,11 @@ fn an_open_ceiling_does_not_change_the_gables() {
 /// 上端が数 mm ずれた外壁は、屋根や床と離れるので止める。数値の端数なら、鉛直な外壁と同じに扱う
 #[test]
 fn a_wall_a_few_millimetres_out_of_plumb_stops() {
-    for z in [0.01, 0.5, 2., 5., -9., 5e-4, -5e-4] {
+    for z in [1e-6, 0.01, 0.5, 2., 5., -9., 5e-12, -5e-12] {
         let x = 5. + z / 910.;
         let lean = [(5., 1., SECOND, 0.), (5., 5., SECOND, 0.), (x, 5., ROOF, 0.), (x, 1., ROOF, 0.)];
         let h = without(plain().gable(), &["B1"]).face("B1", "外壁", &lean);
-        if z.abs() > 1e-3 {
+        if z.abs() >= 1e-6 {
             assert!(h.is_stopped(), "{z}");
             continue;
         }
@@ -961,7 +979,7 @@ fn partitions_that_cannot_be_weighed_stop_with_a_reason() {
         let along = by / 910.;
         upright([1. - along, 3., 5. + along, 3.], (FIRST, -by), (ROOF, 910. + by))
     };
-    assert_eq!(stops(&wide(5e-4)), [""; 0]);
+    assert_eq!(stops(&wide(5e-12)), [""; 0]);
     one(&wide(5.), "surfaces.P: 間仕切壁のうち 0.11 m²");
     // 外壁と同じ所
     let a = plain().gable().face("P", PARTITION, &upright([1., 1., 3., 1.], full, (SECOND, 0.))).analyze();

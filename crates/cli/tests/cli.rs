@@ -205,8 +205,7 @@ fn a_face_written_twice_is_a_warning() {
         t.replace(row, &format!("{row}\n{}", row.replace("A1 = ", "E99 = ")))
     });
     let is_warned = |o: &Outcome| {
-        o.err.starts_with("警告: project.toml:")
-            && o.err.contains("surfaces.A1: 面 E99 と、同じ所で重なって")
+        o.err.starts_with("警告: project.toml:") && o.err.contains("surfaces.A1: 面 E99 と、同じ所で重なって")
     };
     let o = run(&["check", &dir]);
     assert!(o.code == 0 && o.out.contains("警告があります") && is_warned(&o), "{} {}", o.out, o.err);

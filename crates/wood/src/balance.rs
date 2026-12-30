@@ -2,7 +2,6 @@
 
 use crate::seismic::one_storey;
 use crate::{MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label};
-use bd_model::envelope::GAP;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::{Area, Building, Direction, EPS_MM, GridLine, Half, Point, Rectangle, Region, Source};
 use serde::Serialize;
@@ -183,9 +182,10 @@ pub(crate) fn balances(
                 let parts = Area::of([&floor, &within], |[a, b]| a && b).rectangles();
                 // 床がないときに、負の 0 にしない
                 let area = SquareMeter(parts.iter().fold(0.0, |sum, r| sum + r.area().0));
-                // 2階の外壁の、数値の端数によるずれの分は、2階がかかっているとみなさない
+                // 計算機の端数の分は、2階がかかっているとみなさない
                 let upstairs = Area::of([&b.indoor(1), &within], |[a, b]| a && b).rectangles();
-                let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > GAP);
+                let gap = b.gap();
+                let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > gap);
                 let is_one_storey = storey == 0 && !upstairs.iter().any(is_wide);
                 let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position);
                 let lines =

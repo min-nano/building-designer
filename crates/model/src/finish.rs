@@ -3,12 +3,9 @@
 //! ずらしただけでは出隅や棟にすき間ができるので、辺を共有する面があれば、その仕上げ面と交わる所まで延び縮みさせる。
 //! 外壁の上端のように、辺がほかの面の途中に突き当たる所では、その面(角を書いた面)で止める。
 
-use crate::envelope::{FaceRole, GAP, normal};
+use crate::envelope::{FaceRole, normal};
 use crate::shape::{Vec3, add, cross, dot, length, sub, unit};
 use crate::{Building, FloorRole};
-
-/// 同じ所にあるとみなす離れ mm
-const NEAR: f64 = GAP;
 
 /// 平行とみなす、単位法線のなす角の正弦。これより平行に近い面とは、交わる所が遠くなるので延ばさない
 const PARALLEL: f64 = 0.05;
@@ -55,13 +52,15 @@ struct Side {
     corners: Vec<Vec3>,
     base: Plane,
     thickness: f64,
+    /// 同じ所にあるとみなす離れ mm。計算機の端数([`Building::gap`])
+    near: f64,
 }
 
 impl Side {
-    fn new(id: &str, is_outer: bool, corners: Vec<Vec3>, thickness: f64) -> Self {
+    fn new(id: &str, is_outer: bool, corners: Vec<Vec3>, thickness: f64, near: f64) -> Self {
         let n = unit(normal(&corners));
         let base = Plane::through(n, corners[0]);
-        Self { id: id.to_string(), is_outer, corners, base, thickness }
+        Self { id: id.to_string(), is_outer, corners, base, thickness, near }
     }
     /// 仕上げ面のある平面
     fn surface(&self) -> Plane {
@@ -70,17 +69,17 @@ impl Side {
     fn edge(&self, i: usize) -> [Vec3; 2] {
         [self.corners[i], self.corners[(i + 1) % self.corners.len()]]
     }
-    /// 面の上の点か。縁から `NEAR` までは外とする
+    /// 面の上の点か。縁から `near` までは外とする
     fn has_inside(&self, p: Vec3) -> bool {
         let n = self.base.n;
         let mut winding = 0.0_f64;
         let mut is_apart = true;
         for i in 0..self.corners.len() {
             let [a, b] = self.edge(i).map(|c| sub(c, p));
-            is_apart &= gap(p, self.edge(i)) > NEAR;
+            is_apart &= gap(p, self.edge(i)) > self.near;
             winding += dot(cross(a, b), n).atan2(dot(a, b));
         }
-        is_apart && self.base.distance(p).abs() <= NEAR && winding.abs() > std::f64::consts::PI
+        is_apart && self.base.distance(p).abs() <= self.near && winding.abs() > std::f64::consts::PI
     }
 }
 
@@ -92,10 +91,10 @@ fn gap(p: Vec3, [a, b]: [Vec3; 2]) -> f64 {
 }
 
 /// 2つの辺が同じ線の上で重なる長さ
-fn shared([a, b]: [Vec3; 2], [c, d]: [Vec3; 2]) -> f64 {
+fn shared([a, b]: [Vec3; 2], [c, d]: [Vec3; 2], near: f64) -> f64 {
     let v = unit(sub(b, a));
     let off = |p: Vec3| length(sub(sub(p, a), v.map(|k| k * dot(sub(p, a), v))));
-    if off(c) > NEAR || off(d) > NEAR {
+    if off(c) > near || off(d) > near {
         return 0.0;
     }
     let [s, t] = [c, d].map(|p| dot(sub(p, a), v));
@@ -124,7 +123,7 @@ fn end(side: &Side, i: usize, all: &[Side]) -> (Plane, f64) {
     let along = unit(sub(b, a));
     let into = |n: Vec3, along: Vec3| cross(n, along);
     let next = others().filter_map(|o| {
-        let edges = (0..o.corners.len()).map(|k| (shared(edge, o.edge(k)), o.edge(k)));
+        let edges = (0..o.corners.len()).map(|k| (shared(edge, o.edge(k), side.near), o.edge(k)));
         let (overlap, [c, d]) = edges.max_by(|a, b| a.0.total_cmp(&b.0))?;
         let to = into(o.base.n, unit(sub(d, c)));
         let turn = dot(to, side.base.n).atan2(dot(to, into(side.base.n, along)));
@@ -133,7 +132,7 @@ fn end(side: &Side, i: usize, all: &[Side]) -> (Plane, f64) {
         let turn = if turn < 0.0 { turn + std::f64::consts::TAU } else { turn };
         // 軒先で屋根と水平な軒天が接するような鋭い縁は、面に直角に切る
         let is_sharp = is_joined && turn > std::f64::consts::TAU - ACUTE;
-        (overlap > NEAR && !is_sharp).then_some((o, (is_joined, overlap.round(), -turn)))
+        (overlap > side.near && !is_sharp).then_some((o, (is_joined, overlap.round(), -turn)))
     });
     let order = |a: (bool, f64, f64), b: (bool, f64, f64)| {
         a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2))
@@ -142,7 +141,7 @@ fn end(side: &Side, i: usize, all: &[Side]) -> (Plane, f64) {
         return (o.surface(), o.thickness);
     }
     let middle = add(a, sub(b, a), 0.5);
-    let flat = |o: &&Side| [a, b].iter().all(|p| o.base.distance(*p).abs() <= NEAR);
+    let flat = |o: &&Side| [a, b].iter().all(|p| o.base.distance(*p).abs() <= side.near);
     if let Some(o) = others().filter(flat).find(|o| o.has_inside(middle)) {
         // 屋根の裏に当たる外壁は角を書いた面まで、外壁の表に当たる軒天は仕上げ面まで
         let is_front = side.corners.iter().map(|p| o.base.distance(*p)).sum::<f64>() > 0.0;
@@ -162,7 +161,8 @@ fn corners(side: &Side, all: &[Side]) -> Vec<[Vec3; 2]> {
         // 薄い軒天も、厚い外壁の仕上げ面まで届かせる
         let [to, from] = [i + 1, i + n - 1].map(|k| unit(sub(side.corners[k % n], base)));
         let is_sharp = dot(to, from) > ACUTE.cos();
-        let reach = if is_sharp { side.thickness } else { side.thickness.max(s).max(t) * MAX_REACH } + NEAR;
+        let reach =
+            if is_sharp { side.thickness } else { side.thickness.max(s).max(t) * MAX_REACH } + side.near;
         let at = |a: Plane, b: Plane| {
             let met = meet([side.surface(), a, b]);
             met.filter(|p| length(sub(*p, plain)) <= reach).unwrap_or(plain)
@@ -175,7 +175,8 @@ fn corners(side: &Side, all: &[Side]) -> Vec<[Vec3; 2]> {
         let across = |a: Plane| at(a, Plane::through(unit(cross(side.base.n, a.n)), plain));
         let (before, after) = (across(a), across(b));
         found.push([base, before]);
-        if length(sub(before, after)) > GAP {
+        // 平行に近い3つの平面の交点では、端数が [`meet`] の割る数の分だけ大きくなる
+        if length(sub(before, after)) > side.near / (PARALLEL * PARALLEL) {
             found.push([base, after]);
         }
     }
@@ -184,9 +185,10 @@ fn corners(side: &Side, all: &[Side]) -> Vec<[Vec3; 2]> {
 
 /// 厚みのある面の仕上げ面。面が書かれた順で、屋外床が後に続く
 pub fn finished(b: &Building) -> Vec<Finished> {
+    let near = b.gap();
     let faces = b.surfaces.iter().filter_map(|f| {
         let is_outer = f.role != FaceRole::Inner;
-        Some(Side::new(&f.id, is_outer, f.corners(), f.thickness?.0))
+        Some(Side::new(&f.id, is_outer, f.corners(), f.thickness?.0, near))
     });
     let outdoors = b.floors.iter().filter(|f| f.role == FloorRole::Outdoor).filter_map(|f| {
         let mut corners: Vec<Vec3> = f.outline.iter().map(|p| [p.x.0, p.y.0, f.height.z.0]).collect();
@@ -194,7 +196,7 @@ pub fn finished(b: &Building) -> Vec<Finished> {
         if normal(&corners)[2] < 0.0 {
             corners.reverse();
         }
-        Some(Side::new(&f.id, true, corners, f.thickness?.0))
+        Some(Side::new(&f.id, true, corners, f.thickness?.0, near))
     });
     let all: Vec<Side> = faces.chain(outdoors).collect();
     let finish = |s: &Side| {
@@ -208,6 +210,10 @@ pub fn finished(b: &Building) -> Vec<Finished> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn side(id: &str, is_outer: bool, corners: Vec<Vec3>, thickness: f64) -> Side {
+        Side::new(id, is_outer, corners, thickness, 1e-9)
+    }
 
     fn surface(side: &Side, all: &[Side]) -> Vec<Vec3> {
         corners(side, all).iter().map(|c| c[1]).collect()
@@ -224,7 +230,7 @@ mod tests {
         for order in [[0, 1, 2, 3], [3, 2, 1, 0]] {
             let faces =
                 [(&floor, 50.), (&soffit, 20.), (&wall(0., 2800.), 100.), (&wall(2800., 5500.), 100.)];
-            let all = order.map(|i| Side::new(&i.to_string(), true, faces[i].0.clone(), faces[i].1));
+            let all = order.map(|i| side(&i.to_string(), true, faces[i].0.clone(), faces[i].1));
             let zs = |i: usize| {
                 let found = surface(all.iter().find(|s| s.id == i.to_string()).unwrap(), &all);
                 assert!(i < 2 || found.iter().all(|p| (p[1] + 100.).abs() < 1e-9));
@@ -239,7 +245,7 @@ mod tests {
             );
         }
         // 続いた1枚の外壁の途中に当たるときも、仕上げ面で止まる
-        let all = [Side::new("", true, soffit, 20.), Side::new("", true, wall(0., 5500.), 100.)];
+        let all = [side("", true, soffit, 20.), side("", true, wall(0., 5500.), 100.)];
         assert_eq!(surface(&all[0], &all).iter().map(|p| p[1]).fold(-900., f64::max), -100.);
     }
 
@@ -254,7 +260,7 @@ mod tests {
     fn corner() -> [Side; 2] {
         let south = vec![[0., 0., 0.], [4000., 0., 0.], [4000., 0., 3000.], [0., 0., 3000.]];
         let east = vec![[4000., 0., 0.], [4000., 4000., 0.], [4000., 4000., 3000.], [4000., 0., 3000.]];
-        [Side::new("A", true, south, 100.0), Side::new("B", true, east, 150.0)]
+        [side("A", true, south, 100.0), side("B", true, east, 150.0)]
     }
 
     #[test]
@@ -262,7 +268,7 @@ mod tests {
         let mut all = corner();
         let mut corners = all[0].corners.clone();
         corners.insert(2, [4000., 0., 1000.]);
-        all[0] = Side::new("A", true, corners, 100.0);
+        all[0] = side("A", true, corners, 100.0);
         let expected = [
             [0., -100., 0.],
             [4150., -100., 0.],
@@ -282,9 +288,9 @@ mod tests {
         let part = |low: f64, high: f64, t: f64| {
             let z = [low, low, high, high];
             let corners = east.corners.iter().zip(z).map(|(c, z)| [c[0], c[1], z]).collect();
-            Side::new("", true, corners, t)
+            side("", true, corners, t)
         };
-        let all = [Side::new("", true, outline, 100.0), part(0., 1000., 150.), part(1000., 3000., 50.)];
+        let all = [side("", true, outline, 100.0), part(0., 1000., 150.), part(1000., 3000., 50.)];
         let expected = [
             [0., -100., 0.],
             [4150., -100., 0.],
@@ -310,7 +316,7 @@ mod tests {
         let mut all = corner();
         for s in &mut all {
             s.corners.reverse();
-            *s = Side::new("", true, s.corners.clone(), s.thickness);
+            *s = side("", true, s.corners.clone(), s.thickness);
         }
         let found = surface(&all[0], &all);
         let xs: Vec<f64> = found.iter().map(|p| p[0]).collect();
@@ -324,7 +330,7 @@ mod tests {
         let east = vec![[2000., 0., 4500.], [4400., 0., 2700.], [4400., 5000., 2700.], [2000., 5000., 4500.]];
         let wall = vec![[0., 5000., 0.], [0., 1., 0.], [0., 1., 3000.], [0., 5000., 3000.]];
         let sides = [(west, 100.), (east, 100.), (wall, 80.)];
-        let all = sides.map(|(corners, t)| Side::new("", true, corners, t));
+        let all = sides.map(|(corners, t)| side("", true, corners, t));
         assert!(all[0].base.n[2] > 0.0 && all[1].base.n[2] > 0.0 && all[2].base.n[0] < 0.0);
         let ridge = surface(&all[1], &all)[0];
         check(&[ridge], &[[2000., 0., 4625.]]);

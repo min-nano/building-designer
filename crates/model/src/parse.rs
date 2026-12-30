@@ -32,7 +32,7 @@ impl<'a> Table<'a> {
                 None
             }
             None => {
-                self.error(key, "数値で書いてください");
+                self.error(key, "数値か、\"1820/3\" のように引用符で囲んだ式で書いてください");
                 None
             }
         }
@@ -91,8 +91,12 @@ impl<'a> Table<'a> {
     }
 }
 
+/// 数値。引用符で囲んだ式なら、その値
 pub(crate) fn number(v: Option<&Value>) -> Option<f64> {
     let v = v?;
+    if let Some(text) = v.as_str() {
+        return formula::evaluate(text);
+    }
     v.as_float().or_else(|| v.as_integer().map(|i| i as f64)).filter(|v| v.is_finite())
 }
 
@@ -182,7 +186,9 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         walls,
         report: report?,
         places,
+        eps: 0.0,
     };
+    b.eps = round_off([b.farthest()]);
     check_floors(&b, docs);
     check_members(&b, docs);
     // 柱の書き間違い1件が、壁の誤りとして何件も出るのを防ぐ
@@ -314,7 +320,7 @@ fn read_surface(id: &str, t: &Table, frame: &Frame, names: &seismic::LoadNames) 
     let moved = |e: End| End { at: shift.point(e.at), height: shift.height(e.height) };
     let outline = outline.into_iter().map(moved).collect();
     let face = Face { id: id.to_string(), role, outline, thickness, loads };
-    if let Some(message) = face.mistake() {
+    if let Some(message) = face.mistake(frame.round_off(&face.outline)) {
         t.error("outline", message);
         return None;
     }

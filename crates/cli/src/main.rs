@@ -65,9 +65,10 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Check { dir, json } => {
             let a = analyze(&read(&dir)?);
             if json {
-                print_json(
-                    &serde_json::json!({ "diagnostics": a.diagnostics, "stops": a.stops, "warnings": a.warnings }),
-                )?;
+                let [stops, warnings] = [&a.stops, &a.warnings];
+                let found =
+                    serde_json::json!({ "diagnostics": a.diagnostics, "stops": stops, "warnings": warnings });
+                print_json(&found)?;
             } else if a.wall_quantity.is_some() {
                 println!(
                     "{}",
