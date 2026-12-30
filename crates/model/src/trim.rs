@@ -173,11 +173,10 @@ fn reach(m: &Stick, other: &Stick) -> Reach {
 /// 材軸だけで選ぶと、せいや高さが違って芯がすれ違うときに、材を縦に裂く面を選ぶことがある
 fn faces(m: &Stick, end: usize, other: &Stick) -> (Option<Plane>, f64) {
     let (from, direction) = (m.ends[end], m.outward(end));
-    let whole = length(sub(m.ends[1], m.ends[0]));
     let [w, d] = m.half;
     let corners = [[w, d], [w, -d], [-w, d], [-w, -d]].map(|[x, y]| add(add(from, m.side, x), m.up, y));
-    let level = |f: &Plane| f.normal[2].abs() > f.normal[0].hypot(f.normal[1]);
-    let (mut enter, mut exits) = (None::<(f64, Plane)>, Vec::new());
+    let upright = |v: Vec3| v[2].abs() > v[0].hypot(v[1]);
+    let (mut enter, mut exits) = (None::<(f64, Plane, bool)>, Vec::new());
     // 相手の端の面から入るのは、書いた端より手前のときだけ。ほぼ直交する面は、はるか先で交わる
     let caps = [0, 1].map(|e| (other.cap(e), 0.0));
     let sides = other.sides().map(|f| (f, f64::INFINITY));
@@ -189,21 +188,20 @@ fn faces(m: &Stick, end: usize, other: &Stick) -> (Option<Plane>, f64) {
         let until = |p: Vec3| (face.at - dot(face.normal, p)) / slant;
         let t = until(from);
         if slant < 0.0 && t <= limit {
-            // 断面の四隅で切り落とす長さの和。端数を除いて同じなら、先に調べる横の面にする
-            let lost: f64 = corners.iter().map(|p| (-until(*p)).clamp(0.0, whole)).sum();
-            if enter.is_none_or(|(least, _)| lost < least - whole * 1e-9) {
-                enter = Some((lost, face));
+            // 断面の四隅で切り落とす長さの和。材の長さで頭打ちにすると、短い材を縦に裂く面が得に見える。
+            // 端数を除いて同じなら、先に調べた面にする
+            let lost: f64 = corners.iter().map(|p| (-until(*p)).max(0.0)).sum();
+            if enter.is_none_or(|(least, ..)| lost < least * (1.0 - 1e-9)) {
+                enter = Some((lost, face, limit > 0.0));
             }
         } else if slant > 0.0 && limit > 0.0 {
-            exits.push((t, level(&face)));
+            exits.push((t, upright(face.normal)));
         }
     }
-    let enter = enter.map(|e| e.1);
-    let nearest =
-        |keep: &dyn Fn(bool) -> bool| exits.iter().filter(|e| keep(e.1)).map(|e| e.0).reduce(f64::min);
-    // 横の面から入った材が上面や下面へ抜けても、奥の面に届いたことにはならない
-    let across = nearest(&|is_level| !is_level).filter(|_| enter.is_some_and(|f| !level(&f)));
-    (enter, across.or_else(|| nearest(&|_| true)).unwrap_or(f64::INFINITY))
+    // 横に延びる材が横の面から入ったら、上面や下面へ抜けても、奥の面に届いたことにはならない
+    let is_across = !upright(direction) && enter.is_some_and(|(_, f, is_side)| is_side && !upright(f.normal));
+    let leave = exits.iter().filter(|(_, is_level)| !(is_across && *is_level)).map(|e| e.0);
+    (enter.map(|e| e.1), leave.fold(f64::INFINITY, f64::min))
 }
 
 /// 線材の端の相手

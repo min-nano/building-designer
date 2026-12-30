@@ -338,15 +338,17 @@ fn a_sloping_beam_does_not_win_by_passing_below() {
     }
 }
 
-/// 同じ鉛直面の中で、傾いた梁が相手の端を越えて下へ抜けていれば、届いていないとは知らせない
+/// 同じ鉛直面か、わずかにずれた面の中で、傾いた梁が相手の端を越えて下へ抜けていれば、届いていないとは知らせない
 #[test]
 fn a_sloping_beam_past_the_end_of_a_beam_is_not_short() {
-    let rows = [
-        beam("A", S, [0.0, 0.0], [900.0, 0.0]),
-        row("B", "top", "120x270", [-600.0, 0.0, 240.0], [300.0, 0.0, -120.0]),
-    ];
-    let a = drawn(&rows.concat());
-    assert!(a.warnings.iter().all(|w| !w.message.contains("届いていません")), "{:?}", a.warnings);
+    for shift in [0.0, 1.0] {
+        let rows = [
+            beam("A", S, [0.0, 0.0], [900.0, 0.0]),
+            row("B", "top", "120x270", [-600.0, 0.0, 240.0], [300.0, shift, -120.0]),
+        ];
+        let a = drawn(&rows.concat());
+        assert!(a.warnings.iter().all(|w| !w.message.contains("届いていません")), "{:?}", a.warnings);
+    }
 }
 
 /// 斜材の角だけが梁の下面に触れるなら、手前の面でなく、触れた下面で切る
@@ -379,17 +381,26 @@ fn a_diagonal_beam_beside_the_column_centre_is_cut_by_the_face_it_meets() {
     assert!((side.abs() - (sin / cos)).abs() < 1e-9 && up.abs() < 1e-9, "{:?}", b.cuts);
 }
 
-/// 斜材が梁の角へ45度で突き当たり、横の面と下面の切り落とす量が同じなら、横の面で切る
+/// 短い傾いた梁も、下面で縦に裂かず、手前の面で切る
 #[test]
-fn a_brace_into_the_edge_of_a_beam_is_cut_by_the_side() {
+fn a_short_sloping_beam_is_cut_by_the_near_face() {
     let rows = [
-        beam("A", S, [-700.0, 0.0], [700.0, 0.0]),
-        row("B", "center", S, [-500.0, -500.0, -560.0], [0.0, 0.0, -60.0]),
+        row("A", "top", "120x120", [0.0, -700.0, 0.0], [0.0, 700.0, 0.0]),
+        row("B", "top", "120x240", [-150.0, 0.0, -15.0], [0.0, 0.0, 0.0]),
+    ];
+    let a = drawn(&rows.concat());
+    assert!((bar(&a, "B").end[0] - X + 60.0).abs() < 1e-6, "{:?}", bar(&a, "B"));
+}
+
+/// 傾いた柱も、梁の天端まで書けば勝つ。横の面から入って上面へ抜けても同じ
+#[test]
+fn a_tilted_post_to_the_top_of_a_beam_wins() {
+    let rows = [
+        row("P", "center", S, [0.0, -292.5, -900.0], [0.0, 0.0, 0.0]),
+        beam("B", "120x240", [0.0, 0.0], [700.0, 0.0]),
     ];
     let a = drawn(&rows.concat());
     assert!(a.warnings.is_empty(), "{:?}", a.warnings);
-    let b = bar(&a, "B");
-    // y = -60 の面。材の横方向にも傾く(下面なら横には傾かない)
-    assert!((b.end[1] - Y + 60.0).abs() < 1e-6, "{:?}", b.end);
-    assert!(b.cuts[1][0].slope[0].abs() > 0.1, "{:?}", b.cuts);
+    assert!((bar(&a, "P").end[2] - Z).abs() < 1e-6, "{:?}", bar(&a, "P"));
+    assert!((bar(&a, "B").start[0] - X - 60.0).abs() < 1e-6, "{:?}", bar(&a, "B"));
 }
