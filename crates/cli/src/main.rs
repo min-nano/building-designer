@@ -11,7 +11,7 @@ use std::process::ExitCode;
 #[command(
     name = "building-designer",
     version,
-    about = "みんなの建築設計 — 木造2階建ての壁量計算と柱の小径の検討"
+    about = "みんなの建築設計 — 木造2・3階建ての壁量計算と柱の小径の検討"
 )]
 struct Args {
     #[command(subcommand)]
@@ -126,7 +126,9 @@ fn run(command: Command) -> Result<ExitCode> {
                         );
                     }
                 }
-                let joints = if w.joints.ok {
+                let joints = if let Some(reason) = w.joints.unsupported {
+                    reason
+                } else if w.joints.ok {
                     "柱頭・柱脚の接合方法は、すべて告示の表から選べました。"
                 } else {
                     "柱頭・柱脚の接合方法に、告示の表から選べない所があります。"
@@ -138,8 +140,11 @@ fn run(command: Command) -> Result<ExitCode> {
                     None => "柱の小径は、入力に column_size がないので計算していません。",
                 };
                 println!("{columns}柱ごとの結果と前提は計算書を見てください。");
-                let and = if w.columns.is_some() { "、柱の小径" } else { "" };
-                println!("確かめたのは壁量、壁の配置{and}と、柱頭・柱脚の接合部だけです。");
+                let and =
+                    if w.columns.as_ref().is_some_and(|c| c.is_supported()) { "、柱の小径" } else { "" };
+                let joints =
+                    if w.joints.unsupported.is_some() { "" } else { "と、柱頭・柱脚の接合部" };
+                println!("確かめたのは壁量、壁の配置{and}{joints}だけです。");
             }
             let ok = w.ok && w.columns.as_ref().is_none_or(|c| c.ok);
             Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) })

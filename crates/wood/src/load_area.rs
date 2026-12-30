@@ -4,7 +4,7 @@
 
 use crate::joints::around;
 use bd_model::units::SquareMeter;
-use bd_model::{Area, Building, EPS_MM, Point, Rectangle, Region};
+use bd_model::{Area, Building, Point, Rectangle, Region};
 use serde::Serialize;
 
 /// 柱1本が負担する範囲
@@ -43,10 +43,12 @@ impl LoadAreas {
         let empty = Region::default();
         let [here, upper] = [above.first(), above.get(1)].map(|r| r.unwrap_or(&empty));
         let area = Area::of([here, upper], |[a, b]| a || b);
+        // 境の角は、垂直二等分線の交点として求めるので、外皮の交点と同じだけ端数が増える
+        let gap = b.gap();
         let mut positions: Vec<Point> = Vec::new();
         for p in columns {
             let is_held = around(here, p).iter().chain(&around(upper, p)).any(|v| *v);
-            if is_held && !positions.iter().any(|o| distance(*o, p) < EPS_MM) {
+            if is_held && !positions.iter().any(|o| o.same(p, b.eps)) {
                 positions.push(p);
             }
         }
@@ -67,9 +69,9 @@ impl LoadAreas {
                 moment = [moment[0] + size * center.x.0, moment[1] + size * center.y.0];
                 // 境は、番号の小さい方の柱の側からだけ拾う
                 let is_even = |e: Point| {
-                    positions[i + 1..].iter().map(move |q| (distance(e, *q) - distance(e, p)).abs() < EPS_MM)
+                    positions[i + 1..].iter().map(move |q| (distance(e, *q) - distance(e, p)).abs() <= gap)
                 };
-                for (a, b) in edges(&cell).filter(|(a, b)| distance(*a, *b) > EPS_MM) {
+                for (a, b) in edges(&cell).filter(|(a, b)| distance(*a, *b) > gap) {
                     if is_even(a).zip(is_even(b)).any(|(a, b)| a && b) {
                         lines.push([a, b]);
                     }
@@ -91,8 +93,8 @@ impl LoadAreas {
     }
 
     /// `p` にある柱の範囲
-    pub(crate) fn at(&self, p: Point) -> Option<&LoadCell> {
-        self.cells.iter().find(|c| distance(c.position, p) < EPS_MM)
+    pub(crate) fn at(&self, p: Point, eps: f64) -> Option<&LoadCell> {
+        self.cells.iter().find(|c| c.position.same(p, eps))
     }
 }
 

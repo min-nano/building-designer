@@ -31,16 +31,16 @@ pub(super) fn mark(index: usize) -> String {
 }
 
 /// 縮尺 1/`scale` の算定範囲の図と表。表は、用紙に収まれば図の右に、収まらなければ図の下に置く。
-/// 符号は1階から2階へ続く通し番号にする。`total` は床面積の名前と、単位を除いた値。返すのは、改ページで分けない部分と、図の下に続く表(右に置いたときは空)
+/// 符号は1階から上の階へ続く通し番号にする。`total` は床面積の名前と、単位を除いた値。返すのは、改ページで分けない部分と、図の下に続く表(右に置いたときは空)
 pub fn area_plan(
     b: &Building,
-    areas: &[FloorArea; 2],
+    areas: &[FloorArea],
     storey: usize,
     scale: u32,
     total: [&str; 2],
 ) -> [String; 2] {
     let area = &areas[storey];
-    let (plane, size) = plane(b, areas.each_ref().map(ends), storey, scale);
+    let (plane, size) = plane(b, &areas.iter().map(ends).collect::<Vec<_>>(), storey, scale);
     let mut figure = String::new();
     // String への書き込みは失敗しない
     let first = areas[..storey].iter().map(|a| a.parts.len()).sum();
@@ -79,17 +79,22 @@ fn ends(area: &FloorArea) -> [Vec<f64>; 2] {
 }
 
 /// 平面の置き方と、図の大きさ mm。`held` は階ごとの、寸法を押さえる X と Y の位置。階によって範囲や寸法の段が違っても、紙の上の位置はそろえる
-pub(super) fn plane(b: &Building, held: [[Vec<f64>; 2]; 2], storey: usize, scale: u32) -> (Plane, [f64; 2]) {
-    let ranges = [0, 1].map(|i| plan_range(b, i));
-    let [(x0, x1), (y0, y1)] =
-        [0, 1].map(|k| (ranges[0][k].0.min(ranges[1][k].0), ranges[0][k].1.max(ranges[1][k].1)));
+pub(super) fn plane(b: &Building, held: &[[Vec<f64>; 2]], storey: usize, scale: u32) -> (Plane, [f64; 2]) {
+    let ranges: Vec<_> = (0..held.len()).map(|i| plan_range(b, i)).collect();
+    let [(x0, x1), (y0, y1)] = [0, 1].map(|k| {
+        let widen = |(low, high): (f64, f64), r: &[(f64, f64); 2]| (low.min(r[k].0), high.max(r[k].1));
+        ranges.iter().fold((f64::INFINITY, f64::NEG_INFINITY), widen)
+    });
     let k = 1.0 / f64::from(scale);
     let [width, height] = [(x1 - x0) * k, (y1 - y0) * k];
-    let below = held.each_ref().map(|[x, _]| Dimensions::new(x.clone(), &b.grid_x, k, 1.0, true, 3.5));
-    let beside = held.map(|[_, y]| Dimensions::new(y, &b.grid_y, k, 1.0, false, 3.5));
-    let [bottom, left] = [&below, &beside].map(|d| d[0].end().max(d[1].end()));
+    let along = |axis: usize, grid: &[bd_model::GridLine], is_below: bool| -> Vec<Dimensions> {
+        held.iter().map(|h| Dimensions::new(h[axis].clone(), grid, k, 1.0, is_below, 3.5)).collect()
+    };
+    let (mut below, mut beside) = (along(0, &b.grid_x, true), along(1, &b.grid_y, false));
+    let [bottom, left] =
+        [&below, &beside].map(|d| d.iter().map(Dimensions::end).fold(f64::NEG_INFINITY, f64::max));
     let size = [left + width + OVERRUN, OVERRUN + height + bottom];
-    let [dims_x, dims_y] = [below, beside].map(|[first, second]| if storey == 0 { first } else { second });
+    let (dims_x, dims_y) = (below.swap_remove(storey), beside.swap_remove(storey));
     let plane = Plane { k, origin: (x0, y1), corner: (left, OVERRUN), plan: [width, height], dims_x, dims_y };
     (plane, size)
 }
@@ -221,7 +226,7 @@ mod tests {
         let areas =
             [area(vec![rectangle(3640.0, 3640.0)], 0.0), area(vec![slit(0.0), slit(60.0), slit(120.0)], 0.0)];
         let b = sample();
-        let [(first, a), (second, c)] = [0, 1].map(|i| plane(&b, areas.each_ref().map(ends), i, 100));
+        let [(first, a), (second, c)] = [0, 1].map(|i| plane(&b, &areas.each_ref().map(ends), i, 100));
         assert!(first.dims_x.end() < second.dims_x.end() && first.dims_y.end() < second.dims_y.end());
         assert_eq!((first.corner, first.origin, a), (second.corner, second.origin, c));
     }
@@ -230,7 +235,7 @@ mod tests {
     fn marks_shrink_in_small_rectangles() {
         let b = sample();
         let areas = [area(vec![rectangle(3640.0, 3640.0)], 0.0), area(vec![], 0.0)];
-        let (plane, _) = plane(&b, areas.each_ref().map(ends), 0, 100);
+        let (plane, _) = plane(&b, &areas.each_ref().map(ends), 0, 100);
         let text = |x, y| label(&plane, &rectangle(x, y), "①", MIN_TEXT).2;
         assert!(text(910.0, 910.0).contains("10pt"));
         assert!(text(910.0, 280.0).contains("7"));

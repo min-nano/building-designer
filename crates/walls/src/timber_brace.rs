@@ -4,7 +4,7 @@ use bd_model::wall::{
     Brace, BraceClass, Layer, Paper, Placement, Reduction, Role, Shape, Solid, SpecInput, WallElement,
     WallType,
 };
-use bd_model::{BraceFoot, EPS_MM, LATER_AMENDMENT, LineWidth, Source};
+use bd_model::{BraceFoot, LATER_AMENDMENT, LineWidth, Source, round_off};
 use std::sync::Arc;
 
 pub const TYPE: WallType = WallType { key: "timber-brace", read };
@@ -108,7 +108,7 @@ impl WallElement for TimberBrace {
         TABLE
     }
     fn reduction(&self, at: &Placement) -> Option<Reduction> {
-        let applies = at.storey_height > REDUCTION_HEIGHT + EPS_MM;
+        let applies = at.storey_height > REDUCTION_HEIGHT + round_off(at.beam_tops);
         applies.then(|| Reduction {
             symbol: "αh",
             factor: alpha_h(at.length, at.storey_height),

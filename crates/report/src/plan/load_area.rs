@@ -27,7 +27,7 @@ pub fn load_area_plans(
     });
     let mut width = 0.0;
     let blocks = [0, 1].map(|i| {
-        let (plane, size) = plane(b, held.clone(), i, scale);
+        let (plane, size) = plane(b, &held, i, scale);
         width = size[0];
         let mut figure = String::new();
         // String への書き込みは失敗しない

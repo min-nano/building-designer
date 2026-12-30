@@ -60,6 +60,15 @@ fn json(o: &Outcome) -> serde_json::Value {
     serde_json::from_str(&o.out).unwrap()
 }
 
+/// 3階建てでは、接合部を計算していない理由を示し、確かめたことに入れない
+#[test]
+fn calc_tells_that_joints_of_three_storeys_are_not_checked() {
+    let o = run(&["calc", concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sample-three-storeys")]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(o.out.contains("接合部は計算していません") && !o.out.contains("告示の表から"), "{}", o.out);
+    assert!(o.out.contains("確かめたのは壁量、壁の配置だけです。"), "{}", o.out);
+}
+
 #[test]
 fn check_reports_mistakes_with_their_lines() {
     let o = run(&["check", SAMPLE]);

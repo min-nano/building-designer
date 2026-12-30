@@ -356,12 +356,28 @@ try {
   await page.waitForFunction(() => /平屋の値/.test(document.getElementById('balance')?.textContent));
   assert.deepEqual((await balance()).map((r) => r[1]), ['Y5側', 'Y1側', 'X1側', 'X5側(平屋の値)', 'Y5側', 'Y1側', 'X1側', 'X3側']);
   // 建物全体の段と同じ題名なので、どちらの値かを添える
-  assert.match(await page.textContent('#step-side-lw-1 summary'), /^平屋建ての部分 1階 単位面積あたりの必要壁量 Lwi/);
+  assert.match(await page.textContent('#step-side-lw-1-1 summary'), /^平屋建ての部分 1階 単位面積あたりの必要壁量 Lwi/);
   assert.match(await page.textContent('#step-lw-1 summary'), /^1階 /);
   assert.deepEqual(await page.locator('#result h2').allTextContents(), ['壁量が足りません(2階X方向、2階Y方向)', '壁の配置が偏っています(2階X方向、2階Y方向)']);
   await page.fill('#text', bare);
   await page.waitForFunction(() => !/外皮による/.test(document.getElementById('result').textContent));
   assert.match(await page.textContent('#problems'), /外皮がありません/);
+  await page.fill('#text', start);
+
+  // 3階建て。階数の少ない側端部分の値と、接合部を計算していない理由を示す
+  await page.fill('#text', readFileSync(`${import.meta.dirname}/../../examples/sample-three-storeys/project.toml`, 'utf8'));
+  await page.waitForFunction(() => /2階建ての値/.test(document.getElementById('balance')?.textContent));
+  assert.deepEqual((await balance()).map((r) => r[1]).filter((t) => t.includes('(')), ['X5側(平屋の値)', 'X4側(2階建ての値)']);
+  assert.match(await page.textContent('#step-side-lw-2-2 summary'), /^2階建ての部分 2階 単位面積あたりの必要壁量 Lwi/);
+  assert.match(await page.textContent('#result'), /柱頭・柱脚の接合部は計算していません/);
+  assert.doesNotMatch(await page.textContent('#result'), /柱頭・柱脚の接合部\(N値計算法\)/);
+  await settle(page);
+  await shot(page, 'three-storeys');
+  // 柱の小径は2階建てだけに対応している。理由だけを示し、確かめたことに入れない
+  await page.fill('#text', `${await page.inputValue('#text')}\n[column_size]\nmethod = "formula"\n`);
+  await page.waitForFunction(() => /足りないか/.test(document.getElementById('columns')?.textContent));
+  assert.match(await page.textContent('#result'), /column_size: 柱の小径の検討は、2階建てだけに対応しています/);
+  assert.doesNotMatch(await page.textContent('#result'), /検討を要しない向き|\(四分割法\)、柱の小径/);
   await page.fill('#text', start);
 
   // 対応範囲の外では、入力の誤りとは別の案内を出す

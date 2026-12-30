@@ -12,8 +12,7 @@ use bd_model::seismic::Weights;
 use bd_model::units::{Mm, NPerMm2, SquareMeter};
 use bd_model::wall::Layer;
 use bd_model::{
-    Alignment, Area, Building, Direction, EPS_MM, FloorLayer, Member, MemberRole, Point, Section, Source,
-    on_segment,
+    Alignment, Area, Building, Direction, FloorLayer, Member, MemberRole, Point, Section, Source, on_segment,
 };
 use serde::Serialize;
 
@@ -152,6 +151,13 @@ pub struct Columns {
     pub ok: bool,
 }
 
+impl Columns {
+    /// 対応している階数の建物か。対応していなければ、`undecided` に理由だけがある
+    pub fn is_supported(&self) -> bool {
+        !self.rules.is_empty()
+    }
+}
+
 /// 告示の算定式による、必要な小径 mm。`wd` は N/m²、`l` は mm
 fn by_formula(wd: f64, l: f64) -> f64 {
     0.027 * l + 22.5 * wd / l
@@ -178,21 +184,21 @@ fn beams_at(b: &Building, layer: usize, p: Point) -> Vec<[f64; 2]> {
     let range = |m: &Member| {
         let [width, depth] = m.size().map(|v| v.0);
         let top = m.from.height.z.0 + if m.alignment == Alignment::Center { depth / 2.0 } else { 0.0 };
-        let is_within = low.0 - EPS_MM < top && top < high.0 + EPS_MM;
+        let is_within = low.0 - b.eps < top && top < high.0 + b.eps;
         let is_here = is_within || is_based(m.from.height.level);
-        (is_here && is_on(m, p, width / 2.0)).then_some([top - depth, top])
+        (is_here && is_on(m, p, width / 2.0, b.eps)).then_some([top - depth, top])
     };
     beams.filter_map(range).collect()
 }
 
 /// 点が、水平な部材の芯から `half` までの範囲にあるか
-fn is_on(m: &Member, p: Point, half: f64) -> bool {
+fn is_on(m: &Member, p: Point, half: f64, eps: f64) -> bool {
     let (a, b) = (m.from.at, m.to.at);
     let (dx, dy) = (b.x.0 - a.x.0, b.y.0 - a.y.0);
     let length = dx.hypot(dy);
     let (px, py) = (p.x.0 - a.x.0, p.y.0 - a.y.0);
     let (along, across) = ((px * dx + py * dy) / length, (px * dy - py * dx) / length);
-    across.abs() < half + EPS_MM && -half - EPS_MM < along && along < length + half + EPS_MM
+    across.abs() < half + eps && -half - eps < along && along < length + half + eps
 }
 
 /// 階の柱の、横架材の間の垂直距離 mm。高さの違う横架材が集まる所では、いちばん長くなる組み合わせ
@@ -202,7 +208,7 @@ fn clear_length(b: &Building, storey: usize, m: &Member) -> Result<f64, String> 
     let name = |layer: usize| &b.layers[layer].name;
     let over = beams_at(b, upper, m.from.at).into_iter().map(|[low, _]| low);
     // 柱が届かない高さの横架材には、支えられていない
-    let over = over.filter(|z| bottom < *z && *z < top + EPS_MM).reduce(f64::max);
+    let over = over.filter(|z| bottom < *z && *z < top + b.eps).reduce(f64::max);
     let Some(high) = over else {
         return Err(format!(
             "層 {} の高さで、柱を支える横架材が見つからないので、横架材の間の距離を決められません。横架材まで届かない柱や、横架材のない所(吹抜けなど)を通る柱には、まだ対応していません",
@@ -214,12 +220,11 @@ fn clear_length(b: &Building, storey: usize, m: &Member) -> Result<f64, String> 
     // この階から立つ柱は、柱の下端に掛かる横架材だけが足元になる。途中の高さの横架材(窓台など)では測らない
     let is_from_here = storey == 0 || b.storey_columns(0).all(|o| o.id != m.id);
     let under = beams_at(b, lower, m.from.at).into_iter();
-    let under =
-        under.filter(|[low, top]| *top > bottom - EPS_MM && !(is_from_here && *low > bottom + EPS_MM));
+    let under = under.filter(|[low, top]| *top > bottom - b.eps && !(is_from_here && *low > bottom + b.eps));
     let foot = under
         .map(|[_, top]| top)
         .reduce(f64::min)
-        .or_else(|| (bottom > low.0 - EPS_MM && storey == 0).then_some(bottom));
+        .or_else(|| (bottom > low.0 - b.eps && storey == 0).then_some(bottom));
     let Some(foot) = foot else {
         return Err(format!(
             "層 {} の高さで、柱を支える横架材が見つからないので、横架材の間の距離を決められません。横架材のない所(吹抜けなど)を通る柱には、まだ対応していません",
@@ -233,7 +238,7 @@ fn clear_length(b: &Building, storey: usize, m: &Member) -> Result<f64, String> 
 fn is_braced(b: &Building, storey: usize, p: Point, direction: Direction) -> bool {
     let is_face = |spec: &str| b.wall_spec(spec).is_some_and(|s| s.element.layer() == Layer::Face);
     b.storey_walls(storey)
-        .any(|w| w.direction == direction && on_segment(p, w.from, w.to) && is_face(&w.spec))
+        .any(|w| w.direction == direction && on_segment(p, w.from, w.to, b.eps) && is_face(&w.spec))
 }
 
 const ITEM: &str = "column_size";
@@ -298,7 +303,7 @@ fn unit_loads(
                 source: LOAD,
                 weight: |l| l.frame_weight.unwrap_or_default(),
             };
-            let total = seismic::weights_by_surfaces(loads, &purpose, &mut steps);
+            let total = seismic::weights_by_surfaces(loads, sizes.len(), &purpose, &mut steps);
             // 外壁の重さも、全体と同じように、階の高さの中央より上を集める
             let walls = |i: usize| {
                 let walls = loads.iter().filter(|l| l.role == FaceRole::Wall.label());
@@ -339,7 +344,7 @@ fn unit_loads(
             }
             // 屋根と壁の値は、地震力の計算の段と同じなので、段には残さない
             let FloorWeights { roof, walls, inner_walls } =
-                seismic::weights_per_floor_area(l, sizes, &mut Vec::new());
+                seismic::weights_per_floor_area(l, [sizes[0], sizes[1]], &mut Vec::new());
             let floor = l.floor.0;
             let whole = "(gr + 上の階の (g + 床 G4 + 架構用の積載 P2) + 0.5·gi)·1000。最上階では、上の階の分は 0。gr と gi は地震力の計算と同じ";
             let inner = "Wdi の式の、壁の重さ gi を、内壁だけの gni に替える";
@@ -377,6 +382,24 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
         let at = b.place(&item);
         undecided.push(Stop { file: at.file, line: at.line, item, message });
     };
+    if b.storeys.len() != 2 {
+        stop(
+            ITEM.into(),
+            "柱の小径の検討は、2階建てだけに対応しています。3階建てでは、別に検討してください".into(),
+        );
+        return Some(Columns {
+            method: sizing.method,
+            load_area: None,
+            load_areas: None,
+            steps: Vec::new(),
+            rules: Vec::new(),
+            storeys: Default::default(),
+            undecided,
+            sources: Vec::new(),
+            assumptions: Vec::new(),
+            ok: false,
+        });
+    }
     let load_areas =
         is_nearest.then(|| [0, 1].map(|i| LoadAreas::of(b, i, b.storey_columns(i).map(|m| m.from.at))));
     let has_inner = load_areas.iter().flatten().flat_map(|a| &a.cells).any(|c| !c.is_outer);
@@ -424,7 +447,7 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
             let held = match (load_area, &load_areas) {
                 (Some(LoadArea::Fixed(area)), _) => Some((area, None)),
                 (Some(LoadArea::Nearest), Some(all)) => {
-                    let Some(cell) = all[i].at(m.from.at) else {
+                    let Some(cell) = all[i].at(m.from.at, b.eps) else {
                         stop(format!(
                             "{}階: 屋内の範囲の外にある柱です。負担する床面積は屋内の床だけを割り振るので、ポーチなど、屋外の屋根や床だけを支える柱には、まだ対応していません",
                             i + 1
