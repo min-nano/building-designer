@@ -36,6 +36,10 @@ pub struct Trimmed {
     pub up: Vec3,
     /// 端ごとの、切る面。材軸に直交する面だけで切れるなら空
     pub cuts: [Vec<EndCut>; 2],
+    /// どちらかの端が負けた相手の、`Building::members` の番号
+    pub loses_to: Vec<usize>,
+    /// 勝ち負けが決まらず、重なったままの相手の番号
+    pub undecided: Vec<usize>,
 }
 
 /// 勝ち負けについて、計算を止めずに知らせること
@@ -289,7 +293,10 @@ impl Solver<'_> {
 
     fn trimmed(&self, i: usize) -> Trimmed {
         let s = &self.sticks[i];
-        let mut out = Trimmed { ends: s.ends, up: s.up, cuts: [Vec::new(), Vec::new()] };
+        let loses = |m: &Meeting| if let Meeting::Loses(o, ..) = m { Some(*o) } else { None };
+        let loses_to = self.meetings[i].iter().flatten().filter_map(loses).collect();
+        let cuts = [Vec::new(), Vec::new()];
+        let mut out = Trimmed { ends: s.ends, up: s.up, cuts, loses_to, undecided: Vec::new() };
         for end in [0, 1] {
             let direction = s.outward(end);
             let mut cuts: Vec<EndCut> = (self.cuts[i][end].iter().flatten())
@@ -402,7 +409,8 @@ pub fn trim(b: &Building) -> (Vec<Trimmed>, Vec<Note>) {
     let mut notes = Vec::new();
     let still =
         |[i, j]: [usize; 2]| has_volume(&[s.solid(i, [true; 2]), s.solid(j, [true; 2])].concat(), eps);
-    for [i, j] in open.into_iter().filter(|p| still(*p)) {
+    open.retain(|p| still(*p));
+    for [i, j] in open.iter().copied() {
         notes.push(Note {
             id: id(j),
             message: format!(
@@ -433,5 +441,10 @@ pub fn trim(b: &Building) -> (Vec<Trimmed>, Vec<Note>) {
             message: format!("{} に勝っていますが、端が {} の外の面に届いていません", id(l), id(l)),
         });
     }
-    ((0..s.sticks.len()).map(|i| s.trimmed(i)).collect(), notes)
+    let mut trimmed: Vec<Trimmed> = (0..s.sticks.len()).map(|i| s.trimmed(i)).collect();
+    for [i, j] in open.into_iter().chain(s.looped.iter().copied()) {
+        trimmed[i].undecided.push(j);
+        trimmed[j].undecided.push(i);
+    }
+    (trimmed, notes)
 }

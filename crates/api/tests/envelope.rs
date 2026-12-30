@@ -586,6 +586,42 @@ fn only_round_off_in_plan_is_closed_and_it_never_hides_an_opening() {
     }
 }
 
+/// 短い辺のある面は、書き誤りかもしれないと知らせるだけで、計算は続ける。止めるのは、端数のために面の形が決まらないときだけ
+#[test]
+fn faces_with_a_narrow_part_are_warned_about() {
+    // 1階の南の壁を、西の端から `width` mm の所で2枚に分ける
+    let split = |width: f64| {
+        let x = 1. + width / 910.0;
+        let h = without(plain().gable(), &["A0"]);
+        h.wall("N", [1., 1., x, 1.], FIRST, SECOND).wall("A0", [x, 1., 5., 1.], FIRST, SECOND)
+    };
+    for (width, shown) in [(9.0, "9.0 mm"), (0.5, "0.5 mm"), (0.02, "0.0200 mm")] {
+        let h = split(width);
+        check(&h.judge(), [16., 16.], 0.);
+        let a = h.analyze();
+        assert!(a.wall_quantity.is_some(), "{width}: {:?}", a.stops);
+        assert!(a.warnings.len() == 1 && a.warnings[0].item == "surfaces.N", "{:?}", a.warnings);
+        assert!(a.warnings[0].message.contains(shown), "{}", a.warnings[0].message);
+        // 狭い面があっても、書き忘れた面は見つける
+        assert!(without(h, &["N"]).is_stopped(), "{width}");
+    }
+    assert!(split(10.5).analyze().warnings.is_empty());
+    let a = analyze(&split(1e-4).files());
+    assert!(
+        a.diagnostics.len() == 1 && a.diagnostics[0].message.contains("離れた位置"),
+        "{:?}",
+        a.diagnostics
+    );
+    // 辺は長くても、辺と辺の間が狭い面
+    let blade = [(1., 1., ROOF, 300.), (5., 1., ROOF, 300.), (5., 1., ROOF, 304.)];
+    let a = plain().gable().face("Z", "外壁", &blade).analyze();
+    assert!(
+        a.warnings.iter().any(|w| w.item == "surfaces.Z" && w.message.contains("4.0 mm")),
+        "{:?}",
+        a.warnings
+    );
+}
+
 #[test]
 fn a_roof_moved_off_its_walls_stops() {
     for z in [-9., -5., -2., -1., -1e-6, -5e-12, 0., 5e-12, 1e-6, 1., 5.] {

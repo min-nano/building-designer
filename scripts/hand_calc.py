@@ -1,4 +1,4 @@
-"""Rust とは別に書いた、地震力に対する必要壁量と、柱頭・柱脚のN値の検算。
+"""Rust とは別に書いた、地震力に対する必要壁量、柱の小径、柱頭・柱脚のN値の検算。
 
 Rust の出力は読まない。式は docs/sources.md の資料から直接書き起こした。
 重さは床面積あたりに直さず、部位ごとの面積に掛けて合計する。
@@ -191,6 +191,73 @@ def projected(z0: float, wall: float = 0.103, roof: float = 0.130, soffit: float
 print("見本の見付面積 1階 (X, Y)", projected(0.55 + 1.35))
 print("見本の見付面積 2階 (X, Y)", projected(3.35 + 1.35))
 print("厚みを 0 としたとき 1階、2階", projected(0.55 + 1.35, 0, 0, 0), projected(3.35 + 1.35, 0, 0, 0))
+
+
+FRAME_LIVE = 1.30  # 架構用の積載
+
+
+def capacity(d: float, l: float, strength: float) -> float:
+    """1辺 d mm の正方形の柱が、長期に支えられる荷重 N。必要な小径の式は使わず、座屈の低減から直接求める"""
+    slenderness = sqrt(12) * l / d
+    if slenderness <= 30:
+        eta = 1.0
+    elif slenderness <= 100:
+        eta = 1.3 - 0.01 * slenderness
+    else:
+        eta = 3000 / slenderness**2
+    return 1.1 / 3 * eta * strength * d * d
+
+
+def column(name: str, wd: tuple[float, float], lengths: tuple[tuple[float, ...], ...]) -> None:
+    """wd は床面積あたりの荷重 N/m²、lengths は横架材の間の距離 mm。どちらも (1階, 2階)"""
+    print(name, "床面積あたりの荷重 N/m²", wd)
+    for i, storey in enumerate(lengths):
+        for l in storey:
+            print(f"  {i + 1}階 l={l}: 必要な小径(告示の算定式) {(0.027 + 22.5 * wd[i] / l**2) * l}、120 角が負担できる床面積(座屈の理論式) {capacity(120, l, 17.7) / wd[i]}")
+
+
+def round_capacity(d: float, l: float, strength: float) -> float:
+    """直径 d mm の円の柱が、長期に支えられる荷重 N。細長比は 4l/d、断面積は πd²/4"""
+    return capacity(d * sqrt(12) / 4, l, strength) * (3.141592653589793 / 4) / (12 / 16)
+
+
+def shares(columns: list[tuple[float, float]], width: float, height: float, strips: int = 3640) -> list[float]:
+    """長方形の床を、いちばん近い柱に割り振った面積 m²。横の帯ごとに、帯の中心線の上で境を求めて足す"""
+    out = [0.0] * len(columns)
+    for n in range(strips):
+        y = (n + 0.5) * height / strips
+        cuts = {0.0, width}
+        for i, (ax, ay) in enumerate(columns):
+            for bx, by in columns[i + 1 :]:
+                if ax != bx:  # 2本から同じ距離にある x
+                    x = (bx**2 + (by - y) ** 2 - ax**2 - (ay - y) ** 2) / (2 * (bx - ax))
+                    if 0 < x < width:
+                        cuts.add(x)
+        ordered = sorted(cuts)
+        for a, b in zip(ordered, ordered[1:]):
+            middle = (a + b) / 2
+            nearest = min(range(len(columns)), key=lambda i: (columns[i][0] - middle) ** 2 + (columns[i][1] - y) ** 2)
+            out[nearest] += (b - a) * height / strips / 1e6
+    return out
+
+
+# 見本の柱。1階は、せい 240 と 180 の胴差の下まで。角の通し柱は、X方向をせい 240、Y方向を 180 の胴差の下までで測る。2階は、せい 180 の軒桁と小屋梁の下まで
+LENGTHS = ((2800 - 240, 2800 - 180), (2700 - 180,))
+v = actual(**SAMPLE, floor2=S * (FLOOR + FRAME_LIVE))
+column("見本の柱", (v["Σw1 kN"] / S * 1000, v["Σw2 kN"] / S * 1000), LENGTHS)
+wd = v["Σw1 kN"] / S * 1000
+for l in (2560, 2620):
+    print(f"円の柱 1階 l={l}: 負担できる床面積 m²", {d: round_capacity(d, l, 17.7) / wd for d in (102, 103, 104, 120)})
+print("長方形の柱 1階 l=2560: 90×130 の X方向と Y方向の負担できる床面積 m²", [capacity(d, 2560, 17.7) * 90 * 130 / d**2 / wd for d in (90, 130)])
+v = rectangle(S, S)  # 積載だけを架構用に替える
+column("見本の柱、長方形と仮定", ((v["Σw1 kN"] / S - LIVE + FRAME_LIVE) * 1000, v["Σw2 kN"] / S * 1000), LENGTHS)
+at = [(0, 0), (910, 0), (2730, 0), (3640, 0), (0, 1820), (3640, 910), (3640, 2730), (0, 3640), (910, 3640), (2730, 3640), (3640, 3640)]
+print("見本の柱が負担する床面積 m²", dict(zip(at, shares(at, 3640, 3640))))
+at.append((1820, 1820))
+v, wall, gable = actual(**SAMPLE, floor2=S * (FLOOR + FRAME_LIVE)), [shell(a) for a in SAMPLE["wall"]], shell(SAMPLE["gable"][1])
+outer = (wall[0] / 2 + wall[1] + gable, wall[1] / 2 + gable)
+print("内部の柱の床面積あたりの荷重 N/m²", [(v[k] - w) / S * 1000 for k, w in zip(("Σw1 kN", "Σw2 kN"), outer)])
+print("中央に柱を足したとき m²", dict(zip(at, shares(at, 3640, 3640))))
 
 
 def tension(l: float, *terms: tuple[float, float, float]) -> float:

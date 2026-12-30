@@ -1,27 +1,31 @@
-//! 木造の仕様規定の計算。この版は2階建ての壁量計算と、壁の配置の検討(四分割法)を行う。
+//! 木造の仕様規定の計算。この版は2階建ての壁量計算と、壁の配置(四分割法)、柱の小径、柱頭・柱脚の接合部の検討を行う。
 //!
 //! 計算の各段は [`Step`] に式・代入・結果・根拠として残し、計算書と画面の両方が同じ記録を使う。
 //! 途中の値は丸めない(重さの集計で長方形と仮定するときの必要壁量を除く)。表示だけを丸め、必要量は切り上げ、存在量は切り捨てる。
 
 mod balance;
+mod columns;
 mod floor_area;
 mod joints;
+mod load_area;
 mod seismic;
 mod wind;
 
 pub use balance::{BALANCE, Balance, BalanceCheck, BalanceSide, UNCAPPED};
+pub use columns::{ColumnCheck, Columns, Rule, SizeCheck};
 pub use floor_area::{FloorArea, meters};
 pub use joints::{Check, ColumnJoint, Connection, End, Joints, METHODS, Method, Side, Term, Undecided};
+pub use load_area::{LoadAreas, LoadCell};
 pub use seismic::{SurfaceLoad, number};
 pub use wind::{EXCLUDED_HEIGHT, ProjectedFace, Projection};
 
-use bd_model::envelope::{FloorSpace, FloorUse};
+use bd_model::envelope::{FloorSpace, FloorUse, SLIP, narrow_faces, shown};
 use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Area, Building, Direction, EPS_MM, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole,
+    Area, Building, Direction, EPS_MM, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole, Point,
     STOREY_HEIGHTS, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
 };
 use serde::Serialize;
@@ -190,6 +194,8 @@ pub struct WallQuantity {
     /// 1階、2階の、通りごとの集計。位置の小さい順
     pub lines: [Vec<WallLine>; 2],
     pub judgements: Vec<Judgement>,
+    /// 柱の小径の検討。求め方が入力になければ None。壁量の判定(`ok`)には入れない
+    pub columns: Option<Columns>,
     /// 階と方向ごとの壁の配置の検討(四分割法)
     pub balances: Vec<Balance>,
     /// 平屋とみなした側端部分の必要壁量の計算過程
@@ -261,21 +267,40 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
     } else {
         "このまま計算しています。重さは床面積から求めるので、変わりません"
     };
-    let overlaps = b.enclosure.iter().flat_map(|e| &e.overlaps);
-    let warning = |[a, other]: &[String; 2]| {
-        let item = format!("surfaces.{a}");
+    let warning = |item: String, message: String| {
         let at = b.place(&item);
+        Stop { file: at.file, line: at.line, item, message }
+    };
+    let overlaps = b.enclosure.iter().flat_map(|e| &e.overlaps).map(|[a, other]| {
         let message = format!(
             "面 {other} と、同じ所で重なっています。{effect}。二重に書いたのなら片方を消し、向きの誤りなら outline の順を直してください"
         );
-        Stop { file: at.file, line: at.line, item, message }
-    };
-    let trims = b.trim_notes.iter().map(|n| {
-        let item = format!("members.{}", n.id);
-        let at = b.place(&item);
-        Stop { file: at.file, line: at.line, item, message: n.message.clone() }
+        warning(format!("surfaces.{a}"), message)
     });
-    overlaps.map(warning).chain(trims).collect()
+    let narrow = narrow_faces(b).into_iter().map(|(id, width)| {
+        let message = format!(
+            "辺の長さか、辺と辺の間が {} mm しかない所があります({SLIP} mm 未満)。このまま計算しています。角の位置とずれを確かめてください",
+            shown(width)
+        );
+        warning(format!("surfaces.{id}"), message)
+    });
+    let grids = [("x", &b.grid_x), ("y", &b.grid_y)].into_iter().flat_map(|(axis, lines)| {
+        lines.windows(2).filter_map(move |w| match w {
+            [a, b] if b.position.0 - a.position.0 < SLIP => Some((format!("grid.{axis}.{}", b.label), a, b)),
+            _ => None,
+        })
+    });
+    let close = grids.map(|(item, a, next)| {
+        let message = format!(
+            "通り芯 {} と {} の間が {} mm しかありません({SLIP} mm 未満)。このまま計算しています。位置を確かめてください",
+            a.label,
+            next.label,
+            shown(next.position.0 - a.position.0)
+        );
+        warning(item, message)
+    });
+    let trims = b.trim_notes.iter().map(|n| warning(format!("members.{}", n.id), n.message.clone()));
+    overlaps.chain(narrow).chain(close).chain(trims).collect()
 }
 
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
@@ -423,10 +448,11 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let ok = judgements.iter().all(|j| j.ok) && balances.iter().all(|x| x.ok);
     let placed = |s: &&WallSpec| walls.iter().flatten().any(|w| w.symbol == s.id);
     let specs: Vec<&WallSpec> = b.wall_specs.iter().filter(placed).collect();
+    let columns = columns::columns(b, &surface_loads);
     let joints = joints::joints(b, &walls);
     let counted = |w: &Wall| walls.iter().flatten().any(|r| r.id == w.id);
     let uncounted: Vec<String> = b.walls.iter().filter(|w| !counted(w)).map(|w| w.id.clone()).collect();
-    let mut assumptions = assumptions(b, &specs, &segments, &uncounted, &projections);
+    let mut assumptions = assumptions(b, &specs, &segments, &uncounted, &projections, columns.as_ref());
     assumptions.extend(balance::assumptions(b, &balances, &floor_areas));
     let specs = specs
         .into_iter()
@@ -448,6 +474,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         specs,
         lines,
         judgements,
+        columns,
         balances,
         balance_steps,
         joints,
@@ -611,6 +638,11 @@ fn wall_lines(segments: &[Segment]) -> Vec<WallLine> {
         l.groups.sort_by(|a, b| b.multiplier.total_cmp(&a.multiplier));
     }
     lines
+}
+
+/// 平面の位置を、X通りとY通りの名前で表す
+pub fn position_name(b: &Building, at: Point) -> [String; 2] {
+    [line_label(&b.grid_x, at.x), line_label(&b.grid_y, at.y)]
 }
 
 /// 位置を通りの名前で表す。ずれていれば、手前の通り(なければ最初の通り)からの mm を付ける。
@@ -853,9 +885,14 @@ fn assumptions(
     segments: &[Vec<Segment>; 2],
     uncounted: &[String],
     projections: &[Projection; 2],
+    columns: Option<&Columns>,
 ) -> Vec<String> {
     let mut v: Vec<String> = [
-        "確かめたのは壁量、壁の配置(四分割法)と、N値計算法で求めた柱頭・柱脚の接合部だけです。柱の小径、筋かい端部の接合部、基礎、横架材は、この版では計算していません。",
+        if columns.is_some() {
+            "確かめたのは壁量、壁の配置(四分割法)、柱の小径と、N値計算法で求めた柱頭・柱脚の接合部だけです。筋かい端部の接合部、基礎、横架材は、この版では計算していません。"
+        } else {
+            "確かめたのは壁量、壁の配置(四分割法)と、N値計算法で求めた柱頭・柱脚の接合部だけです。柱の小径は、入力に column_size がないので計算していません。筋かい端部の接合部、基礎、横架材は、この版では計算していません。"
+        },
         "屋内の範囲は、surfaces に書いた外壁、屋根、屋外床の面で囲まれた所です。床面積は、役割が床の面のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",

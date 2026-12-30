@@ -412,12 +412,28 @@ fn wrong_grids() {
         ("x = { X1 = 0 }", "2本以上"),
         ("x = 0", "表("),
         (r#"x = { X1 = 0, X2 = 910, X3 = 1820, X4 = 2730, X5 = 3640, " " = 4550 }"#, "空の名前"),
+        ("x = { X1 = 0, X2 = 910, X3 = 1820, X4 = 2730, X5 = 3640, X6 = 3640 }", "違う位置"),
+        ("x = { X1 = 0, X2 = 910, X3 = 1820, X4 = 2730, X5 = 3640, X6 = 3000 }", "小さい順"),
     ] {
         let a = analyze(&edited("frame.toml", x, to));
         let found = a.diagnostics.iter().find(|d| d.message.contains(message));
         let found = found.unwrap_or_else(|| panic!("{to} {:?}", a.diagnostics));
         assert_eq!((found.file.as_str(), found.line), ("frame.toml", 3));
         assert!(a.building.is_none());
+    }
+}
+
+/// 近すぎる通り芯は、書き誤りかもしれないと知らせるだけで、計算は続ける
+#[test]
+fn grid_lines_close_together_are_warned_about() {
+    for (at, warned) in [("3640.5", Some("0.5 mm")), ("3649.9", Some("9.9 mm")), ("3650", None)] {
+        let a = analyze(&edited("frame.toml", "X5 = 3640", &format!("X5 = 3640, X6 = {at}")));
+        assert!(a.wall_quantity.is_some(), "{:?} {:?}", a.diagnostics, a.stops);
+        assert_eq!(a.warnings.len(), usize::from(warned.is_some()), "{at} {:?}", a.warnings);
+        for (w, width) in a.warnings.iter().zip(warned) {
+            assert_eq!((w.item.as_str(), w.file.as_str(), w.line), ("grid.x.X6", "frame.toml", 3));
+            assert!(w.message.contains("X5 と X6 の間") && w.message.contains(width), "{}", w.message);
+        }
     }
 }
 
@@ -442,7 +458,7 @@ fn wrong_wall_combinations() {
 fn wall_without_a_column() {
     let f = edited(
         "floor-1.toml",
-        "C5 = { role = \"柱\", from = [\"X2\", \"Y1\", \"1F土台\"], to = [\"X2\", \"Y1\", \"2F梁\"], section = \"120x120\" }\n",
+        "C5 = { role = \"柱\", from = [\"X2\", \"Y1\", \"1F土台\"], to = [\"X2\", \"Y1\", \"2F梁\"], section = \"120x120\", material = \"すぎ無等級\" }\n",
         "",
     );
     one(&f, "floor-1.toml", "W1 =", "柱がありません");

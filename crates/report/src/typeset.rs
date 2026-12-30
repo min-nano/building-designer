@@ -132,7 +132,7 @@ pub(crate) fn text(s: &str) -> String {
 }
 
 /// 計算の記号の、添え字の前の文字。単位(cm、kN など)を記号とみなさないように、使うものだけを並べる
-const SYMBOLS: &str = "ABCDGHLPSWαgrw";
+const SYMBOLS: &str = "ABCDFGHLPSWαdgrw";
 
 /// 計算の式や見出しの文字。Afi、Σw1、G4 のような記号の、添え字を下付きにする。ほかの文字は [`text`] と同じに扱う
 pub(crate) fn math(s: &str) -> String {
