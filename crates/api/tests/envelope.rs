@@ -984,6 +984,8 @@ fn a_shifted_copy_of_any_face_only_warns() {
     // 数 mm の範囲を超えてはみ出す写しは、今までどおり止まる
     let a = copied(steep(), "P1", "Z9", [-30., 0., 0.]).analyze();
     assert!(a.stops.iter().any(|s| s.item == "surfaces.Z9"), "{:?}", a.stops);
+    let a = copied(house(), "P1", "Z9", [12., 0., 0.]).analyze();
+    assert_eq!(a.stops.iter().map(|s| s.item.as_str()).collect::<Vec<_>>(), ["surfaces.Z9"]);
     // 急な傾きの外壁では、数 mm ずらすと高さが 10 mm より大きく変わる
     let known: Vec<String> = leaning("外壁").analyze().stops.into_iter().map(|s| s.message).collect();
     for by in [[-4., 5., 3.], [-1., -5., 4.]] {
@@ -998,9 +1000,9 @@ fn a_shifted_copy_of_any_face_only_warns() {
 fn a_copy_does_not_hide_a_missing_strip_of_soffit() {
     let short = || {
         let h = plain().gable();
-        // 軒天のけらばの側だけを 15 mm 短くする
+        // 軒天のけらばの側だけを 12 mm 短くする
         let shorten = |l: &str| {
-            if l.starts_with("S1 ") { l.replace("offset = [4095, ", "offset = [4080, ") } else { l.into() }
+            if l.starts_with("S1 ") { l.replace("offset = [4095, ", "offset = [4083, ") } else { l.into() }
         };
         let faces = h.faces.lines().map(|l| shorten(l) + "\n").collect();
         House { faces, ..h }
@@ -1015,7 +1017,7 @@ fn a_copy_does_not_hide_a_missing_strip_of_soffit() {
     }
     // 短い軒天に合わせて、屋根をもう1枚短く書いても、もとの屋根の裏の空きは残る
     let slope = |y: f64| (ROOF, 910.0 - (y - 3.0).abs() * 455.0);
-    let end = 5.5 - 15. / 910.;
+    let end = 5.5 - 12. / 910.;
     let copy = [(0.5, 0.5), (end, 0.5), (end, 3.), (0.5, 3.)].map(|(x, y)| (x, y, slope(y).0, slope(y).1));
     assert_eq!(bare(short().face("R9", "屋根", &copy)), ["surfaces.R1"]);
     // 切り欠きのある屋根を重ねても、切り欠きの所の軒天の不足は残る

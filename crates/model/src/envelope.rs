@@ -16,7 +16,6 @@ use crate::units::{Mm, SquareMeter};
 use crate::{Area, Building, End, Floor, FloorRole, Point, Rectangle, SurfaceLoads, area};
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::f64::consts::SQRT_2;
 
 /// 角から平面、平面から交線、交線から交点と、求めた位置からさらに位置を求める間に端数が増える分の倍率
 const STEPS: f64 = 16.0;
@@ -1101,7 +1100,7 @@ impl Model {
         let line = &self.wall_lines[other.line];
         let at = self.wall_lines[w.line].point(p.x.0);
         let (s, z) = (line.along(at), p.y.0);
-        let is_on = inside(s, z, &other.outline) || distance(&other.outline, [s, z]) < SLIP * SQRT_2;
+        let is_on = inside(s, z, &other.outline) || distance(&other.outline, [s, z]) < SLIP;
         is_on && line.distance(at).abs() < SLIP
     }
 
@@ -1283,10 +1282,10 @@ impl Model {
                 };
                 let juts = |f: &usize| {
                     let plan = b.surfaces[*f].plan();
-                    // 角は、縦と横の両方のずれの分だけ離れうる。切り欠きのように角だけが縁にある所は、中央で除く
-                    let is_near = |p: &[f64; 2]| distance(&plan, *p) < SLIP * SQRT_2;
+                    // 切り欠きのように角だけが縁にある所は、中央で除く
+                    let is_near = |p: &[f64; 2]| distance(&plan, *p) < SLIP;
                     let corners = &self.cells[space.cell].corners;
-                    !has(*f) && distance(&plan, center) < SLIP && corners.iter().all(is_near)
+                    !has(*f) && is_near(&center) && corners.iter().all(is_near)
                 };
                 column().any(|k| k != i && is_copy(self.spaces[k].above) && is_closed(k))
                     || copies[face].iter().any(juts)
@@ -1574,13 +1573,16 @@ fn are_opposite(a: &Face, b: &Face) -> bool {
     [a, b].iter().all(|f| f.role.has_sides()) && facing < 0.0
 }
 
-/// 点から、多角形の縁までの距離
+/// 点から、多角形の縁までの、縦と横のずれの大きい方。縦にも横にもずらした写しと、
+/// 1つの向きに同じだけはみ出す面を、同じ値で見分ける
 fn distance(outline: &[Point], [x, y]: [f64; 2]) -> f64 {
     let to = |(a, b): (Point, Point)| {
         let (dx, dy) = (b.x.0 - a.x.0, b.y.0 - a.y.0);
         let (px, py) = (x - a.x.0, y - a.y.0);
-        let t = ((px * dx + py * dy) / (dx * dx + dy * dy).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
-        (px - dx * t).hypot(py - dy * t)
+        let at = |t: f64| (px - dx * t).abs().max((py - dy * t).abs());
+        // 折れ線の最小は、端か、縦と横のずれが等しくなる所にある
+        let equal = [(px - py) / (dx - dy), (px + py) / (dx + dy)].into_iter().filter(|t| t.is_finite());
+        equal.map(|t| at(t.clamp(0.0, 1.0))).fold(at(0.0).min(at(1.0)), f64::min)
     };
     edges(outline).map(to).fold(f64::INFINITY, f64::min)
 }
