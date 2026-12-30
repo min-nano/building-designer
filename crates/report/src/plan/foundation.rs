@@ -73,9 +73,8 @@ struct Bars {
     along: Vec<[f64; 2]>,
 }
 
-/// 縦の補強筋を底盤で曲げる長さと、曲げを描く最小の長さ
+/// 縦の補強筋を底盤で曲げる長さ。底盤の幅が狭ければ、かぶりを取れる所まで
 const FOOT: f64 = 100.0;
-const SHORTEST_FOOT: f64 = 40.0;
 
 impl Bars {
     fn new(f: &FoundationSection) -> Self {
@@ -83,54 +82,59 @@ impl Bars {
         // 触れ合う主筋と補強筋の芯の間
         let touching = (main + tie) / 2.0;
         let inset = f.base_cover.0 + tie / 2.0;
-        let cross_z = base_bottom(f) + inset;
-        let x = -half + f.stem_cover.0 + tie / 2.0;
+        // 底盤でいちばん下の鉄筋の芯
+        let lowest = base_bottom(f) + inset;
+        // 折り返した先と内側の面の間に、かぶりを取る。上端の主筋は、立上り部分のほぼ中心になる
+        let tail = half - f.stem_cover.0 - tie / 2.0;
+        let x = tail - 2.0 * touching;
         let top_main = [x + touching, f.stem_height.0 - f.stem_cover.0 - tie / 2.0 - touching];
-        let mut upright = vec![[top_main[0] + touching, top_main[1] - 4.0 * tie]];
+        let mut upright = vec![[tail, top_main[1] - 4.0 * tie]];
         upright.extend(arc(top_main, touching, 0.0, 180.0));
         // 縦の補強筋の下端の曲げ
         let bend = |z: f64| arc([x + touching, z + touching], touching, 180.0, 270.0);
         if let Some(width) = f.base_width {
             let end = width.0 / 2.0 - inset;
-            let foot_z = cross_z + tie;
-            // 両端部の鉄筋は、補強筋の曲げの内側に置く
-            let along = [[tie - end, foot_z], [end - tie, foot_z]];
-            let reach = (x + FOOT).min(along[1][0] - 1.5 * tie);
-            if reach - x >= SHORTEST_FOOT {
-                upright.extend(bend(foot_z));
-                upright.push([reach, foot_z]);
-            } else {
-                upright.push([x, foot_z]);
-            }
+            // 縦の補強筋は、底盤の補強筋の下まで通してから内側へ曲げる
+            upright.extend(bend(lowest));
+            upright.push([(x + FOOT).min(end), lowest]);
+            let cross_z = lowest + tie;
+            // 両端部の鉄筋は、底盤の補強筋の曲げの内側に置く
+            let on_cross = cross_z + tie;
+            let along = [[tie - end, on_cross], [end - tie, on_cross]];
             // 先端は、底盤の上面にもかぶりを取った所まで立ち上げる
             let tip = base_bottom(f) + f.base_thickness.0 - f.base_cover.0;
             let mut cross = vec![[-end, tip]];
-            cross.extend(arc([tie - end, foot_z], tie, 180.0, 270.0));
-            cross.extend(arc([end - tie, foot_z], tie, 270.0, 360.0));
+            cross.extend(arc([tie - end, on_cross], tie, 180.0, 270.0));
+            cross.extend(arc([end - tie, on_cross], tie, 270.0, 360.0));
             cross.push([end, tip]);
             Self {
                 upright,
                 cross,
                 top_main,
-                bottom_main: [x + touching, foot_z + touching],
+                bottom_main: [x + touching, cross_z + touching],
                 along: along.into(),
             }
         } else {
             // 縦の補強筋は地中梁部分の下端で曲げ、斜めの底と平行に上げて、底盤の補強筋に重ねる
             let foot_z = -f.embedment.0 + inset;
+            let cross_z = lowest;
             let lap_z = cross_z + tie;
             let turn = half + BEAM - inset * SLOPE_SHIFT;
             let rise = turn + lap_z - foot_z;
             upright.extend(bend(foot_z));
             upright.extend([[turn, foot_z], [rise, lap_z], [rise + FOOT, lap_z]]);
-            // 底盤の補強筋の先端は、縦の補強筋のすぐ内側で、地中梁部分の中へ下げる
-            let leg = x + 1.5 * tie;
-            let mut cross = vec![[leg, foot_z + tie]];
-            cross.extend(arc([leg + tie, cross_z - tie], tie, 180.0, 90.0));
+            // 底盤の補強筋の先端は、縦の補強筋を越えてから、地中梁部分の中へ下げる
+            let leg = x - tie;
+            let mut cross = vec![[leg, foot_z]];
+            cross.extend(arc([x, cross_z - tie], tie, 180.0, 90.0));
             cross.push([SLAB, cross_z]);
-            // 1本目は立上り部分と交わる所に置く
-            let along = (0..3).map(|i| [leg + tie + f64::from(i) * f.spacing.0, lap_z]).collect();
-            Self { upright, cross, top_main, bottom_main: [leg + touching, foot_z + touching], along }
+            // 1本目は曲げの内側で、縦の補強筋との角に置く
+            let along = (0..3).map(|i| {
+                let z = if i == 0 { cross_z - tie } else { lap_z };
+                [x + tie + f64::from(i) * f.spacing.0, z]
+            });
+            let (along, bottom_main) = (along.collect(), [x + touching, foot_z + touching]);
+            Self { upright, cross, top_main, bottom_main, along }
         }
     }
 }
@@ -152,11 +156,17 @@ fn arc([x, z]: [f64; 2], r: f64, from: f64, to: f64) -> Vec<[f64; 2]> {
     (0..=12).map(point).collect()
 }
 
-/// 折れ線の、位置 `x` での高さ。縦の所では右の点の高さ
-fn height(line: &[[f64; 2]], x: f64) -> f64 {
-    let i = line.partition_point(|p| p[0] <= x).clamp(1, line.len() - 1);
-    let ([ax, az], [bx, bz]) = (line[i - 1], line[i]);
-    az + (bz - az) * (x - ax) / (bx - ax)
+/// 点 `p` から向き `d` へ進み、折れ線に最初に当たる所
+fn hit(line: &[[f64; 2]], p: [f64; 2], d: [f64; 2]) -> Option<[f64; 2]> {
+    let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
+    let along = |w: &[[f64; 2]]| {
+        let (to, side) = ([w[0][0] - p[0], w[0][1] - p[1]], [w[1][0] - w[0][0], w[1][1] - w[0][1]]);
+        let area = cross(d, side);
+        let (t, u) = (cross(to, side) / area, cross(to, d) / area);
+        (area != 0.0 && t > 0.0 && (0.0..=1.0).contains(&u)).then_some(t)
+    };
+    let t = line.windows(2).filter_map(along).min_by(f64::total_cmp)?;
+    Some([p[0] + t * d[0], p[1] + t * d[1]])
 }
 
 /// 砕石と捨てコンの形。どちらも左から右への折れ線で、実際の寸法
@@ -192,16 +202,20 @@ impl Bed {
     }
 
     fn draw(&self, c: &mut Canvas, at: &impl Fn([f64; 2]) -> At) -> Result {
-        /// 斜線の傾き(横へ進む長さ)、2本組の間隔、組の間隔
-        const LEAN_OVER: f64 = 30.0;
+        /// 斜線の向き、2本組の間隔、組の間隔。向きは、底が斜めの所でも変えない
+        const TOWARD: [f64; 2] = [1.0, 2.0];
         const PAIR: f64 = 10.0;
-        const STEP: f64 = 45.0;
+        const STEP: f64 = 90.0;
         let (start, end) = (self.top[0][0], self.top[self.top.len() - 1][0]);
+        // 層の下にある水平な線から引き始め、下端と上端に当たる所の間を描く
+        let below = self.bottom[0][1] - 1.0;
         let mut x = start + PAIR;
-        while x + PAIR + LEAN_OVER < end {
+        while x < end {
             for x in [x, x + PAIR] {
-                let to = x + LEAN_OVER;
-                c.line(at([x, height(&self.bottom, x)]), at([to, height(&self.top, to)]), STONES)?;
+                let ends = [&self.bottom, &self.top].map(|line| hit(line, [x, below], TOWARD));
+                if let [Some(from), Some(to)] = ends {
+                    c.line(at(from), at(to), STONES)?;
+                }
             }
             x += STEP;
         }
@@ -356,23 +370,30 @@ fn draw(s: &mut String, f: &FoundationSection) -> Result {
 /// 引き出して書く文字を、左端をそろえる組ごとに返す。組の中では上から順で、
 /// 引き出し線どうしは平行なので、下の文字ほど右下の所を指せば重ならない
 fn notes(f: &FoundationSection, bars: &Bars, right: f64) -> [Vec<Note>; 2] {
-    let [stem_cover, base_cover] = cover_points(f, right);
+    let [stem_cover, base_cover] = cover_points(f, bars, right);
     let middle = |[[ax, az], [bx, bz]]: [[f64; 2]; 2]| [(ax + bx) / 2.0, (az + bz) / 2.0];
     let cover = |v: Mm| format!("かぶり厚さ {}以上", length_text(v.0));
     let top = f.stem_height.0;
-    let web = [stem_cover[1][0] + f.tie_diameter.0 / 2.0, top - 125.0];
+    let web = [bars.bottom_main[0] - (f.main_diameter.0 + f.tie_diameter.0) / 2.0, top - 165.0];
     let mut stem = vec![
         Note::new(bars.top_main, top - 15.0, format!("上端の主筋 {}", f.main)),
-        Note::new(web, top - 65.0, format!("縦の補強筋 {}", f.tie)),
-        Note::new(middle(stem_cover), top - 115.0, cover(f.stem_cover)),
+        Note::new(middle(stem_cover), top - 65.0, cover(f.stem_cover)),
+        Note::new(web, top - 115.0, format!("縦の補強筋 {}", f.tie)),
     ];
     let main = format!("立上り下部の主筋 {}", f.main);
     if let (Some(end), Some(at)) = (&f.end, bars.along.last()) {
         let tie = f.tie_diameter.0;
-        stem.push(Note::new(bars.bottom_main, 85.0, main));
-        stem.push(Note::new(*at, 35.0, format!("底盤の両端部 {end}")));
-        stem.push(Note::new([at[0] + tie / 2.0, at[1] - tie], -15.0, format!("底盤の補強筋 {}", f.tie)));
-        stem.push(Note::new(middle(base_cover), -65.0, cover(f.base_cover)));
+        let mut base = [
+            (bars.bottom_main, main),
+            (*at, format!("底盤の両端部 {end}")),
+            ([at[0] + tie / 2.0, at[1] - tie], format!("底盤の補強筋 {}", f.tie)),
+            (middle(base_cover), cover(f.base_cover)),
+        ];
+        // 底盤の幅で位置の順が変わるので、左上の所を指すものから上に並べる
+        base.sort_by(|([ax, az], _), ([bx, bz], _)| (ax - az).total_cmp(&(bx - bz)));
+        stem.extend(
+            base.into_iter().zip([85.0, 35.0, -15.0, -65.0]).map(|((p, text), z)| Note::new(p, z, text)),
+        );
         [stem, Vec::new()]
     } else {
         stem.push(Note::new(bars.bottom_main, top - 165.0, main));
@@ -385,14 +406,14 @@ fn notes(f: &FoundationSection, bars: &Bars, right: f64) -> [Vec<Note>; 2] {
     }
 }
 
-/// かぶり厚さを示す短い寸法線の両端。立上り部分は外側の面、底盤は下の面からの距離
-fn cover_points(f: &FoundationSection, right: f64) -> [[[f64; 2]; 2]; 2] {
+/// かぶり厚さを示す短い寸法線の両端。立上り部分は、折り返した補強筋の先と内側の面、底盤は下の面からの距離
+fn cover_points(f: &FoundationSection, bars: &Bars, right: f64) -> [[[f64; 2]; 2]; 2] {
     let (half, bottom) = (f.stem_thickness.0 / 2.0, base_bottom(f));
-    let z = f.stem_height.0 - 190.0;
-    // 布基礎では補強筋の先端の下、べた基礎では右端の補強筋の手前
-    let x =
-        if f.base_width.is_some() { right - f.base_cover.0 - f.tie_diameter.0 / 2.0 } else { right - 130.0 };
-    [[[-half, z], [f.stem_cover.0 - half, z]], [[x, bottom], [x, bottom + f.base_cover.0]]]
+    let z = f.stem_height.0 - 75.0;
+    // 布基礎では縦の補強筋を曲げた先の下、べた基礎では右端の補強筋の手前
+    let foot = bars.upright[bars.upright.len() - 1][0];
+    let x = if f.base_width.is_some() { foot - f.main_diameter.0 } else { right - 130.0 };
+    [[[half - f.stem_cover.0, z], [half, z]], [[x, bottom], [x, bottom + f.base_cover.0]]]
 }
 
 fn reinforcement(c: &mut Canvas, f: &FoundationSection, bars: &Bars, at: &impl Fn([f64; 2]) -> At) -> Result {
@@ -407,7 +428,7 @@ fn reinforcement(c: &mut Canvas, f: &FoundationSection, bars: &Bars, at: &impl F
         c.disc(at(*p), f.tie_diameter.0 / 2.0 * k)?;
     }
     // かぶり厚さ
-    for [a, b] in cover_points(f, f.base_width.map_or(SLAB, |w| w.0 / 2.0)) {
+    for [a, b] in cover_points(f, bars, f.base_width.map_or(SLAB, |w| w.0 / 2.0)) {
         c.line(at(a), at(b), DIMENSION_PEN)?;
         c.dot(at(a))?;
         c.dot(at(b))?;
@@ -419,7 +440,7 @@ fn reinforcement(c: &mut Canvas, f: &FoundationSection, bars: &Bars, at: &impl F
 mod tests {
     use super::*;
 
-    /// 木造の平家建てで、底盤の幅がいちばん狭い布基礎。縦の補強筋を底盤で曲げる余地がない
+    /// 木造の平家建てで、底盤の幅がいちばん狭い布基礎。どの鉄筋も、かぶりを取って納まる
     #[test]
     fn bars_of_the_narrowest_strip_stay_inside() {
         let f = FoundationSection {
@@ -439,18 +460,23 @@ mod tests {
         };
         let bars = Bars::new(&f);
         let radius = f.tie_diameter.0 / 2.0;
-        for [x, z] in bars.cross.iter().chain(&bars.along) {
-            assert!(x.abs() + radius <= 30.0 + 1e-9 && z - radius >= -180.0 - 1e-9, "{x} {z}");
-        }
-        for [x, _] in &bars.upright {
-            assert!(x.abs() + radius <= 20.0 + 1e-9, "{x}");
+        let inside = |least: f64, x: f64| x.abs() + radius <= least + 1e-9;
+        for [x, z] in bars.cross.iter().chain(&bars.along).chain(&bars.upright) {
+            let half = if *z > -90.0 { 20.0 } else { 30.0 };
+            assert!(inside(half, *x) && z - radius >= -180.0 - 1e-9, "{x} {z}");
         }
         assert!(foundation_section(&f).0.contains("180以上"));
     }
 
     #[test]
-    fn the_bed_follows_the_bottom_of_the_foundation() {
+    fn hatching_stops_at_the_first_edge() {
         let line = [[0.0, 0.0], [10.0, 0.0], [10.0, 5.0], [20.0, 15.0]];
-        assert_eq!([0.0, 5.0, 10.0, 15.0, 20.0].map(|x| height(&line, x)), [0.0, 0.0, 5.0, 10.0, 15.0]);
+        for (from, to) in
+            [([1.0, -4.0], Some([3.0, 0.0])), ([8.0, -2.0], Some([9.0, 0.0])), ([30.0, 0.0], None)]
+        {
+            assert_eq!(hit(&line, from, [1.0, 2.0]), to, "{from:?}");
+        }
+        // 縦の辺にも当たる
+        assert_eq!(hit(&line, [9.0, 1.0], [1.0, 2.0]), Some([10.0, 3.0]));
     }
 }
