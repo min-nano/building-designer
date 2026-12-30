@@ -183,7 +183,7 @@ pub(crate) fn balances(
                 let parts = Area::of([&floor, &within], |[a, b]| a && b).rectangles();
                 // 床がないときに、負の 0 にしない
                 let area = SquareMeter(parts.iter().fold(0.0, |sum, r| sum + r.area().0));
-                // 2階の外壁の、数 mm のずれの分は、2階がかかっているとみなさない
+                // 2階の外壁の、数値の端数によるずれの分は、2階がかかっているとみなさない
                 let upstairs = Area::of([&b.indoor(1), &within], |[a, b]| a && b).rectangles();
                 let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > GAP);
                 let is_one_storey = storey == 0 && !upstairs.iter().any(is_wide);

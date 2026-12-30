@@ -3,12 +3,12 @@
 //! ずらしただけでは出隅や棟にすき間ができるので、辺を共有する面があれば、その仕上げ面と交わる所まで延び縮みさせる。
 //! 外壁の上端のように、辺がほかの面の途中に突き当たる所では、その面(角を書いた面)で止める。
 
-use crate::envelope::{FLAT, FaceRole, normal};
+use crate::envelope::{FaceRole, GAP, normal};
 use crate::shape::{Vec3, add, cross, dot, length, sub, unit};
 use crate::{Building, FloorRole};
 
-/// 同じ所にあるとみなす離れ mm。角を整数の mm に丸めて書けるようにする
-const NEAR: f64 = crate::envelope::GAP;
+/// 同じ所にあるとみなす離れ mm
+const NEAR: f64 = GAP;
 
 /// 平行とみなす、単位法線のなす角の正弦。これより平行に近い面とは、交わる所が遠くなるので延ばさない
 const PARALLEL: f64 = 0.05;
@@ -175,7 +175,7 @@ fn corners(side: &Side, all: &[Side]) -> Vec<[Vec3; 2]> {
         let across = |a: Plane| at(a, Plane::through(unit(cross(side.base.n, a.n)), plain));
         let (before, after) = (across(a), across(b));
         found.push([base, before]);
-        if length(sub(before, after)) > FLAT {
+        if length(sub(before, after)) > GAP {
             found.push([base, after]);
         }
     }

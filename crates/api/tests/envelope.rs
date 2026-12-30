@@ -129,6 +129,11 @@ impl House {
         assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
         a
     }
+    /// 面の誤りか、壁量計算を止める理由があるか
+    fn is_stopped(&self) -> bool {
+        let a = analyze(&self.files());
+        !a.diagnostics.is_empty() || !a.stops.is_empty()
+    }
     fn judge(&self) -> Enclosure {
         self.analyze().building.unwrap().enclosure.unwrap()
     }
@@ -366,12 +371,85 @@ fn an_opening_is_reported_with_its_place() {
 }
 
 #[test]
-fn small_gaps_from_rounding_do_not_leak() {
-    // 妻壁の頂点と屋根の角が、数 mm ずれている
+fn corners_a_few_millimetres_apart_stop() {
     let mut h = plain().gable();
     h.faces = h.faces.replace("910] }]", "906] }]").replace("682.5]", "679.5]");
     assert_ne!(h.faces, plain().gable().faces);
-    check(&h.judge(), [16., 16.], 0.);
+    assert!(h.is_stopped());
+    // 妻壁の頂点だけが低い
+    let mut h = plain().gable();
+    h.faces = h.faces.lines().fold(String::new(), |all, l| {
+        let row = if l.starts_with("G1") {
+            l.replace("910] }]", "906] }]").replace(", 910] }", ", 906] }")
+        } else {
+            l.into()
+        };
+        all + &row + "\n"
+    });
+    assert_ne!(h.faces, plain().gable().faces);
+    assert!(h.is_stopped());
+}
+
+/// 軒天のある、勾配が `slope` の切妻。高さを小数第 `digits` 位までで書く
+fn sloped(slope: f64, digits: usize) -> House {
+    let z = |y: f64| format!("{:.digits$}", (2.0 - (y - 3.0).abs()) * 910.0 * slope).parse().unwrap();
+    let point = |(x, y): (f64, f64)| (x, y, ROOF, z(y));
+    let south = [(0.5, 3.), (1., 3.), (1., 1.), (5., 1.), (5., 3.), (5.5, 3.), (5.5, 0.5), (0.5, 0.5)];
+    let north = south.map(|(x, y)| (6. - x, 6. - y));
+    plain()
+        .face("R1", "屋根", &[(0.5, 0.5), (5.5, 0.5), (5.5, 3.), (0.5, 3.)].map(point))
+        .face("R2", "屋根", &[(0.5, 3.), (5.5, 3.), (5.5, 5.5), (0.5, 5.5)].map(point))
+        .face("G1", "外壁", &[(1., 1.), (1., 3.), (1., 5.)].map(point))
+        .face("G2", "外壁", &[(5., 1.), (5., 3.), (5., 5.)].map(point))
+        .face("S1", SOFFIT, &south.map(point))
+        .face("S2", SOFFIT, &north.map(point))
+}
+
+/// 割り切れない高さは、小数第4位まで書けば閉じ、mm に丸めれば止まる
+#[test]
+fn heights_that_do_not_divide_evenly_close_when_written_to_four_decimals() {
+    for slope in [1. / 3., 0.45 / 1.1, 2f64.sqrt() / 3.] {
+        for digits in [4, 6, 12] {
+            let h = sloped(slope, digits);
+            check(&h.judge(), [16., 16.], 0.);
+            assert!(h.analyze().stops.is_empty(), "{slope} {digits}: {:?}", h.analyze().stops);
+        }
+        assert!(sloped(slope, 0).is_stopped(), "{slope}");
+    }
+}
+
+/// 原点から離れた小数の座標では、足し算の端数が出る。同じ値で書いた角は、同じ位置とみなす
+#[test]
+fn round_off_of_decimal_coordinates_does_not_open_the_envelope() {
+    let mut rounded = 0;
+    for (x, y) in [(2988.3, 0.1), (-3942.7, 104_729.7), (987_654.1, -912_345.3)] {
+        for h in [plain().gable(), sloped(1. / 3., 4), lean_to(), leaning("外壁")] {
+            let before = h.analyze();
+            let messages = |a: &Analysis| a.stops.iter().map(|s| s.message.clone()).collect::<Vec<_>>();
+            let mut f = h.files();
+            let t = f.get_mut("frame.toml").unwrap();
+            for (axis, from) in [("X", x), ("Y", y)] {
+                for i in 0..5 {
+                    let old = format!("{axis}{} = {}", i + 1, i * 910);
+                    assert_eq!(t.matches(&old).count(), 1, "{old}");
+                    let at = ((from + f64::from(i) * 910.0) * 10.0_f64).round() / 10.0;
+                    rounded += i32::from(at != from + f64::from(i) * 910.0);
+                    *t = t.replace(&old, &format!("{axis}{} = {at}", i + 1));
+                }
+            }
+            let a = analyze(&f);
+            assert!(a.diagnostics.is_empty(), "{x}: {:?}", a.diagnostics);
+            assert_eq!(messages(&a), messages(&before), "{x}");
+            let [e, expected] = [a, before].map(|a| a.building.unwrap().enclosure.unwrap());
+            for (s, t) in e.storeys.iter().zip(&expected.storeys) {
+                assert_near(
+                    &[s.floor.0, s.void.0, s.wall.0, s.gable.0, s.roof.0],
+                    &[t.floor.0, t.void.0, t.wall.0, t.gable.0, t.roof.0],
+                );
+            }
+        }
+    }
+    assert!(rounded > 0, "端数の出る座標を1つも試していない");
 }
 
 #[test]
@@ -408,7 +486,7 @@ fn mistakes_in_a_face_are_reported() {
 
 #[test]
 fn a_hipped_roof_with_diagonal_edges_encloses_the_attic() {
-    // 寄棟。隅棟が斜めなので、升は三角形にも分かれる。頂部の高さは 1/3 勾配を丸めた値
+    // 寄棟。隅棟が斜めなので、升は三角形にも分かれる。どの屋根も3つの角で決まるので、頂部の高さは mm に丸めてよい
     let (low, high) = ((ROOF, 0.), (ROOF, 607.));
     let at = |x: f64, y: f64, (level, z): (&'static str, f64)| (x, y, level, z);
     let ridge = at(3., 3., high);
@@ -434,7 +512,7 @@ fn without(mut h: House, ids: &[&str]) -> House {
 }
 
 #[test]
-fn faces_a_few_millimetres_apart_in_plan_are_closed_but_never_hide_an_opening() {
+fn only_round_off_in_plan_is_closed_and_it_never_hides_an_opening() {
     let mm = |v: f64| v / 910.0;
     let house = || without(plain().gable(), &["B1"]);
     // 2階の東の壁の、X の両端のずれと、南の端の Y のずれ
@@ -446,7 +524,16 @@ fn faces_a_few_millimetres_apart_in_plan_are_closed_but_never_hide_an_opening() 
         (-0.5, 0.5, 0.0),
         (3.0, -4.0, 0.0),
         (-8.0, 2.0, 3.0),
+        (0.0, 0.0, 0.01),
+        (0.01, 0.01, 0.0),
+        (-0.01, -0.01, 0.0),
     ] {
+        let wall = [5. + mm(a), 1. + mm(start), 5. + mm(b), 5.];
+        assert!(house().wall("B1", wall, SECOND, ROOF).is_stopped(), "{a} {b} {start}");
+    }
+    for (a, b, start) in
+        [(0.0, 0.0, 5e-4), (5e-4, 5e-4, 0.0), (-5e-4, -5e-4, 0.0), (3e-4, -4e-4, 0.0), (-4e-4, 2e-4, 3e-4)]
+    {
         let wall = [5. + mm(a), 1. + mm(start), 5. + mm(b), 5.];
         let h = house().wall("B1", wall, SECOND, ROOF);
         let e = h.judge();
@@ -457,14 +544,11 @@ fn faces_a_few_millimetres_apart_in_plan_are_closed_but_never_hide_an_opening() 
         let e = without(h, &["A1"]).judge();
         assert!(e.storeys[0].leak.is_some() && e.storeys[1].leak.is_none(), "{a} {b} {start}: {e:?}");
     }
-    // 30 mm 空いていれば、閉じていない
-    let e = house().wall("B1", [5., 1. + mm(30.), 5., 5.], SECOND, ROOF).judge();
-    assert!(e.storeys[1].leak.is_some());
 }
 
 #[test]
-fn a_roof_a_few_millimetres_under_the_roof_beams_is_still_above_them() {
-    for z in [-9., -5., -2., -1., 0., 1., 5.] {
+fn a_roof_moved_off_its_walls_stops() {
+    for z in [-9., -5., -2., -1., -5e-4, 0., 5e-4, 1., 5.] {
         let mut h = plain().gable();
         // 屋根2枚だけを下げる
         h.faces = h
@@ -477,12 +561,17 @@ fn a_roof_a_few_millimetres_under_the_roof_beams_is_still_above_them() {
                 if l.starts_with('R') { row } else { format!("{l}\n") }
             })
             .collect();
+        // 小屋梁面にそろえた陸屋根
+        let flat = [(1., 1., ROOF, z), (5., 1., ROOF, z), (5., 5., ROOF, z), (1., 5., ROOF, z)];
+        let flat = plain().face("R", "屋根", &flat);
+        if z.abs() >= 1. {
+            assert!(h.is_stopped() && flat.is_stopped(), "{z}");
+            continue;
+        }
         let e = h.judge();
         check(&e, [16., 16.], 0.);
         assert_eq!(uses(&e, "RF"), [(FloorUse::UnderAttic, 16.)], "{z}");
-        // 小屋梁面にそろえた陸屋根
-        let flat = [(1., 1., ROOF, z), (5., 1., ROOF, z), (5., 5., ROOF, z), (1., 5., ROOF, z)];
-        let e = plain().face("R", "屋根", &flat).judge();
+        let e = flat.judge();
         check(&e, [16., 16.], 0.);
         assert_eq!(uses(&e, "RF"), [(FloorUse::UnderAttic, 16.)], "{z}");
     }
@@ -724,13 +813,17 @@ fn an_open_ceiling_does_not_change_the_gables() {
     assert!((e.storeys[1].wall.0 - 4.0 * 3.64 * 2.7).abs() < 1e-6);
 }
 
-/// 上端が数 mm ずれた外壁も、鉛直な外壁と同じに囲み、重さに入れる
+/// 上端が数 mm ずれた外壁は、屋根や床と離れるので止める。数値の端数なら、鉛直な外壁と同じに扱う
 #[test]
-fn a_wall_a_few_millimetres_out_of_plumb_is_a_wall() {
-    for z in [0.5, 2., 5., -9.] {
+fn a_wall_a_few_millimetres_out_of_plumb_stops() {
+    for z in [0.01, 0.5, 2., 5., -9., 5e-4, -5e-4] {
         let x = 5. + z / 910.;
         let lean = [(5., 1., SECOND, 0.), (5., 5., SECOND, 0.), (x, 5., ROOF, 0.), (x, 1., ROOF, 0.)];
         let h = without(plain().gable(), &["B1"]).face("B1", "外壁", &lean);
+        if z.abs() > 1e-3 {
+            assert!(h.is_stopped(), "{z}");
+            continue;
+        }
         let a = h.analyze();
         assert!(a.stops.is_empty(), "{z}: {:?}", a.stops);
         let e = a.building.unwrap().enclosure.unwrap();
@@ -846,10 +939,13 @@ fn partitions_that_cannot_be_weighed_stop_with_a_reason() {
     // 東の外壁から 0.91 m 出ている。床の下に 0.1 m 出ている
     one(&upright([1., 3., 6., 3.], full, (SECOND, 0.)), "surfaces.P: 間仕切壁のうち 2.55 m²");
     one(&upright([1., 3., 5., 3.], (FIRST, -100.), (SECOND, 0.)), "surfaces.P: 間仕切壁のうち 0.37 m²");
-    // 数 mm のはみ出しは許す
-    let mm = 1.0 / 910.0;
-    let wide = upright([1. - 5. * mm, 3., 5. + 5. * mm, 3.], (FIRST, -5.), (ROOF, 915.));
-    assert_eq!(stops(&wide), [""; 0]);
+    // はみ出しは、数値の端数の分だけ許す
+    let wide = |by: f64| {
+        let along = by / 910.;
+        upright([1. - along, 3., 5. + along, 3.], (FIRST, -by), (ROOF, 910. + by))
+    };
+    assert_eq!(stops(&wide(5e-4)), [""; 0]);
+    one(&wide(5.), "surfaces.P: 間仕切壁のうち 0.11 m²");
     // 外壁と同じ所
     one(&upright([1., 1., 3., 1.], full, (SECOND, 0.)), "同じ所で重なって");
     // 間仕切壁どうし。線の向きが逆でも、斜めでも見つける
@@ -862,7 +958,7 @@ fn partitions_that_cannot_be_weighed_stop_with_a_reason() {
         );
         assert_eq!(h.judge().overlaps, [["P", "Q"].map(String::from)]);
     }
-    // 端数の丸めで向きがわずかに違う、短い斜めの壁
+    // 数 mm ずらして二重に書いた、短い斜めの壁
     let at = |x: f64, y: f64| (1. + x / 910., 1. + y / 910.);
     let short = |(c, d): (f64, f64)| {
         let (a, b) = at(500., 500.);
@@ -871,6 +967,12 @@ fn partitions_that_cannot_be_weighed_stop_with_a_reason() {
     let h = plain().gable().face("P", PARTITION, &short(at(1000., 1366.)));
     let h = h.face("Q", PARTITION, &short(at(1002., 1365.)));
     assert_eq!(h.judge().overlaps, [["P", "Q"].map(String::from)]);
+    // 数 mm ずらして二重に書いた外壁と屋根
+    let h = plain().gable().wall("B9", [5. + 5. / 910., 1., 5. + 5. / 910., 5.], SECOND, ROOF);
+    assert_eq!(h.judge().overlaps, [["B1", "B9"].map(String::from)]);
+    let lifted = [(0.5, 0.5, -222.5), (5.5, 0.5, -222.5), (5.5, 3., 915.), (0.5, 3., 915.)];
+    let h = plain().gable().face("R9", "屋根", &lifted.map(|(x, y, z)| (x, y, ROOF, z)));
+    assert_eq!(h.judge().overlaps, [["R1", "R9"].map(String::from)]);
     // 直角からわずかにずれて交わるだけの壁は、重なりではない
     for x in [15., -15., 12.] {
         let (from, to) = (at(1820., 0.), at(1820. + x, 3640.));

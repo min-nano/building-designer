@@ -667,7 +667,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
                 // 外皮が1階の床まで囲んでいれば、床のない所から床下を通って屋外に出る
                 let is_floor = at[2] <= b.layer_range(b.storeys[0].lower_layer)[1].0;
                 let hint = if is_floor { "。1階の床の書き忘れなら、土間なども床として surfaces に書いてください" } else { "" };
-                let message = format!("外皮が閉じていないので、{} が屋外とつながっています。{}に、面のない所があります{hint}", s.name, place(at));
+                let message = format!("外皮が閉じていないので、{} が屋外とつながっています。{}に、面のない所があります。接する面の角は、同じ値で書いてください(0.001 mm を超えて離れていれば、すき間とみなします){hint}", s.name, place(at));
                 ("surfaces".into(), message)
             }
             None => (

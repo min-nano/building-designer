@@ -70,8 +70,8 @@ pub(crate) fn area_of(given: Option<WindArea>, found: &Projection, storey: usize
 fn face(s: &Finished, flat: impl Fn([f64; 3]) -> Point, depth: usize) -> ProjectedFace {
     let offset = flat(s.offset);
     let size = offset[0].hypot(offset[1]);
-    // 角を mm に丸めて書いた面のわずかな傾きは、真横とみなす
-    let is_edge_on = size > 0.0 && s.offset[depth].abs() < size * 2e-3;
+    // 数値の端数によるわずかな傾きは、真横とみなす
+    let is_edge_on = size > 0.0 && s.offset[depth].abs() < size * 1e-5;
     ProjectedFace { base: s.base.iter().map(|p| flat(*p)).collect(), offset: is_edge_on.then_some(offset) }
 }
 

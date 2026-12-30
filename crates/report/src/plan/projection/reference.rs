@@ -208,10 +208,10 @@ mod tests {
 
     #[test]
     fn seams_between_faces_are_not_part_of_the_outline() {
-        // 上下の階の壁。間に 10 mm のすき間がある。線にしか見えない屋根が、壁の外へ 500 出る
+        // 上下の階の壁。間に、数値の端数とみなすすき間がある。線にしか見えない屋根が、壁の外へ 500 出る
         let roof = vec![[-500., 6000.], [4500., 6000.], [4500., 6000.], [-500., 6000.]];
-        let faces =
-            [rect(0., 0., 4000., 3000.), rect(0., 3010., 4000., 2990.), roof].map(|base| face(base, None));
+        let faces = [rect(0., 0., 4000., 3000.), rect(0., 3000.0005, 4000., 2999.9995), roof]
+            .map(|base| face(base, None));
         // 仕上げ面は、右の壁だけが基準線と同じ位置にある
         let p =
             projection(vec![rect(-600., -100., 4600., 6200.), rect(3900., 5900., 700., 200.)], faces.into());
