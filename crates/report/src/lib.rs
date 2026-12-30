@@ -1570,12 +1570,13 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
     fn the_section_of_the_foundation_follows_its_kind() {
         let (before, s) = foundation_of("べた基礎", "30");
         assert!(
-            before.contains("基礎(べた基礎)の寸法と鉄筋の仕様は") && before.contains("143 mm 以上の厚さ")
+            before.contains("基礎(べた基礎)の寸法と鉄筋の仕様は") && before.contains("140 mm 以上の厚さ")
         );
         assert!(
             s.contains("\"底盤の補強筋(縦横) D10以上@300以下\"") && s.contains("\"上端の主筋 1-D13以上\"")
         );
         assert!(!s.contains("底盤の両端部") && s.contains("布基礎の立上り部分と同じ値とするのは独自の解釈"));
+        assert!(s.contains("*基礎断面図(外周部)*") && s.contains("地中梁の形は例で"));
         // 幅のいちばん狭い底盤まで描ける
         for (capacity, width) in [("30", "450"), ("50", "360"), ("70", "240")] {
             let (before, s) = foundation_of("布基礎", capacity);
@@ -1583,7 +1584,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
                 s.contains(&format!("\"{width}以上\"")) && s.contains("\"底盤の両端部 各1-D10以上\""),
                 "{s}"
             );
-            assert!(!s.contains("縦横") && !before.contains("143 mm"));
+            assert!(!s.contains("縦横") && !before.contains("140 mm"));
         }
     }
 

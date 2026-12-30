@@ -2,7 +2,7 @@
 
 use crate::typeset::text;
 use crate::{plan, unverified, verdict};
-use bd_model::Building;
+use bd_model::{Building, FoundationKind};
 use bd_wood::FoundationCheck;
 
 /// 「判定」の章に書くまとめ
@@ -42,8 +42,13 @@ pub(crate) fn section(s: &mut String, b: &Building, f: &FoundationCheck) {
     s.push_str(")]\n\n");
     if let Some(section) = &f.section {
         let (figure, scale) = plan::foundation_section(section);
+        // べた基礎は外周の断面を描く。底盤の高さと地中梁部分の形は、告示にない例
+        let (place, example) = match f.kind {
+            FoundationKind::Mat => ("(外周部)", "図。底盤の高さと地中梁の形は例で"),
+            FoundationKind::Strip => ("", "図で"),
+        };
         s.push_str(&format!(
-            "#block(breakable: false)[*基礎断面図* #h(2mm) S=1/{scale}({}) #h(1fr) #text(size: 7.5pt, fill: sub)[寸法の単位は \\[mm\\]。下限の寸法で描いた図で、設計の寸法ではありません]\n#v(1mm)\n#align(center, {figure})]\n\n",
+            "#block(breakable: false)[*基礎断面図{place}* #h(2mm) S=1/{scale}({}) #h(1fr) #text(size: 7.5pt, fill: sub)[単位は \\[mm\\]。下限の寸法で描いた{example}、設計の寸法ではありません]\n#v(1mm)\n#align(center, {figure})]\n\n",
             b.report.paper.name
         ));
     }

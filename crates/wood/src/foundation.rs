@@ -265,10 +265,10 @@ fn check(kind: FoundationKind, capacity: KnPerM2, storeys: usize) -> Result<Foun
         "凍結深度は特定行政庁に、地耐力は地盤調査の結果などで、設計者が確かめてください。".into(),
     ];
     if !strip {
-        // 上面にも同じかぶりを取るときの厚さ。上下の鉄筋は主筋と補強筋が1段ずつ重なる
-        let needed = 2.0 * base_cover + main_diameter.0 + tie_diameter.0;
+        // 上面にも同じかぶりを取るときの厚さ。縦と横の補強筋が1段ずつ重なる
+        let needed = 2.0 * (base_cover + tie_diameter.0);
         assumptions.push(format!(
-            "べた基礎の底盤の上面にも {base_cover} mm のかぶりを取るときは、主筋と補強筋が重なる所で {} mm 以上の厚さが要り、告示の下限の {base_thickness} mm では納まりません。底盤の厚さは、かぶりが取れるように決めてください。",
+            "べた基礎の底盤の上面にも {base_cover} mm のかぶりを取るときは、縦横の補強筋が重なる所で {} mm 以上の厚さが要り、告示の下限の {base_thickness} mm では納まりません。底盤の厚さは、かぶりが取れるように決めてください。",
             crate::ceil_text(needed, 0)
         ));
     }
