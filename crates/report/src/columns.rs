@@ -218,7 +218,9 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
         format!("[#{}{unit}]", math(name))
     };
     let mut common = vec!["断面"];
-    common.extend(is_buckling.then_some("材料と Fc [N/mm²]"));
+    if is_buckling {
+        common.extend(["使用材料", "Fc [N/mm²]"]);
+    }
     common.extend(is_split.then_some("区分"));
     common.push("柱の位置");
     common.extend(["l [mm]", if is_buckling { "Ae [m²]" } else { "de [mm]" }]);
@@ -238,7 +240,7 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
     for c in rows {
         // 結合する欄。どの行を結合するかは、改ページの位置によるので、組版のときに決める
         let mut keys = vec![text(&c.section.id)];
-        keys.extend(c.material.as_ref().map(|(name, v)| text(&format!("{name} {}", number(v.0)))));
+        keys.extend(c.material.iter().flat_map(|(name, v)| [text(name), text(&number(v.0))]));
         keys.extend(c.is_outer.map(|v| text(if v { "外周" } else { "内部" })));
         let mut row = vec![format!("#{}", text(&c.at.join(" ")))];
         row.push(number(c.length.0));
