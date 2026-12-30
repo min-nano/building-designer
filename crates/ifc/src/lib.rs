@@ -141,7 +141,8 @@ impl Writer {
         let whole = real(len + extra[0] + extra[1]);
         let mut solid = self.lines.push(format!("IFCEXTRUDEDAREASOLID({profile},{a},{d},{whole})"));
         for (end, sign) in [(0, -1.0), (1, 1.0)] {
-            for c in &cuts[end] {
+            // 材軸に直交する面は、押し出す長さで済む
+            for c in cuts[end].iter().filter(|c| c.slope != [0.0; 2]) {
                 let at = if end == 1 { len + c.offset } else { -c.offset };
                 // 外へ向く法線と、面の中の向き
                 let normal = unit([-c.slope[0], -c.slope[1], sign]);

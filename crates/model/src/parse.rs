@@ -8,7 +8,7 @@ use crate::envelope::{Face, FaceRole};
 use crate::geometry::{edges, on_segment};
 use crate::position::Frame;
 use crate::section::Sections;
-use crate::shape::{dot, is_too_low, placement, sub};
+use crate::shape::{dot, is_too_low, placement, sub, unit};
 use crate::trim::trim;
 use crate::units::{KnPerM2, Meter, Mm};
 use crate::wall::{Layer, SpecInput, WallType};
@@ -730,7 +730,7 @@ fn check_members(b: &Building, docs: &Docs) {
     for (i, (m, t)) in b.members.iter().zip(&b.trimmed).enumerate() {
         // 両端で勝った材に切られて、長さが残らなければ形にできない
         let [low, high] = m.low_high().map(|e| [e.at.x.0, e.at.y.0, e.height.z.0]);
-        if dot(sub(t.ends[1], t.ends[0]), sub(high, low)) <= 0.0 {
+        if dot(sub(t.ends[1], t.ends[0]), unit(sub(high, low))) < EPS_MM {
             let message = "端の取り付く材の面で切ると、部材が残りません。from と to の位置か、取り付く材の断面を確かめてください";
             error_on(b, docs, format!("members.{}", m.id), message.into());
         }

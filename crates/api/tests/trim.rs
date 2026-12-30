@@ -156,7 +156,7 @@ fn members_in_line_butt_where_they_are_written() {
         ],
     );
     let w = warned(&format!("{left}{right}"));
-    assert!(w.len() == 1 && w[0].1.contains("同じ向きのまま重なって"), "{w:?}");
+    assert!(w.len() == 1 && w[0].1.contains("ほぼ同じ向きのまま重なって"), "{w:?}");
 }
 
 /// 決まらない所は、書いたまま描いて知らせる。計算は止めない
@@ -240,4 +240,69 @@ fn a_member_is_not_cut_by_what_it_no_longer_meets() {
     let cuts = &bar(&a, "C").cuts;
     // 高い方の端が、A の面だけで切れる
     assert!(cuts[0].is_empty() && cuts[1].len() == 1, "{cuts:?}");
+}
+
+/// 継手が 1 mm ほどずれていても、相手の側面で切って材をなくさない
+#[test]
+fn a_joint_slightly_out_of_line_is_not_cut_away() {
+    let rows = [beam("A", S, [-900.0, 0.0], [0.0, 0.0]), beam("B", S, [0.0, 0.5], [900.0, -0.5])];
+    let a = drawn(&rows.concat());
+    assert!((bar(&a, "A").end[0] - X).abs() < 1e-6 && (bar(&a, "B").start[0] - X).abs() < 1e-6);
+}
+
+/// 折れ曲がる継手では、勝った材の側面でなく、端の面で止まる
+#[test]
+fn a_bent_joint_is_cut_at_the_end_face() {
+    let [c, s] = [30f64.to_radians().cos(), 30f64.to_radians().sin()];
+    let rows = [beam("A", S, [-900.0, 0.0], [60.0, 0.0]), beam("B", S, [0.0, 0.0], [900.0 * c, 900.0 * s])];
+    let a = drawn(&rows.concat());
+    let start = bar(&a, "B").start;
+    assert!((start[0] - X - 60.0).abs() < 1e-6 && (start[1] - Y - 60.0 * s / c).abs() < 1e-6, "{start:?}");
+}
+
+/// 横に並んで重なる2本は、知らせるだけで、片方をなくさない
+#[test]
+fn members_side_by_side_are_only_warned_about() {
+    let post = |id: &str, x: f64| row(id, "", S, [x, 0.0, -900.0], [x, 0.0, 0.0]);
+    let rows = [post("P", 0.0), post("Q", 100.0), beam("A", S, [0.0, 0.0], [700.0, 0.0])].concat();
+    let w = warned(&rows);
+    assert!(w.iter().any(|w| w.0 == "members.Q" && w.1.contains("P と、ほぼ同じ向き")), "{w:?}");
+    let a = drawn(&rows);
+    assert!(["P", "Q"].iter().all(|id| bar(&a, id).end[2] - bar(&a, id).start[2] > 700.0));
+}
+
+/// 角だけが相手に触れる材は、書いた端より長くしない
+#[test]
+fn a_cut_never_lengthens_a_member() {
+    let rows = [beam("A", S, [-700.0, 0.0], [700.0, 0.0]), beam("B", S, [100.0, 100.0], [600.0, 600.0])];
+    let a = drawn(&rows.concat());
+    let b = bar(&a, "B");
+    assert!((b.start[0] - X - 100.0).abs() < 1e-6 && (b.start[1] - Y - 100.0).abs() < 1e-6, "{:?}", b.start);
+    // 書いた端の面と、相手の面の両方で切る
+    assert_eq!(b.cuts[0].len(), 2, "{:?}", b.cuts);
+    let text = ifc(&files(&rows.concat()), Timestamp { unix_seconds: 0 }).unwrap();
+    assert_eq!(text.matches("IFCBOOLEANCLIPPINGRESULT(").count(), 1);
+}
+
+/// 梁を断面の中心で押さえて書いても、天端まで書いた柱は梁の下で止まる
+#[test]
+fn a_centred_beam_still_stops_the_column() {
+    let centred = row("A", "center", S, [-700.0, 0.0, -60.0], [700.0, 0.0, -60.0]);
+    let expected = |low: f64, high: f64| [("P", [0.0, 0.0, low], [0.0, 0.0, high])];
+    check(&format!("{}{centred}", column("P", -900.0, 0.0)), &expected(-900.0, -120.0));
+    check(&format!("{}{centred}", column("P", 0.0, 900.0)), &expected(0.0, 900.0));
+}
+
+/// 端数しか残らない材は、つぶれた立体にせず誤りにする
+#[test]
+fn a_member_without_length_is_an_error() {
+    for from in [-120.0, -119.999, -120.0 - 1e-9] {
+        let rows = format!("{}{}", column("P", from, 0.0), beam("A", S, [-700.0, 0.0], [700.0, 0.0]));
+        let a = analyze(&files(&rows));
+        assert!(
+            a.diagnostics.iter().any(|d| d.message.contains("部材が残りません")),
+            "{from} {:?}",
+            a.diagnostics
+        );
+    }
 }

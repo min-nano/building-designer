@@ -151,13 +151,16 @@ struct Reach {
     beyond: f64,
 }
 
-/// 相手の線と最も近づく点で、線を分けて見る
+/// 相手の線と最も近づく点で、線を分けて見る。鉛直な材は、水平な材の天端の線と比べる。
+/// 水平な材をどの線で押さえて書いても、天端まで書いた柱の扱いが変わらないようにする
 fn reach(m: &Stick, other: &Stick) -> Reach {
     // 相手の線に沿う成分を除いて比べる
     let flat = |v: Vec3| add(v, other.axis, -dot(v, other.axis));
     let along = flat(m.axis);
+    let is_topped = m.member.is_vertical() && other.member.is_horizontal();
+    let line = if is_topped { add(other.ends[0], other.up, other.half[1]) } else { other.written[0] };
     let past = |end: usize| {
-        let gap = flat(sub(m.written[end], other.written[0]));
+        let gap = flat(sub(m.written[end], line));
         let sign = if end == 1 { 1.0 } else { -1.0 };
         sign * dot(gap, along) / dot(along, along)
     };
@@ -169,15 +172,18 @@ fn reach(m: &Stick, other: &Stick) -> Reach {
 fn faces(m: &Stick, end: usize, other: &Stick) -> (Option<Plane>, f64) {
     let (direction, from) = (m.outward(end), m.ends[end]);
     let (mut enter, mut leave) = ((f64::NEG_INFINITY, None), f64::INFINITY);
-    for face in other.sides() {
+    // 相手の端の面から入るのは、書いた端より手前のときだけ。ほぼ直交する面は、はるか先で交わる
+    let caps = [0, 1].map(|e| (other.cap(e), 0.0));
+    let sides = other.sides().map(|f| (f, f64::INFINITY));
+    for (face, limit) in sides.into_iter().chain(caps) {
         let slant = dot(face.normal, direction);
         if slant.abs() < 1e-9 {
             continue;
         }
         let t = (face.at - dot(face.normal, from)) / slant;
-        if slant < 0.0 && t > enter.0 {
+        if slant < 0.0 && t > enter.0 && t <= limit {
             enter = (t, Some(face));
-        } else if slant > 0.0 {
+        } else if slant > 0.0 && limit > 0.0 {
             leave = leave.min(t);
         }
     }
@@ -308,6 +314,10 @@ impl Solver<'_> {
                     }
                 })
                 .collect();
+            // 角だけが相手に触れ、相手の面が書いた端より外にあるなら、書いた端の面でも切る
+            if cuts.iter().map(|c| c.offset).reduce(f64::min).is_some_and(|v| v > 0.0) {
+                cuts.push(EndCut { offset: 0.0, slope: [0.0; 2] });
+            }
             let nearest = cuts.iter().map(|c| c.offset).fold(f64::INFINITY, f64::min);
             if nearest < f64::INFINITY {
                 out.ends[end] = add(s.ends[end], direction, nearest);
@@ -319,6 +329,15 @@ impl Solver<'_> {
         }
         out
     }
+}
+
+/// 同じ向きの材とみなすか。短い方の長さの間のずれが、細い方の幅の半分より小さければ、ずれは書き方の誤差で、
+/// 交わる材ではない
+fn runs_along(a: &Stick, b: &Stick) -> bool {
+    let span = |s: &Stick| length(sub(s.ends[1], s.ends[0]));
+    let thin = |s: &Stick| s.half[0].min(s.half[1]);
+    let sine = length(cross(a.axis, b.axis));
+    dot(a.axis, b.axis).abs() > sine && span(a).min(span(b)) * sine < thin(a).min(thin(b))
 }
 
 /// 占める範囲が触れる、2本の線材の組
@@ -356,7 +375,8 @@ pub fn trim(b: &Building) -> (Vec<Trimmed>, Vec<Note>) {
     let (mut open, mut lined, mut short) = (Vec::new(), Vec::new(), Vec::new());
     for &[i, j] in &pairs {
         let [a, c] = [&s.sticks[i], &s.sticks[j]];
-        if length(cross(a.axis, c.axis)) < 1e-9 {
+        if runs_along(a, c) {
+            lined.push([i, j]);
             let turned = dot(a.axis, c.axis) < 0.0;
             // 向かい合う端どうし
             let gap = |end: usize| {
@@ -364,9 +384,14 @@ pub fn trim(b: &Building) -> (Vec<Trimmed>, Vec<Note>) {
                 (length(sub(a.written[end], c.written[other])), end, other)
             };
             let (_, end, other) = if gap(0).0 < gap(1).0 { gap(0) } else { gap(1) };
+            // 横に並ぶだけの材は、継手ではない。どちらも、向かい合う端と反対の側が相手より先まであるときだけ継ぐ
+            let beyond = |v: Vec3| dot(sub(v, a.ends[end]), a.outward(end));
+            let (near, far) = (beyond(c.ends[other]), beyond(c.ends[1 - other]));
+            if far < eps || near < beyond(a.ends[1 - end]) + eps {
+                continue;
+            }
             s.meetings[i][end].push(Meeting::Follows(j, other));
             s.meetings[j][other].push(Meeting::Follows(i, end));
-            lined.push([i, j]);
             continue;
         }
         let whole = [s.solid(i, [false; 2]), s.solid(j, [false; 2])].concat();
@@ -423,7 +448,7 @@ pub fn trim(b: &Building) -> (Vec<Trimmed>, Vec<Note>) {
         notes.push(Note {
             id: id(j),
             message: format!(
-                "{} と、同じ向きのまま重なっています。継手なら、2本の端を同じ位置に書いてください",
+                "{} と、ほぼ同じ向きのまま重なっています。継手なら、2本の端を同じ位置に書いてください",
                 id(i)
             ),
         });
