@@ -10,9 +10,9 @@ const SCALE: u32 = 10;
 /// コンクリート、捨てコン、砕石の色と、輪郭、鉄筋、地面、地業の線
 const CONCRETE: &str = "#efefef";
 const LEAN: &str = "white";
-const EDGE: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
+const EDGE: Pen = Pen(LineWidth::ExtraThick, "#000000", Dash::Solid);
 const BAR: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
-const GROUND: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
+const GROUND: Pen = Pen(LineWidth::ExtraThick, "#000000", Dash::Solid);
 const BED: Pen = Pen(LineWidth::Fine, "#777777", Dash::Solid);
 const HATCH: Pen = Pen(LineWidth::ExtraFine, "#777777", Dash::Solid);
 
