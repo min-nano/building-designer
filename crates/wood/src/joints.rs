@@ -35,7 +35,7 @@ const MULTIPLIER: Source = Source {
 const TALL: f64 = 3_200.0;
 const STANDARD_HEIGHT: f64 = 2_700.0;
 
-/// 出隅かどうかと、上に2階があるかを調べる点の、柱の芯からの距離 mm(X方向とY方向)。
+/// 出隅かどうか、上に2階があるか、外壁に面するかを調べる点の、柱の芯からの距離 mm(X方向とY方向)。
 /// 外皮の面を柱の芯からずらして書いても、同じ結果になるように離す。半間より狭い
 const PROBE: f64 = 300.0;
 
@@ -230,7 +230,7 @@ impl Post<'_> {
 }
 
 /// 柱のまわりの4か所(左下、右下、左上、右上)が範囲に入るか
-fn around(region: &Region, p: Point) -> [bool; 4] {
+pub(crate) fn around(region: &Region, p: Point) -> [bool; 4] {
     [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
         .map(|(x, y)| region.contains_point(p.x.0 + x * PROBE, p.y.0 + y * PROBE))
 }

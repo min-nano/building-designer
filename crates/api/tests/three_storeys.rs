@@ -80,7 +80,7 @@ fn each_side_uses_the_storeys_above_it() {
 fn what_is_not_checked_is_told() {
     let w = ok(&three());
     assert!(w.assumptions[0].contains("構造計算が必要です"));
-    assert!(w.assumptions.iter().any(|a| a.starts_with("確かめたのは壁量と、壁の配置(四分割法)だけです")));
+    assert!(w.assumptions.iter().any(|a| a.starts_with("確かめたのは壁量、壁の配置(四分割法)だけです")));
     assert!(w.assumptions.iter().any(|a| a.contains("3階がかからない側端部分は")));
     // 接合部は計算せず、理由を示す。選べたとも書かない
     assert!(w.joints.unsupported.is_some_and(|t| t.contains("2階建てだけ")) && !w.joints.ok);
@@ -173,4 +173,62 @@ live = 0.6
         a.diagnostics,
         a.stops
     );
+}
+
+/// 側端部分ごとの、使う階数と床面積
+fn sides(w: &WallQuantity) -> Vec<(Option<usize>, f64)> {
+    w.balances.iter().flat_map(|x| x.sides.iter().map(|s| (s.as_storeys, s.area.0))).collect()
+}
+
+/// 1階の床の継ぎ目が、2階の外壁(1/4 の線の上)からわずかにずれていても、2階がかかる範囲は動かない
+#[test]
+fn a_seam_of_the_lower_floor_does_not_move_the_upper_storey() {
+    let row = |id: &str, corners: [&str; 4]| {
+        format!("{id} = {{ role = \"床\", dead_load = \"合板24\", outline = [{}] }}", corners.join(", "))
+    };
+    let at = |x: &str, y: &str| format!("[\"{x}\", \"{y}\", \"1F土台\"]");
+    let [a, b, c, d] = [at("X1", "Y1"), at("X5", "Y1"), at("X5", "Y5"), at("X1", "Y5")];
+    let whole = row("F1", [&a, &b, &c, &d]);
+    let before = sides(&ok(&three()));
+    for off in ["5", "-5", "0.001", "-0.001", "0.000001"] {
+        let seam = |y: &str| format!("{{ at = {}, offset = [{off}, 0, 0] }}", at("X4", y));
+        let (low, high) = (seam("Y1"), seam("Y5"));
+        let split = [row("F1", [&a, &low, &high, &d]), row("F1E", [&low, &b, &c, &high])].join("\n");
+        let after = sides(&ok(&edited(&whole, &split)));
+        for (a, b) in before.iter().zip(&after) {
+            assert_eq!(a.0, b.0, "{off}");
+            near(b.1, a.1);
+        }
+    }
+}
+
+/// 通り芯を原点から離した小数の座標に置いても、1/4 の線の上で終わる2階と3階は、その側端部分にかからない
+#[test]
+fn decimal_coordinates_far_from_the_origin_do_not_change_the_storeys() {
+    let before: Vec<_> = sides(&ok(&three())).into_iter().map(|s| s.0).collect();
+    // 0.001 mm を単位にした、端の通りの座標と間隔
+    for (first, pitch) in [(12_345_678, 910_100), (-98_765_432, 909_091), (876_543_211, 910_333)] {
+        let mut f = three();
+        let t = f.get_mut("project.toml").unwrap();
+        for axis in ["X", "Y"] {
+            let old = (0..5).map(|i| format!("{axis}{} = {}", i + 1, i * 910)).collect::<Vec<_>>().join(", ");
+            assert_eq!(t.matches(&old).count(), 1, "{old}");
+            let at = |i: i64| f64::from(i32::try_from(first + i * pitch).unwrap()) / 1000.0;
+            let new = (0..5).map(|i| format!("{axis}{} = {}", i + 1, at(i))).collect::<Vec<_>>().join(", ");
+            *t = t.replace(&old, &new);
+        }
+        let after: Vec<_> = sides(&ok(&f)).into_iter().map(|s| s.0).collect();
+        assert_eq!(before, after, "{first}");
+    }
+}
+
+/// 柱の小径は2階建てだけに対応している。3階建てでは計算せず、理由を示す
+#[test]
+fn column_sizes_are_not_checked() {
+    let mut f = three();
+    *f.get_mut("project.toml").unwrap() += "\n[column_size]\nmethod = \"formula\"\n";
+    let w = ok(&f);
+    let columns = w.columns.unwrap();
+    assert!(!columns.ok && columns.storeys.iter().all(Vec::is_empty));
+    assert!(columns.undecided[0].message.contains("2階建てだけ"));
 }

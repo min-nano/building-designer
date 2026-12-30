@@ -438,26 +438,26 @@ fn the_wind_area_grows_with_the_thickness() {
     }
 }
 
-/// Y3 の通りの壁と、Y2 から 910.2 + `apart` mm 離して同じ所に置いた壁のある建物。どちらも X方向
+/// Y4 の通りの壁と、Y2 から 1819.9 + `apart` mm 離して同じ所に置いた壁のある建物。どちらも X方向
 fn two_walls(apart: f64) -> bd_api::Analysis {
-    let mut f = edited("frame.toml", "Y2 = 910, Y3 = 1820", "Y2 = 910.1, Y3 = 1820.3");
+    let mut f = edited("frame.toml", "Y2 = 910, Y3 = 1820, Y4 = 2730", "Y2 = 910.2, Y3 = 1820, Y4 = 2730.1");
     let t = f.get_mut("floor-1.toml").unwrap();
-    let offset = 910.2 + apart;
+    let offset = 1819.9 + apart;
     let row = |id: &str, x: &str, y: &str, offset: f64| {
         format!(
             "{id} = {{ role = \"柱\", from = [\"{x}\", \"{y}\", \"1F土台\"], to = [\"{x}\", \"{y}\", \"2F梁\"], offset = [0, {offset}, 0], section = \"120x120\" }}\n"
         )
     };
     let columns = [
-        row("P1", "X2", "Y3", 0.0),
-        row("P2", "X3", "Y3", 0.0),
-        row("P3", "X4", "Y2", offset),
-        row("P4", "X5", "Y2", offset),
+        row("P1", "X1", "Y4", 0.0),
+        row("P2", "X2", "Y4", 0.0),
+        row("P3", "X3", "Y2", offset),
+        row("P4", "X4", "Y2", offset),
     ];
     *t = t.replace("[members]\n", &format!("[members]\n{}", columns.concat()));
-    *t += "Q1 = { spec = \"A\", from = [\"X2\", \"Y3\"], to = [\"X3\", \"Y3\"], bottom = \"1F土台\", top = \"2F梁\", side = \"+Y\" }\n";
+    *t += "Q1 = { spec = \"A\", from = [\"X1\", \"Y4\"], to = [\"X2\", \"Y4\"], bottom = \"1F土台\", top = \"2F梁\", side = \"+Y\" }\n";
     *t += &format!(
-        "Q2 = {{ spec = \"A\", from = [\"X4\", \"Y2\"], to = [\"X5\", \"Y2\"], offset = [0, {offset}, 0], bottom = \"1F土台\", top = \"2F梁\", side = \"+Y\" }}\n"
+        "Q2 = {{ spec = \"A\", from = [\"X3\", \"Y2\"], to = [\"X4\", \"Y2\"], offset = [0, {offset}, 0], bottom = \"1F土台\", top = \"2F梁\", side = \"+Y\" }}\n"
     );
     analyze(&f)
 }
@@ -465,17 +465,17 @@ fn two_walls(apart: f64) -> bd_api::Analysis {
 /// 同じ通りとみなすのは、計算機の端数だけ違う壁に限る。寸法の差は、小さくても設計上の差として扱う
 #[test]
 fn walls_are_on_one_line_only_within_round_off() {
-    // 和が 1820.3 にならない寸法で試す
-    assert_ne!(910.1 + 910.2, 1820.3);
+    // 和が 2730.1 にならない寸法で試す
+    assert_ne!(910.2 + 1819.9, 2730.1);
     let labels = |apart: f64| -> Vec<String> {
         let a = two_walls(apart);
         let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?} {:?}", a.diagnostics, a.stops));
-        let inner = w.lines[0].iter().filter(|l| (l.position.0 - 1820.3).abs() < 1.0);
+        let inner = w.lines[0].iter().filter(|l| (l.position.0 - 2730.1).abs() < 1.0);
         inner.map(|l| l.label.clone()).collect()
     };
-    assert_eq!(labels(0.0), ["Y3"]);
-    assert_eq!(labels(0.001), ["Y3", "Y3+0.001"]);
-    assert_eq!(labels(0.000001), ["Y3", "Y3+0.000001"]);
+    assert_eq!(labels(0.0), ["Y4"]);
+    assert_eq!(labels(0.001), ["Y4", "Y4+0.001"]);
+    assert_eq!(labels(0.000001), ["Y4", "Y4+0.000001"]);
 }
 
 /// 許容は、入力にあるいちばん大きい座標から決める

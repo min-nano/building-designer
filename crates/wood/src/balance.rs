@@ -26,9 +26,9 @@ pub struct BalanceSide {
     pub name: String,
     /// 端から 1/4 の線と、この部分のある側
     pub half: Half,
-    /// 同じ位置とみなす差 mm。[`Building::eps`]
+    /// 計算機の端数とみなす差 mm。[`Building::gap`]
     #[serde(skip)]
-    eps: f64,
+    gap: f64,
     /// 床のある範囲を分けた長方形。平面図で上から、左から
     pub parts: Vec<Rectangle>,
     pub area: SquareMeter,
@@ -44,7 +44,7 @@ pub struct BalanceSide {
 impl BalanceSide {
     /// 線の位置(壁に直交する向き)が、この側端部分にあるか
     pub fn holds(&self, position: Mm) -> bool {
-        holds(&self.half, position, self.eps)
+        holds(&self.half, position, self.gap)
     }
 }
 
@@ -175,7 +175,7 @@ pub(crate) fn balances(
             let [low, high] = halves.map(|h| h.at.0);
             let quarter = (high - low) / 2.0;
             let grid = if direction == Direction::Y { &b.grid_x } else { &b.grid_y };
-            let names = side_names(grid, [low - quarter, high + quarter], b.eps);
+            let names = side_names(grid, [low - quarter, high + quarter], b.gap());
             let sides = [0, 1].map(|i| {
                 let (half, name) = (halves[i], names[i].clone());
                 let cover = cover(&half, b.farthest());
@@ -183,20 +183,22 @@ pub(crate) fn balances(
                 let parts = Area::of([&floor, &within], |[a, b]| a && b).rectangles();
                 // 床がないときに、負の 0 にしない
                 let area = SquareMeter(parts.iter().fold(0.0, |sum, r| sum + r.area().0));
+                // 屋内の範囲の縁は、外皮の判定で出る端数の分だけずれる
+                let gap = b.gap();
                 // 一番上の階で決め、間の階がここにかかるかは問わない
                 let is_over = |i: &usize| {
                     let found = b.enclosure.iter().flat_map(|e| &e.storeys[*i].indoor);
-                    found.flatten().any(|p| half.depth(*p) > b.eps)
+                    found.flatten().any(|p| half.depth(*p) > gap)
                 };
                 let storeys = (storey + 1..count).rev().find(is_over).unwrap_or(storey) + 1;
                 let as_storeys = Some(storeys).filter(|n| *n < count);
-                let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position, b.eps);
+                let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position, b.gap());
                 let lines =
                     lines[storey].iter().filter(here).map(|l| (l.label.clone(), l.quantity)).collect();
                 BalanceSide {
                     name,
                     half,
-                    eps: b.eps,
+                    gap,
                     parts,
                     area,
                     as_storeys,
@@ -224,7 +226,7 @@ pub(crate) fn balances(
     for x in &mut out {
         let (direction, all) = (x.direction, &segments[x.storey - 1]);
         let here = |half: Half| {
-            all.iter().filter(move |s| s.direction == direction && holds(&half, s.position, b.eps))
+            all.iter().filter(move |s| s.direction == direction && holds(&half, s.position, b.gap()))
         };
         let halves = x.sides.each_ref().map(|s| s.half);
         let required = x.sides.each_ref().map(|s| s.required);
@@ -257,7 +259,7 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::Fl
     for x in balances {
         for side in &x.sides {
             let is_on = |w: &&bd_model::Wall| {
-                w.direction == x.direction && (w.span().1 - side.half.at.0).abs() <= b.eps
+                w.direction == x.direction && (w.span().1 - side.half.at.0).abs() <= b.gap()
             };
             on_line.extend(b.storey_walls(x.storey - 1).filter(is_on).map(|w| w.id.clone()));
         }
@@ -278,15 +280,26 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::Fl
             empty.join("、")
         ));
     }
-    if areas.iter().any(crate::FloorArea::has_rest) {
-        v.push("側端部分の床面積には、面と面の細いすき間の分を入れていません。".into());
-    }
+    v.extend(rest_note(areas));
     v
+}
+
+/// 長方形に分けた残りがあるときの前提
+fn rest_note(areas: &[crate::FloorArea]) -> Option<String> {
+    let has_rest = areas.iter().any(crate::FloorArea::has_rest);
+    has_rest.then(|| "側端部分の床面積には、面と面の細いすき間の分を入れていません。".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remainder_of_the_floor_area_is_told() {
+        let area = |rest| crate::FloorArea { rest: SquareMeter(rest), ..Default::default() };
+        assert_eq!(rest_note(&[area(0.0), area(1e-9)]), None);
+        assert!(rest_note(&[area(0.0), area(0.0121)]).is_some_and(|t| t.contains("細いすき間")));
+    }
 
     fn judge(required: [f64; 2], existing: [f64; 2]) -> BalanceCheck {
         check(required.map(WallCm), existing.map(WallCm), false)

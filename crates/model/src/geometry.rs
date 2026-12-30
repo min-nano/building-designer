@@ -123,11 +123,10 @@ impl Region<'_> {
             .map(|c| cells.center(c))
             .all(|[x, y]| !inner.contains_point(x, y) || self.contains_point(x, y))
     }
-    /// 軸に平行な線分のどこでも、両側のどちらかが範囲に入るか
-    pub fn is_beside(&self, a: Point, b: Point) -> bool {
-        let corners = self.0.iter().copied().flatten();
-        let eps = round_off(corners.chain([&a, &b]).flat_map(|p| [p.x.0, p.y.0]));
-        let along_x = (a.y.0 - b.y.0).abs() <= eps;
+    /// 軸に平行な線分のどこでも、両側のどちらかが範囲に入るか。
+    /// `gap` は、範囲の縁に出る計算機の端数の幅([`crate::Building::gap`])
+    pub fn is_beside(&self, a: Point, b: Point, gap: f64) -> bool {
+        let along_x = (a.y.0 - b.y.0).abs() <= gap;
         let (along, across): (fn(&Point) -> f64, _) =
             if along_x { (|p| p.x.0, a.y.0) } else { (|p| p.y.0, a.x.0) };
         let (start, end) = (along(&a).min(along(&b)), along(&a).max(along(&b)));
@@ -135,9 +134,9 @@ impl Region<'_> {
         let mut cuts: Vec<f64> = corners.filter(|v| start < *v && *v < end).collect();
         cuts.extend([start, end]);
         cuts.sort_by(f64::total_cmp);
-        let parts = cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > eps);
+        let parts = cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > gap);
         parts.map(|(a, b)| (a + b) / 2.0).all(|middle| {
-            [-2.0, 2.0].map(|v| across + v * eps).iter().any(|&side| {
+            [-2.0, 2.0].map(|v| across + v * gap).iter().any(|&side| {
                 if along_x { self.contains_point(middle, side) } else { self.contains_point(side, middle) }
             })
         })

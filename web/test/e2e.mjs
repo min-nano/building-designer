@@ -231,6 +231,35 @@ try {
   assert.equal(await page.inputValue('#text'), unchosen);
   await page.fill('#text', start);
 
+  // 柱の小径。求め方を切り替えると、入力のその値だけが変わる
+  assert.match(await page.textContent('#columns'), /足りています/);
+  assert.match(await page.textContent('#result'), /C5X2 Y12560\.01\.71120x120X74\.0OK——/);
+  assert.equal(await page.inputValue('#column-method'), 'buckling');
+  await page.selectOption('#column-method', 'formula');
+  assert.equal(await page.inputValue('#text'), start.replace('method = "buckling"', 'method = "formula"'));
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'column-method');
+  assert.match(await page.textContent('#columns'), /足りないか/);
+  assert.match(await page.textContent('#result'), /C5X2 Y12560\.0128\.5120x120X.*120x120Y74\.0OK120\.0NG/);
+  await page.locator('#column-method').scrollIntoViewIfNeeded();
+  await shot(page, 'columns');
+  await page.fill('#text', start.replace(', frame = 1.30', ''));
+  assert.match(await page.textContent('#result'), /column_size: .*架構用の積載 frame がありません/);
+  // 床を割り振らずに、どの柱も同じ面積と仮定する
+  await page.fill('#text', start.replace('load_area = "nearest"', 'load_area = 5.0'));
+  assert.match(await page.textContent('#result'), /C5X2 Y12560\.05\.00120x120X74\.0OK——/);
+  // 負担する床面積がなければ、座屈の理論式は選べない
+  await page.fill('#text', start.replace('method = "buckling"', 'method = "formula"').replace('load_area = "nearest"', ''));
+  assert.match(await page.textContent('#column-method option:disabled'), /load_area がありません/);
+  // 外壁に面しない柱を足す
+  const post = (id, from, to) => `${id} = { role = "柱", from = ["X3", "Y3", "${from}"], to = ["X3", "Y3", "${to}"], section = "120x120", material = "すぎ無等級" }\n`;
+  await page.fill('#text', start.replace('\nC29 = ', `\n${post('C91', '1F土台', '2F梁')}${post('C92', '2F梁', 'RFL')}C29 = `));
+  assert.match(await page.textContent('#result'), /\(内部\)は、外壁に面しない柱です/);
+  assert.match(await page.textContent('#result'), /C91X3 Y3\(内部\)[\d.]+3\.39120x120X/);
+  await page.fill('#text', start.replace(/\[column_size\][^[]*/, ''));
+  assert.equal(await page.locator('#columns').count(), 0);
+  assert.match(await page.textContent('#result'), /column_size がないので計算していません/);
+  await page.fill('#text', start);
+
   // 面の荷重を選び直すと、その面の行だけが変わり、計算し直す
   const stock = start.replace('"瓦屋根" =', '"太陽光" = 0.15\n"モルタル" = 1.10\n"瓦屋根" =').replace('"居室" =', '"書庫" = { seismic = 2.10 }\n"居室" =')
     .replace(/(R1 = \{ role = "屋根", dead_load = )"瓦屋根"/, '$1["瓦屋根", "モルタル"]');
@@ -492,6 +521,17 @@ try {
   await settle(page);
   assert.ok(await page.isHidden('#labels span >> nth=0'));
   await layer('通り芯');
+
+  // 同じ所に重ねて書いた面は、行を示して警告するだけで、計算と書き出しは止めない。数値は式でも書ける
+  const asWritten = await page.inputValue('#text');
+  const doubled = asWritten.replace(/^A1 = (.*)$/m, '$&\nA9 = $1').replace(/^height = 7\.2/m, 'height = "36/5"');
+  assert.ok(doubled.includes('A9 = ') && doubled.includes('"36/5"'));
+  await page.fill('#text', doubled);
+  await page.waitForFunction(() => /警告 project\.toml \d+行目/.test(document.getElementById('problems').textContent));
+  assert.match(await page.textContent('#result'), /書き誤りかもしれない所が 1 件/);
+  assert.ok(await page.isEnabled('#ifc') && await page.isEnabled('#pdf') && await page.isHidden('#stale'));
+  await page.fill('#text', asWritten);
+  await page.waitForFunction(() => !/警告/.test(document.getElementById('problems').textContent));
 
   // 誤りを書くと行を示し、計算と書き出しを止める。直すと戻る
   const good = await page.inputValue('#text');
