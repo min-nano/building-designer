@@ -1075,6 +1075,13 @@ fn warnings_tell_how_the_part_is_treated() {
     let numbers =
         |a: &Analysis| serde_json::to_string(&a.wall_quantity.as_ref().unwrap().judgements).unwrap();
     assert_eq!(numbers(&flush), numbers(&over));
+    // 見付面積を入力していれば、見付面積には触れない
+    let mut f = copied(plain().gable(), "R1", "R9", [0.; 3]).files();
+    for t in f.values_mut() {
+        *t = t.replace("wind_area = \"auto\"", "wind_area = { x = 20, y = 20 }");
+    }
+    let message = &analyze(&f).warnings[0].message;
+    assert!(message.contains("屋内外の判定では") && !message.contains("見付面積"), "{message}");
     // 屋内外の判定に関わらない間仕切壁どうしでは、そのことに触れない
     let twice = copied(wall(0.), "P1", "P2", [0.; 3]).analyze();
     let message = &twice.warnings[0].message;
