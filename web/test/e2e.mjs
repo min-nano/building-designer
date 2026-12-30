@@ -233,20 +233,20 @@ try {
 
   // 柱の小径。求め方を切り替えると、入力のその値だけが変わる
   assert.match(await page.textContent('#columns'), /足りています/);
-  assert.match(await page.textContent('#result'), /C5X2 Y12560\.01\.71120x120X74\.0OK——/);
+  assert.match(await page.textContent('#result'), /C5X2 Y1120x120X2560\.074\.0OK1\.71——/);
   assert.equal(await page.inputValue('#column-method'), 'buckling');
   await page.selectOption('#column-method', 'formula');
   assert.equal(await page.inputValue('#text'), start.replace('method = "buckling"', 'method = "formula"'));
   assert.equal(await page.evaluate(() => document.activeElement.id), 'column-method');
   assert.match(await page.textContent('#columns'), /足りないか/);
-  assert.match(await page.textContent('#result'), /C5X2 Y12560\.0128\.5120x120X.*120x120Y74\.0OK120\.0NG/);
+  assert.match(await page.textContent('#result'), /C5X2 Y1120x120X2560\.0.*120x120Y2560\.074\.0OK128\.5120\.0NG/);
   await page.locator('#column-method').scrollIntoViewIfNeeded();
   await shot(page, 'columns');
   await page.fill('#text', start.replace(', frame = 1.30', ''));
   assert.match(await page.textContent('#result'), /column_size: .*架構用の積載 frame がありません/);
   // 床を割り振らずに、どの柱も同じ面積と仮定する
   await page.fill('#text', start.replace('load_area = "nearest"', 'load_area = 5.0'));
-  assert.match(await page.textContent('#result'), /C5X2 Y12560\.05\.00120x120X74\.0OK——/);
+  assert.match(await page.textContent('#result'), /C5X2 Y1120x120X2560\.074\.0OK5\.00——/);
   // 負担する床面積がなければ、座屈の理論式は選べない
   await page.fill('#text', start.replace('method = "buckling"', 'method = "formula"').replace('load_area = "nearest"', ''));
   assert.match(await page.textContent('#column-method option:disabled'), /load_area がありません/);
@@ -254,7 +254,7 @@ try {
   const post = (id, from, to) => `${id} = { role = "柱", from = ["X3", "Y3", "${from}"], to = ["X3", "Y3", "${to}"], section = "120x120", material = "すぎ無等級" }\n`;
   await page.fill('#text', start.replace('\nC29 = ', `\n${post('C91', '1F土台', '2F梁')}${post('C92', '2F梁', 'RFL')}C29 = `));
   assert.match(await page.textContent('#result'), /\(内部\)は、外壁に面しない柱です/);
-  assert.match(await page.textContent('#result'), /C91X3 Y3\(内部\)[\d.]+3\.39120x120X/);
+  assert.match(await page.textContent('#result'), /C91X3 Y3\(内部\)120x120X[\d.]+OK3\.39/);
   await page.fill('#text', start.replace(/\[column_size\][^[]*/, ''));
   assert.equal(await page.locator('#columns').count(), 0);
   assert.match(await page.textContent('#result'), /column_size がないので計算していません/);
@@ -486,7 +486,7 @@ try {
   await page.mouse.dblclick(canvas.x + bx, canvas.y + by);
   await settle(page);
   assert.match(await page.textContent('#member h2'), /R5/);
-  near((await camera(page)).d, 3.64 * 1.8);
+  near((await camera(page)).d, 3.52 * 1.8); // 軒桁の面の間
   await page.keyboard.press('Escape');
   assert.ok(await page.isHidden('#member'));
   await page.click('button[data-angle=all]');

@@ -7,6 +7,7 @@
 F1 = { role = "床", dead_load = "合板24", outline = [["X1", "Y1", "1F土台"], ["X5", "Y1", "1F土台"], ["X5", "Y5", "1F土台"], ["X1", "Y5", "1F土台"]] }
 
 # 柱と横架材。役割は role で決める。from と to は両端の位置と高さで、C1〜C4 は小屋まで届く通し柱。
+# 取り付く所では、相手の線を越えて書いた部材が通り、相手の線まで書いた部材がその面で切れる
 # alignment は、両端を結ぶ線が断面のどこを通るか。top は天端
 [members]
 C1 = { role = "柱", from = ["X1", "Y1", "1F土台"], to = ["X1", "Y1", "RFL"], section = "120x120", material = "すぎ無等級" }
@@ -20,9 +21,9 @@ C8 = { role = "柱", from = ["X4", "Y5", "1F土台"], to = ["X4", "Y5", "2F梁"]
 C9 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], section = "120x120", material = "すぎ無等級" }
 C10 = { role = "柱", from = ["X5", "Y2", "1F土台"], to = ["X5", "Y2", "2F梁"], section = "120x120", material = "すぎ無等級" }
 C11 = { role = "柱", from = ["X5", "Y4", "1F土台"], to = ["X5", "Y4", "2F梁"], section = "120x120", material = "すぎ無等級" }
-D1 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X5", "Y1", "1F土台"], alignment = "top", section = "120x120" }
+D1 = { role = "土台", from = { at = ["X1", "Y1", "1F土台"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y1", "1F土台"], offset = [60, 0, 0] }, alignment = "top", section = "120x120" }
 D2 = { role = "土台", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y5", "1F土台"], alignment = "top", section = "120x120" }
-D3 = { role = "土台", from = ["X1", "Y5", "1F土台"], to = ["X5", "Y5", "1F土台"], alignment = "top", section = "120x120" }
+D3 = { role = "土台", from = { at = ["X1", "Y5", "1F土台"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y5", "1F土台"], offset = [60, 0, 0] }, alignment = "top", section = "120x120" }
 D4 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X1", "Y5", "1F土台"], alignment = "top", section = "120x120" }
 
 [walls]

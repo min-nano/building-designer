@@ -14,7 +14,10 @@ export interface Bar {
   start: Vec3; end: Vec3; width: number; depth: number; up: Vec3;
   /** 線材の断面。width と depth は、これを囲む長方形。壁の部品では null */
   section: Section | null;
+  /** start と end の端を斜めに切る面。断面の中心から side、up へ (x, y) 離れた所で、材が offset + slope・(x, y) だけ外へ延びる */
+  cuts: [EndCut[], EndCut[]];
 }
+export interface EndCut { offset: number; slope: [number, number] }
 /** 入力した線材の断面。線材の section はこの id を指す */
 export type Section = { id: string } & ({ shape: 'rectangle'; width: number; depth: number } | { shape: 'circle'; diameter: number });
 export interface Source { title: string; checked_on: string; unverified: string }
@@ -47,11 +50,11 @@ export interface Judgement {
 }
 /** 柱1本の、1つの階の小径の検討。長さは mm */
 export interface ColumnCheck {
-  column: string; at: [string, string]; section: Section; length: number; material: [string, number] | null; required: number | null;
+  column: string; at: [string, string]; section: Section; material: [string, number] | null;
   /** 負担する床面積 m²。外周の柱かは、床を柱ごとに割り振ったときだけ */
   load_area: number | null; is_outer: boolean | null;
-  /** allowable は負担できる床面積 m²。is_stocky は有効細長比の判定。is_enough は小径か床面積の判定で、面材の耐力壁が付いて検討を要しない向きでは null */
-  checks: { direction: 'x' | 'y'; size: number; slenderness: number; is_stocky: boolean; allowable: number | null; is_enough: boolean | null; ok: boolean }[]; ok: boolean;
+  /** length はその向きの横架材の間の距離。required は必要な小径で、告示の算定式だけ。allowable は負担できる床面積 m²。is_stocky は有効細長比の判定。is_enough は小径か床面積の判定で、面材の耐力壁が付いて検討を要しない向きでは null */
+  checks: { direction: 'x' | 'y'; size: number; length: number; required: number | null; slenderness: number; is_stocky: boolean; allowable: number | null; is_enough: boolean | null; ok: boolean }[]; ok: boolean;
 }
 export type ColumnMethod = 'formula' | 'buckling';
 /** 柱の小径の検討 */
