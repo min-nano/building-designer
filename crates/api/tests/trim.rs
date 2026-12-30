@@ -333,3 +333,18 @@ fn a_sloping_beam_does_not_win_by_passing_below() {
     let w = warned(&rows.concat());
     assert!(w.len() == 1 && w[0].1.contains("どちらが勝つか決まりません"), "{w:?}");
 }
+
+/// 斜めの梁の材軸が柱の芯から横へそれていても、梁が当たる手前の面で切る
+#[test]
+fn a_diagonal_beam_beside_the_column_centre_is_cut_by_the_face_it_meets() {
+    let (sin, cos) = 50f64.to_radians().sin_cos();
+    let end = [-90.0 * sin, 90.0 * cos];
+    let rows =
+        [column("P", -700.0, 700.0), beam("B", "120x120", [end[0] - 900.0 * cos, end[1] - 900.0 * sin], end)];
+    let a = drawn(&rows.concat());
+    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
+    let b = bar(&a, "B");
+    // 柱の x = -60 の面に平行な切り口。梁の芯は、その面に当たる前に書いた端で終わる
+    let [side, up] = b.cuts[1][0].slope;
+    assert!((side.abs() - (sin / cos)).abs() < 1e-9 && up.abs() < 1e-9, "{:?}", b.cuts);
+}

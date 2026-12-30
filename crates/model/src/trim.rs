@@ -169,24 +169,33 @@ fn reach(m: &Stick, other: &Stick) -> Reach {
 }
 
 /// 端 `end` へ向かって進んだときに、相手に入る面と、相手から出る所までの長さ(端から測り、外が正)。
-/// せいや高さが違って材軸が相手に当たらなければ、材軸を、相手の芯と交わる所まで平行にずらして調べる。
-/// ずらさないと、すれ違った先の上面や下面を選んでしまう
+/// せいや高さが違って、横に延びる材の材軸が相手の上や下を通り過ぎるときは、相手の上面と下面を除いて調べる。
+/// 除かないと、すれ違った先の上面や下面を選んでしまう。相手の横を通り過ぎるときは、そのまま調べた面でよい
 fn faces(m: &Stick, end: usize, other: &Stick) -> (Option<Plane>, f64) {
-    let normal = unit(cross(m.axis, other.axis));
-    let direction = m.outward(end);
-    let shift = dot(sub(other.ends[0], m.ends[end]), normal);
-    let [straight, shifted] = [0.0, shift].map(|v| crossing(add(m.ends[end], normal, v), direction, other));
-    let (enter, leave) = if straight.0.0 < straight.1 { straight } else { shifted };
+    let (from, direction) = (m.ends[end], m.outward(end));
+    let upright = |v: Vec3| v[2].abs() > v[0].hypot(v[1]);
+    let (enter, leave) = crossing(from, direction, other, |_| true);
+    if enter.0 >= leave && !upright(direction) {
+        let (side, out) = crossing(from, direction, other, |f| !upright(f.normal));
+        if side.1.is_some() && side.0 < out {
+            return (side.1, out);
+        }
+    }
     (enter.1, leave)
 }
 
-/// 直線が、相手に入る所までの長さと面、相手から出る所までの長さ
-fn crossing(from: Vec3, direction: Vec3, other: &Stick) -> ((f64, Option<Plane>), f64) {
+/// 直線が、相手に入る所までの長さと面、相手から出る所までの長さ。`keep` で選んだ面だけを調べる
+fn crossing(
+    from: Vec3,
+    direction: Vec3,
+    other: &Stick,
+    keep: impl Fn(&Plane) -> bool,
+) -> ((f64, Option<Plane>), f64) {
     let (mut enter, mut leave) = ((f64::NEG_INFINITY, None), f64::INFINITY);
     // 相手の端の面から入るのは、書いた端より手前のときだけ。ほぼ直交する面は、はるか先で交わる
     let caps = [0, 1].map(|e| (other.cap(e), 0.0));
     let sides = other.sides().map(|f| (f, f64::INFINITY));
-    for (face, limit) in sides.into_iter().chain(caps) {
+    for (face, limit) in sides.into_iter().chain(caps).filter(|(f, _)| keep(f)) {
         let slant = dot(face.normal, direction);
         if slant.abs() < 1e-9 {
             continue;
