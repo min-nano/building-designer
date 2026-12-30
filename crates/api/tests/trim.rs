@@ -474,16 +474,31 @@ fn a_brace_standing_on_a_post_is_cut_by_its_top() {
     }
 }
 
-/// 同じ鉛直面の中では、登り梁の上の面まで書いた陸梁が勝つ
+/// 同じ鉛直面の中では、登り梁の上の面まで書いた陸梁が勝つ。位置の丸めで、わずかに面からずれても同じ
 #[test]
 fn a_tie_beam_to_the_top_of_a_rafter_wins() {
-    let rows = [
-        row("T", "center", S, [-900.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
-        row("R", "top", S, [0.0, 0.0, 0.0], [-700.0, 0.0, 404.0]),
-    ];
-    let a = drawn(&rows.concat());
-    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
-    assert!((bar(&a, "T").end[0] - X).abs() < 1e-6, "{:?}", bar(&a, "T"));
+    for shift in [0.0, 0.01, 1.0, 5.0] {
+        let rows = [
+            row("T", "center", S, [-900.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+            row("R", "top", S, [0.0, 0.0, 0.0], [-700.0, shift, 404.0]),
+        ];
+        let a = drawn(&rows.concat());
+        assert!(a.warnings.is_empty(), "{shift}: {:?}", a.warnings);
+        assert!((bar(&a, "T").end[0] - X).abs() < 1e-6, "{shift}: {:?}", bar(&a, "T"));
+    }
+}
+
+/// 平面で斜めの45度の斜材は、位置を 0.1 mm に丸めて書いても勝つ
+#[test]
+fn a_brace_at_45_degrees_in_a_diagonal_plane_wins() {
+    for v in [-494.9, -495.0] {
+        let rows = [
+            beam("A", "120x240", [0.0, 0.0], [0.0, 700.0]),
+            row("B", "center", S, [v, v, -700.0], [0.0, 0.0, 0.0]),
+        ];
+        let a = drawn(&rows.concat());
+        assert!(a.warnings.is_empty(), "{v}: {:?}", a.warnings);
+    }
 }
 
 /// 相手に沿うように取り付く短い材を、材軸が残らない面で切らない
