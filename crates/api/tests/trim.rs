@@ -483,7 +483,9 @@ fn a_tie_beam_to_the_top_of_a_rafter_wins() {
             row("R", "top", S, [0.0, 0.0, 0.0], [-700.0, shift, 404.0]),
         ];
         let a = drawn(&rows.concat());
-        assert!(a.warnings.is_empty(), "{shift}: {:?}", a.warnings);
+        // 長い陸梁は見本の柱にも当たるので、登り梁との間の警告だけを見る
+        let about_r = |w: &&bd_api::Stop| w.item == "members.R" || w.message.starts_with("R ");
+        assert_eq!(a.warnings.iter().filter(about_r).count(), 0, "{span} {shift}: {:?}", a.warnings);
         assert!((bar(&a, "T").end[0] - X).abs() < 1e-6, "{shift}: {:?}", bar(&a, "T"));
     }
 }
@@ -510,4 +512,26 @@ fn a_short_member_along_the_winner_is_not_cut_away() {
     ];
     let a = drawn(&rows.concat());
     assert!(bar(&a, "B").end[1] > bar(&a, "B").start[1] + 1.0, "{:?}", bar(&a, "B"));
+}
+
+/// 短い材や、浅い角度で交わる材を、通り抜けた材は、外の面に届いている
+#[test]
+fn a_beam_running_through_a_stub_is_not_short() {
+    let narrow = r#"narrow = { shape = "rectangle", width = 60, depth = 120 }"#;
+    for stub in [[58.0, 58.0], [60.0, 0.0]] {
+        let rows = [beam("L", "120x240", [0.0, 0.0], stub), beam("W", "narrow", [0.0, -700.0], [0.0, 700.0])];
+        let a = analyze(&common::with_sections(files(&rows.concat()), narrow));
+        assert!(a.diagnostics.is_empty() && a.warnings.is_empty(), "{:?} {:?}", a.diagnostics, a.warnings);
+    }
+}
+
+/// 斜めの隅でも、傾いた梁を相手の外の面まで書けば、届いているとみなす
+#[test]
+fn a_sloping_beam_to_the_outer_face_of_a_diagonal_is_not_short() {
+    let rows = [
+        beam("L", "120x180", [0.0, 0.0], [600.0, 600.0]),
+        row("W", "top", "120x180", [0.0, -900.0, 270.0], [0.0, 85.0, -25.5]),
+    ];
+    let a = drawn(&rows.concat());
+    assert!(a.warnings.iter().all(|w| !w.message.contains("届いていません")), "{:?}", a.warnings);
 }

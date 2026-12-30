@@ -188,7 +188,7 @@ fn passage(m: &Stick, end: usize, other: &Stick, eps: f64) -> Passage {
     let corners = [[w, d], [w, -d], [-w, d], [-w, -d]].map(|[x, y]| add(add(from, m.side, x), m.up, y));
     // 45度は、位置を 0.1 mm に丸めて書いても、立っている側とする
     let upright = |v: Vec3| v[2].abs() > v[0].hypot(v[1]) * (1.0 - 1e-3);
-    // 短い方の長さを進んでも幅の半分もずれない横の面は、平行とみなし、抜ける面に数えない
+    // 短い方の長さを進んでも幅の半分もずれない横の面は、平行とみなし、奥の面に数えない
     let shared = whole.min(length(sub(other.ends[1], other.ends[0])));
     let thin = other.half[0].min(other.half[1]);
     let (mut enter, mut exits) = (None::<(bool, f64, Plane, bool)>, Vec::new());
@@ -213,24 +213,20 @@ fn passage(m: &Stick, end: usize, other: &Stick, eps: f64) -> Passage {
             if enter.is_none_or(is_less) {
                 enter = Some((is_gone, lost, face, limit > eps));
             }
-        } else if slant > 0.0 && limit > eps && (upright(face.normal) || slant * shared > thin) {
+        } else if slant > 0.0 && limit > eps {
             // 鉛直な面までは、書いた線で測る。天端で押さえた傾いた材では、芯の端が書いた端からずれる
             let reached = if face.normal[2].abs() < 1e-9 { until(m.written[end]) } else { t };
-            exits.push((t, reached, upright(face.normal)));
+            let is_far = !upright(face.normal) && slant * shared > thin;
+            exits.push((t, reached, is_far));
         }
     }
-    let nearest = |it: &mut dyn Iterator<Item = f64>| it.fold(f64::INFINITY, f64::min);
-    let any = nearest(&mut exits.iter().map(|e| e.0));
+    let any = exits.iter().map(|e| e.0).fold(f64::INFINITY, f64::min);
+    let far = exits.iter().filter(|e| e.2).map(|e| e.1).reduce(f64::min);
     // 相手と同じ鉛直面にある材は、横の面と平行で、上面や下面が外の面になる
-    let is_level = |e: &(f64, f64, bool)| e.2;
-    let far = if upright(direction) || exits.iter().all(is_level) {
-        any
-    } else {
-        nearest(&mut exits.iter().filter(|e| !e.2).map(|e| e.1))
-    };
-    // 端の面や、上面や下面から入った材は、相手の横の面とほぼ平行なことがあるので、どの面から出てもよい
+    let far = far.filter(|_| !upright(direction)).unwrap_or(any);
+    // 端の面や、上面や下面から入った材は、どの面から出てもよい
     let is_across = enter.is_some_and(|(_, _, f, is_side)| is_side && !upright(f.normal));
-    Passage { enter: enter.map(|e| e.2), leave: if is_across { far } else { any }, far }
+    Passage { enter: enter.map(|e| e.2), leave: if is_across { far } else { any.min(far) }, far }
 }
 
 /// 線材の端の相手
