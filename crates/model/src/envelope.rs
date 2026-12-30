@@ -1095,15 +1095,13 @@ impl Model {
         })
     }
 
-    /// 点が、鉛直な面の上か、面から [`SLIP`] 未満の所にあるか
-    fn is_beside(&self, w: &Upright, at: [f64; 2], z: f64) -> bool {
-        let line = &self.wall_lines[w.line];
-        let (low, high) = range(w.outline.iter().map(|p| p.x.0));
-        let s = line.along(at);
-        // 端では高さが決まらないので、端から少し内側で比べる
-        let inner = s.clamp(low + self.near.gap, high - self.near.gap);
-        let is_level = |(a, b): &(f64, f64)| (a - SLIP..b + SLIP).contains(&z);
-        line.distance(at).abs().max((s - inner).abs()) < SLIP && w.heights(inner).iter().any(is_level)
+    /// 鉛直な面 `w` の線に沿う位置と高さで表した点が、もう1枚の面の上か、面から [`SLIP`] 未満の所にあるか
+    fn is_beside(&self, w: &Upright, p: &Point, other: &Upright) -> bool {
+        let line = &self.wall_lines[other.line];
+        let at = self.wall_lines[w.line].point(p.x.0);
+        let (s, z) = (line.along(at), p.y.0);
+        let is_on = inside(s, z, &other.outline) || distance(&other.outline, [s, z]) < SLIP;
+        is_on && line.distance(at).abs() < SLIP
     }
 
     fn floor_of(&self, sheet: Option<usize>) -> Option<usize> {
@@ -1282,7 +1280,11 @@ impl Model {
                 let has = |f: usize| {
                     column().filter_map(|k| self.spaces[k].above).any(|s| self.sheets[s].face == Some(f))
                 };
-                let juts = |f: &usize| !has(*f) && is_beside(&b.surfaces[*f].plan(), center);
+                let juts = |f: &usize| {
+                    let plan = b.surfaces[*f].plan();
+                    let corners = &self.cells[space.cell].corners;
+                    !has(*f) && corners.iter().all(|p| distance(&plan, *p) < SLIP)
+                };
                 column().any(|k| k != i && is_copy(self.spaces[k].above) && is_closed(k))
                     || copies[face].iter().any(juts)
             };
@@ -1323,7 +1325,7 @@ impl Model {
         for (line, sides) in self.sides().into_iter().enumerate() {
             let walls: Vec<&Upright> = self.uprights.iter().filter(|w| w.line == line).collect();
             for (pair, span) in sides {
-                self.upright_parts(&walls, span, &pair, |w, spaces, z, area| {
+                self.upright_parts(&walls, span, &pair, |w, spaces, at, area| {
                     let [left, right] = [0, 1].map(|k| spaces[k].and_then(|i| owners[i]));
                     // `pair` の先の升は、線の左(法線の向き)にある
                     let n = fronts[w.face];
@@ -1337,7 +1339,7 @@ impl Model {
                     }
                     // 下屋の小屋裏と2階の部屋の間のように、両側が屋内なら、部屋の外壁とみなす
                     let owner = sides.into_iter().flatten().max_by_key(prefer);
-                    parts[w.face].push((owner, z, area));
+                    parts[w.face].push((owner, at.y.0, area));
                 });
             }
         }
@@ -1375,8 +1377,8 @@ impl Model {
         faces: &mut [FaceSpace],
     ) -> Vec<(String, SquareMeter)> {
         let gap = self.near.gap;
-        /// 屋内にない部分の、位置・高さ・面積
-        type Part = ([f64; 2], f64, f64);
+        /// 屋内にない部分の、位置と高さ、面積
+        type Part = (Point, f64);
         // 面ごとの、屋内にない部分と、許す面積
         let mut found: Vec<(Vec<Part>, f64)> = Vec::new();
         for w in &self.partitions {
@@ -1411,7 +1413,7 @@ impl Model {
                 let owner_of = |spaces: &[Option<usize>]| {
                     spaces.iter().filter_map(|i| i.and_then(|i| owners[i])).max_by_key(prefer)
                 };
-                self.upright_parts(&[w], [*from, *to], &cells, |_, spaces, z, area| {
+                self.upright_parts(&[w], [*from, *to], &cells, |_, spaces, at, area| {
                     let (front, back) = spaces.split_at(ahead);
                     let (owner, behind) = (owner_of(front), owner_of(back));
                     let is_back_indoor = behind.is_some();
@@ -1423,9 +1425,9 @@ impl Model {
                         Some(_) => {}
                         // 表が屋外で裏が屋内なら、角の順が逆
                         None if is_back_indoor => faces[w.face].reversed.0 += area,
-                        None => outside.push((at, z, area)),
+                        None => outside.push((at, area)),
                     }
-                    let Owner { storey, attic } = owner.unwrap_or_else(|| by_height(b, z, gap));
+                    let Owner { storey, attic } = owner.unwrap_or_else(|| by_height(b, at.y.0, gap));
                     let into = &mut storeys[storey];
                     let is_partition = role == FaceRole::Partition;
                     if attic {
@@ -1448,7 +1450,7 @@ impl Model {
             }
             found.push((outside, around * gap / 1e6));
         }
-        let total = |parts: &[Part]| parts.iter().map(|p| p.2).sum::<f64>();
+        let total = |parts: &[Part]| parts.iter().map(|p| p.1).sum::<f64>();
         let is_out = |k: usize| total(&found[k].0) > found[k].1;
         let mut wrong = Vec::new();
         for (k, w) in self.partitions.iter().enumerate().filter(|(k, _)| is_out(*k)) {
@@ -1456,12 +1458,13 @@ impl Model {
             let twins: Vec<&Upright> = (self.partitions.iter().enumerate())
                 .filter(|(k, o)| {
                     let is_same = b.surfaces[o.face].role == b.surfaces[w.face].role;
-                    is_same && copies[w.face].contains(&o.face) && !is_out(*k)
+                    let is_twin = is_same && copies[w.face].contains(&o.face) && !is_out(*k);
+                    is_twin && w.outline.iter().all(|p| self.is_beside(w, p, o))
                 })
                 .map(|(_, o)| o)
                 .collect();
-            let is_spare = |at: [f64; 2], z: f64| twins.iter().any(|o| self.is_beside(o, at, z));
-            let parts: Vec<_> = found[k].0.iter().copied().filter(|(at, z, _)| !is_spare(*at, *z)).collect();
+            let is_spare = |at: &Point| twins.iter().any(|o| self.is_beside(w, at, o));
+            let parts: Vec<Part> = found[k].0.iter().filter(|(at, _)| !is_spare(at)).cloned().collect();
             if total(&parts) > found[k].1 {
                 wrong.push((b.surfaces[w.face].id.clone(), SquareMeter(total(&parts))));
             }
@@ -1498,7 +1501,7 @@ impl Model {
         walls: &[&Upright],
         span: [f64; 2],
         cells: &[usize],
-        mut add: impl FnMut(&Upright, &[Option<usize>], f64, f64),
+        mut add: impl FnMut(&Upright, &[Option<usize>], Point, f64),
     ) {
         let Some(first) = walls.first() else { return };
         let l = &self.wall_lines[first.line];
@@ -1522,7 +1525,7 @@ impl Model {
                             cell.clone().find(over)
                         };
                         let spaces: Vec<Option<usize>> = cells.iter().map(space).collect();
-                        add(w, &spaces, middle, (c - a) * (to - from) / 1e6);
+                        add(w, &spaces, Point::new(s, middle), (c - a) * (to - from) / 1e6);
                     }
                 }
             }
@@ -1567,14 +1570,15 @@ fn are_opposite(a: &Face, b: &Face) -> bool {
     [a, b].iter().all(|f| f.role.has_sides()) && facing < 0.0
 }
 
-/// 点が、平面で見た面の縁から [`SLIP`] 未満の所にあるか
-fn is_beside(plan: &[Point], [x, y]: [f64; 2]) -> bool {
-    edges(plan).any(|(a, b)| {
+/// 点から、多角形の縁までの距離
+fn distance(outline: &[Point], [x, y]: [f64; 2]) -> f64 {
+    let to = |(a, b): (Point, Point)| {
         let (dx, dy) = (b.x.0 - a.x.0, b.y.0 - a.y.0);
         let (px, py) = (x - a.x.0, y - a.y.0);
         let t = ((px * dx + py * dy) / (dx * dx + dy * dy).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
-        (px - dx * t).hypot(py - dy * t) < SLIP
-    })
+        (px - dx * t).hypot(py - dy * t)
+    };
+    edges(outline).map(to).fold(f64::INFINITY, f64::min)
 }
 
 /// 両側が屋内の面では、小屋裏より部屋を、下の階より上の階を選ぶ

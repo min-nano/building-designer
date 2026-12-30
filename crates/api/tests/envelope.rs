@@ -942,6 +942,36 @@ fn a_shifted_copy_of_any_face_only_warns() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // 急な勾配に沿い、下の縁に段のある間仕切壁
+    let steep = || {
+        let roof = |x: f64| (x - 1.) * 910. * 2.5;
+        let top = roof(5.);
+        let at = |x: f64, y: f64| (x, y, ROOF, roof(x));
+        let low = |x: f64, z: f64| (x, 3., ROOF, z);
+        plain()
+            .face("R1", "屋根", &[at(1., 1.), at(5., 1.), at(5., 5.), at(1., 5.)])
+            .face(
+                "P1",
+                PARTITION,
+                &[low(2., 0.), low(3.3, 0.), low(3.3, 500.), low(4., 500.), at(4., 3.), at(2., 3.)],
+            )
+            .face(
+                "G1",
+                "外壁",
+                &[(5., 1., ROOF, 0.), (5., 5., ROOF, 0.), (5., 5., ROOF, top), (5., 1., ROOF, top)],
+            )
+            .face("G2", "外壁", &[(1., 1., ROOF, 0.), (5., 1., ROOF, 0.), (5., 1., ROOF, top)])
+            .face("G3", "外壁", &[(5., 5., ROOF, 0.), (1., 5., ROOF, 0.), (5., 5., ROOF, top)])
+    };
+    let known: Vec<String> = steep().analyze().stops.into_iter().map(|s| s.message).collect();
+    for by in [[0., 0., 5.], [-9., 0., 0.], [0., 0., 0.], [-5., 5., 5.]] {
+        let a = copied(steep(), "P1", "Z9", by).analyze();
+        assert!(a.stops.iter().all(|s| known.contains(&s.message)), "{by:?} {:?}", a.stops);
+        assert_eq!(a.warnings.len(), 1, "{by:?}");
+    }
+    // 数 mm の範囲を超えてはみ出す写しは、今までどおり止まる
+    let a = copied(steep(), "P1", "Z9", [-30., 0., 0.]).analyze();
+    assert!(a.stops.iter().any(|s| s.item == "surfaces.Z9"), "{:?}", a.stops);
     // 急な傾きの外壁では、数 mm ずらすと高さが 10 mm より大きく変わる
     let known: Vec<String> = leaning("外壁").analyze().stops.into_iter().map(|s| s.message).collect();
     for by in [[-4., 5., 3.], [-1., -5., 4.]] {
@@ -971,6 +1001,11 @@ fn a_copy_does_not_hide_a_missing_strip_of_soffit() {
         let found = bare(copied(short(), "S1", "S9", by));
         assert_eq!(found, ["surfaces.R1"], "{by:?}");
     }
+    // 短い軒天に合わせて、屋根をもう1枚短く書いても、もとの屋根の裏の空きは残る
+    let slope = |y: f64| (ROOF, 910.0 - (y - 3.0).abs() * 455.0);
+    let end = 5.5 - 15. / 910.;
+    let copy = [(0.5, 0.5), (end, 0.5), (end, 3.), (0.5, 3.)].map(|(x, y)| (x, y, slope(y).0, slope(y).1));
+    assert_eq!(bare(short().face("R9", "屋根", &copy)), ["surfaces.R1"]);
 }
 
 #[test]
