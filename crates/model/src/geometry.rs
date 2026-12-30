@@ -28,16 +28,21 @@ pub(crate) fn edges(p: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
     p.iter().enumerate().map(|(i, a)| (*a, p[(i + 1) % p.len()]))
 }
 
-/// 点が線分の上(端を含む)にあるか
+/// 斜めの線に載っているとみなす、線からの離れ mm。斜めの線の上の位置は割り切れないことが多く、
+/// 小数第2位までの値で書いても、線の上と判定できる大きさにする
+const SLANTED: f64 = 0.01;
+
+/// 点が線分の上(端を含む)にあるか。軸に平行な線では、計算機の端数 `eps` だけを無視する
 pub fn on_segment(p: Point, a: Point, b: Point, eps: f64) -> bool {
     let (dx, dy) = (b.x.0 - a.x.0, b.y.0 - a.y.0);
     let len = dx.hypot(dy);
     if len <= eps {
         return p.same(a, eps);
     }
+    let across = if dx.abs() > eps && dy.abs() > eps { SLANTED } else { eps };
     let (px, py) = (p.x.0 - a.x.0, p.y.0 - a.y.0);
     let t = (px * dx + py * dy) / len;
-    (px * dy - py * dx).abs() / len <= eps && t >= -eps && t <= len + eps
+    (px * dy - py * dx).abs() / len <= across && t >= -eps && t <= len + eps
 }
 
 /// 点が多角形の内側にあるか(辺の上は対象にしない)
@@ -123,8 +128,8 @@ impl Region<'_> {
             .map(|c| cells.center(c))
             .all(|[x, y]| !inner.contains_point(x, y) || self.contains_point(x, y))
     }
-    /// 軸に平行な線分のどこでも、両側のどちらかが範囲に入るか
-    pub fn is_beside(&self, a: Point, b: Point) -> bool {
+    /// 軸に平行な線分のどこでも、両側に `reach` mm 離れた点のどちらかが範囲に入るか。`reach` は範囲の縁の位置の不確かさ
+    pub fn is_beside(&self, a: Point, b: Point, reach: f64) -> bool {
         let corners = self.0.iter().copied().flatten();
         let eps = round_off(corners.chain([&a, &b]).flat_map(|p| [p.x.0, p.y.0]));
         let along_x = (a.y.0 - b.y.0).abs() <= eps;
@@ -135,9 +140,9 @@ impl Region<'_> {
         let mut cuts: Vec<f64> = corners.filter(|v| start < *v && *v < end).collect();
         cuts.extend([start, end]);
         cuts.sort_by(f64::total_cmp);
-        let parts = cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > eps);
+        let parts = cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > reach);
         parts.map(|(a, b)| (a + b) / 2.0).all(|middle| {
-            [-2.0, 2.0].map(|v| across + v * eps).iter().any(|&side| {
+            [across - reach, across + reach].iter().any(|&side| {
                 if along_x { self.contains_point(middle, side) } else { self.contains_point(side, middle) }
             })
         })
@@ -478,7 +483,13 @@ mod tests {
         let eps = round_off([4000.]);
         let on = |x, y| on_segment(Point::new(x, y), a, b, eps);
         assert!(on(300.3, 400.4) && on(0., 0.) && on(3000., 4000.));
-        assert!(!on(300.3, 400.400001) && !on(-0.0003, -0.0004) && !on(3000.0003, 4000.0004));
+        assert!(
+            on(303.33, 404.44)
+                && on(333.33, 444.44)
+                && !on(300.3, 400.5)
+                && !on(-0.0003, -0.0004)
+                && !on(3000.0003, 4000.0004)
+        );
         // 長さのない線分では、その点と同じ位置だけ
         let point = |x| on_segment(Point::new(x, 0.), a, a, eps);
         assert!(point(0.) && !point(0.000001));

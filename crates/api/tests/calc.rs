@@ -488,3 +488,20 @@ fn tolerance_follows_the_largest_coordinate() {
     let far = edited("frame.toml", "X5 = 3640", "X5 = 3640, X9 = 500000");
     near(eps(&far) / (16.0 * f64::EPSILON), 500_000.0);
 }
+
+/// 床の縁を外壁からわずかにずらして書いても、外壁の線にある耐力壁は屋内の範囲に接している
+#[test]
+fn walls_stay_beside_the_indoor_range_when_a_floor_edge_is_off() {
+    let corner = |y: &str| format!("[\"X5\", \"{y}\", \"1F土台\"]");
+    let moved = |y: &str| format!("{{ at = {}, offset = [-0.005, 0, 0] }}", corner(y));
+    let mut f = sample();
+    let t = f.get_mut("floor-1.toml").unwrap();
+    let floor = t.lines().find(|l| l.starts_with("F1 = ")).unwrap().to_string();
+    let off = ["Y1", "Y5"].iter().fold(floor.clone(), |l, y| l.replace(&corner(y), &moved(y)));
+    assert_ne!(floor, off);
+    *t = t.replace(&floor, &off);
+    let (before, after) = (ok(&sample()), ok(&f));
+    for (a, b) in before.judgements.iter().zip(&after.judgements) {
+        assert_eq!(a.existing.0, b.existing.0);
+    }
+}

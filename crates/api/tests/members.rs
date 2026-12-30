@@ -393,3 +393,16 @@ fn an_inclined_column_is_drawn_at_its_lowest_point_of_the_storey() {
     let (x, _) = on(1);
     assert!((x - (910.0 + 1820.0 * 2800.0 / 5500.0)).abs() < 1e-9);
 }
+
+/// 斜めの梁の線の上の位置は割り切れない(ここでは 303.333…)。小数第2位までで書いても、柱は梁の下で止まる
+#[test]
+fn a_column_stops_under_a_diagonal_beam() {
+    let beam = r#"G9 = { role = "床小梁", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y4", "2F梁"], alignment = "top", section = "120x240" }"#;
+    for (offset, depth) in [("303.33", 240.0), ("303.333333", 240.0), ("304", 0.0)] {
+        let column = format!(
+            r#"P1 = {{ role = "柱", from = ["X2", "Y2", "1F土台"], to = ["X2", "Y2", "2F梁"], offset = [{offset}, 0, 0], section = "120x120" }}"#
+        );
+        let f = with(&format!("{beam}\n{column}"), "");
+        assert_eq!(heights(&analyze(&f), "members.P1"), [TOPS[0], TOPS[1] - depth], "{offset}");
+    }
+}

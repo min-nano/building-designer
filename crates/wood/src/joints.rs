@@ -5,7 +5,9 @@
 use crate::{Stop, TOLERANCE, WallRow, is_round, line_label};
 use bd_model::shape::placement;
 use bd_model::wall::{Brace, BraceClass};
-use bd_model::{Alignment, BraceFoot, Building, Direction, Member, MemberRole, Point, Region, Source, Wall};
+use bd_model::{
+    Alignment, BraceFoot, Building, Direction, Member, MemberRole, Point, Region, Source, Wall, on_segment,
+};
 use serde::Serialize;
 use std::fmt::Write;
 
@@ -254,12 +256,7 @@ fn beams(b: &Building, layer: usize) -> impl Iterator<Item = (&Member, f64)> {
 
 /// 位置 `p` を通る、層の横架材の下端と天端の高さ mm
 fn beams_at(b: &Building, layer: usize, p: Point) -> impl Iterator<Item = [f64; 2]> {
-    let is_on = move |m: &Member| {
-        let [(ax, ay), (bx, by)] = [m.from.at, m.to.at].map(|q| (q.x.0 - p.x.0, q.y.0 - p.y.0));
-        let length = (bx - ax).hypot(by - ay);
-        // 柱の芯が、横架材の両端の間にあり、横架材の線の上にある
-        (ax * by - ay * bx).abs() <= b.eps * length && ax.hypot(ay) + bx.hypot(by) < length + b.eps
-    };
+    let is_on = move |m: &Member| on_segment(p, m.from.at, m.to.at, b.eps);
     beams(b, layer).filter(move |(m, _)| is_on(m)).map(|(m, top)| [top - m.size()[1].0, top])
 }
 
