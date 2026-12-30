@@ -404,3 +404,30 @@ fn a_tilted_post_to_the_top_of_a_beam_wins() {
     assert!((bar(&a, "P").end[2] - Z).abs() < 1e-6, "{:?}", bar(&a, "P"));
     assert!((bar(&a, "B").start[0] - X - 60.0).abs() < 1e-6, "{:?}", bar(&a, "B"));
 }
+
+/// 天端で押さえた傾いた梁も、書いた端が相手の外の面にあれば、届いているとみなす
+#[test]
+fn a_sloping_beam_written_to_the_outer_face_is_not_short() {
+    for slope in [-0.3, -0.1, 0.1, 0.3] {
+        let rows = [
+            row("A", "top", S, [0.0, 0.0, 0.0], [0.0, 700.0, 0.0]),
+            row("B", "top", "120x240", [-900.0, 0.0, -900.0 * slope], [60.0, 0.0, 60.0 * slope]),
+        ];
+        let a = drawn(&rows.concat());
+        assert!(a.warnings.is_empty(), "{slope}: {:?}", a.warnings);
+    }
+}
+
+/// 梁の天端まで書いた45度の斜材は、端数によらず勝つ
+#[test]
+fn a_brace_at_45_degrees_wins_whatever_the_rounding() {
+    for k in 0..40 {
+        let (v, l) = (0.1 * f64::from(k), 500.0 + 1.7 * f64::from(k));
+        let rows = [
+            row("A", "top", "120x240", [v, 0.0, v], [v, 700.0, v]),
+            row("B", "center", S, [v - l, 0.0, v - l], [v, 0.0, v]),
+        ];
+        let a = drawn(&rows.concat());
+        assert!(a.warnings.is_empty(), "{k}: {:?}", a.warnings);
+    }
+}

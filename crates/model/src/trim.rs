@@ -175,7 +175,8 @@ fn faces(m: &Stick, end: usize, other: &Stick) -> (Option<Plane>, f64) {
     let (from, direction) = (m.ends[end], m.outward(end));
     let [w, d] = m.half;
     let corners = [[w, d], [w, -d], [-w, d], [-w, -d]].map(|[x, y]| add(add(from, m.side, x), m.up, y));
-    let upright = |v: Vec3| v[2].abs() > v[0].hypot(v[1]);
+    // ちょうど45度は、端数によらず立っている側とする
+    let upright = |v: Vec3| v[2].abs() > v[0].hypot(v[1]) * (1.0 - 1e-6);
     let (mut enter, mut exits) = (None::<(f64, Plane, bool)>, Vec::new());
     // 相手の端の面から入るのは、書いた端より手前のときだけ。ほぼ直交する面は、はるか先で交わる
     let caps = [0, 1].map(|e| (other.cap(e), 0.0));
@@ -195,12 +196,17 @@ fn faces(m: &Stick, end: usize, other: &Stick) -> (Option<Plane>, f64) {
                 enter = Some((lost, face, limit > 0.0));
             }
         } else if slant > 0.0 && limit > 0.0 {
-            exits.push((t, upright(face.normal)));
+            exits.push((t, until(m.written[end]), upright(face.normal)));
         }
     }
-    // 横に延びる材が横の面から入ったら、上面や下面へ抜けても、奥の面に届いたことにはならない
+    // 横に延びる材が横の面から入ったら、上面や下面へ抜けても、奥の面に届いたことにはならない。
+    // 奥の面までは、書いた線で測る。天端で押さえた傾いた材では、芯の端が書いた端より手前や先にずれる
     let is_across = !upright(direction) && enter.is_some_and(|(_, f, is_side)| is_side && !upright(f.normal));
-    let leave = exits.iter().filter(|(_, is_level)| !(is_across && *is_level)).map(|e| e.0);
+    let leave = exits.iter().filter_map(|&(center, written, is_level)| match (is_across, is_level) {
+        (true, true) => None,
+        (true, false) => Some(written),
+        _ => Some(center),
+    });
     (enter.map(|e| e.1), leave.fold(f64::INFINITY, f64::min))
 }
 
