@@ -306,3 +306,30 @@ fn a_member_without_length_is_an_error() {
         );
     }
 }
+
+/// せいの大きい傾いた梁が、せいの小さい梁に負けても、下面でなく手前の面で切る
+#[test]
+fn a_deep_sloping_beam_is_cut_by_the_near_face() {
+    let rows = [
+        row("A", "top", S, [0.0, -700.0, 0.0], [0.0, 700.0, 0.0]),
+        row("B", "top", "120x270", [-900.0, 0.0, -90.0], [0.0, 0.0, 0.0]),
+    ];
+    let a = drawn(&rows.concat());
+    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
+    let b = bar(&a, "B");
+    assert!((b.end[0] - X + 60.0).abs() < 1e-6, "{:?}", b.end);
+    // 鉛直な面で切るので、切り口の傾きは材の勾配と同じ 0.1
+    let [side, up] = b.cuts[1][0].slope;
+    assert!(side.abs() < 1e-9 && (up.abs() - 0.1).abs() < 1e-9, "{:?}", b.cuts);
+}
+
+/// 傾いた梁の芯が相手の下を通っていても、奥の面に届いたとはみなさない
+#[test]
+fn a_sloping_beam_does_not_win_by_passing_below() {
+    let rows = [
+        row("A", "top", S, [0.0, 0.0, 0.0], [0.0, 700.0, 0.0]),
+        row("B", "top", "120x270", [0.0, 0.0, 0.0], [900.0, 0.0, 90.0]),
+    ];
+    let w = warned(&rows.concat());
+    assert!(w.len() == 1 && w[0].1.contains("どちらが勝つか決まりません"), "{w:?}");
+}
