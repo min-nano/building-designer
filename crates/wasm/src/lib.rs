@@ -46,7 +46,9 @@ mod tests {
         let a = json(&analyze(&input(SAMPLE)).unwrap());
         assert_eq!(a["wall_quantity"]["ok"], true);
         let edited = set_value(SAMPLE, r#"["members", "C9", "section"]"#, "\"120x180\"").unwrap();
-        assert!(edited.contains(r#"to = ["X1", "Y3", "2F梁"], section = "120x180" }"#));
+        assert!(
+            edited.contains(r#"to = ["X1", "Y3", "2F梁"], section = "120x180", material = "すぎ無等級" }"#)
+        );
         assert!(ifc(&input(SAMPLE), 0.0).unwrap().starts_with("ISO-10303-21;"));
     }
 

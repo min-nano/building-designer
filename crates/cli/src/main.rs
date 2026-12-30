@@ -8,7 +8,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "building-designer", version, about = "みんなの建築設計 — 木造2階建ての壁量計算")]
+#[command(
+    name = "building-designer",
+    version,
+    about = "みんなの建築設計 — 木造2階建ての壁量計算と柱の小径の検討"
+)]
 struct Args {
     #[command(subcommand)]
     command: Command,
@@ -127,10 +131,18 @@ fn run(command: Command) -> Result<ExitCode> {
                 } else {
                     "柱頭・柱脚の接合方法に、告示の表から選べない所があります。"
                 };
-                println!("{joints}柱ごとの結果と前提は計算書を見てください。");
-                println!("確かめたのは壁量、壁の配置と、柱頭・柱脚の接合部だけです。");
+                println!("{joints}");
+                let columns = match &w.columns {
+                    Some(c) if c.ok => "柱の小径は、すべての柱で足りています。",
+                    Some(_) => "柱の小径が足りないか、確かめられない柱があります。",
+                    None => "柱の小径は、入力に column_size がないので計算していません。",
+                };
+                println!("{columns}柱ごとの結果と前提は計算書を見てください。");
+                let and = if w.columns.is_some() { "、柱の小径" } else { "" };
+                println!("確かめたのは壁量、壁の配置{and}と、柱頭・柱脚の接合部だけです。");
             }
-            Ok(if w.ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
+            let ok = w.ok && w.columns.as_ref().is_none_or(|c| c.ok);
+            Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }
         Command::Export { format, dir, output } => {
             let files = read(&dir)?;

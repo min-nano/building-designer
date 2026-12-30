@@ -2,7 +2,7 @@
 
 ## 計算
 
-[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs)、[crates/api/tests/balance.rs](../crates/api/tests/balance.rs)、[crates/api/tests/joints.rs](../crates/api/tests/joints.rs) の期待値にしています。
+[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs)、[crates/api/tests/balance.rs](../crates/api/tests/balance.rs)、[crates/api/tests/joints.rs](../crates/api/tests/joints.rs)、[crates/api/tests/columns.rs](../crates/api/tests/columns.rs) の期待値にしています。
 
 外壁、屋根、間仕切壁の面積は、寸法から手で起こした式で求め、Rust の分け方は使いません。
 
@@ -64,6 +64,42 @@
 
 平屋の必要壁量は、`"rectangle"` では、実物の表計算ツールの平屋建て用(在来軸組工法用 ver1.2)と照合しました。屋根・外壁・太陽光の重さ、階高、Co を変えた 30 通りをツールに入れ、LibreOffice で計算し直した結果([crates/wood/tests/spreadsheet-one-storey.csv](../crates/wood/tests/spreadsheet-one-storey.csv))と、すべて同じです。
 
+### 柱の小径
+
+| 見本の柱(架構用の積載 1.30 kN/m²、すぎ無等級) | 告示の算定式の必要な小径 mm | 座屈の理論式で 120 角が負担できる床面積 m² |
+|---|---|---|
+| 1階、せい 240 mm の胴差の下(l = 2560) | 128.411 | 7.7718 |
+| 1階、せい 180 mm の胴差の下(l = 2620) | 128.673 | 7.5318 |
+| 2階(l = 2520) | 91.117 | 20.7027 |
+| 1階、l = 2560、長方形と仮定する集計 | 108.626 | 11.6640 |
+| 1階、l = 2620、長方形と仮定する集計 | 109.341 | 11.3038 |
+| 2階、l = 2520、長方形と仮定する集計 | 82.000 | 34.2242 |
+
+形の違う柱も、同じ検算と比べました。見本の1階で、直径 103 mm と 104 mm の円(l = 2620)が負担できる床面積は 2.3229 m² と 2.4144 m²、90×130 の長方形(l = 2560)は X方向 3.5418 m²、Y方向 6.9544 m² です。
+
+柱が負担する床面積の検算は、範囲を多角形で切り取るプログラムとは別の方法です。床を幅 1 mm の帯に分け、帯の中心線の上で、いちばん近い柱が替わる位置を求めて足します。帯の幅による差があるので、10⁻⁶ までを許します。
+
+| 見本の柱の位置 | 負担する床面積 m² | 中央(X3 Y3)に柱を足したとき m² |
+|---|---|---|
+| X1 Y1 | 0.4140 | 0.4140 |
+| X2 Y1 | 1.7080 | 1.2939 |
+| X4 Y1 | 1.5423 | 1.1214 |
+| X5 Y1 | 0.2070 | 0.2070 |
+| X1 Y3 | 2.4118 | 1.5527 |
+| X5 Y2 | 1.5475 | 1.1214 |
+| X3 Y3 | なし | 3.3814 |
+
+中央の柱は内部の柱なので、外壁の重さを除いた荷重で確かめます。1階 3593.23 N/m²、2階 1456.58 N/m² で、検算と同じです。
+
+長方形と仮定する集計と座屈の理論式は、実物の表計算ツール(在来軸組工法用 ver1.2、2階建て)とも照合しました。屋根・外壁・太陽光の重さ、階高、圧縮の基準強度を変えた 30 通りをツールに入れ、LibreOffice で計算し直した結果を使います。ツールの l は階高から決まった寸法を引いた値なので、照合でも同じ l を使いました。
+
+- 必要な小径を求める方法([crates/wood/tests/columns.csv](../crates/wood/tests/columns.csv)): 外周の柱の荷重の差は 10⁻⁹ kN/m² 未満です。ツールが mm の単位で切り上げた必要な小径の柱は、どれも 5 m² を負担できます。1 mm 細い柱は、どれも負担できません。ツールの式は係数を丸めてあるので、境い目では 0.1% までの差を許します。
+- 柱の小径別に負担可能面積を求める方法([crates/wood/tests/column-areas.csv](../crates/wood/tests/column-areas.csv)): 1階と2階の、外周の柱と内部の柱の荷重の差は 10⁻⁹ kN/m² 未満です。105 角、120 角、150 角と、長方形の負担可能面積は、ツールの小数第1位の値と合います。ツールは √12 を 3.46 に丸めるので、0.5% までの差を許します。長方形は、ツールが短い方の辺で求めるので、その向きと比べました。
+
+柱に床を割り振る計算は、公的な計算例とは照合していません。
+
+告示の算定式を、公的な計算例とは照合していません。
+
 ### 柱頭・柱脚の接合部
 
 | 建物と柱 | N値 | 接合方法 |
@@ -95,7 +131,7 @@
 
 ## 画面
 
-[web/test/e2e.mjs](../web/test/e2e.mjs) が、Chromium で、計算結果と接合部の表示、3Dでの部材の選択と寸法の変更、誤りの表示、IFC と PDF の書き出し、スマートフォンの幅での表示を確かめます。3Dの操作(マウス、ホイール、キー、タッチ)と、書き出しの失敗、3Dや保存を使えない環境での動きも、ブラウザで作ったイベントで確かめます。Safari と、実機のタッチ操作は確かめていません。
+[web/test/e2e.mjs](../web/test/e2e.mjs) が、Chromium で、計算結果、柱の小径、接合部の表示、3Dでの部材の選択と寸法の変更、誤りの表示、IFC と PDF の書き出し、スマートフォンの幅での表示を確かめます。3Dの操作(マウス、ホイール、キー、タッチ)と、書き出しの失敗、3Dや保存を使えない環境での動きも、ブラウザで作ったイベントで確かめます。Safari と、実機のタッチ操作は確かめていません。
 
 ## テストカバレッジ
 

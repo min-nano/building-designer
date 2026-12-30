@@ -4,6 +4,7 @@
 //! 「ファイル名 → 本文」の組で受け取る。ファイルを読む処理はここに置かない
 //! (ブラウザでも同じ処理を使うため)。
 
+pub mod column;
 mod diag;
 mod doc;
 pub mod edit;
@@ -107,6 +108,10 @@ pub struct Building {
     /// 壁の仕様。書かれた順
     pub wall_specs: Vec<WallSpec>,
     pub wall_combinations: Vec<WallCombination>,
+    /// 木材。書かれた順
+    pub materials: Vec<column::Material>,
+    /// 柱の小径の求め方。書かれていなければ、柱の小径は計算しない
+    pub column_sizing: Option<column::ColumnSizing>,
     /// 線材の断面。書かれた順
     pub sections: Vec<Section>,
     /// 柱、斜材、横架材。書かれた順
@@ -281,6 +286,8 @@ pub struct Member {
     pub alignment: Alignment,
     /// [`Building::sections`] から選んだもの
     pub section: Section,
+    /// [`column::Material`] の id。書かれていなければ None
+    pub material: Option<Choice>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]

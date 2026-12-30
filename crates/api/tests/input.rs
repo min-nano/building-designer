@@ -442,7 +442,7 @@ fn wrong_wall_combinations() {
 fn wall_without_a_column() {
     let f = edited(
         "floor-1.toml",
-        "C5 = { role = \"柱\", from = [\"X2\", \"Y1\", \"1F土台\"], to = [\"X2\", \"Y1\", \"2F梁\"], section = \"120x120\" }\n",
+        "C5 = { role = \"柱\", from = [\"X2\", \"Y1\", \"1F土台\"], to = [\"X2\", \"Y1\", \"2F梁\"], section = \"120x120\", material = \"すぎ無等級\" }\n",
         "",
     );
     one(&f, "floor-1.toml", "W1 =", "柱がありません");

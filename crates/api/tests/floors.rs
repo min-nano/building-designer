@@ -166,7 +166,11 @@ fn wrong_choices_are_pointed_out_once() {
     one(&edited("floor-2.toml", dead, list), "floor-2.toml", "\"合板\" が loads.actual.dead に");
     // 荷重の側の誤りを、使った面では重ねて知らせない
     one(&edited("project.toml", "\"合板24\" = 0.61", "\"合板24\" = 610"), "project.toml", "範囲外");
-    one(&edited("project.toml", "{ seismic = 0.60 }", "{ }"), "project.toml", "seismic がありません");
+    one(
+        &edited("project.toml", "{ seismic = 0.60, frame = 1.30 }", "{ }"),
+        "project.toml",
+        "seismic がありません",
+    );
     let mut f =
         edited("project.toml", "[loads.actual.dead] ", "[loads.actual.dead]\nimport = \"none.toml\" ");
     let t = f.get_mut("project.toml").unwrap();
@@ -229,8 +233,7 @@ fn a_table_is_needed_only_for_the_chosen_aggregation() {
         let mut f = sample();
         let t = f.get_mut("project.toml").unwrap();
         let start = t.find(&format!("[loads.{table}")).unwrap();
-        let next =
-            if table == "actual" { "# 長方形と仮定するとき" } else { "# 柱と横架材の断面" };
+        let next = if table == "actual" { "# 長方形と仮定するとき" } else { "# 柱の小径" };
         let end = start + t[start..].find(next).unwrap();
         t.replace_range(start..end, "");
         *t = t.replace("aggregation = \"actual\"", &format!("aggregation = \"{chosen}\""));

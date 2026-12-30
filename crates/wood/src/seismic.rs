@@ -6,12 +6,12 @@
 use crate::floor_area::{FloorArea, meters};
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
 use bd_model::envelope::{Enclosure, FaceRole, FloorUse};
-use bd_model::seismic::{ActualLoads, Aggregation, INNER_WALL_HEIGHT, RectangleWeights, Weights};
+use bd_model::seismic::{ActualLoads, Aggregation, INNER_WALL_HEIGHT, LiveLoad, RectangleWeights, Weights};
 use bd_model::units::{KnPerM2, SquareMeter, WallCm};
 use bd_model::{Area, Building, Source, SurfaceLoads, area};
 use serde::Serialize;
 
-const TOOL: Source = Source {
+pub(crate) const TOOL: Source = Source {
     title: "日本住宅・木材技術センター 表計算ツール(在来軸組工法用)ver1.2",
     checked_on: "2026-12-25",
     unverified: "",
@@ -39,12 +39,12 @@ const VOID_BY_FLOOR: &str = "吹抜けのある階に床面積だけを使って
 
 /// 1つの階の寸法。m と m²
 #[derive(Debug, Clone, Copy, Default)]
-struct Storey {
+pub(crate) struct Storey {
     /// 床面積
-    area: f64,
+    pub area: f64,
     /// 階の床の高さでの、吹抜けの面積
-    void: f64,
-    height: f64,
+    pub void: f64,
+    pub height: f64,
 }
 
 /// 役割と荷重が同じ面の集まり
@@ -57,6 +57,8 @@ pub struct SurfaceLoad {
     pub live: Option<String>,
     /// 固定荷重と地震用の積載を合わせた、面積あたりの重さ
     pub weight: KnPerM2,
+    /// 固定荷重と架構用の積載を合わせた、面積あたりの重さ。選んだ積載に架構用の値がなければ None
+    pub frame_weight: Option<KnPerM2>,
     pub ids: Vec<String>,
     /// 1階、2階の、階の上の層に全部入る面積。屋根、小屋裏の壁、上の階の床、小屋梁面、屋外床など
     pub tops: [SquareMeter; 2],
@@ -77,9 +79,19 @@ fn surface_loads_in(b: &Building, found: &Enclosure) -> Vec<SurfaceLoad> {
         let live = of.live.as_ref().map(|c| c.id.clone());
         let same = |l: &SurfaceLoad| l.role == role && l.dead == dead && l.live == live;
         let i = out.iter().position(same).unwrap_or_else(|| {
-            let weight = weight(loads, of);
+            let frame_weight = weight(loads, of, |l| l.frame);
+            let weight = weight(loads, of, |l| Some(l.seismic)).unwrap_or_default();
             let none = [SquareMeter(0.0); 2];
-            out.push(SurfaceLoad { role, dead, live, weight, ids: Vec::new(), tops: none, rooms: none });
+            out.push(SurfaceLoad {
+                role,
+                dead,
+                live,
+                weight,
+                frame_weight,
+                ids: Vec::new(),
+                tops: none,
+                rooms: none,
+            });
             out.len() - 1
         });
         let l = &mut out[i];
@@ -120,15 +132,19 @@ fn surface_loads_in(b: &Building, found: &Enclosure) -> Vec<SurfaceLoad> {
     out
 }
 
-/// 面積あたりの重さ。名前は入力の検査で確かめてある
-fn weight(loads: &ActualLoads, of: &SurfaceLoads) -> KnPerM2 {
+/// 面積あたりの重さ。名前は入力の検査で確かめてある。選んだ積載に、使う値がなければ None
+fn weight(
+    loads: &ActualLoads,
+    of: &SurfaceLoads,
+    value: fn(&LiveLoad) -> Option<KnPerM2>,
+) -> Option<KnPerM2> {
     let dead = of.dead.iter().filter_map(|c| loads.dead.iter().find(|d| d.id == c.id)).map(|d| d.weight);
-    let live = of.live.iter().filter_map(|c| loads.live.iter().find(|l| l.id == c.id)).map(|l| l.seismic);
-    dead.chain(live).sum()
+    let live = of.live.iter().filter_map(|c| loads.live.iter().find(|l| l.id == c.id)).map(value);
+    dead.map(Some).chain(live).sum()
 }
 
 /// 位を指定して切り上げる。計算機の丸めで生じた端数では繰り上げない。
-fn round_up(v: f64, unit: f64) -> f64 {
+pub(crate) fn round_up(v: f64, unit: f64) -> f64 {
     let n = v / unit;
     (n - n.abs().max(1.0) * TOLERANCE).ceil() * unit
 }
@@ -141,8 +157,23 @@ pub(crate) fn ai(alpha: f64, t: f64) -> f64 {
 /// 1階、2階が地震時に負担する重さの段の題名
 const LOADED: &str = "地震時に負担する重さ Σwi";
 
-/// 1階、2階が地震時に負担する重さ。床面積に、床面積あたりの重さを掛ける。長方形と仮定するとき
-fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut Vec<Step>) -> [f64; 2] {
+/// 長方形と仮定するときの、床面積あたりの重さ kN/m²
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FloorWeights {
+    /// 屋根 gr
+    pub roof: f64,
+    /// 1階、2階の壁 gi
+    pub walls: [f64; 2],
+    /// 壁 gi のうち内壁の分 gni
+    pub inner_walls: [f64; 2],
+}
+
+/// 屋根と壁の、床面積あたりの重さ。長方形と仮定するとき
+pub(crate) fn weights_per_floor_area(
+    whole: &RectangleWeights,
+    storeys: [Storey; 2],
+    steps: &mut Vec<Step>,
+) -> FloorWeights {
     let l = whole;
     let roof = (l.roof.0 + l.solar.0) * whole.roof_area_ratio + l.ceiling_insulation.0;
     steps.push(step(
@@ -156,7 +187,7 @@ fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut 
     ));
     let [x, y] = PLAN;
     let up = |v: f64| round_up(v, WALL_UNIT);
-    let walls = [0, 1].map(|i| {
+    let sums = [0, 1].map(|i| {
         let (n, s) = (i + 1, storeys[i]);
         let (perimeter, area) = (2.0 * (x + y), x * y);
         let ratio = perimeter * s.height / area;
@@ -208,9 +239,14 @@ fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut 
             )
             .on(n),
         );
-        sum
+        [sum, inner]
     });
+    FloorWeights { roof, walls: sums.map(|[v, _]| v), inner_walls: sums.map(|[_, v]| v) }
+}
 
+/// 1階、2階が地震時に負担する重さ。床面積に、床面積あたりの重さを掛ける。長方形と仮定するとき
+fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut Vec<Step>) -> [f64; 2] {
+    let FloorWeights { roof, walls, .. } = weights_per_floor_area(whole, storeys, steps);
     // 2階の床面積を使う重さの集計だけが、吹抜けの扱いによる
     let source = if has_void(&storeys[1]) { Source { unverified: VOID_BY_FLOOR, ..TOOL } } else { TOOL };
     let [a1, a2] = storeys.map(|s| s.area);
@@ -252,9 +288,30 @@ fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut 
     [w1, w2]
 }
 
-/// 1階、2階が地震時に負担する重さ。面の面積に、面積あたりの重さを掛ける
-fn weights_by_surfaces(loads: &[SurfaceLoad], steps: &mut Vec<Step>) -> [f64; 2] {
-    let source = Source { unverified: FACES, ..WEIGHT };
+/// 面の重さを階ごとに集計する目的
+pub(crate) struct Purpose {
+    /// 階が負担する重さの段の題名
+    pub title: &'static str,
+    pub formula: &'static str,
+    pub source: Source,
+    /// 使う面積あたりの重さ
+    pub weight: fn(&SurfaceLoad) -> KnPerM2,
+}
+
+const SEISMIC: Purpose = Purpose {
+    title: LOADED,
+    formula: "Wti + 0.5·Wwi + 上の階の (Σw + 0.5·Ww)。最上階では、上の階の分は 0",
+    source: Source { unverified: FACES, ..WEIGHT },
+    weight: |l| l.weight,
+};
+
+/// 1階、2階が負担する重さ。面の面積に、面積あたりの重さを掛ける
+pub(crate) fn weights_by_surfaces(
+    loads: &[SurfaceLoad],
+    purpose: &Purpose,
+    steps: &mut Vec<Step>,
+) -> [f64; 2] {
+    let Purpose { title: loaded, formula: total, source, weight: g } = *purpose;
     let mut weight = |id, n, title, formula, substitution, value: f64| {
         let result = format!("{} [kN]", ceil_text(value, 2));
         steps.push(step(id, title, formula, substitution, value, result, source).on(n));
@@ -262,7 +319,7 @@ fn weights_by_surfaces(loads: &[SurfaceLoad], steps: &mut Vec<Step>) -> [f64; 2]
     };
     let mut sum = |id, i: usize, title, formula, area: fn(&SurfaceLoad) -> &[SquareMeter; 2]| {
         let parts: Vec<(KnPerM2, SquareMeter)> =
-            loads.iter().map(|l| (l.weight, area(l)[i])).filter(|(_, a)| a.0 > 0.0).collect();
+            loads.iter().map(|l| (g(l), area(l)[i])).filter(|(_, a)| a.0 > 0.0).collect();
         let text: Vec<String> = parts.iter().map(|(w, a)| format!("{}×{:.3}", number(w.0), a.0)).collect();
         let text = if text.is_empty() { "0".into() } else { text.join(" + ") };
         weight(id, i + 1, title, formula, text, parts.iter().map(|&(w, a)| (w * a).0).sum())
@@ -275,14 +332,12 @@ fn weights_by_surfaces(loads: &[SurfaceLoad], steps: &mut Vec<Step>) -> [f64; 2]
         let formula = "Σ g·(「階の壁」の面積)。部屋を囲む外壁と、部屋の内壁と間仕切壁";
         sum("walls", i, "階の壁の重さ Wwi", formula, |l| &l.rooms)
     });
-    let formula = "Wti + 0.5·Wwi + 上の階の (Σw + 0.5·Ww)。最上階では、上の階の分は 0";
-    let w2 =
-        weight("weight", 2, LOADED, formula, format!("{top2:.3} + 0.5×{walls2:.3}"), top2 + 0.5 * walls2);
+    let w2 = weight("weight", 2, loaded, total, format!("{top2:.3} + 0.5×{walls2:.3}"), top2 + 0.5 * walls2);
     let w1 = weight(
         "weight",
         1,
-        LOADED,
-        formula,
+        loaded,
+        total,
         format!("{top1:.3} + 0.5×{walls1:.3} + ({w2:.3} + 0.5×{walls2:.3})"),
         top1 + 0.5 * walls1 + (w2 + 0.5 * walls2),
     );
@@ -339,7 +394,9 @@ pub(crate) fn one_storey(b: &Building, whole: &[Step]) -> (f64, Vec<Step>) {
     // 下屋の小屋梁面と屋外床は、2階がなくても残る
     let floors: Vec<(f64, f64)> = (b.floors.iter().zip(&found.floors))
         .filter(|(f, _)| b.layer_of(f.height) == Some(upstairs))
-        .map(|(f, s)| (weight(loads, &f.loads).0, s.area(FloorUse::Floor).0))
+        .map(|(f, s)| {
+            (weight(loads, &f.loads, |l| Some(l.seismic)).unwrap_or_default().0, s.area(FloorUse::Floor).0)
+        })
         .filter(|(_, a)| *a > 0.0)
         .collect();
     let text: Vec<String> = floors.iter().map(|(w, a)| format!("{}×{a:.3}", number(*w))).collect();
@@ -407,7 +464,7 @@ pub fn number(v: f64) -> String {
     ((v * 1e4).round() / 1e4).to_string()
 }
 
-fn has_void(s: &Storey) -> bool {
+pub(crate) fn has_void(s: &Storey) -> bool {
     // 升の面積の和なので、計算機の丸めの分は数えない
     s.void > 1e-4
 }
@@ -439,7 +496,7 @@ fn calculate(
         );
     }
     let [w1, w2] = match weights {
-        Weights::Actual(_) => weights_by_surfaces(loads, &mut steps),
+        Weights::Actual(_) => weights_by_surfaces(loads, &SEISMIC, &mut steps),
         Weights::Rectangle(l) => weights_by_floor(l, storeys, &mut steps),
     };
 
@@ -544,7 +601,7 @@ fn area_text(a: &FloorArea) -> String {
 }
 
 /// 重さを集計する階の寸法
-fn sizes(b: &Building) -> [Storey; 2] {
+pub(crate) fn sizes(b: &Building) -> [Storey; 2] {
     let Some(found) = &b.enclosure else { return Default::default() };
     [0, 1].map(|i| {
         let s = &found.storeys[i];
@@ -709,6 +766,7 @@ mod tests {
                 inner_wall: KnPerM2(0.2),
                 floor: KnPerM2(0.61),
                 live: KnPerM2(0.6),
+                frame_live: None,
             });
             let storey = |area, height| Storey { area, void: 0.0, height };
             let (steps, _) = calculate(
@@ -749,6 +807,7 @@ mod tests {
                 inner_wall: KnPerM2(0.2),
                 floor: KnPerM2(0.61),
                 live: KnPerM2(0.6),
+                frame_live: None,
             });
             // 2階の大きさは、平屋の値に影響しない
             let storey = |area, height| Storey { area, void: 0.0, height };

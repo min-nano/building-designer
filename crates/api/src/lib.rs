@@ -26,6 +26,8 @@ pub struct Analysis {
     pub report_place: Option<bd_model::Place>,
     /// 重さの集計の仕方が書かれた場所。画面からの編集に使う
     pub aggregation_place: Option<bd_model::Place>,
+    /// 柱の小径の求め方が書かれた場所。`[column_size]` がなければ None。画面からの編集に使う
+    pub column_method_place: Option<bd_model::Place>,
     /// 面の id と、荷重を選んだ場所。画面からの編集に使う
     pub load_places: BTreeMap<String, LoadPlaces>,
     pub building: Option<Building>,
@@ -54,6 +56,7 @@ pub fn analyze(files: &Files) -> Analysis {
         warnings: Vec::new(),
         report_place: None,
         aggregation_place: None,
+        column_method_place: None,
         load_places: BTreeMap::new(),
         building: None,
         bars: Vec::new(),
@@ -65,6 +68,7 @@ pub fn analyze(files: &Files) -> Analysis {
         Ok(b) => {
             out.report_place = b.report.place.clone();
             out.aggregation_place = Some(b.loads.aggregation_place.clone());
+            out.column_method_place = b.column_sizing.as_ref().map(|c| c.method_place.clone());
             let places = |id: &String, of: &bd_model::SurfaceLoads| {
                 let dead = of.dead.iter().map(|c| c.place.clone()).collect();
                 (id.clone(), LoadPlaces { dead, live: of.live.as_ref().map(|c| c.place.clone()) })
