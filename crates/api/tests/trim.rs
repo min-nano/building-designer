@@ -431,3 +431,15 @@ fn a_brace_at_45_degrees_wins_whatever_the_rounding() {
         assert!(a.warnings.is_empty(), "{k}: {:?}", a.warnings);
     }
 }
+
+/// 天端で押さえた急な斜材の上の面に、梁の書いた端が乗っているだけでは、梁の勝ちにしない
+#[test]
+fn a_beam_does_not_silently_beat_a_steep_brace() {
+    let rise = 700.0 * 50f64.to_radians().tan();
+    let rows = [
+        row("A", "top", "120x240", [0.0, 0.0, 0.0], [0.0, 700.0, 0.0]),
+        row("B", "top", S, [0.0, -700.0, -rise], [0.0, 0.0, 0.0]),
+    ];
+    let w = warned(&rows.concat());
+    assert!(w.len() == 1 && w[0].1.contains("どちらが勝つか決まりません"), "{w:?}");
+}

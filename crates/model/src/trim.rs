@@ -196,16 +196,17 @@ fn faces(m: &Stick, end: usize, other: &Stick) -> (Option<Plane>, f64) {
                 enter = Some((lost, face, limit > 0.0));
             }
         } else if slant > 0.0 && limit > 0.0 {
-            exits.push((t, until(m.written[end]), upright(face.normal)));
+            // 鉛直な面までは、書いた線で測る。天端で押さえた傾いた材では、芯の端が書いた端からずれる
+            let reached = if face.normal[2].abs() < 1e-9 { until(m.written[end]) } else { t };
+            exits.push((t, reached, upright(face.normal)));
         }
     }
-    // 横に延びる材が横の面から入ったら、上面や下面へ抜けても、奥の面に届いたことにはならない。
-    // 奥の面までは、書いた線で測る。天端で押さえた傾いた材では、芯の端が書いた端より手前や先にずれる
+    // 横に延びる材が横の面から入ったら、上面や下面へ抜けても、奥の面に届いたことにはならない
     let is_across = !upright(direction) && enter.is_some_and(|(_, f, is_side)| is_side && !upright(f.normal));
-    let leave = exits.iter().filter_map(|&(center, written, is_level)| match (is_across, is_level) {
+    let leave = exits.iter().filter_map(|&(t, reached, is_level)| match (is_across, is_level) {
         (true, true) => None,
-        (true, false) => Some(written),
-        _ => Some(center),
+        (true, false) => Some(reached),
+        _ => Some(t),
     });
     (enter.map(|e| e.1), leave.fold(f64::INFINITY, f64::min))
 }
