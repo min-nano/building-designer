@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// 入力1式を調べた結果。入力に誤りがあれば `diagnostics`、計算できなければ `stops` に理由が入る。
+/// 計算を止めない注意は `warnings` に入る。
 #[derive(Debug, Serialize)]
 pub struct Analysis {
     pub version: &'static str,
@@ -20,6 +21,7 @@ pub struct Analysis {
     pub files: Vec<String>,
     pub diagnostics: Vec<Diagnostic>,
     pub stops: Vec<Stop>,
+    pub warnings: Vec<Stop>,
     /// `[report]` が書かれた場所。画面からの編集に使う
     pub report_place: Option<bd_model::Place>,
     /// 重さの集計の仕方が書かれた場所。画面からの編集に使う
@@ -49,6 +51,7 @@ pub fn analyze(files: &Files) -> Analysis {
         files: bd_model::used_files(files),
         diagnostics: Vec::new(),
         stops: Vec::new(),
+        warnings: Vec::new(),
         report_place: None,
         aggregation_place: None,
         load_places: BTreeMap::new(),
@@ -69,6 +72,7 @@ pub fn analyze(files: &Files) -> Analysis {
             out.load_places = (b.floors.iter().map(|f| places(&f.id, &f.loads)))
                 .chain(b.surfaces.iter().map(|f| places(&f.id, &f.loads)))
                 .collect();
+            out.warnings = bd_wood::warnings(&b);
             match bd_wood::wall_quantity(&b) {
                 Ok(w) => out.wall_quantity = Some(w),
                 Err(s) => out.stops = s,

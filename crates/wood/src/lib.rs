@@ -204,7 +204,7 @@ pub struct WallQuantity {
     pub ok: bool,
 }
 
-/// 計算できない理由。入力は読めても、この版の対応範囲の外にある場合など。
+/// 計算できない理由か、計算はできても確かめてほしい点。入力は読めても、この版の対応範囲の外にある場合など。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Stop {
     pub file: String,
@@ -252,6 +252,25 @@ impl Step {
 /// 式に書く見付面積。入力した値は書いたとおりに、求めた値は小数第3位まで切り上げる
 fn area_text(area: SquareMeter, is_given: bool) -> String {
     if is_given { area.0.to_string() } else { ceil_text(area.0, 3) }
+}
+
+/// 計算は止めないが、書き誤りかもしれない所。計算できないときも調べる
+pub fn warnings(b: &Building) -> Vec<Stop> {
+    let effect = if b.loads.aggregation == Aggregation::Actual {
+        "このまま計算し、重さは両方を数えています"
+    } else {
+        "このまま計算しています。重さは床面積から求めるので、変わりません"
+    };
+    let overlaps = b.enclosure.iter().flat_map(|e| &e.overlaps);
+    let warning = |[a, other]: &[String; 2]| {
+        let item = format!("surfaces.{a}");
+        let at = b.place(&item);
+        let message = format!(
+            "面 {other} と、同じ所で重なっています。{effect}。二重に書いたのなら片方を消し、向きの誤りなら outline の順を直してください"
+        );
+        Stop { file: at.file, line: at.line, item, message }
+    };
+    overlaps.map(warning).collect()
 }
 
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
@@ -678,12 +697,6 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     }
     if !stops.is_empty() {
         return stops;
-    }
-    for [a, other] in &found.overlaps {
-        let message = format!(
-            "面 {other} と、同じ所で重なっています。重さを二重に数えるので、どちらかの範囲を直してください"
-        );
-        stops.push((format!("surfaces.{a}"), message));
     }
     let actual = b.loads.aggregation == Aggregation::Actual;
     let floors = b.floors.iter().map(|f| (&f.id, &f.loads));

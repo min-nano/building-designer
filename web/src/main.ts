@@ -91,11 +91,12 @@ function goto(file: string, line: number) {
 
 function drawProblems() {
   const rows = [
-    ...analysis.diagnostics,
-    ...analysis.stops.map((s) => ({ ...s, message: `${s.item}: ${s.message}` })),
+    ...analysis.diagnostics.map((d) => ({ ...d, mark: '' })),
+    ...analysis.stops.map((s) => ({ ...s, message: `${s.item}: ${s.message}`, mark: '' })),
+    ...analysis.warnings.map((s) => ({ ...s, message: `${s.item}: ${s.message}`, mark: '警告 ' })),
   ];
   const nodes: Node[] = rows.length ? [el('ul', {}, ...rows.map((r) =>
-    el('li', {}, el('button', { onclick: () => goto(r.file, r.line) }, el('b', {}, `${r.file} ${r.line}行目`), r.message))))] : [];
+    el('li', {}, el('button', { onclick: () => goto(r.file, r.line) }, el('b', {}, `${r.mark}${r.file} ${r.line}行目`), r.message))))] : [];
   if (current !== ENTRY && !analysis.files.includes(current)) {
     const name = current;
     nodes.unshift(el('p', {}, `このファイルは計算に使っていません。使うには、読み込む表に import = "${name}" と書きます。`,
@@ -297,6 +298,7 @@ function drawResult() {
     el('h2', { className: short ? 'ng' : 'ok' }, short ? `壁量が足りません(${short})` : '壁量は足りています'),
     ...(unbalanced ? [el('h2', { className: 'ng' }, `壁の配置が偏っています(${unbalanced})`)] : []),
     el('p', {}, '確かめたのは壁量、壁の配置(四分割法)と、柱頭・柱脚の接合部だけです。柱の小径や基礎は計算していません。'),
+    ...(analysis.warnings.length ? [el('p', { className: 'ng' }, `入力に、書き誤りかもしれない所が ${analysis.warnings.length} 件あります。「入力」の下の警告を見てください。`)] : []),
     ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
     loadAggregation(),
     reportSetup(),

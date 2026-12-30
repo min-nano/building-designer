@@ -319,6 +319,10 @@ impl Cell {
         let around: f64 = edges(&self.outline()).map(|(a, b)| (a.x.0 - b.x.0).hypot(a.y.0 - b.y.0)).sum();
         self.area() * 1e6 * 2.0 / around
     }
+    /// 重ねて書いた面とみなす離れ mm。細い升では、角度を付けて接する面どうしも近いので、同じ位置にある面だけにする
+    fn limit(&self) -> f64 {
+        if self.width() < SLIP { GAP } else { SLIP }
+    }
     /// 線の片側(`sign` の側)に残る部分
     fn half(&self, line: &Line, index: usize, sign: f64) -> Option<Self> {
         let side = |i: usize| {
@@ -475,7 +479,7 @@ pub struct Enclosure {
     /// 面ごと。[`Building::surfaces`] の順
     #[serde(skip)]
     pub faces: Vec<FaceSpace>,
-    /// 同じ所に重ねて書かれた面の id の組。重さを二重に数えてしまう
+    /// 同じ所に重ねて書かれた面の id の組。二重に書いた誤りかもしれないので、警告する
     pub overlaps: Vec<[String; 2]>,
     /// 間仕切壁と内壁のうち、屋内にない部分のあるものの id と、その面積
     pub partitions_outside: Vec<(String, SquareMeter)>,
@@ -939,22 +943,27 @@ impl Model {
         self.weigh(b, &owners, &outside, &mut storeys, &mut faces);
         let mut partitions_outside = self.weigh_partitions(b, &owners, &mut storeys, &mut faces);
         // 縁が数値の端数だけはみ出す分は、誤りとしない
-        let is_wide = |i: usize, area: SquareMeter| {
+        let is_wide = |i: usize, area: SquareMeter, width: f64| {
             let c = b.surfaces[i].corners();
             let around: f64 = (0..c.len()).map(|i| length(sub(c[i], c[(i + 1) % c.len()]))).sum();
-            area.0 * 1e6 > around * GAP
+            area.0 * 1e6 > around * width
         };
-        let is_reversed = |i: usize| is_wide(i, faces[i].reversed);
+        let is_reversed = |i: usize| is_wide(i, faces[i].reversed, GAP);
+        let pairs = self.overlaps(&b.surfaces, &outside);
+        let partners = |i: usize| pairs.iter().filter(move |p| p.contains(&i)).flatten();
         // 外壁の裏の内壁のように、向きを直せば重ならない面があるので、向きの誤りを先に知らせる
-        let overlaps = self
-            .overlaps(&b.surfaces, &outside)
-            .into_iter()
+        let overlaps = (pairs.iter())
             .filter(|pair| !pair.iter().any(|i| is_reversed(*i)))
             .map(|pair| pair.map(|i| b.surfaces[i].id.clone()))
             .collect();
         let reversed =
             (0..b.surfaces.len()).filter(|i| is_reversed(*i)).map(|i| b.surfaces[i].id.clone()).collect();
-        let bare = (0..b.surfaces.len()).filter(|&i| is_wide(i, faces[i].bare));
+        let is_bare = |i: &usize| {
+            // 数 mm ずらして二重に書いた面では、ずれの分の細い所を数えない。向きの誤りと重なる面は、向きを直してから確かめる
+            let width = if partners(*i).next().is_some() { SLIP } else { GAP };
+            is_wide(*i, faces[*i].bare, width) && !partners(*i).any(|o| is_reversed(*o))
+        };
+        let bare = (0..b.surfaces.len()).filter(is_bare);
         let (bare, inner): (Vec<_>, Vec<_>) = bare.partition(|&i| b.surfaces[i].role.is_envelope());
         let [bare, inner] = [bare, inner]
             .map(|v| v.into_iter().map(|i| (b.surfaces[i].id.clone(), faces[i].bare)).collect::<Vec<_>>());
@@ -968,8 +977,7 @@ impl Model {
         let mut add = |a: usize, b: usize| found.insert([a.min(b), a.max(b)]);
         for (i, c) in self.cells.iter().enumerate().filter(|(_, c)| !c.is_thin()) {
             let center = c.center();
-            // 細い升では、角度を付けて接する面どうしも近いので、同じ位置にある面だけを重なりとする
-            let limit = if c.width() < SLIP { GAP } else { SLIP };
+            let limit = c.limit();
             let on = self.of_cell[i].clone().filter_map(|i| Some((i, self.spaces[i].above?)));
             let on = on.filter(|&(_, s)| self.sheets[s].covers(center, 0.0));
             // 面と、その下の空間の番号
@@ -1176,14 +1184,21 @@ impl Model {
             let area = self.cells[space.cell].area() * slope;
             let sides = if fronts[face][2] > 0.0 { [i + 1, i] } else { [i, i + 1] };
             if !self.cells[space.cell].is_thin() {
-                // 同じ向きの面に重なっていれば、間は屋内でも屋外でもない。重なりか、相手の向きの誤りとして知らせる
-                let is_copy = [space.below, self.spaces[i + 1].above].into_iter().flatten().any(|s| {
-                    let o = &self.sheets[s];
-                    o.solid
-                        && o.face.is_some()
-                        && o.is_up == sheet.is_up
-                        && (o.at(center) - sheet.at(center)).abs() <= GAP
-                });
+                // 同じ向きの面を重ねて書いていれば、間は屋内でも屋外でもないので、重なりの全体の上と下で確かめる
+                let limit = self.cells[space.cell].limit();
+                let is_copy = |s: Option<usize>| {
+                    s.map(|s| &self.sheets[s]).is_some_and(|o| {
+                        let gap = (o.at(center) - sheet.at(center)).abs();
+                        o.solid && o.face.is_some() && o.is_up == sheet.is_up && gap <= limit
+                    })
+                };
+                let (mut low, mut high) = (i, i + 1);
+                while is_copy(self.spaces[low].below) {
+                    low -= 1;
+                }
+                while is_copy(self.spaces[high].above) {
+                    high += 1;
+                }
                 if !sheet.solid && outside[sides[0]].is_some() {
                     // 上を向いて屋根の上に出ている内壁は、裏返しに書いた勾配天井。下を向くものは、張り出しの下などへ出た天井
                     let touches = |s: Option<usize>| {
@@ -1195,8 +1210,9 @@ impl Model {
                     let found = &mut faces[face];
                     (if is_reversed { &mut found.reversed } else { &mut found.bare }).0 += area;
                 }
-                if sheet.solid && !is_copy {
-                    match sides.map(|i| outside[i].is_some()) {
+                if sheet.solid {
+                    let ends = if fronts[face][2] > 0.0 { [high, low] } else { [low, high] };
+                    match ends.map(|i| outside[i].is_some()) {
                         [false, true] => faces[face].reversed.0 += area,
                         [true, true] => faces[face].bare.0 += area,
                         _ => {}

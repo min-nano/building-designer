@@ -2,7 +2,7 @@
 //!
 //! 終了コード: 0 = 成功(計算は OK)、1 = 計算はできたが NG、2 = 入力の誤り・対応範囲外・読み書きの失敗
 
-use bd_api::{Analysis, Files, Timestamp, analyze, load};
+use bd_api::{Analysis, Files, Stop, Timestamp, analyze, load};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -65,9 +65,19 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Check { dir, json } => {
             let a = analyze(&read(&dir)?);
             if json {
-                print_json(&serde_json::json!({ "diagnostics": a.diagnostics, "stops": a.stops }))?;
+                print_json(
+                    &serde_json::json!({ "diagnostics": a.diagnostics, "stops": a.stops, "warnings": a.warnings }),
+                )?;
             } else if a.wall_quantity.is_some() {
-                println!("誤りはありません");
+                println!(
+                    "{}",
+                    if a.warnings.is_empty() {
+                        "誤りはありません"
+                    } else {
+                        "計算できますが、警告があります"
+                    }
+                );
+                warn(&a);
             } else {
                 eprintln!("{}", problems(&a));
             }
@@ -82,6 +92,7 @@ fn run(command: Command) -> Result<ExitCode> {
                 return if json { Ok(ExitCode::from(2)) } else { Err(problems(&a)) };
             };
             if !json {
+                warn(&a);
                 println!("階 方向  必要壁量cm  存在壁量cm  壁量充足率  判定");
                 for j in &w.judgements {
                     println!(
@@ -155,8 +166,20 @@ fn read(dir: &Path) -> Result<Files> {
 }
 
 fn problems(a: &Analysis) -> String {
-    let stops = a.stops.iter().map(|s| format!("{}:{}: {}: {}", s.file, s.line, s.item, s.message));
-    a.diagnostics.iter().map(ToString::to_string).chain(stops).collect::<Vec<_>>().join("\n")
+    let stops = a.stops.iter().map(place);
+    let warnings = a.warnings.iter().map(|s| format!("警告: {}", place(s)));
+    a.diagnostics.iter().map(ToString::to_string).chain(stops).chain(warnings).collect::<Vec<_>>().join("\n")
+}
+
+fn place(s: &Stop) -> String {
+    format!("{}:{}: {}: {}", s.file, s.line, s.item, s.message)
+}
+
+/// 計算を止めない注意を、結果に混ざらないように標準エラーへ書く
+fn warn(a: &Analysis) {
+    for s in &a.warnings {
+        eprintln!("警告: {}", place(s));
+    }
 }
 
 fn print_json(v: &impl serde::Serialize) -> Result<()> {

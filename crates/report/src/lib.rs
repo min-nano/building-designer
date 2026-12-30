@@ -121,6 +121,14 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     writeln!(s, ")\n")?;
     balances(s, &w.balances);
     joints::summary(s, &w.joints)?;
+    let warnings = bd_wood::warnings(b);
+    if !warnings.is_empty() {
+        s.push_str("#text(fill: ng)[*警告: 入力に、書き誤りかもしれない所があります。*]\n\n");
+        for x in &warnings {
+            writeln!(s, "- #{}", text(&format!("{}: {}。", x.item, x.message)))?;
+        }
+        s.push('\n');
+    }
 
     writeln!(s, "= 建物の概要と入力値\n")?;
     let h = |i| (b.storey_height(i).0 * 100.0).round() / 100.0;
@@ -778,6 +786,22 @@ mod tests {
         let (doc, warnings) = typeset::typeset(body(&sample())).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!((2..=14).contains(&doc.pages().len()));
+    }
+
+    #[test]
+    fn faces_written_twice_are_warned_about_next_to_the_judgement() {
+        assert!(!body(&sample()).contains("警告:"));
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let row = t.lines().find(|l| l.starts_with("A1 = ")).unwrap().to_string();
+        *t = t.replace(&row, &format!("{row}\n{}", row.replace("A1 = ", "E99 = ")));
+        let s = body(&f);
+        let (before, after) = s.split_once("= 建物の概要と入力値").unwrap();
+        assert!(
+            before.contains("surfaces.A1: 面 E99 と、同じ所で重なって") && !after.contains("E99 と、同じ所")
+        );
+        let (_, warnings) = typeset::typeset(s).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]
