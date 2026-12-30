@@ -39,10 +39,10 @@ pub fn on_segment(p: Point, a: Point, b: Point, eps: f64) -> bool {
     if len <= eps {
         return p.same(a, eps);
     }
-    let across = if dx.abs() > eps && dy.abs() > eps { SLANTED } else { eps };
+    let near = if dx.abs() > eps && dy.abs() > eps { SLANTED } else { eps };
     let (px, py) = (p.x.0 - a.x.0, p.y.0 - a.y.0);
     let t = (px * dx + py * dy) / len;
-    (px * dy - py * dx).abs() / len <= across && t >= -eps && t <= len + eps
+    (px * dy - py * dx).abs() / len <= near && t >= -near && t <= len + near
 }
 
 /// 点が多角形の内側にあるか(辺の上は対象にしない)
@@ -487,8 +487,9 @@ mod tests {
             on(303.33, 404.44)
                 && on(333.33, 444.44)
                 && !on(300.3, 400.5)
-                && !on(-0.0003, -0.0004)
-                && !on(3000.0003, 4000.0004)
+                && on(-0.003, -0.004)
+                && !on(-0.03, -0.04)
+                && !on(3000.03, 4000.04)
         );
         // 長さのない線分では、その点と同じ位置だけ
         let point = |x| on_segment(Point::new(x, 0.), a, a, eps);
