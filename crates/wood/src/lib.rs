@@ -26,10 +26,6 @@ use bd_model::{
 };
 use serde::Serialize;
 
-/// 耐力壁が屋内の範囲に接しているかを調べる、壁の線からの離れ mm。外皮の判定は近い線を1本にまとめるので、
-/// 屋内の範囲の縁が、外壁を書いた位置からわずかにずれることがある
-const EDGE: f64 = 0.02;
-
 /// 判定と切り上げで使う、計算機の丸めに対する許容の割合
 const TOLERANCE: f64 = 1e-9;
 
@@ -309,7 +305,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     if stops.is_empty() {
         for i in 0..count {
             let indoor = b.indoor(i);
-            for w in b.storey_walls(i).filter(|w| !indoor.is_beside(w.from, w.to, EDGE)) {
+            for w in b.storey_walls(i).filter(|w| !indoor.is_beside(w.from, w.to)) {
                 stops.push(stop(
                     format!("walls.{}", w.id),
                     format!(
