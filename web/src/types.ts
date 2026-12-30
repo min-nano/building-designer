@@ -68,7 +68,12 @@ export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: St
 export interface WallQuantity {
   balances: Balance[]; balance_steps: Step[];
   steps: Step[]; surface_loads: SurfaceLoad[]; walls: [WallRow[], WallRow[]]; segments: [Segment[], Segment[]]; specs: WallSpec[]; lines: [WallLine[], WallLine[]]; judgements: Judgement[];
-  sources: Source[]; uncounted: string[]; assumptions: string[]; joints: Joints; ok: boolean;
+  sources: Source[]; uncounted: string[]; assumptions: string[]; joints: Joints; foundation: FoundationCheck | null; ok: boolean;
+}
+export type FoundationType = 'べた基礎' | '布基礎';
+/** 基礎の仕様と、法令の基準 */
+export interface FoundationCheck {
+  type: FoundationType; items: { part: string; name: string; spec: string; required: string; source: Source; ok: boolean }[]; assumptions: string[]; ok: boolean;
 }
 /** 外壁、屋根、屋外床、内壁、間仕切壁の面。厚みのある面の corners は仕上げ面の位置。triangles は corners の番号の組で、表から見て左回り */
 export interface Panel {
@@ -97,6 +102,8 @@ export interface Building {
   surfaces: { id: string; role: string; loads: SurfaceLoads }[];
   /** 計算書の用紙と縮尺の分母(null は自動) */
   report: { paper: string; scale: number | null };
+  /** 基礎。書かれていなければ null */
+  foundation: { type: FoundationType; bearing_capacity: number } | null;
   /** 重さの集計の仕方 */
   loads: {
     aggregation: Aggregation; /** 重さの表が書かれている集計の仕方 */ written: Aggregation[];
@@ -112,6 +119,8 @@ export interface Analysis {
   report_place: { file: string; path: string[] } | null;
   /** 重さの集計の仕方が書かれた場所 */
   aggregation_place: { file: string; path: string[] } | null;
+  /** 基礎の種類と地耐力が書かれた場所。[foundation] がなければ null */
+  foundation_places: [Place, Place] | null;
   /** 面の id と、荷重が書かれた場所 */
   load_places: Record<string, { dead: Place[]; live: Place | null }>;
   building: Building | null; bars: Bar[]; panels: Panel[]; wall_quantity: WallQuantity | null;

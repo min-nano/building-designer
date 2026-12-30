@@ -116,7 +116,16 @@ fn run(command: Command) -> Result<ExitCode> {
                     "柱頭・柱脚の接合方法に、告示の表から選べない所があります。"
                 };
                 println!("{joints}柱ごとの結果と前提は計算書を見てください。");
-                println!("確かめたのは壁量、壁の配置と、柱頭・柱脚の接合部だけです。");
+                if let Some(f) = &w.foundation {
+                    println!("基礎の仕様(平12建告1347号)");
+                    for x in &f.items {
+                        let verdict = if x.ok { "OK" } else { "NG" };
+                        println!("{} {}: {}  {verdict}", x.part, x.name, x.spec);
+                    }
+                    println!("確かめたのは壁量、壁の配置、柱頭・柱脚の接合部と、基礎の仕様だけです。");
+                } else {
+                    println!("確かめたのは壁量、壁の配置と、柱頭・柱脚の接合部だけです。");
+                }
             }
             Ok(if w.ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }

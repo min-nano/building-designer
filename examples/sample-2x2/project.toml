@@ -12,6 +12,11 @@ height = 7.2               # 建築物の高さ m
 paper = "A4"               # A4、A4横、A3、A3横
 scale = "auto"             # "1/100" のように選べる。auto は用紙に収まる縮尺
 
+# 基礎。type は べた基礎 か 布基礎。告示の仕様に合う寸法と鉄筋、断面図を計算書に示す。表ごと省けば、基礎は確かめない
+[foundation]
+type = "べた基礎"
+long_term_bearing_capacity = 30   # 地盤の長期に生ずる力に対する許容応力度(地耐力) kN/m²。地盤調査などで決める
+
 # 重さ。集計の仕方ごとに表を分けて書き、aggregation で切り替える。使わない方の表は省ける
 [loads]
 aggregation = "actual"    # actual は実荷重(面と床の実際の面積から)、rectangle は長方形と仮定(表計算ツールの方法)

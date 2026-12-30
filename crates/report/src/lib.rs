@@ -1,5 +1,6 @@
 //! 計算書PDF。計算過程([`bd_wood::Step`])をそのまま組版する。ここでは計算しない。
 
+mod foundation;
 mod joints;
 mod labels;
 mod plan;
@@ -104,7 +105,12 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     };
     writeln!(
         s,
-        "{head}{placement}この計算書が確かめたのは、壁量、壁の配置と、柱頭・柱脚の接合部だけです。 \\\n壁量充足率 = 存在壁量 ÷ 必要壁量で、1.00 以上を OK とします。\n"
+        "{head}{placement}この計算書が確かめたのは、{} \\\n壁量充足率 = 存在壁量 ÷ 必要壁量で、1.00 以上を OK とします。\n",
+        if w.foundation.is_some() {
+            "壁量、壁の配置、柱頭・柱脚の接合部と、基礎の仕様だけです。"
+        } else {
+            "壁量、壁の配置と、柱頭・柱脚の接合部だけです。"
+        }
     )?;
     writeln!(
         s,
@@ -121,6 +127,9 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     writeln!(s, ")\n")?;
     balances(s, &w.balances);
     joints::summary(s, &w.joints)?;
+    if let Some(f) = &w.foundation {
+        foundation::summary(s, f);
+    }
 
     writeln!(s, "= 建物の概要と入力値\n")?;
     let h = |i| (b.storey_height(i).0 * 100.0).round() / 100.0;
@@ -136,6 +145,10 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         ("標準せん断力係数 Co", b.standard_shear_coefficient.to_string()),
         ("見付面積に乗じる値", format!("{} [cm/m²]", b.wind_wall_quantity_per_area)),
     ];
+    rows.extend(b.foundation.iter().flat_map(|f| {
+        let capacity = format!("{} [kN/m²]", f.bearing_capacity.0);
+        [("基礎の種類", f.kind.label().to_string()), ("地耐力(地盤の長期許容応力度)", capacity)]
+    }));
     rows.extend(load_rows(&b.loads.weights));
     writeln!(s, "#columns(2, gutter: 6mm)[")?;
     for (i, half) in rows.chunks(rows.len().div_ceil(2)).enumerate() {
@@ -158,7 +171,8 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     }
 
     writeln!(s, "= 前提と、この版で確かめていないこと\n")?;
-    for a in w.assumptions.iter().chain(&w.joints.assumptions) {
+    let of_foundation = w.foundation.iter().flat_map(|f| &f.assumptions);
+    for a in w.assumptions.iter().chain(&w.joints.assumptions).chain(of_foundation) {
         writeln!(s, "- #{}", text(a))?;
     }
     for (note, titles) in unverified(w.steps.iter().map(|x| (x.source, x.source.title))) {
@@ -206,6 +220,9 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     corrections(s, w)?;
     placement_section(s, b, w, scale);
     joints::section(s, b, w, scale)?;
+    if let Some(f) = &w.foundation {
+        foundation::section(s, b, f);
+    }
     writeln!(s, "= 作成に使ったプログラムと入力\n")?;
     writeln!(s, "- みんなの建築設計 {version}(行列計算は使っていません)")?;
     writeln!(s, "- 入力ファイルの SHA-256: #{}", text(&spaced(meta.input_hash)))
@@ -777,7 +794,7 @@ mod tests {
     fn typesets_without_warnings() {
         let (doc, warnings) = typeset::typeset(body(&sample())).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert!((2..=14).contains(&doc.pages().len()));
+        assert!((2..=15).contains(&doc.pages().len()));
     }
 
     #[test]
@@ -1533,6 +1550,48 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         let e = pdf(&f).unwrap_err();
         assert!(matches!(e, Error::Input(_)));
         assert!(e.to_string().contains("project.toml"), "{e}");
+    }
+
+    /// 基礎の種類と地耐力を変えた見本の、判定から前提までと、基礎の章。組版の警告がないことも確かめる
+    fn foundation_of(kind: &str, capacity: &str) -> (String, String) {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t
+            .replace("type = \"べた基礎\"", &format!("type = \"{kind}\""))
+            .replace("capacity = 30 ", &format!("capacity = {capacity} "));
+        let whole = body(&f);
+        let (_, warnings) = typeset::typeset(whole.clone()).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let (before, section) = whole.split_once("= 基礎の仕様(").unwrap();
+        (before.into(), section.into())
+    }
+
+    #[test]
+    fn the_section_of_the_foundation_follows_its_kind() {
+        let (before, s) = foundation_of("べた基礎", "30");
+        assert!(
+            before.contains("基礎(べた基礎)の寸法と鉄筋の仕様は") && before.contains("143 mm 以上の厚さ")
+        );
+        assert!(
+            s.contains("\"底盤の補強筋(縦横) D10以上@300以下\"") && s.contains("\"上端の主筋 1-D13以上\"")
+        );
+        assert!(!s.contains("底盤の両端部") && s.contains("布基礎の立上り部分と同じ値とするのは独自の解釈"));
+        // 幅のいちばん狭い底盤まで描ける
+        for (capacity, width) in [("30", "450"), ("50", "360"), ("70", "240")] {
+            let (before, s) = foundation_of("布基礎", capacity);
+            assert!(
+                s.contains(&format!("\"{width}以上\"")) && s.contains("\"底盤の両端部 各1-D10以上\""),
+                "{s}"
+            );
+            assert!(!s.contains("縦横") && !before.contains("143 mm"));
+        }
+    }
+
+    #[test]
+    fn a_foundation_unfit_for_the_ground_is_not_drawn() {
+        let (before, s) = foundation_of("布基礎", "25");
+        assert!(before.contains("布基礎は、入力した地耐力の地盤に使えません"));
+        assert!(s.contains("NG") && !s.contains("基礎断面図"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Balance, Bar, Connection, Files, Joints, Place, Section } from './types';
+import type { Aggregation, Analysis, Balance, Bar, Connection, Files, FoundationCheck, FoundationType, Joints, Place, Section } from './types';
 import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -231,6 +231,44 @@ function reportSetup(): HTMLElement {
     pick('scale', '図の縮尺', [['auto', '自動'], ...scales.map((n): [string, string] => [`1/${n}`, `1/${n}`])]));
 }
 
+// ---- 基礎 ----
+const FOUNDATIONS: FoundationType[] = ['べた基礎', '布基礎'];
+
+/** 種類と地耐力の欄。入力になければ、両方を決めたときに書き足す。地耐力の値は補わない */
+function foundationSetup(): HTMLElement {
+  const now = analysis.building!.foundation, places = analysis.foundation_places;
+  const none = now ? [] : [el('option', { value: '', selected: true }, '確かめない')];
+  const type = el('select', { id: 'foundation' }, ...none, ...FOUNDATIONS.map((t) => el('option', { value: t, selected: t === now?.type }, t))) as HTMLSelectElement;
+  const capacity = el('input', { id: 'capacity', type: 'number', min: '1', max: '1000', step: 'any', required: true, value: now ? String(now.bearing_capacity) : '' }) as HTMLInputElement;
+  const set = (place: Place, value: string) => change({ ...files, [place.file]: engine.setValue(files[place.file]!, place.path, value) });
+  const update = (id: string) => () => {
+    if (!type.value || !capacity.checkValidity()) return;
+    if (places) {
+      if (id === 'foundation') set(places[0], JSON.stringify(type.value));
+      else set(places[1], String(capacity.valueAsNumber));
+    } else {
+      const body = files[ENTRY]!;
+      change({ ...files, [ENTRY]: `${body}${body.endsWith('\n') ? '' : '\n'}\n# 基礎の種類と、地盤の長期に生ずる力に対する許容応力度(地耐力) kN/m²\n[foundation]\ntype = "${type.value}"\nlong_term_bearing_capacity = ${capacity.valueAsNumber}\n` });
+    }
+    document.getElementById(id)?.focus();
+  };
+  type.onchange = update('foundation');
+  capacity.onchange = update('capacity');
+  return el('div', { className: 'size' }, el('label', {}, '基礎', type), el('label', {}, '地耐力(長期)', capacity, 'kN/m²'));
+}
+
+/** 基礎の仕様。断面図は計算書に描く */
+function foundationTable(f: FoundationCheck): Node[] {
+  return [
+    el('h3', {}, `基礎の仕様(${f.type})`),
+    ...(f.ok ? [] : [el('p', { className: 'ng' }, f.assumptions[0]!)]),
+    el('div', { id: 'foundation-items' }, table(['部位', '項目', '仕様', '法令の基準', '判定'], f.items.map((x) => [
+      x.part, x.name, el('td', { className: 'wrap' }, x.spec), el('td', { className: 'wrap' }, x.required),
+      el('span', { className: x.ok ? 'ok' : 'ng' }, x.ok ? 'OK' : 'NG')]))),
+    el('p', {}, '断面図と根拠は計算書に書きます。'),
+  ];
+}
+
 // ---- 結果 ----
 const up = (v: number) => (Math.ceil(v * 10 - 1e-6) / 10).toFixed(1);
 const down = (v: number) => (Math.floor(v * 10 + 1e-6) / 10).toFixed(1);
@@ -296,9 +334,12 @@ function drawResult() {
   const nodes: Node[] = [
     el('h2', { className: short ? 'ng' : 'ok' }, short ? `壁量が足りません(${short})` : '壁量は足りています'),
     ...(unbalanced ? [el('h2', { className: 'ng' }, `壁の配置が偏っています(${unbalanced})`)] : []),
-    el('p', {}, '確かめたのは壁量、壁の配置(四分割法)と、柱頭・柱脚の接合部だけです。柱の小径や基礎は計算していません。'),
+    ...(w.foundation && !w.foundation.ok ? [el('h2', { className: 'ng' }, `${w.foundation.type}は、この地耐力の地盤に使えません`)] : []),
+    el('p', {}, w.foundation ? '確かめたのは壁量、壁の配置(四分割法)、柱頭・柱脚の接合部と、基礎の仕様だけです。柱の小径や基礎の強さは計算していません。'
+      : '確かめたのは壁量、壁の配置(四分割法)と、柱頭・柱脚の接合部だけです。柱の小径や基礎は計算していません。'),
     ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
     loadAggregation(),
+    foundationSetup(),
     reportSetup(),
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
       `${j.storey}階 ${j.direction.toUpperCase()}`, up(j.required), down(j.existing), j.sufficiency_text,
@@ -319,9 +360,10 @@ function drawResult() {
       r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),
     ...jointTables(w.joints),
+    ...(w.foundation ? foundationTable(w.foundation) : []),
     ...enclosure(),
     el('h3', {}, '前提と、確かめていないこと'),
-    el('ul', {}, ...[...w.assumptions, ...w.joints.assumptions].map((a) => el('li', {}, a))),
+    el('ul', {}, ...[...w.assumptions, ...w.joints.assumptions, ...(w.foundation?.assumptions ?? [])].map((a) => el('li', {}, a))),
   ];
   box.replaceChildren(...nodes);
 }
