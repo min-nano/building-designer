@@ -188,7 +188,8 @@ fn passage(m: &Stick, end: usize, other: &Stick, eps: f64) -> Passage {
     let corners = [[w, d], [w, -d], [-w, d], [-w, -d]].map(|[x, y]| add(add(from, m.side, x), m.up, y));
     // 45度は、位置を 0.1 mm に丸めて書いても、立っている側とする
     let upright = |v: Vec3| v[2].abs() > v[0].hypot(v[1]) * (1.0 - 1e-3);
-    // 材の長さを進んでも幅の半分もずれない横の面は、平行とみなし、抜ける面に数えない
+    // 短い方の長さを進んでも幅の半分もずれない横の面は、平行とみなし、抜ける面に数えない
+    let shared = whole.min(length(sub(other.ends[1], other.ends[0])));
     let thin = other.half[0].min(other.half[1]);
     let (mut enter, mut exits) = (None::<(bool, f64, Plane, bool)>, Vec::new());
     // 相手の端の面から入るのは、書いた端までのときだけ。ほぼ直交する面は、はるか先で交わる
@@ -212,7 +213,7 @@ fn passage(m: &Stick, end: usize, other: &Stick, eps: f64) -> Passage {
             if enter.is_none_or(is_less) {
                 enter = Some((is_gone, lost, face, limit > eps));
             }
-        } else if slant > 0.0 && limit > eps && (upright(face.normal) || slant * whole > thin) {
+        } else if slant > 0.0 && limit > eps && (upright(face.normal) || slant * shared > thin) {
             // 鉛直な面までは、書いた線で測る。天端で押さえた傾いた材では、芯の端が書いた端からずれる
             let reached = if face.normal[2].abs() < 1e-9 { until(m.written[end]) } else { t };
             exits.push((t, reached, upright(face.normal)));

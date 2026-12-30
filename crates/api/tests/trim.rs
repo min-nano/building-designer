@@ -452,7 +452,7 @@ fn gentle_beams_to_the_same_corner_stay_open_wherever_they_are() {
         for a in [[o, o + 900.0, o + 180.0], [o + 900.0, o + 900.0, o]] {
             let rows = [
                 row("A", "top", "120x240", c, a),
-                row("B", "center", S, [o - 636.4, o - 600.0, o - 180.0], c),
+                row("B", "center", S, [o - 636.4, o - 200.0, o - 180.0], c),
             ];
             let w = warned(&rows.concat());
             assert!(w.len() == 1 && w[0].1.contains("どちらが勝つか決まりません"), "{o} {a:?}: {w:?}");
@@ -477,9 +477,9 @@ fn a_brace_standing_on_a_post_is_cut_by_its_top() {
 /// 同じ鉛直面の中では、登り梁の上の面まで書いた陸梁が勝つ。位置の丸めで、わずかに面からずれても同じ
 #[test]
 fn a_tie_beam_to_the_top_of_a_rafter_wins() {
-    for shift in [0.0, 0.01, 1.0, 5.0] {
+    for (span, shift) in [(900.0, 0.0), (900.0, 0.01), (900.0, 5.0), (1700.0, 10.0), (5000.0, 10.0)] {
         let rows = [
-            row("T", "center", S, [-900.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+            row("T", "center", S, [-span, 0.0, 0.0], [0.0, 0.0, 0.0]),
             row("R", "top", S, [0.0, 0.0, 0.0], [-700.0, shift, 404.0]),
         ];
         let a = drawn(&rows.concat());
