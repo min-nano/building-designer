@@ -16,6 +16,7 @@ use crate::units::{Mm, SquareMeter};
 use crate::{Area, Building, End, Floor, FloorRole, Point, Rectangle, SurfaceLoads, area};
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::f64::consts::SQRT_2;
 
 /// 角から平面、平面から交線、交線から交点と、求めた位置からさらに位置を求める間に端数が増える分の倍率
 const STEPS: f64 = 16.0;
@@ -1099,8 +1100,11 @@ impl Model {
     fn is_beside(&self, w: &Upright, p: &Point, other: &Upright) -> bool {
         let line = &self.wall_lines[other.line];
         let at = self.wall_lines[w.line].point(p.x.0);
-        let (s, z) = (line.along(at), p.y.0);
-        let is_on = inside(s, z, &other.outline) || distance(&other.outline, [s, z]) < SLIP;
+        // 斜めの壁に沿うずれも、平面の縦と横のずれで測る
+        let scale = line.n[0].abs().max(line.n[1].abs());
+        let (s, z) = (line.along(at) * scale, p.y.0);
+        let outline: Vec<Point> = other.outline.iter().map(|p| Point::new(p.x.0 * scale, p.y.0)).collect();
+        let is_on = inside(s, z, &outline) || distance(&outline, [s, z]) < SLIP;
         is_on && line.distance(at).abs() < SLIP
     }
 
@@ -1282,10 +1286,10 @@ impl Model {
                 };
                 let juts = |f: &usize| {
                     let plan = b.surfaces[*f].plan();
-                    // 切り欠きのように角だけが縁にある所は、中央で除く
-                    let is_near = |p: &[f64; 2]| distance(&plan, *p) < SLIP;
-                    let corners = &self.cells[space.cell].corners;
-                    !has(*f) && is_near(&center) && corners.iter().all(is_near)
+                    let Cell { corners, .. } = &self.cells[space.cell];
+                    // 切り欠きのように角だけが縁にある所は、幅で除く。縦にも横にもずらすと、斜めの縁の幅は √2 倍になる
+                    let is_narrow = self.cells[space.cell].width() < SLIP * SQRT_2;
+                    !has(*f) && is_narrow && corners.iter().all(|p| distance(&plan, *p) < SLIP)
                 };
                 column().any(|k| k != i && is_copy(self.spaces[k].above) && is_closed(k))
                     || copies[face].iter().any(juts)

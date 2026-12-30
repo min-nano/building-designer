@@ -954,6 +954,10 @@ fn a_shifted_copy_of_any_face_only_warns() {
     let h = plain().gable().face("P1", PARTITION, &part(1., 3., 0.)).face("P2", PARTITION, &part(3., 5., 0.));
     let a = h.face("P3", PARTITION, &part(1., 5., -5.)).analyze();
     assert!(a.stops.is_empty() && !a.warnings.is_empty(), "{:?}", a.stops);
+    // 平面で 45° の間仕切壁を、壁に沿ってずらす
+    let slanted = upright([1., 1., 5., 5.], (SECOND, 0.), (ROOF, 0.));
+    let a = copied(plain().gable().face("P1", PARTITION, &slanted), "P1", "Z9", [8., 8., 0.]).analyze();
+    assert!(a.stops.is_empty() && a.warnings.len() == 1, "{:?}", a.stops);
     // 急な勾配に沿い、下の縁に段のある間仕切壁
     let steep = || {
         let roof = |x: f64| (x - 1.) * 910. * 2.5;
