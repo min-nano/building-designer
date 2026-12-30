@@ -11,18 +11,16 @@ const SCALE: u32 = 10;
 const CONCRETE: &str = "#efefef";
 const LEAN: &str = "white";
 const EDGE: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
-const BAR: Pen = Pen(LineWidth::ExtraThick, "#000000", Dash::Solid);
-const GROUND: Pen = Pen(LineWidth::Medium, "#000000", Dash::Solid);
+const BAR: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
+const GROUND: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
 const BED: Pen = Pen(LineWidth::Fine, "#777777", Dash::Solid);
-const STONES: Pen = Pen(LineWidth::ExtraFine, "#777777", Dash::Solid);
+const HATCH: Pen = Pen(LineWidth::ExtraFine, "#777777", Dash::Solid);
 
 // 描く範囲。実際の寸法 mm
 /// べた基礎の底盤を、立上り部分の中心から描く長さ。底盤の補強筋が3本見える所で切る
 const SLAB: f64 = 690.0;
 /// べた基礎の底盤の上端の、地面からの高さ。雨水が入らないよう地面より高くする例で、図に寸法は書かない
 const SLAB_TOP: f64 = 50.0;
-/// べた基礎の外周の地中梁部分の、立上り部分の内側へ出す平らな底の長さ。底盤へは 45 度で上げる
-const BEAM: f64 = 70.0;
 /// 捨てコンの厚さ、捨てコンを含めた砕石の厚さ、基礎の外へ出す長さ。層を見せるだけで、図に寸法は書かない
 const LEAN_THICKNESS: f64 = 30.0;
 const BED_THICKNESS: f64 = 100.0;
@@ -65,7 +63,7 @@ impl Note {
 struct Bars {
     /// 縦の補強筋。上端は主筋に掛けて内側へ折り返し、下端は底盤の中で曲げる
     upright: Vec<[f64; 2]>,
-    /// 底盤の、断面に沿う補強筋。先端は 90 度に曲げる
+    /// 底盤の、断面に沿う補強筋。先端は、べた基礎では 90 度に曲げ、布基礎では曲げない
     cross: Vec<[f64; 2]>,
     top_main: [f64; 2],
     bottom_main: [f64; 2],
@@ -98,15 +96,10 @@ impl Bars {
             upright.extend(bend(lowest));
             upright.push([(x + FOOT).min(end), lowest]);
             let cross_z = lowest + tie;
-            // 両端部の鉄筋は、底盤の補強筋の曲げの内側に置く
+            // 両端部の鉄筋は、底盤の補強筋の両端に載せる
             let on_cross = cross_z + tie;
             let along = [[tie - end, on_cross], [end - tie, on_cross]];
-            // 先端は、底盤の上面にもかぶりを取った所まで立ち上げる
-            let tip = base_bottom(f) + f.base_thickness.0 - f.base_cover.0;
-            let mut cross = vec![[-end, tip]];
-            cross.extend(arc([tie - end, on_cross], tie, 180.0, 270.0));
-            cross.extend(arc([end - tie, on_cross], tie, 270.0, 360.0));
-            cross.push([end, tip]);
+            let cross = vec![[-end, cross_z], [end, cross_z]];
             Self {
                 upright,
                 cross,
@@ -119,7 +112,7 @@ impl Bars {
             let foot_z = -f.embedment.0 + inset;
             let cross_z = lowest;
             let lap_z = cross_z + tie;
-            let turn = half + BEAM - inset * SLOPE_SHIFT;
+            let turn = half - inset * SLOPE_SHIFT;
             let rise = turn + lap_z - foot_z;
             upright.extend(bend(foot_z));
             upright.extend([[turn, foot_z], [rise, lap_z], [rise + FOOT, lap_z]]);
@@ -183,7 +176,7 @@ impl Bed {
         let z = -f.embedment.0;
         let slab = base_bottom(f);
         let start = left - OVERHANG;
-        let end = if f.base_width.is_some() { -start } else { f.stem_thickness.0 / 2.0 + BEAM };
+        let end = if f.base_width.is_some() { -start } else { f.stem_thickness.0 / 2.0 };
         let under = z - LEAN_THICKNESS;
         let lean = [[start, z], [end, z], [end, under], [start, under]];
         let mut top = vec![[start, under], [end, under]];
@@ -202,30 +195,61 @@ impl Bed {
     }
 
     fn draw(&self, c: &mut Canvas, at: &impl Fn([f64; 2]) -> At) -> Result {
-        /// 斜線の向き、2本組の間隔、組の間隔。向きは、底が斜めの所でも変えない
-        const TOWARD: [f64; 2] = [1.0, 2.0];
-        const PAIR: f64 = 10.0;
-        const STEP: f64 = 90.0;
-        let (start, end) = (self.top[0][0], self.top[self.top.len() - 1][0]);
-        // 層の下にある水平な線から引き始め、下端と上端に当たる所の間を描く
-        let below = self.bottom[0][1] - 1.0;
-        let mut x = start + PAIR;
-        while x < end {
-            for x in [x, x + PAIR] {
-                let ends = [&self.bottom, &self.top].map(|line| hit(line, [x, below], TOWARD));
-                if let [Some(from), Some(to)] = ends {
-                    c.line(at(from), at(to), STONES)?;
-                }
-            }
-            x += STEP;
-        }
+        self.stones(c, at)?;
         c.path(&self.bottom.iter().copied().map(at).collect::<Vec<_>>(), BED)?;
         // 端の縦の線。右へ続くべた基礎では、左の端だけ
         c.line(at(self.top[0]), at(self.bottom[0]), BED)?;
+        let end = self.top[self.top.len() - 1][0];
         if end < SLAB {
             c.line(at([end, self.top[0][1]]), at([end, self.bottom[0][1]]), BED)?;
         }
-        c.polygon(&self.lean.map(at), LEAN, BED)
+        c.polygon(&self.lean.map(at), LEAN, BED)?;
+        // 捨てコンは、2本組の斜線で示す
+        const PAIR: f64 = 8.0;
+        const STEP: f64 = 40.0;
+        let [[left, upper], [right, _], [_, lower], _] = self.lean;
+        let run = (upper - lower) / 2.0;
+        let mut x = left + PAIR;
+        while x + PAIR + run < right {
+            for x in [x, x + PAIR] {
+                c.line(at([x, lower]), at([x + run, upper]), HATCH)?;
+            }
+            x += STEP;
+        }
+        Ok(())
+    }
+
+    /// 砕石。砕いた石に見立てた小さな三角形を、向きを変えながら上下2段に散らす
+    fn stones(&self, c: &mut Canvas, at: &impl Fn([f64; 2]) -> At) -> Result {
+        const STEP: f64 = 26.0;
+        const RADIUS: f64 = 9.0;
+        const MARGIN: f64 = 3.0;
+        let below = self.bottom[0][1] - 1.0;
+        // 位置 `x` での、層の下端と上端の高さ
+        let layer = |x: f64| {
+            let edge = |line| hit(line, [x, below], [0.0, 1.0]).map(|p| p[1]);
+            Some((edge(&self.bottom)?, edge(&self.top)?))
+        };
+        let (start, end) = (self.top[0][0], self.top[self.top.len() - 1][0]);
+        let count = ((end - start) / STEP) as usize;
+        for i in 0..count {
+            let x = start + (i as f64 + 0.5) * STEP;
+            let Some((low, high)) = layer(x) else { continue };
+            let z = low + (high - low) * if i % 2 == 0 { 0.3 } else { 0.7 };
+            // 向きは、隣どうしで似ない角度ずつ回す
+            let corners = [0.0, 110.0, 230.0].map(|a: f64| {
+                let a = (a + i as f64 * 47.0).to_radians();
+                [x + RADIUS * a.cos(), z + RADIUS * a.sin()]
+            });
+            let inside = |[x, z]: [f64; 2]| {
+                (start + MARGIN..end - MARGIN).contains(&x)
+                    && layer(x).is_some_and(|(low, high)| (low + MARGIN..high - MARGIN).contains(&z))
+            };
+            if corners.into_iter().all(inside) {
+                c.polygon(&corners.map(at), "white", HATCH)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -277,15 +301,15 @@ fn draw(s: &mut String, f: &FoundationSection) -> Result {
             [right, base_top],
         ]
     } else {
-        let beam = half + BEAM;
+        // 地中梁部分の底は立上り部分と同じ幅で、底盤へは 45 度で上げる
         vec![
             [right, base_top],
             [half, base_top],
             [half, top],
             [-half, top],
             [-half, bottom],
-            [beam, bottom],
-            [beam + slab_bottom - bottom, slab_bottom],
+            [half, bottom],
+            [half + slab_bottom - bottom, slab_bottom],
             [right, slab_bottom],
         ]
     };
