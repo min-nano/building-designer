@@ -29,26 +29,27 @@ struct Near {
     turn: f64,
     /// 面と床の全体の大きさ mm
     size: f64,
+    /// 外形の幅がこれ以下なら、幅から求める位置の端数が幅そのものより大きくなり、面の形が決まらない mm
+    shape: f64,
 }
 
 impl Near {
-    /// `eps` は座標1つの端数([`round_off`])。面を含む平面や線は角から決めるので、短い辺を面の大きさまで延ばした所では、
-    /// 端数が長さの比だけ大きくなる。`outlines` のいちばん短い辺と全体の大きさから、その比を決める
+    /// `eps` は座標1つの端数([`round_off`])。面を含む平面や線は角から決めるので、短い辺や細い面を全体の大きさまで延ばした所では、
+    /// 端数が長さの比だけ大きくなる。`outlines` のいちばん狭い所と全体の大きさから、その比を決める
     fn new<'a>(eps: f64, outlines: impl Iterator<Item = &'a [Vec3]> + Clone) -> Self {
         let side = |k: usize| {
             let (low, high) = range(outlines.clone().flatten().map(|p| p[k]));
             high - low
         };
         let size = length([side(0), side(1), side(2)]);
-        let ends = |o: &'a [Vec3]| (0..o.len()).map(move |i| length(sub(o[i], o[(i + 1) % o.len()])));
-        let (shortest, _) = range(outlines.clone().flat_map(ends));
-        let turn = STEPS * eps / shortest.clamp(SHORT, size.max(SHORT));
-        Self { gap: eps.max(turn * size), turn, size }
+        let (narrowest, _) = range(outlines.map(|o| Narrow::new(o).least()));
+        let shape = (STEPS * eps * size).sqrt();
+        let turn = STEPS * eps / narrowest.max(shape);
+        Self { gap: eps.max(turn * size), turn, size, shape }
     }
     fn of(b: &Building) -> Self {
-        let outlines: Vec<Vec<Vec3>> = (b.surfaces.iter().map(Face::corners))
-            .chain(b.floors.iter().map(|f| f.outline.iter().map(|p| [p.x.0, p.y.0, f.height.z.0]).collect()))
-            .collect();
+        let outlines: Vec<Vec<Vec3>> =
+            (b.surfaces.iter().map(Face::corners)).chain(b.floors.iter().map(floor_corners)).collect();
         Self::new(b.eps, outlines.iter().map(Vec::as_slice))
     }
 }
@@ -65,12 +66,9 @@ impl Building {
     }
 }
 
-/// 書き誤りでずれたとみなす離れ mm。二重に書いた面を探すときと、間仕切壁の書き忘れを知らせるときに使う。
-/// どちらも誤りを知らせる側なので広くとる。囲まれているかの判定には使わない
-const SLIP: f64 = 10.0;
-
-/// 面の辺の長さと、隣り合わない辺の間に必要な離れ mm。これより近ければ、角の書き誤りとみなす
-const SHORT: f64 = 1.0;
+/// 書き誤りかもしれないとみなす離れ mm。二重に書いた面、短い辺、近すぎる通り芯、間仕切壁の書き忘れを知らせるときに使う。
+/// 知らせるだけなので広くとる。囲まれているかの判定と、計算を止めるかどうかには使わない
+pub const SLIP: f64 = 10.0;
 
 /// 面の役割。設計者の判断を表す
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,36 +131,23 @@ impl Face {
         let corners = self.corners();
         let n = normal(&corners);
         let size = length(n);
-        let far = |a: Vec3, b: Vec3| length(sub(a, b));
         let count = corners.len();
-        let next = |i: usize| corners[(i + 1) % count];
-        if count < 3 || (0..count).any(|i| far(corners[i], next(i)) < SHORT) {
-            return Some("角は3つ以上、1 mm 以上離して、面を囲む順に書いてください(最初の角を最後にもう一度書く必要はありません)".into());
+        let near = Near::new(eps, std::iter::once(corners.as_slice()));
+        let narrow = Narrow::new(&corners);
+        if count < 3 || narrow.edge <= near.shape {
+            return Some("角は3つ以上、離れた位置に、面を囲む順に書いてください(最初の角を最後にもう一度書く必要はありません)".into());
         }
-        // 隣り合わない辺が交わるか触れていれば、囲む順が違うか、同じ所を2回通っている
-        let crossing = (0..count).any(|i| {
-            (i + 1..count).any(|j| {
-                let next_to = j == i + 1 || (i == 0 && j == count - 1);
-                !next_to && gap_between([corners[i], next(i)], [corners[j], next(j)]) < SHORT
-            })
-        });
-        // 隣り合う辺が折り返して重なっていれば、線になっているか、同じ所を2回通っている
-        let folded = (0..count).any(|i| {
-            let (a, b, c) = (corners[i], next(i), corners[(i + 2) % count]);
-            gap_between([a, b], [c, c]) < SHORT || gap_between([b, c], [a, a]) < SHORT
-        });
-        if folded {
+        if narrow.fold <= near.shape {
             return Some(
                 "外形の辺が折り返して重なっているので、面になりません。角の位置とずれを確かめてください"
                     .into(),
             );
         }
-        if crossing {
+        if narrow.across <= near.shape {
             return Some("外形の辺が交差しているか、触れています。角は面を囲む順に書いてください".into());
         }
         let mean: Vec3 = std::array::from_fn(|k| corners.iter().map(|c| c[k]).sum::<f64>() / count as f64);
         let away = |c: &Vec3| (0..3).map(|k| (c[k] - mean[k]) * n[k]).sum::<f64>().abs() / size;
-        let near = Near::new(eps, std::iter::once(corners.as_slice()));
         let worst = corners.iter().map(away).fold(0.0, f64::max);
         if worst > near.gap {
             return Some(format!(
@@ -180,8 +165,53 @@ impl Face {
     }
 }
 
+/// 外形の狭い所の寸法 mm
+struct Narrow {
+    /// いちばん短い辺
+    edge: f64,
+    /// 隣り合う辺の、端からもう一方の辺までの離れ。0 なら、折り返して重なっている
+    fold: f64,
+    /// 隣り合わない辺の間の離れ。0 なら、囲む順が違うか、同じ所を2回通っている
+    across: f64,
+}
+
+impl Narrow {
+    fn new(corners: &[Vec3]) -> Self {
+        let count = corners.len();
+        let at = |i: usize| corners[i % count];
+        let least = |v: &mut dyn Iterator<Item = f64>| v.fold(f64::INFINITY, f64::min);
+        let apart = |i: usize| {
+            let others = (i + 2..count).filter(move |j| (j + 1) % count != i);
+            others.map(move |j| gap_between([at(i), at(i + 1)], [at(j), at(j + 1)]))
+        };
+        let fold = |i: usize| {
+            let (a, b, c) = (at(i), at(i + 1), at(i + 2));
+            gap_between([a, b], [c, c]).min(gap_between([b, c], [a, a]))
+        };
+        Self {
+            edge: least(&mut (0..count).map(|i| length(sub(at(i + 1), at(i))))),
+            fold: least(&mut (0..count).map(fold)),
+            across: least(&mut (0..count).flat_map(apart)),
+        }
+    }
+    fn least(&self) -> f64 {
+        self.edge.min(self.fold).min(self.across)
+    }
+}
+
+/// 書き誤りかもしれない、辺が短いか辺どうしが近い面の id と、その寸法 mm
+pub fn narrow_faces(b: &Building) -> Vec<(&str, f64)> {
+    let faces = b.surfaces.iter().map(|f| (f.id.as_str(), f.corners()));
+    let all = faces.chain(b.floors.iter().map(|f| (f.id.as_str(), floor_corners(f))));
+    all.map(|(id, corners)| (id, Narrow::new(&corners).least())).filter(|(_, w)| *w < SLIP).collect()
+}
+
+fn floor_corners(f: &Floor) -> Vec<Vec3> {
+    f.outline.iter().map(|p| [p.x.0, p.y.0, f.height.z.0]).collect()
+}
+
 /// ずれの大きさを、0 にならない桁で書く
-fn shown(mm: f64) -> String {
+pub fn shown(mm: f64) -> String {
     match mm {
         0.1.. => format!("{mm:.1}"),
         0.0001.. => format!("{mm:.4}"),

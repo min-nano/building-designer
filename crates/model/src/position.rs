@@ -54,7 +54,7 @@ impl Shift {
 impl Frame {
     pub fn read(grid: Option<Table>, levels: Option<Table>, broken: bool, places: &mut Places) -> Self {
         let (x, y) = grid.map_or((None, None), |g| {
-            let lines = (read_grid(&g, "x"), read_grid(&g, "y"));
+            let lines = (read_grid(&g, "x", places), read_grid(&g, "y", places));
             g.finish();
             lines
         });
@@ -145,16 +145,17 @@ impl Frame {
     }
 }
 
-fn read_grid(g: &Table, key: &str) -> Option<Vec<GridLine>> {
+fn read_grid(g: &Table, key: &str, places: &mut Places) -> Option<Vec<GridLine>> {
     let t = g.table(key)?;
     let mut lines: Vec<GridLine> = Vec::new();
     for label in t.keys() {
         let item = t.optional(label)?;
         check_name(&t, label);
         let Some(v) = t.check_number(label, number(item.as_value()), &(-1e6..=1e6)) else { continue };
-        if lines.last().is_some_and(|l| v - l.position.0 < 1.0) {
-            t.error(label, "通り芯は位置の小さい順に、1 mm 以上離して書いてください");
+        if lines.last().is_some_and(|l| v - l.position.0 <= round_off([v, l.position.0])) {
+            t.error(label, "通り芯は、位置の小さい順に、違う位置に書いてください");
         }
+        places.insert(format!("grid.{key}.{label}"), t.place_of(label));
         lines.push(GridLine { label: label.to_string(), position: Mm(v) });
     }
     if lines.len() < 2 {

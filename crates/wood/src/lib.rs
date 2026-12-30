@@ -19,7 +19,7 @@ pub use load_area::{LoadAreas, LoadCell};
 pub use seismic::{SurfaceLoad, number};
 pub use wind::{EXCLUDED_HEIGHT, ProjectedFace, Projection};
 
-use bd_model::envelope::{FloorSpace, FloorUse};
+use bd_model::envelope::{FloorSpace, FloorUse, SLIP, narrow_faces, shown};
 use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
@@ -267,16 +267,39 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
     } else {
         "このまま計算しています。重さは床面積から求めるので、変わりません"
     };
-    let overlaps = b.enclosure.iter().flat_map(|e| &e.overlaps);
-    let warning = |[a, other]: &[String; 2]| {
-        let item = format!("surfaces.{a}");
+    let warning = |item: String, message: String| {
         let at = b.place(&item);
+        Stop { file: at.file, line: at.line, item, message }
+    };
+    let overlaps = b.enclosure.iter().flat_map(|e| &e.overlaps).map(|[a, other]| {
         let message = format!(
             "面 {other} と、同じ所で重なっています。{effect}。二重に書いたのなら片方を消し、向きの誤りなら outline の順を直してください"
         );
-        Stop { file: at.file, line: at.line, item, message }
-    };
-    overlaps.map(warning).collect()
+        warning(format!("surfaces.{a}"), message)
+    });
+    let narrow = narrow_faces(b).into_iter().map(|(id, width)| {
+        let message = format!(
+            "辺の長さか、辺と辺の間が {} mm しかない所があります({SLIP} mm 未満)。このまま計算しています。角の位置とずれを確かめてください",
+            shown(width)
+        );
+        warning(format!("surfaces.{id}"), message)
+    });
+    let grids = [("x", &b.grid_x), ("y", &b.grid_y)].into_iter().flat_map(|(axis, lines)| {
+        lines.windows(2).filter_map(move |w| match w {
+            [a, b] if b.position.0 - a.position.0 < SLIP => Some((format!("grid.{axis}.{}", b.label), a, b)),
+            _ => None,
+        })
+    });
+    let close = grids.map(|(item, a, next)| {
+        let message = format!(
+            "通り芯 {} と {} の間が {} mm しかありません({SLIP} mm 未満)。このまま計算しています。位置を確かめてください",
+            a.label,
+            next.label,
+            shown(next.position.0 - a.position.0)
+        );
+        warning(item, message)
+    });
+    overlaps.chain(narrow).chain(close).collect()
 }
 
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
