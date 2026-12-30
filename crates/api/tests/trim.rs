@@ -459,3 +459,40 @@ fn gentle_beams_to_the_same_corner_stay_open_wherever_they_are() {
         }
     }
 }
+
+/// 柱の天端に斜材の端が乗るときは、横の面まで切り詰めず、柱の天端で切る
+#[test]
+fn a_brace_standing_on_a_post_is_cut_by_its_top() {
+    for z in [0.0, 0.01, 7.7] {
+        let rows = [
+            row("P", "", S, [0.0, 0.0, -700.0], [0.0, 0.0, z]),
+            row("B", "center", S, [20.0, 0.0, z], [420.0, 0.0, z + 693.0]),
+        ];
+        let b = drawn(&rows.concat());
+        let b = bar(&b, "B");
+        assert!((b.start[0] - X - 20.0).abs() < 1e-6 && (b.start[2] - Z - z).abs() < 1e-6, "{b:?}");
+    }
+}
+
+/// 同じ鉛直面の中では、登り梁の上の面まで書いた陸梁が勝つ
+#[test]
+fn a_tie_beam_to_the_top_of_a_rafter_wins() {
+    let rows = [
+        row("T", "center", S, [-900.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+        row("R", "top", S, [0.0, 0.0, 0.0], [-700.0, 0.0, 404.0]),
+    ];
+    let a = drawn(&rows.concat());
+    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
+    assert!((bar(&a, "T").end[0] - X).abs() < 1e-6, "{:?}", bar(&a, "T"));
+}
+
+/// 相手に沿うように取り付く短い材を、材軸が残らない面で切らない
+#[test]
+fn a_short_member_along_the_winner_is_not_cut_away() {
+    let rows = [
+        row("A", "top", S, [0.0, -900.0, 0.0], [0.0, 900.0, 0.0]),
+        row("B", "center", "120x270", [0.0, 0.0, 0.0], [52.1, 295.4, 30.0]),
+    ];
+    let a = drawn(&rows.concat());
+    assert!(bar(&a, "B").end[1] > bar(&a, "B").start[1] + 1.0, "{:?}", bar(&a, "B"));
+}

@@ -174,7 +174,7 @@ struct Passage {
     enter: Option<Plane>,
     /// 相手から出る所までの長さ
     leave: f64,
-    /// 奥の面までの長さ。横に延びる材では、上面や下面へ抜けても、奥の面に届いたことにはしない
+    /// 奥の面までの長さ。横に延びる材では、上面や下面へ抜けても、ほかに外の面があれば、届いたことにはしない
     far: f64,
 }
 
@@ -183,14 +183,14 @@ struct Passage {
 /// 材軸だけで選ぶと、せいや高さが違って芯がすれ違うときに、材を縦に裂く面を選ぶことがある
 fn passage(m: &Stick, end: usize, other: &Stick, eps: f64) -> Passage {
     let (from, direction) = (m.ends[end], m.outward(end));
+    let whole = length(sub(m.ends[1], m.ends[0]));
     let [w, d] = m.half;
     let corners = [[w, d], [w, -d], [-w, d], [-w, -d]].map(|[x, y]| add(add(from, m.side, x), m.up, y));
     // ちょうど45度は、端数によらず立っている側とする
     let upright = |v: Vec3| v[2].abs() > v[0].hypot(v[1]) * (1.0 - 1e-6);
-    let (mut enter, mut exits) = (None::<(f64, Plane, bool)>, Vec::new());
-    // 相手の端の面から入るのは、書いた端より手前のときだけ。ほぼ直交する面は、はるか先で交わる。
-    // 隅では2本の端が同じ点にあるので、ちょうど端の所は含めない
-    let caps = [0, 1].map(|e| (other.cap(e), -eps));
+    let (mut enter, mut exits) = (None::<(bool, f64, Plane, bool)>, Vec::new());
+    // 相手の端の面から入るのは、書いた端までのときだけ。ほぼ直交する面は、はるか先で交わる
+    let caps = [0, 1].map(|e| (other.cap(e), eps));
     let sides = other.sides().map(|f| (f, f64::INFINITY));
     for (face, limit) in sides.into_iter().chain(caps) {
         let slant = dot(face.normal, direction);
@@ -201,12 +201,16 @@ fn passage(m: &Stick, end: usize, other: &Stick, eps: f64) -> Passage {
         let t = until(from);
         if slant < 0.0 && t <= limit {
             // 断面の四隅で切り落とす長さの和。材の長さで頭打ちにすると、短い材を縦に裂く面が得に見える。
-            // 端数を除いて同じなら、先に調べた面にする
+            // 端数を除いて同じなら、先に調べた面にする。材軸が残らない面は、ほかにないときだけ使う
             let lost: f64 = corners.iter().map(|p| (-until(*p)).max(0.0)).sum();
-            if enter.is_none_or(|(least, ..)| lost < least * (1.0 - 1e-9)) {
-                enter = Some((lost, face, limit > 0.0));
+            let is_gone = t < eps - whole;
+            let is_less = |(gone, least, ..): (bool, f64, Plane, bool)| {
+                if is_gone == gone { lost < least * (1.0 - 1e-9) } else { gone }
+            };
+            if enter.is_none_or(is_less) {
+                enter = Some((is_gone, lost, face, limit > eps));
             }
-        } else if slant > 0.0 && limit > 0.0 {
+        } else if slant > 0.0 && limit > eps {
             // 鉛直な面までは、書いた線で測る。天端で押さえた傾いた材では、芯の端が書いた端からずれる
             let reached = if face.normal[2].abs() < 1e-9 { until(m.written[end]) } else { t };
             exits.push((t, reached, upright(face.normal)));
@@ -214,10 +218,16 @@ fn passage(m: &Stick, end: usize, other: &Stick, eps: f64) -> Passage {
     }
     let nearest = |it: &mut dyn Iterator<Item = f64>| it.fold(f64::INFINITY, f64::min);
     let any = nearest(&mut exits.iter().map(|e| e.0));
-    let far = if upright(direction) { any } else { nearest(&mut exits.iter().filter(|e| !e.2).map(|e| e.1)) };
+    // 相手と同じ鉛直面にある材は、横の面と平行で、上面や下面が外の面になる
+    let is_level = |e: &(f64, f64, bool)| e.2;
+    let far = if upright(direction) || exits.iter().all(is_level) {
+        any
+    } else {
+        nearest(&mut exits.iter().filter(|e| !e.2).map(|e| e.1))
+    };
     // 端の面や、上面や下面から入った材は、相手の横の面とほぼ平行なことがあるので、どの面から出てもよい
-    let is_across = enter.is_some_and(|(_, f, is_side)| is_side && !upright(f.normal));
-    Passage { enter: enter.map(|e| e.1), leave: if is_across { far } else { any }, far }
+    let is_across = enter.is_some_and(|(_, _, f, is_side)| is_side && !upright(f.normal));
+    Passage { enter: enter.map(|e| e.2), leave: if is_across { far } else { any }, far }
 }
 
 /// 線材の端の相手
