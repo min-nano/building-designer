@@ -373,6 +373,11 @@ try {
   assert.doesNotMatch(await page.textContent('#result'), /柱頭・柱脚の接合部\(N値計算法\)/);
   await settle(page);
   await shot(page, 'three-storeys');
+  // 柱の小径は2階建てだけに対応している。理由だけを示し、確かめたことに入れない
+  await page.fill('#text', `${await page.inputValue('#text')}\n[column_size]\nmethod = "formula"\n`);
+  await page.waitForFunction(() => /足りないか/.test(document.getElementById('columns')?.textContent));
+  assert.match(await page.textContent('#result'), /column_size: 柱の小径の検討は、2階建てだけに対応しています/);
+  assert.doesNotMatch(await page.textContent('#result'), /検討を要しない向き|\(四分割法\)、柱の小径/);
   await page.fill('#text', start);
 
   // 対応範囲の外では、入力の誤りとは別の案内を出す

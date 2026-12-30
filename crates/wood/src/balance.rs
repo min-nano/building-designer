@@ -248,7 +248,7 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::Fl
     let is_three = b.storeys.len() > 2;
     let (upper, below) = if is_three { ("3階", "その階") } else { ("2階", "1階") };
     let lower = if is_three {
-        "間の2階がかからなくても同じです。3階がかからない側端部分は、上にある階だけの建物とみなします。"
+        "間の2階がかからなくても同じです(この扱いは明文が見つからない、独自の解釈です)。3階がかからない側端部分は、上にある階だけの建物とみなします。"
     } else {
         ""
     };
