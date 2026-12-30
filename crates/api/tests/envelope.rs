@@ -1037,6 +1037,14 @@ fn a_partition_jutting_into_another_storey_is_warned_about() {
     let w = stepped(5.);
     assert!(w.len() == 1 && w[0].contains("2Fへ 5.0 mm だけ"), "{w:?}");
     assert!(stepped(0.).is_empty() && stepped(20.).is_empty());
+    // 上端が屋根の面にぴったり沿う壁。小屋裏へ続く所の低い端は、突き出しではない
+    for x in [1.05, 2., 3.7] {
+        let roof = [(x, 1., ROOF, 0.), (x, 3., ROOF, 910.), (x, 5., ROOF, 0.)];
+        let slip = |z: f64| of(&[&[(x, 5., SECOND, 0.), (x, 1., SECOND, z)], &roof[..]].concat());
+        assert!(slip(0.).is_empty() && slip(-15.).is_empty(), "{x} {:?}", slip(-15.));
+        let w = slip(-8.);
+        assert!(w.len() == 1 && w[0].contains("1Fへ 8.0 mm だけ"), "{w:?}");
+    }
 }
 
 /// 屋根や軒天を二重に書いても、軒天の足りない帯は見つける

@@ -1555,36 +1555,28 @@ impl Model {
             let at = l.point(s);
             // 高さは区切りの間でまっすぐ変わるので、中央の高さで面積が正しく求まる
             let z = |i: usize| self.sheets[i].at(at);
-            // 面の下端から上端までを、面で区切った高さ
-            let steps = |w: &Upright, s: f64| -> Vec<Vec<f64>> {
-                let at = l.point(s);
-                let split = |(low, high): (f64, f64)| {
-                    let above = cells.iter().cloned().flatten().filter_map(|i| self.spaces[i].above);
-                    let bounds = above.map(|i| self.sheets[i].at(at));
-                    let mut steps: Vec<f64> = bounds.filter(|v| low < *v && *v < high).collect();
-                    steps.extend([low, high]);
-                    steps.sort_by(f64::total_cmp);
-                    steps
-                };
-                w.heights(s).into_iter().map(split).collect()
-            };
+            // 端の高さは、中央と、端から 1/4 の所の高さから求める。上下の順は、端数で入れ替わらないよう中央だけで決める
+            let quarter = (from + s) / 2.0;
+            let sheets = cells.iter().cloned().flatten().filter_map(|i| self.spaces[i].above);
+            let levels: Vec<[f64; 2]> =
+                sheets.map(|i| [at, l.point(quarter)].map(|p| self.sheets[i].at(p))).collect();
             for w in walls {
-                // 端の高さは、端から 1/4 の所と中央の高さから求める
-                let quarter = steps(w, (from + s) / 2.0);
-                for (k, steps) in steps(w, s).iter().enumerate() {
-                    for (n, (a, c)) in
-                        steps.iter().zip(steps.iter().skip(1)).enumerate().filter(|(_, (a, c))| c > a)
-                    {
-                        let middle = (a + c) / 2.0;
+                let beside = w.heights(quarter);
+                for (k, (low, high)) in w.heights(s).into_iter().enumerate() {
+                    let (low_beside, high_beside) = beside.get(k).copied().unwrap_or((low, high));
+                    let bounds = levels.iter().copied().filter(|[v, _]| low < *v && *v < high);
+                    let mut steps: Vec<[f64; 2]> = bounds.collect();
+                    steps.extend([[low, low_beside], [high, high_beside]]);
+                    steps.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                    for (a, c) in steps.iter().zip(steps.iter().skip(1)).filter(|(a, c)| c[0] > a[0]) {
+                        let middle = (a[0] + c[0]) / 2.0;
                         let space = |cell: &std::ops::Range<usize>| {
                             let over = |i: &usize| self.spaces[*i].above.is_none_or(|s| z(s) > middle);
                             cell.clone().find(over)
                         };
                         let spaces: Vec<Option<usize>> = cells.iter().map(space).collect();
-                        let beside =
-                            quarter.get(k).filter(|q| q.len() == steps.len()).map(|q| q[n + 1] - q[n]);
-                        let start = 2.0 * beside.unwrap_or(c - a) - (c - a);
-                        let heights = [start, 2.0 * (c - a) - start];
+                        let [height, beside] = [0, 1].map(|k| c[k] - a[k]);
+                        let heights = [2.0 * beside - height, 3.0 * height - 2.0 * beside];
                         add(w, &spaces, &Piece { at: Point::new(s, middle), span: [*from, *to], heights });
                     }
                 }
