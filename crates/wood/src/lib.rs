@@ -270,7 +270,12 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
         );
         Stop { file: at.file, line: at.line, item, message }
     };
-    overlaps.map(warning).collect()
+    let trims = b.trim_notes.iter().map(|n| {
+        let item = format!("members.{}", n.id);
+        let at = b.place(&item);
+        Stop { file: at.file, line: at.line, item, message: n.message.clone() }
+    });
+    overlaps.map(warning).chain(trims).collect()
 }
 
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {

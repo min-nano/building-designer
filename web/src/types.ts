@@ -14,7 +14,10 @@ export interface Bar {
   start: Vec3; end: Vec3; width: number; depth: number; up: Vec3;
   /** 線材の断面。width と depth は、これを囲む長方形。壁の部品では null */
   section: Section | null;
+  /** start と end の端を斜めに切る面。断面の中心から side、up へ (x, y) 離れた所で、材が offset + slope・(x, y) だけ外へ延びる */
+  cuts: [EndCut[], EndCut[]];
 }
+export interface EndCut { offset: number; slope: [number, number] }
 /** 入力した線材の断面。線材の section はこの id を指す */
 export type Section = { id: string } & ({ shape: 'rectangle'; width: number; depth: number } | { shape: 'circle'; diameter: number });
 export interface Source { title: string; checked_on: string; unverified: string }

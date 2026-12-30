@@ -89,6 +89,7 @@ RFL = { height = 6022 }                   # 小屋の横架材(軒桁、小屋�
 #   片方の端だけずらす: from = { at = ["X3", "Y1", "2F梁"], offset = [455, 0, 0] }
 
 # 柱と横架材。役割は role で決める。from と to は両端の位置と高さで、C1〜C4 は小屋まで届く通し柱。
+# 取り付く所では、相手の線を越えて書いた部材が通り、相手の線まで書いた部材がその面で切れる
 # alignment は、両端を結ぶ線が断面のどこを通るか。top は天端
 [members]
 # 1階から立つ柱と土台
@@ -103,9 +104,9 @@ C8 = { role = "柱", from = ["X4", "Y5", "1F土台"], to = ["X4", "Y5", "2F梁"]
 C9 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], section = "120x120" }
 C10 = { role = "柱", from = ["X5", "Y2", "1F土台"], to = ["X5", "Y2", "2F梁"], section = "120x120" }
 C11 = { role = "柱", from = ["X5", "Y4", "1F土台"], to = ["X5", "Y4", "2F梁"], section = "120x120" }
-D1 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X5", "Y1", "1F土台"], alignment = "top", section = "120x120" }
+D1 = { role = "土台", from = { at = ["X1", "Y1", "1F土台"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y1", "1F土台"], offset = [60, 0, 0] }, alignment = "top", section = "120x120" }
 D2 = { role = "土台", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y5", "1F土台"], alignment = "top", section = "120x120" }
-D3 = { role = "土台", from = ["X1", "Y5", "1F土台"], to = ["X5", "Y5", "1F土台"], alignment = "top", section = "120x120" }
+D3 = { role = "土台", from = { at = ["X1", "Y5", "1F土台"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y5", "1F土台"], offset = [60, 0, 0] }, alignment = "top", section = "120x120" }
 D4 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X1", "Y5", "1F土台"], alignment = "top", section = "120x120" }
 # 2階から立つ柱と床梁
 C25 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2", "Y1", "RFL"], section = "120x120" }
@@ -121,9 +122,9 @@ G3 = { role = "胴差", from = ["X1", "Y5", "2F梁"], to = ["X5", "Y5", "2F梁"]
 G4 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X1", "Y5", "2F梁"], alignment = "top", section = "120x180" }
 G5 = { role = "床大梁", from = ["X3", "Y1", "2F梁"], to = ["X3", "Y5", "2F梁"], alignment = "top", section = "120x270" }
 # 小屋の横架材
-R1 = { role = "軒桁", from = ["X1", "Y1", "RFL"], to = ["X5", "Y1", "RFL"], alignment = "top", section = "120x180" }
+R1 = { role = "軒桁", from = { at = ["X1", "Y1", "RFL"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y1", "RFL"], offset = [60, 0, 0] }, alignment = "top", section = "120x180" }
 R2 = { role = "小屋梁", from = ["X5", "Y1", "RFL"], to = ["X5", "Y5", "RFL"], alignment = "top", section = "120x180" }
-R3 = { role = "軒桁", from = ["X1", "Y5", "RFL"], to = ["X5", "Y5", "RFL"], alignment = "top", section = "120x180" }
+R3 = { role = "軒桁", from = { at = ["X1", "Y5", "RFL"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y5", "RFL"], offset = [60, 0, 0] }, alignment = "top", section = "120x180" }
 R4 = { role = "小屋梁", from = ["X1", "Y1", "RFL"], to = ["X1", "Y5", "RFL"], alignment = "top", section = "120x180" }
 R5 = { role = "小屋梁", from = ["X3", "Y1", "RFL"], to = ["X3", "Y5", "RFL"], alignment = "top", section = "120x210" }
 

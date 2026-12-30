@@ -441,7 +441,7 @@ try {
   await page.mouse.dblclick(canvas.x + bx, canvas.y + by);
   await settle(page);
   assert.match(await page.textContent('#member h2'), /R5/);
-  near((await camera(page)).d, 3.64 * 1.8);
+  near((await camera(page)).d, 3.52 * 1.8); // 軒桁の面の間
   await page.keyboard.press('Escape');
   assert.ok(await page.isHidden('#member'));
   await page.click('button[data-angle=all]');

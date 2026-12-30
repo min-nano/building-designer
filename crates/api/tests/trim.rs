@@ -1,0 +1,243 @@
+//! 線材の勝ち負け。端を書いた位置だけで、切る端と切らない端が決まることを確かめる。
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+use bd_api::{Analysis, Files, Timestamp, analyze, ifc};
+use bd_model::shape::Bar;
+use common::sample;
+use std::fmt::Write;
+
+/// 見本のほかの横架材に当たらない高さ(設計GLから)
+const Z: f64 = 1522.0;
+const X: f64 = 1820.0;
+const Y: f64 = 1820.0;
+
+/// (X3, Y3) から測った位置と、その高さから測った上下で、線材を1本書く
+fn row(id: &str, alignment: &str, section: &str, from: [f64; 3], to: [f64; 3]) -> String {
+    let end = |[x, y, z]: [f64; 3]| {
+        format!(r#"{{ at = ["X3", "Y3", "1F土台"], offset = [{x:?}, {y:?}, {:?}] }}"#, z + 1000.0)
+    };
+    let alignment =
+        if alignment.is_empty() { String::new() } else { format!(r#"alignment = "{alignment}", "#) };
+    let role = if alignment.is_empty() { "柱" } else { "床小梁" };
+    format!(
+        "{id} = {{ role = \"{role}\", from = {}, to = {}, {alignment}section = \"{section}\" }}\n",
+        end(from),
+        end(to)
+    )
+}
+
+fn beam(id: &str, section: &str, from: [f64; 2], to: [f64; 2]) -> String {
+    row(id, "top", section, [from[0], from[1], 0.0], [to[0], to[1], 0.0])
+}
+
+fn column(id: &str, from: f64, to: f64) -> String {
+    row(id, "", "120x120", [0.0, 0.0, from], [0.0, 0.0, to])
+}
+
+fn files(rows: &str) -> Files {
+    let mut f = sample();
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t.replace("[members]\n", &format!("[members]\n{rows}"));
+    f
+}
+
+fn drawn(rows: &str) -> Analysis {
+    let a = analyze(&files(rows));
+    assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+    a
+}
+
+fn bar<'a>(a: &'a Analysis, id: &str) -> &'a Bar {
+    a.bars.iter().find(|b| b.id == id).unwrap()
+}
+
+/// 警告のない入力で、線材の両端の位置を (X3, Y3, 高さ) から測って確かめる
+fn check(rows: &str, expected: &[(&str, [f64; 3], [f64; 3])]) {
+    let a = drawn(rows);
+    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
+    for (id, from, to) in expected {
+        let b = bar(&a, id);
+        for (got, want) in [(b.start, from), (b.end, to)] {
+            let got = [got[0] - X, got[1] - Y, got[2] - Z];
+            assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6), "{id}: {got:?} {want:?}");
+        }
+        assert!(b.cuts.iter().all(Vec::is_empty), "{id}: {:?}", b.cuts);
+    }
+}
+
+/// 警告の出た部材と文
+fn warned(rows: &str) -> Vec<(String, String)> {
+    let a = drawn(rows);
+    assert!(a.warnings.iter().all(|w| w.file == "floor-1.toml" && w.line > 0), "{:?}", a.warnings);
+    a.warnings.into_iter().map(|w| (w.item, w.message)).collect()
+}
+
+const S: &str = "120x120";
+
+#[test]
+fn the_sample_has_no_open_joint() {
+    let a = analyze(&sample());
+    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
+}
+
+/// 隅では、相手の芯を越えて書いた梁が勝つ。書く順にはよらない
+#[test]
+fn the_beam_written_past_the_other_wins_a_corner() {
+    let a = beam("A", S, [-60.0, 0.0], [700.0, 0.0]);
+    let b = beam("B", S, [0.0, 0.0], [0.0, 700.0]);
+    let expected =
+        [("A", [-60.0, 0.0, -60.0], [700.0, 0.0, -60.0]), ("B", [0.0, 60.0, -60.0], [0.0, 700.0, -60.0])];
+    check(&format!("{a}{b}"), &expected);
+    check(&format!("{b}{a}"), &expected);
+    // 反対に書けば、反対になる
+    let a = beam("A", S, [0.0, 0.0], [700.0, 0.0]);
+    let b = beam("B", S, [0.0, -60.0], [0.0, 700.0]);
+    check(
+        &format!("{a}{b}"),
+        &[("A", [60.0, 0.0, -60.0], [700.0, 0.0, -60.0]), ("B", [0.0, -60.0, -60.0], [0.0, 700.0, -60.0])],
+    );
+    // 木鼻は書いた長さのまま残る
+    let a = beam("A", S, [-300.0, 0.0], [700.0, 0.0]);
+    let b = beam("B", S, [0.0, 0.0], [0.0, 700.0]);
+    check(
+        &format!("{a}{b}"),
+        &[("A", [-300.0, 0.0, -60.0], [700.0, 0.0, -60.0]), ("B", [0.0, 60.0, -60.0], [0.0, 700.0, -60.0])],
+    );
+}
+
+/// 柱と梁。梁の天端まで書いた柱に、梁を芯まで書けば柱が勝つ。梁が芯を越えれば梁が勝つ
+#[test]
+fn a_column_wins_unless_the_beam_passes_its_axis() {
+    let c = column("P", -900.0, 0.0);
+    let to_axis = beam("A", "120x240", [0.0, 0.0], [700.0, 0.0]);
+    check(
+        &format!("{c}{to_axis}"),
+        &[("P", [0.0, 0.0, -900.0], [0.0, 0.0, 0.0]), ("A", [60.0, 0.0, -120.0], [700.0, 0.0, -120.0])],
+    );
+    let past = beam("A", "120x240", [-60.0, 0.0], [700.0, 0.0]);
+    check(
+        &format!("{c}{past}"),
+        &[("P", [0.0, 0.0, -900.0], [0.0, 0.0, -240.0]), ("A", [-60.0, 0.0, -120.0], [700.0, 0.0, -120.0])],
+    );
+    // 柱の途中に取り付く梁
+    let through = column("P", -900.0, 900.0);
+    check(
+        &format!("{through}{to_axis}"),
+        &[("P", [0.0, 0.0, -900.0], [0.0, 0.0, 900.0]), ("A", [60.0, 0.0, -120.0], [700.0, 0.0, -120.0])],
+    );
+    // 上下の管柱の間を梁が通る。上の柱は天端に載る
+    let upper = column("Q", 0.0, 900.0);
+    check(
+        &format!("{c}{upper}{}", beam("A", "120x240", [-700.0, 0.0], [700.0, 0.0])),
+        &[("P", [0.0, 0.0, -900.0], [0.0, 0.0, -240.0]), ("Q", [0.0, 0.0, 0.0], [0.0, 0.0, 900.0])],
+    );
+}
+
+/// 継手は書いた位置で突き付ける。片方だけが交わる材に勝って伸びていれば、もう片方はその端で止まる
+#[test]
+fn members_in_line_butt_where_they_are_written() {
+    let left = beam("A", S, [-700.0, 0.0], [200.0, 0.0]);
+    let right = beam("B", S, [200.0, 0.0], [700.0, 0.0]);
+    check(
+        &format!("{left}{right}"),
+        &[("A", [-700.0, 0.0, -60.0], [200.0, 0.0, -60.0]), ("B", [200.0, 0.0, -60.0], [700.0, 0.0, -60.0])],
+    );
+    let left = beam("A", S, [-700.0, 0.0], [60.0, 0.0]);
+    let right = beam("B", S, [0.0, 0.0], [700.0, 0.0]);
+    let across = beam("C", S, [0.0, 0.0], [0.0, 700.0]);
+    check(
+        &format!("{left}{right}{across}"),
+        &[
+            ("A", [-700.0, 0.0, -60.0], [60.0, 0.0, -60.0]),
+            ("B", [60.0, 0.0, -60.0], [700.0, 0.0, -60.0]),
+            ("C", [0.0, 60.0, -60.0], [0.0, 700.0, -60.0]),
+        ],
+    );
+    let w = warned(&format!("{left}{right}"));
+    assert!(w.len() == 1 && w[0].1.contains("同じ向きのまま重なって"), "{w:?}");
+}
+
+/// 決まらない所は、書いたまま描いて知らせる。計算は止めない
+#[test]
+fn an_open_joint_is_warned_about_and_drawn_as_written() {
+    for (a, b) in [([0.0, 0.0], [0.0, 0.0]), ([-60.0, 0.0], [0.0, -60.0])] {
+        let rows = format!("{}{}", beam("A", S, a, [700.0, 0.0]), beam("B", S, b, [0.0, 700.0]));
+        let w = warned(&rows);
+        assert!(w.len() == 1 && w[0].0 == "members.B" && w[0].1.contains("A と重なり"), "{w:?}");
+        let a_ = drawn(&rows);
+        assert_eq!([bar(&a_, "A").start[0], bar(&a_, "B").start[1]], [X + a[0], Y + b[1]]);
+        assert!(a_.stops.is_empty() && a_.wall_quantity.is_some(), "{:?}", a_.stops);
+    }
+    // 途中どうしで交わる
+    let cross =
+        format!("{}{}", beam("A", S, [-700.0, 0.0], [700.0, 0.0]), beam("B", S, [0.0, -700.0], [0.0, 700.0]));
+    assert_eq!(warned(&cross).len(), 1);
+    // 負ける側を2行に分ければ決まる
+    check(
+        &format!(
+            "{}{}{}",
+            beam("A", S, [-700.0, 0.0], [700.0, 0.0]),
+            beam("B", S, [0.0, -700.0], [0.0, 0.0]),
+            beam("C", S, [0.0, 0.0], [0.0, 700.0])
+        ),
+        &[("B", [0.0, -700.0, -60.0], [0.0, -60.0, -60.0]), ("C", [0.0, 60.0, -60.0], [0.0, 700.0, -60.0])],
+    );
+}
+
+/// 芯は越えたが、相手の外の面まで届いていない
+#[test]
+fn a_winner_that_falls_short_is_warned_about() {
+    let rows =
+        format!("{}{}", beam("A", S, [-30.0, 0.0], [700.0, 0.0]), beam("B", S, [0.0, 0.0], [0.0, 700.0]));
+    let w = warned(&rows);
+    assert!(w.len() == 1 && w[0].0 == "members.A" && w[0].1.contains("外の面に届いていません"), "{w:?}");
+    assert_eq!(bar(&drawn(&rows), "B").start[1], Y + 60.0);
+}
+
+/// 芯が少しずつずれた3本が、互いに勝って一巡する
+#[test]
+fn a_cycle_is_warned_about() {
+    // A は B に、B は P に、P は A に勝つ
+    let rows = [
+        row("A", "top", S, [0.0, -70.0, -30.0], [700.0, -70.0, -30.0]),
+        beam("B", S, [50.0, -60.0], [50.0, 700.0]),
+        column("P", -900.0, 0.0),
+    ];
+    let w = warned(&rows.concat());
+    assert_eq!(w.iter().filter(|w| w.1.contains("一巡")).count(), 1, "{w:?}");
+}
+
+/// 斜めに取り付く材は、相手の面に沿って斜めに切る
+#[test]
+fn a_skewed_member_is_cut_along_the_face() {
+    let mut rows = beam("A", S, [-700.0, 0.0], [700.0, 0.0]);
+    write!(rows, "{}", beam("B", S, [0.0, 0.0], [600.0, 600.0])).unwrap();
+    let a = drawn(&rows);
+    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
+    let b = bar(&a, "B");
+    // 芯は A の面(Y が 60)で切れる
+    assert!((b.start[0] - X - 60.0).abs() < 1e-6 && (b.start[1] - Y - 60.0).abs() < 1e-6, "{:?}", b.start);
+    assert!(b.cuts[1].is_empty() && b.cuts[0].len() == 1 && b.cuts[0][0].offset == 0.0, "{:?}", b.cuts);
+    let [side, up] = b.cuts[0][0].slope;
+    assert!((side.abs() - 1.0).abs() < 1e-9 && up.abs() < 1e-9, "{side} {up}");
+    let text = ifc(&files(&rows), Timestamp { unix_seconds: 0 }).unwrap();
+    assert_eq!(text.matches("IFCBOOLEANCLIPPINGRESULT(").count(), 1);
+    assert_eq!(text.matches("'Clipping'").count(), 1);
+}
+
+/// 別の材に切られて、もう当たらなくなった相手の面では切らない
+#[test]
+fn a_member_is_not_cut_by_what_it_no_longer_meets() {
+    let rows = [
+        beam("A", S, [-700.0, 0.0], [700.0, 0.0]),
+        beam("B", S, [0.0, 0.0], [600.0, 600.0]),
+        row("C", "center", S, [0.0, 0.0, -60.0], [-500.0, -500.0, -560.0]),
+    ];
+    let a = drawn(&rows.concat());
+    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
+    let cuts = &bar(&a, "C").cuts;
+    // 高い方の端が、A の面だけで切れる
+    assert!(cuts[0].is_empty() && cuts[1].len() == 1, "{cuts:?}");
+}

@@ -59,7 +59,7 @@ fn a_column_needs_length_below_the_beam() {
         let f = short(down);
         let m = messages(&f);
         assert_eq!(m.len(), 1, "{m:?}");
-        assert!(m[0].starts_with("members.P1: ") && m[0].contains("せい 270 mm 以下"), "{m:?}");
+        assert!(m[0].starts_with("members.P1: ") && m[0].contains("部材が残りません"), "{m:?}");
         assert!(ifc(&f, Timestamp { unix_seconds: 0 }).is_err());
     }
     let f = short(300.0);
@@ -317,6 +317,11 @@ fn axis(a: &Analysis, id: &str) -> [[f64; 3]; 2] {
     [b.start, b.end]
 }
 
+fn assert_near(got: [[f64; 3]; 2], expected: [[f64; 3]; 2]) {
+    let near = got.iter().flatten().zip(expected.iter().flatten()).all(|(a, b)| (a - b).abs() < 1e-6);
+    assert!(near, "{got:?} {expected:?}");
+}
+
 #[test]
 fn an_inclined_member_keeps_its_line() {
     // X に 1820、Z に 2800 上がる部材を、中心と上面で押さえる
@@ -326,15 +331,15 @@ fn an_inclined_member_keeps_its_line() {
         line.replace("Y3", "Y4")
     );
     let a = analyze(&with_sections(with(&members, ""), &rectangle(90, 120)));
-    assert_eq!(axis(&a, "S1"), [[1820.0, 1820.0, TOPS[0]], [3640.0, 1820.0, TOPS[1]]]);
+    // 上の端は、胴差 G2(幅 120)の面で切れる。線は書いた位置のまま
+    let on_face = |x: f64| [x, 1820.0, TOPS[0] + (x - 1820.0) * 2800.0 / 1820.0];
+    assert_near(axis(&a, "S1"), [on_face(1820.0), on_face(3580.0)]);
     // 上面から、材軸に直交して 60 mm 下がった所が中心
     let length = 1820f64.hypot(2800.0);
     let down = [2800.0 / length * 60.0, 0.0, -1820.0 / length * 60.0];
-    for (got, z, x) in [(axis(&a, "S2")[0], TOPS[0], 1820.0), (axis(&a, "S2")[1], TOPS[1], 3640.0)] {
-        for (got, line, d) in [(got[0], x, down[0]), (got[1], 2730.0, down[1]), (got[2], z, down[2])] {
-            assert!((got - line - d).abs() < 1e-9);
-        }
-    }
+    let start = [1820.0 + down[0], 2730.0, TOPS[0] + down[2]];
+    let end = [3580.0, 2730.0, start[2] + (3580.0 - start[0]) * 2800.0 / 1820.0];
+    assert_near(axis(&a, "S2"), [start, end]);
     // 上から書いても、低い方の端から同じ形になる
     let turned = r#"S1 = { role = "斜材", alignment = "center", from = ["X5", "Y3", "2F梁"], to = ["X3", "Y3", "1F土台"], section = "90x120" }"#;
     assert_eq!(axis(&analyze(&with_sections(with(turned, ""), &rectangle(90, 120))), "S1"), axis(&a, "S1"));

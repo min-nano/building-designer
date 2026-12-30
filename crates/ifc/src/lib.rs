@@ -6,6 +6,7 @@
 mod step;
 
 use bd_model::shape::{Bar, Kind, Vec3, add, bars, cross, length, sub, unit, wall_frame};
+use bd_model::trim::EndCut;
 use bd_model::{Building, SectionShape, area};
 use std::collections::BTreeMap;
 use step::{Lines, Ref, list, real, reals, text};
@@ -119,9 +120,40 @@ impl Writer {
         let a = self.axis([0.0, 0.0, from_z], Z, [1.0, 0.0, 0.0]);
         let d = self.lines.push(format!("IFCDIRECTION({})", reals(&Z)));
         let s = self.lines.push(format!("IFCEXTRUDEDAREASOLID({profile},{a},{d},{})", real(depth)));
+        self.body("SweptSolid", s)
+    }
+
+    fn body(&mut self, kind: &str, solid: Ref) -> Ref {
         let r =
-            self.lines.push(format!("IFCSHAPEREPRESENTATION({},'Body','SweptSolid',({s}))", self.context));
+            self.lines.push(format!("IFCSHAPEREPRESENTATION({},'Body','{kind}',({solid}))", self.context));
         self.lines.push(format!("IFCPRODUCTDEFINITIONSHAPE($,$,({r}))"))
+    }
+
+    /// 長さ `len` の線材。斜めに切る端は、切り口がすべて入る長さまで押し出してから、平面で切り落とす
+    fn stick(&mut self, profile: Ref, len: f64, [width, depth]: [f64; 2], cuts: &[Vec<EndCut>; 2]) -> Ref {
+        if cuts.iter().all(Vec::is_empty) {
+            return self.solid(profile, 0.0, len);
+        }
+        let reach = |c: &EndCut| c.offset + (c.slope[0].abs() * width + c.slope[1].abs() * depth) / 2.0;
+        let extra = cuts.each_ref().map(|c| c.iter().map(reach).reduce(f64::min).unwrap_or(0.0));
+        let a = self.axis([0.0, 0.0, -extra[0]], Z, [1.0, 0.0, 0.0]);
+        let d = self.lines.push(format!("IFCDIRECTION({})", reals(&Z)));
+        let whole = real(len + extra[0] + extra[1]);
+        let mut solid = self.lines.push(format!("IFCEXTRUDEDAREASOLID({profile},{a},{d},{whole})"));
+        for (end, sign) in [(0, -1.0), (1, 1.0)] {
+            for c in &cuts[end] {
+                let at = if end == 1 { len + c.offset } else { -c.offset };
+                // 外へ向く法線と、面の中の向き
+                let normal = unit([-c.slope[0], -c.slope[1], sign]);
+                let x = unit(cross(normal, [0.0, 1.0, 0.0]));
+                let axis = self.axis([0.0, 0.0, at], normal, x);
+                let plane = self.lines.push(format!("IFCPLANE({axis})"));
+                // .F. は、法線の向く側を占める半空間
+                let half = self.lines.push(format!("IFCHALFSPACESOLID({plane},.F.)"));
+                solid = self.lines.push(format!("IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,{solid},{half})"));
+            }
+        }
+        self.body("Clipping", solid)
     }
 
     /// 部材を1つ書き、階と種類に結び付ける。
@@ -418,7 +450,7 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
                 Some(SectionShape::Circle { diameter }) => w.circle(diameter.0),
                 Some(SectionShape::Rectangle { .. }) | None => w.rectangle(bar.width, bar.depth),
             };
-            e.shape = w.solid(profile, 0.0, len);
+            e.shape = w.stick(profile, len, [bar.width, bar.depth], &bar.cuts);
             e.placement = w.in_storey(bar.storey, bar.start, axis, cross(bar.up, axis));
             let role = bar.name;
             if bar.kind == Kind::Beam {
@@ -498,7 +530,7 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
         }
         Kind::Device => {
             let profile = w.rectangle(bar.width, bar.depth);
-            e.shape = w.solid(profile, 0.0, len);
+            e.shape = w.stick(profile, len, [bar.width, bar.depth], &bar.cuts);
             e.placement = w.in_storey(bar.storey, bar.start, axis, cross(bar.up, axis));
             e.key = format!("{}/part-{}", e.key, bar.part);
             e.class = "IFCMEMBER";
