@@ -36,8 +36,10 @@ const HEAD: f64 = 9.0;
 const OUTER: f64 = 12.0;
 const INNER: f64 = 19.0;
 const BESIDE: f64 = 13.0;
-/// 地面の線を、基礎の左右へ出す長さ
-const GROUND_OUT: [f64; 2] = [9.0, 2.0];
+/// 地面の線の左端の、図の左端からの位置。寸法線より左へ出す
+const GROUND_START: f64 = 4.0;
+/// 地面の線を、布基礎の底盤の右端より右へ出す長さ
+const GROUND_OUT: f64 = 2.0;
 /// べた基礎の底盤の厚さの寸法線の、底盤の右端からの位置
 const BEYOND: f64 = 6.0;
 /// 引き出し線の、折れてから文字の手前までの最小の長さと、文字との空き
@@ -345,12 +347,13 @@ fn draw(s: &mut String, f: &FoundationSection) -> Result {
     let outline: Vec<At> = outline.into_iter().map(at).collect();
     c.fill(&outline, CONCRETE)?;
     // 地面。輪郭に重なる所は、後から引く輪郭が上になる
-    let ground = left - GROUND_OUT[0] / k;
-    let far = at([ground, 0.0]).0;
-    c.line((far, at([0.0, 0.0]).1), at([-half, 0.0]), GROUND)?;
+    let ground = at([0.0, 0.0]).1;
+    c.line((GROUND_START, ground), at([-half, 0.0]), GROUND)?;
     if is_strip {
-        c.line(at([half, 0.0]), (edge + GROUND_OUT[1], at([0.0, 0.0]).1), GROUND)?;
+        c.line(at([half, 0.0]), (edge + GROUND_OUT, ground), GROUND)?;
     }
+    // コンクリートの中では、地面の高さの補助線を通す
+    c.line(at([-half, 0.0]), at([if is_strip { half } else { right }, 0.0]), GRID)?;
     c.path(&outline, EDGE)?;
     if !is_strip {
         // 続くことを示す破断線。砕石の下まで切る
@@ -365,28 +368,31 @@ fn draw(s: &mut String, f: &FoundationSection) -> Result {
 
     // 寸法。左に高さ、上と下に幅。べた基礎の底盤の厚さは、底盤の続く右に書く
     let least = |v: Mm| format!("{}以上", length_text(v.0));
-    // 補助線は、寸法線から見てコンクリートの側へ、少し手前まで引く
-    let vertical = |c: &mut Canvas, x: f64, from: f64, to: f64, ends: [f64; 2], t: String| -> Result {
-        let (y0, y1) = (at([0.0, to]).1, at([0.0, from]).1);
-        for (y, end) in [(y0, ends[1]), (y1, ends[0])] {
-            let concrete = at([end, 0.0]).0;
-            c.line((x, y), (concrete + LEADER_GAP.copysign(x - concrete), y), GRID)?;
-            c.dot((x, y))?;
-        }
-        c.line((x, y0), (x, y1), DIMENSION_PEN)?;
-        let size = [text_width(SMALL_TEXT, &t), DIMENSION_LINE];
-        c.cell(
-            (x - DIMENSION_LINE / 2.0 - 0.2, (y0 + y1) / 2.0),
-            size,
-            "center",
-            true,
-            &plain(SMALL_TEXT, &t),
-        )
-    };
-    vertical(&mut c, OUTER, 0.0, top, [ground, -half], least(f.stem_height))?;
-    vertical(&mut c, OUTER, bottom, 0.0, [left - OVERHANG, ground], least(f.embedment))?;
+    // 補助線は、寸法線から見てコンクリートの側へ、少し手前まで引く。地面の高さは、地面の線が兼ねる
+    let vertical =
+        |c: &mut Canvas, x: f64, from: f64, to: f64, ends: [Option<f64>; 2], t: String| -> Result {
+            let (y0, y1) = (at([0.0, to]).1, at([0.0, from]).1);
+            for (y, end) in [(y0, ends[1]), (y1, ends[0])] {
+                if let Some(end) = end {
+                    let concrete = at([end, 0.0]).0;
+                    c.line((x, y), (concrete + LEADER_GAP.copysign(x - concrete), y), GRID)?;
+                }
+                c.dot((x, y))?;
+            }
+            c.line((x, y0), (x, y1), DIMENSION_PEN)?;
+            let size = [text_width(SMALL_TEXT, &t), DIMENSION_LINE];
+            c.cell(
+                (x - DIMENSION_LINE / 2.0 - 0.2, (y0 + y1) / 2.0),
+                size,
+                "center",
+                true,
+                &plain(SMALL_TEXT, &t),
+            )
+        };
+    vertical(&mut c, OUTER, 0.0, top, [None, Some(-half)], least(f.stem_height))?;
+    vertical(&mut c, OUTER, bottom, 0.0, [Some(left - OVERHANG), None], least(f.embedment))?;
     let (x, ends) = if is_strip { (INNER, [left - OVERHANG, left]) } else { (edge + BEYOND, [right; 2]) };
-    vertical(&mut c, x, slab_bottom, base_top, ends, least(f.base_thickness))?;
+    vertical(&mut c, x, slab_bottom, base_top, ends.map(Some), least(f.base_thickness))?;
     let horizontal = |c: &mut Canvas, y: f64, reach: f64, [a, b]: [f64; 2], t: String| -> Result {
         let (x0, x1) = (at([a, 0.0]).0, at([b, 0.0]).0);
         for x in [x0, x1] {
@@ -403,8 +409,7 @@ fn draw(s: &mut String, f: &FoundationSection) -> Result {
         horizontal(&mut c, under + 7.0, under + LEADER_GAP, [left, right], least(width))?;
     }
     // 地面の印
-    let y = at([0.0, 0.0]).1;
-    let mark = far - 0.5;
+    let (y, mark) = (ground, GROUND_START);
     c.fill(&[(mark, y - 1.6), (mark + 1.8, y - 1.6), (mark + 0.9, y)], "#000000")?;
     let size = [text_width(SMALL_TEXT, "GL"), DIMENSION_LINE];
     c.cell((mark + 0.9, y - 1.6 - DIMENSION_LINE / 2.0), size, "center", false, &plain(SMALL_TEXT, "GL"))?;
