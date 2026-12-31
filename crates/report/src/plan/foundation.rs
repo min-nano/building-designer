@@ -93,6 +93,8 @@ struct Bars {
 const BEND: f64 = 30.0;
 const HOOK_TAIL: f64 = 40.0;
 const FOOT: f64 = 80.0;
+/// べた基礎の縦筋のフックを斜めに倒したときに見える幅の半分(芯まで)
+const MAT_HOOK: f64 = 12.0;
 
 /// 紙の上の幅の半分を、実際の寸法で
 fn half_of(mark: f64) -> f64 {
@@ -113,12 +115,15 @@ impl Bars {
         let inset = f.base_cover.0 + tie / 2.0;
         // 底盤でいちばん下の鉄筋の芯
         let lowest = base_bottom(f) + inset;
-        // フックは断面に対して斜めに倒すので、縦長の楕円に見える。幅は、中に主筋が収まる最小にする
+        // フックは断面に対して斜めに倒すので、縦長の楕円に見える。幅は、両面にかぶりを取れるいちばん広い幅。
+        // べた基礎では、底盤補強筋の先端が縦筋の外側を通るので、狭くして外側を空ける
         let tail = half - f.stem_cover.0 - tie / 2.0;
-        let x = tail - 2.0 * touching;
-        let top_main = [x + touching, f.stem_height.0 - f.stem_cover.0 - tie / 2.0 - bend];
-        let mut upright = vec![[tail, top_main[1] - HOOK_TAIL]];
-        upright.extend(arc(top_main, [touching, bend], 0.0, 180.0));
+        let across = if f.base_width.is_some() { tail } else { MAT_HOOK };
+        let x = tail - 2.0 * across;
+        let hook = [tail - across, f.stem_height.0 - f.stem_cover.0 - tie / 2.0 - bend];
+        let top_main = [hook[0], hook[1] + seat([across, bend], touching)];
+        let mut upright = vec![[tail, hook[1] - HOOK_TAIL]];
+        upright.extend(arc(hook, [across, bend], 0.0, 180.0));
         // 縦筋の下端の曲げ
         let foot = |z: f64| arc([x + bend, z + bend], [bend; 2], 180.0, 270.0);
         if let Some(width) = f.base_width {
@@ -151,7 +156,11 @@ impl Bars {
             let turn = half - inset * SLOPE_SHIFT;
             let rise = turn + lap_z - foot_z;
             upright.extend(foot(foot_z));
-            upright.extend([[turn, foot_z], [rise, lap_z], [rise + FOOT, lap_z]]);
+            // 斜めの部分の両端も、同じ半径で曲げる
+            let tangent = bend * SLOPE_SHIFT;
+            upright.extend(arc([turn - tangent, foot_z + bend], [bend; 2], 270.0, 315.0));
+            upright.extend(arc([rise + tangent, lap_z - bend], [bend; 2], 135.0, 90.0));
+            upright.push([rise + FOOT, lap_z]);
             // 底盤補強筋の先端は、縦筋を越えてから、地中梁部分の中へ下げる。立上り部分のかぶりは取る。
             // 曲げと余長が地中梁部分に収まるまで斜めに倒すので、下がりは短く見える
             let leg = (x - tie).max(-tail);
@@ -171,6 +180,13 @@ impl Bars {
             Self { upright, cross, top_main, bottom_main, along }
         }
     }
+}
+
+/// 横と縦の半径が `a`、`b` の縦長の楕円に見えるフックの中で、芯の間を `gap` 以上空けて、
+/// 鉄筋をいちばん上に寄せた位置。楕円の中心からの高さ
+fn seat([a, b]: [f64; 2], gap: f64) -> f64 {
+    // 頂部の曲がりが緩ければ頂部に触れ、きつければ両脇に触れて止まる
+    if a * a / b >= gap { b - gap } else { ((b * b - a * a) * (1.0 - (gap / a).powi(2))).max(0.0).sqrt() }
 }
 
 /// 45 度に折れる線を平行にずらすとき、折れ点が横へ動く割合(22.5 度の正接)
@@ -597,5 +613,17 @@ mod tests {
         let area: f64 = stones.iter().map(|(_, r)| std::f64::consts::PI * r * r).sum();
         assert!(area > 0.5 * 300.0 * 70.0, "{area}");
         assert!(stones.iter().any(|(_, r)| *r > 25.0) && stones.iter().any(|(_, r)| *r < 12.0));
+    }
+
+    #[test]
+    fn a_bar_sits_as_high_as_the_tilted_hook_allows() {
+        // 頂部に触れる幅、両脇に触れる幅、ちょうど中心にしか収まらない幅
+        for (a, height) in [(16.0, 9.0), (12.0, 6.394), (11.0, 0.0)] {
+            assert!((seat([a, 20.0], 11.0) - height).abs() < 1e-3, "{a} {}", seat([a, 20.0], 11.0));
+        }
+        // 楕円の線のどこからも、決めた間を空ける
+        let h = seat([12.0, 20.0], 11.0);
+        let gaps = arc([0.0; 2], [12.0, 20.0], 0.0, 180.0);
+        assert!(gaps.iter().all(|[x, z]| x.hypot(z - h) > 11.0 - 1e-9));
     }
 }
