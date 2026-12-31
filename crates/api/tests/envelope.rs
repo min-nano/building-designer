@@ -867,7 +867,7 @@ fn faces_written_twice_at_one_place_are_warned_about() {
     assert!(once.warnings.is_empty());
     assert!(a.warnings.len() == 1 && a.warnings[0].item == "surfaces.R1", "{:?}", a.warnings);
     assert!(a.warnings[0].message.contains("面 R9 と、同じ所で重なって"));
-    assert!(a.warnings[0].message.contains("両方を数えています"));
+    assert!(a.warnings[0].message.contains("重さは両方を足して計算します。屋内外の判定と見付面積では、"));
     let roof = a.building.as_ref().unwrap().enclosure.as_ref().unwrap().storeys[1].roof.0;
     let single = once.building.as_ref().unwrap().enclosure.as_ref().unwrap().storeys[1].roof.0;
     assert_near(&[roof], &[single * 1.5]);
@@ -999,6 +999,93 @@ fn a_shifted_copy_of_any_face_only_warns() {
         assert!(a.stops.iter().all(|s| known.contains(&s.message)), "{by:?} {:?}", a.stops);
         assert_eq!(a.warnings.len(), 1);
     }
+}
+
+/// ほかの階や小屋裏へ数 mm だけ突き出した間仕切壁は、警告だけで計算する
+#[test]
+fn a_partition_jutting_into_another_storey_is_warned_about() {
+    let warned = |bottom: (&'static str, f64), top: (&'static str, f64)| {
+        let a = plain().gable().face("P1", PARTITION, &upright([1., 3., 5., 3.], bottom, top)).analyze();
+        assert!(a.stops.is_empty() && a.warnings.iter().all(|w| w.item == "surfaces.P1"), "{:?}", a.stops);
+        a.warnings.into_iter().map(|w| w.message).collect::<Vec<_>>()
+    };
+    let up = warned((FIRST, 0.), (SECOND, 5.));
+    assert!(up.len() == 1 && up[0].contains("2Fへ 5.0 mm だけ突き出しています"), "{up:?}");
+    let down = warned((SECOND, -9.), (ROOF, 0.));
+    assert!(down.len() == 1 && down[0].contains("1Fへ 9.0 mm だけ突き出しています"), "{down:?}");
+    let attic = warned((SECOND, 0.), (ROOF, 0.5));
+    assert!(attic.len() == 1 && attic[0].contains("2Fの小屋裏へ 0.5 mm だけ突き出しています"), "{attic:?}");
+    for top in [(SECOND, 0.), (SECOND, -5.), (SECOND, 1e-9), (SECOND, 10.5), (ROOF, 0.)] {
+        assert!(warned((FIRST, 0.), top).is_empty(), "{top:?}");
+    }
+    let of = |outline: &[Corner]| {
+        let a = plain().gable().face("P1", PARTITION, outline).analyze();
+        assert!(a.stops.is_empty(), "{:?}", a.stops);
+        a.warnings.into_iter().map(|w| w.message).collect::<Vec<_>>()
+    };
+    // 上端が斜めなら、いちばん高い所の突き出しで比べる
+    let slanted =
+        |z: f64| of(&[(1., 3., FIRST, 0.), (5., 3., FIRST, 0.), (5., 3., SECOND, z), (1., 3., SECOND, 0.)]);
+    let w = slanted(8.);
+    assert!(w.len() == 1 && w[0].contains("2Fへ 8.0 mm だけ"), "{w:?}");
+    assert!(slanted(15.).is_empty() && slanted(900.).is_empty());
+    // 2階にも続く壁の、1階だけの部分の上端
+    let stepped = |z: f64| {
+        let low = [(1., 3., FIRST, 0.), (5., 3., FIRST, 0.), (5., 3., SECOND, z), (3., 3., SECOND, z)];
+        of(&[&low[..], &[(3., 3., ROOF, 0.), (1., 3., ROOF, 0.)]].concat())
+    };
+    let w = stepped(5.);
+    assert!(w.len() == 1 && w[0].contains("2Fへ 5.0 mm だけ"), "{w:?}");
+    assert!(stepped(0.).is_empty() && stepped(20.).is_empty());
+    // 上端が屋根の面にぴったり沿う壁。小屋裏へ続く所の低い端は、突き出しではない
+    for x in [1.05, 2., 3.7] {
+        let roof = [(x, 1., ROOF, 0.), (x, 3., ROOF, 910.), (x, 5., ROOF, 0.)];
+        let slip = |z: f64| of(&[&[(x, 5., SECOND, 0.), (x, 1., SECOND, z)], &roof[..]].concat());
+        assert!(slip(0.).is_empty() && slip(-15.).is_empty(), "{x} {:?}", slip(-15.));
+        let w = slip(-8.);
+        assert!(w.len() == 1 && w[0].contains("1Fへ 8.0 mm だけ"), "{w:?}");
+    }
+}
+
+/// 警告は、どう扱って計算したかまで書く。書いたとおりに扱っていることも確かめる
+#[test]
+fn warnings_tell_how_the_part_is_treated() {
+    let wall =
+        |z: f64| plain().gable().face("P1", PARTITION, &upright([1., 3., 5., 3.], (FIRST, 0.), (SECOND, z)));
+    let rectangle = |h: &House| {
+        let mut f = h.files();
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
+        f
+    };
+    let (flush, over) = (wall(0.).analyze(), wall(5.).analyze());
+    assert!(
+        over.warnings[0].message.contains("突き出した部分の重さは 2F の壁として、残りは元の階の壁として")
+    );
+    // 突き出した 5 mm の分だけが、2階の間仕切壁になる
+    let partition = |a: &Analysis| {
+        let e = a.building.as_ref().unwrap().enclosure.as_ref().unwrap();
+        [0, 1].map(|i| e.storeys[i].partition.0)
+    };
+    let [first, second] = partition(&flush);
+    assert_near(&partition(&over), &[first, second + 3.64 * 0.005]);
+    // 床面積から重さを求めるなら、突き出しても必要壁量は同じ
+    let [flush, over] = [wall(0.), wall(5.)].map(|h| analyze(&rectangle(&h)));
+    assert!(over.warnings[0].message.contains("突き出していても変わりません"), "{:?}", over.warnings);
+    let numbers =
+        |a: &Analysis| serde_json::to_string(&a.wall_quantity.as_ref().unwrap().judgements).unwrap();
+    assert_eq!(numbers(&flush), numbers(&over));
+    // 見付面積を入力していれば、見付面積には触れない
+    let mut f = copied(plain().gable(), "R1", "R9", [0.; 3]).files();
+    for t in f.values_mut() {
+        *t = t.replace("wind_area = \"auto\"", "wind_area = { x = 20, y = 20 }");
+    }
+    let message = &analyze(&f).warnings[0].message;
+    assert!(message.contains("屋内外の判定では") && !message.contains("見付面積"), "{message}");
+    // 屋内外の判定に関わらない間仕切壁どうしでは、そのことに触れない
+    let twice = copied(wall(0.), "P1", "P2", [0.; 3]).analyze();
+    let message = &twice.warnings[0].message;
+    assert!(message.contains("両方を足して") && !message.contains("屋内外"), "{message}");
 }
 
 /// 屋根や軒天を二重に書いても、軒天の足りない帯は見つける

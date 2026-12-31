@@ -268,29 +268,51 @@ fn area_text(area: SquareMeter, is_given: bool) -> String {
     if is_given { area.0.to_string() } else { ceil_text(area.0, 3) }
 }
 
-/// 計算は止めないが、書き誤りかもしれない所。計算できないときも調べる
+/// 計算は止めないが、書き誤りかもしれない所。計算できないときも調べる。
+/// 何を見つけたか、それをどう扱って計算するか、どこを確かめるかの順に書く
 pub fn warnings(b: &Building) -> Vec<Stop> {
-    let effect = if b.loads.aggregation == Aggregation::Actual {
-        "このまま計算し、重さは両方を数えています"
-    } else {
-        "このまま計算しています。重さは床面積から求めるので、変わりません"
-    };
+    let is_actual = b.loads.aggregation == Aggregation::Actual;
     let warning = |item: String, message: String| {
         let at = b.place(&item);
         Stop { file: at.file, line: at.line, item, message }
     };
+    let is_wind_found = b.storeys.iter().any(|s| s.wind_area.is_none());
     let overlaps = b.enclosure.iter().flat_map(|e| &e.overlaps).map(|[a, other]| {
+        let weight = if is_actual {
+            "2枚の別の面として、重さは両方を足して計算します"
+        } else {
+            "重さは床面積から求めるので、2枚あっても変わりません"
+        };
+        let is_outer = b.surfaces.iter().any(|f| (f.id == *a || f.id == *other) && f.role.is_envelope());
+        let shape = match (is_outer, is_wind_found) {
+            (true, true) => "。屋内外の判定と見付面積では、重なりを1枚と同じに扱います",
+            (true, false) => "。屋内外の判定では、重なりを1枚と同じに扱います",
+            _ => "",
+        };
         let message = format!(
-            "面 {other} と、同じ所で重なっています。{effect}。二重に書いたのなら片方を消し、向きの誤りなら outline の順を直してください"
+            "面 {other} と、同じ所で重なっています。{weight}{shape}。二重に書いたのなら片方を消し、向きの誤りなら outline の順を直してください"
         );
         warning(format!("surfaces.{a}"), message)
     });
     let narrow = narrow_faces(b).into_iter().map(|(id, width)| {
         let message = format!(
-            "辺の長さか、辺と辺の間が {} mm しかない所があります({SLIP} mm 未満)。このまま計算しています。角の位置とずれを確かめてください",
+            "辺の長さか、辺と辺の間が {} mm しかない所があります({SLIP} mm 未満)。近い角を1つにまとめたり、狭い所を省いたりはせず、書いた形のまま計算します。角の位置とずれを確かめてください",
             shown(width)
         );
         warning(format!("surfaces.{id}"), message)
+    });
+    let strays = b.enclosure.iter().flat_map(|e| &e.strays).map(|s| {
+        let to = format!("{}{}", b.storeys[s.storey].name, if s.attic { "の小屋裏" } else { "" });
+        let weight = if is_actual {
+            format!("書いた位置のまま階の境で分け、突き出した部分の重さは {to} の壁として、残りは元の階の壁として計算します")
+        } else {
+            "重さは床面積から求めるので、突き出していても変わりません".to_string()
+        };
+        let message = format!(
+            "{to}へ {} mm だけ突き出しています({SLIP} mm 未満)。{weight}。端の位置と高さを確かめてください",
+            shown(s.by)
+        );
+        warning(format!("surfaces.{}", s.face), message)
     });
     let grids = [("x", &b.grid_x), ("y", &b.grid_y)].into_iter().flat_map(|(axis, lines)| {
         lines.windows(2).filter_map(move |w| match w {
@@ -300,7 +322,7 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
     });
     let close = grids.map(|(item, a, next)| {
         let message = format!(
-            "通り芯 {} と {} の間が {} mm しかありません({SLIP} mm 未満)。このまま計算しています。位置を確かめてください",
+            "通り芯 {} と {} の間が {} mm しかありません({SLIP} mm 未満)。1本にまとめず別々の通り芯とし、それぞれの通りの耐力壁は、書いた位置で別々に集計します。位置を確かめてください",
             a.label,
             next.label,
             shown(next.position.0 - a.position.0)
@@ -308,7 +330,7 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
         warning(item, message)
     });
     let trims = b.trim_notes.iter().map(|n| warning(format!("members.{}", n.id), n.message.clone()));
-    overlaps.chain(narrow).chain(close).chain(trims).collect()
+    overlaps.chain(narrow).chain(strays).chain(close).chain(trims).collect()
 }
 
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
