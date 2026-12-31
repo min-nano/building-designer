@@ -223,6 +223,10 @@ try {
     assert.equal((await page.inputValue('#text')).split(`\nfrost_depth = ${depth || 0}\n`).length, 2);
     assert.match(await base(), pattern);
   }
+  // 範囲の外の値は書き込まない
+  await page.fill('#frost', '3000');
+  await page.press('#frost', 'Enter');
+  assert.match(await page.inputValue('#text'), /\nfrost_depth = 0\n/);
   await page.fill('#capacity', '25');
   await page.press('#capacity', 'Enter');
   assert.match(await page.textContent('#result'), /布基礎は、この地耐力の地盤に使えません/);

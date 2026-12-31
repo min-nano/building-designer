@@ -256,11 +256,13 @@ function foundationSetup(): HTMLElement {
   // 凍結深度は省けるので、書かれていなければ表に書き足す。消したら 0 にする
   const frost = el('input', { id: 'frost', type: 'number', min: '0', max: '2000', step: 'any', disabled: !places, value: String(now?.frost_depth ?? '') }) as HTMLInputElement;
   frost.onchange = () => {
-    const place = analysis.frost_place;
-    if (!places || !frost.checkValidity() || (!place && !frost.value)) return;
-    const { file, path } = places[0];
-    if (place) set(place, frost.value || '0');
-    else change({ ...files, [file]: engine.addValue(files[file]!, path.slice(0, -1), 'frost_depth', frost.value) });
+    if (!frost.checkValidity()) return;
+    const place = analysis.frost_place, value = frost.value || '0';
+    if (place) set(place, value);
+    else {
+      const { file, path } = places![0]; // [foundation] がなければ欄を使えない
+      change({ ...files, [file]: engine.addValue(files[file]!, path.slice(0, -1), 'frost_depth', value) });
+    }
     document.getElementById('frost')?.focus();
   };
   type.onchange = update('foundation');
