@@ -46,6 +46,19 @@ pub fn add_value(text: &str, path: &[&str], key: &str, value: &str) -> Result<St
     Ok(doc.to_string())
 }
 
+/// 項目 `path` を、その行のコメントごと消す。省ける項目を、書かれていない状態に戻すときに使う。
+pub fn remove_value(text: &str, path: &[&str]) -> Result<String, String> {
+    let mut doc: DocumentMut = text.parse().map_err(|e| format!("TOML として読めません: {e}"))?;
+    let missing = || format!("{} がありません", path.join("."));
+    let (key, parents) = path.split_last().ok_or_else(missing)?;
+    let mut item: &mut Item = doc.as_item_mut();
+    for name in parents {
+        item = item.as_table_like_mut().and_then(|t| t.get_mut(name)).ok_or_else(missing)?;
+    }
+    item.as_table_like_mut().and_then(|t| t.remove(key)).ok_or_else(missing)?;
+    Ok(doc.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +90,16 @@ mod tests {
             assert!(add_value(text, &[path], key, value).is_err(), "{path} {key} {value}");
         }
         assert!(add_value("a = 1\n", &["a"], "e", "3").is_err() && add_value("a =", &[], "e", "3").is_err());
+    }
+
+    #[test]
+    fn removes_a_key_and_leaves_the_rest() {
+        let text = "[a]\nb = 1 # 注\ne = 3 # 消す\n\n# 次の表\n[c]\nd = 2\n";
+        assert_eq!(remove_value(text, &["a", "e"]).unwrap(), text.replace("e = 3 # 消す\n", ""));
+        for path in [&["a", "x"][..], &["x", "e"], &["a", "b", "e"], &[]] {
+            assert!(remove_value(text, path).is_err(), "{path:?}");
+        }
+        assert!(remove_value("a =", &["a"]).is_err());
     }
 
     #[test]

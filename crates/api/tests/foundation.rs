@@ -121,6 +121,7 @@ fn wrong_foundations() {
         (CAPACITY, "", "long_term_bearing_capacity がありません"),
         (CAPACITY, "long_term_bearing_capacity = 30000 ", "範囲外"),
         (KIND, "type = \"べた基礎\"\nfrost_depth = 4500", "範囲外"),
+        (KIND, "type = \"べた基礎\"\nfrost_depth = 0.6", "mm で書いてください"),
         (KIND, "type = \"べた基礎\"\nwidth = 450", "知らない項目"),
     ] {
         let d = analyze(&edited("project.toml", from, to)).diagnostics;

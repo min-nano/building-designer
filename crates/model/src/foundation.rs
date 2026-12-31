@@ -61,9 +61,13 @@ impl Foundation {
             kind
         });
         let bearing_capacity = t.number(KEYS[1], 1.0..=1_000.0).map(KnPerM2);
-        // 0 は、凍結しない土地。上限は、m や cm で書いた間違いではなく、桁の誤りを見つけるため
+        // 0 は、凍結しない土地。0 より大きく LEAST に満たない値は、m で書いた誤りとみなす
+        const LEAST: f64 = 10.0;
         let is_frost_given = t.has(FROST);
         let frost_depth = if is_frost_given { t.number(FROST, 0.0..=2_000.0).map(Mm) } else { None };
+        if frost_depth.is_some_and(|d| d.0 > 0.0 && d.0 < LEAST) {
+            t.error(FROST, "凍結深度が小さすぎます。mm で書いてください");
+        }
         t.finish();
         Some(Self {
             kind: kind?,

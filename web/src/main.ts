@@ -253,12 +253,16 @@ function foundationSetup(): HTMLElement {
     }
     document.getElementById(id)?.focus();
   };
-  // 凍結深度は省けるので、書かれていなければ表に書き足す。消したら 0 にする
+  // 凍結深度は省けるので、書かれていなければ表に書き足す。消したら項目ごと消す
   const frost = el('input', { id: 'frost', type: 'number', min: '0', max: '2000', step: 'any', disabled: !places, value: String(now?.frost_depth ?? '') }) as HTMLInputElement;
   frost.onchange = () => {
+    // 0 より大きく 10 に満たない値は、m で書いた誤りとして計算が止まるので、書き込まない
+    frost.setCustomValidity(frost.valueAsNumber > 0 && frost.valueAsNumber < 10 ? 'mm で入れてください' : '');
     if (!frost.checkValidity()) return;
-    const place = analysis.frost_place, value = frost.value || '0';
-    if (place) set(place, value);
+    const place = analysis.frost_place, value = String(frost.valueAsNumber);
+    if (!frost.value) {
+      if (place) change({ ...files, [place.file]: engine.removeValue(files[place.file]!, place.path) });
+    } else if (place) set(place, value);
     else {
       const { file, path } = places![0]; // [foundation] がなければ欄を使えない
       change({ ...files, [file]: engine.addValue(files[file]!, path.slice(0, -1), 'frost_depth', value) });
@@ -380,8 +384,8 @@ function drawResult() {
   if (!w) {
     box.replaceChildren(el('h2', { className: 'ng' }, '計算していません'),
       el('p', {}, analysis.diagnostics.length ? '入力の誤りを直すと計算します。' : 'この版の対応範囲を外れています。理由は入力欄の下にあります。'),
-      // 集計の仕方を切り替えて止まったときに、戻せるようにする
-      ...(analysis.building ? [loadAggregation()] : []), ...enclosure());
+      // 集計の仕方や基礎の種類を切り替えて止まったときに、戻せるようにする
+      ...(analysis.building ? [loadAggregation(), foundationSetup()] : []), ...enclosure());
     return;
   }
   const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.id));

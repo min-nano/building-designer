@@ -1,7 +1,7 @@
 //! 画面・コマンド・AI が共通で呼ぶ入口。結果は JSON にできる型で返す。
 
 pub use bd_ifc::Timestamp;
-pub use bd_model::edit::{add_value, set_value};
+pub use bd_model::edit::{add_value, remove_value, set_value};
 pub use bd_model::{Building, Diagnostic, Direction, ENTRY, Files, input_hash, load};
 pub use bd_wood::{Stop, WallQuantity, ceil_text, floor_text};
 

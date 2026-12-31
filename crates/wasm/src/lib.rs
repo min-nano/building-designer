@@ -27,6 +27,13 @@ pub fn add_value(text: &str, path_json: &str, key: &str, value: &str) -> Result<
     bd_api::add_value(text, &path.iter().map(String::as_str).collect::<Vec<_>>(), key, value)
 }
 
+/// 項目を1つ消した本文を返す
+#[wasm_bindgen]
+pub fn remove_value(text: &str, path_json: &str) -> Result<String, String> {
+    let path: Vec<String> = serde_json::from_str(path_json).map_err(|e| e.to_string())?;
+    bd_api::remove_value(text, &path.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
 #[wasm_bindgen]
 pub fn ifc(files_json: &str, unix_seconds: f64) -> Result<String, String> {
     let now = Timestamp { unix_seconds: unix_seconds as i64 };
@@ -68,6 +75,8 @@ mod tests {
         assert!(add_value(SAMPLE, "[", "frost_depth", "1").is_err());
         let added = add_value(SAMPLE, r#"["foundation"]"#, "frost_depth", "450").unwrap();
         assert!(added.contains("\nfrost_depth = 450\n"));
+        assert_eq!(remove_value(&added, r#"["foundation", "frost_depth"]"#).unwrap(), SAMPLE);
+        assert!(remove_value(SAMPLE, "[").is_err());
         assert!(set_value(SAMPLE, r#"["members", "ない"]"#, "1").is_err());
         assert!(ifc(&input("format = 1"), 0.0).is_err());
     }
