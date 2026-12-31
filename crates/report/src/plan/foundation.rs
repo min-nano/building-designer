@@ -14,7 +14,9 @@ const LEAN: &str = "white";
 const EDGE: Pen = Pen(LineWidth::Bold, "#000000", Dash::Solid);
 const BAR: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
 const GROUND: Pen = Pen(LineWidth::Bold, "#000000", Dash::Solid);
-const BED: Pen = Pen(LineWidth::Medium, "#777777", Dash::Solid);
+const BED: Pen = Pen(LineWidth::Medium, "#000000", Dash::Solid);
+/// 図を途中で切る破断線
+const BREAK: Pen = Pen(LineWidth::Fine, "#777777", Dash::Solid);
 const HATCH: Pen = Pen(LineWidth::ExtraFine, "#777777", Dash::Solid);
 
 // 描く範囲。実際の寸法 mm
@@ -212,8 +214,8 @@ impl Bed {
         }
         c.polygon(&self.lean.map(at), LEAN, BED)?;
         // 捨てコンは、2本組の斜線で示す
-        const PAIR: f64 = 8.0;
-        const STEP: f64 = 40.0;
+        const PAIR: f64 = 7.0;
+        const STEP: f64 = 60.0;
         let [[left, upper], [right, _], [_, lower], _] = self.lean;
         let run = (upper - lower) / 2.0;
         let mut x = left + PAIR;
@@ -237,8 +239,8 @@ impl Bed {
     /// 砕石の円の中心と半径。同じ形には、いつも同じ並びを返す
     fn pack(&self) -> Vec<([f64; 2], f64)> {
         /// 円の半径の範囲。大きい円の場所がなくなったら、次の範囲で隙間を埋める
-        const SIZES: [(f64, f64); 4] = [(13.0, 17.0), (9.0, 13.0), (6.0, 9.0), (3.5, 6.0)];
-        const GAP: f64 = 1.5;
+        const SIZES: [(f64, f64); 4] = [(19.0, 25.0), (13.0, 19.0), (9.0, 13.0), (5.0, 9.0)];
+        const GAP: f64 = 2.0;
         /// 1つの範囲で試す点の密さ(点1つあたりの面積)
         const AREA_PER_TRIAL: f64 = 60.0;
         let outline: Vec<_> =
@@ -356,7 +358,7 @@ fn draw(s: &mut String, f: &FoundationSection) -> Result {
         // 折れは、輪郭や鉄筋に重ならない砕石の中に置く
         let m = at([0.0, slab_bottom - BED_THICKNESS / 2.0]).1;
         let points = [(x, y0), (x, m - 1.6), (x + 1.4, m - 0.6), (x - 1.4, m + 0.6), (x, m + 1.6), (x, y1)];
-        c.path(&points, BED)?;
+        c.path(&points, BREAK)?;
     }
 
     reinforcement(&mut c, f, &bars, &at)?;
@@ -548,6 +550,6 @@ mod tests {
         // 層の半分より広く円で埋まり、大きさは不揃い
         let area: f64 = stones.iter().map(|(_, r)| std::f64::consts::PI * r * r).sum();
         assert!(area > 0.5 * 300.0 * 70.0, "{area}");
-        assert!(stones.iter().any(|(_, r)| *r > 13.0) && stones.iter().any(|(_, r)| *r < 6.0));
+        assert!(stones.iter().any(|(_, r)| *r > 19.0) && stones.iter().any(|(_, r)| *r < 9.0));
     }
 }
