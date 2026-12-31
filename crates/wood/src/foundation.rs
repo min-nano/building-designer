@@ -264,7 +264,14 @@ fn check(kind: FoundationKind, capacity: KnPerM2, storeys: usize) -> Result<Foun
         "鉄筋の D10 と D13 は、公称直径 9.53 mm と 12.7 mm を告示の径 9 mm、12 mm と比べています。".into(),
         "凍結深度は特定行政庁に、地耐力は地盤調査の結果などで、設計者が確かめてください。".into(),
     ];
-    if !strip {
+    if strip {
+        // 縦の補強筋を曲げた先の上に、180 度に折り返した補強筋(中に両端部の鉄筋)が載る
+        let needed = 2.0 * base_cover + 4.0 * tie_diameter.0;
+        assumptions.push(format!(
+            "布基礎の底盤の上面にも {base_cover} mm のかぶりを取るときは、図のように縦の補強筋を底盤の補強筋の下で曲げ、底盤の補強筋を 180 度に折り返すと {} mm 以上の厚さが要り、告示の下限の {base_thickness} mm では納まりません。底盤の厚さは、かぶりが取れるように決めてください。",
+            crate::ceil_text(needed, 0)
+        ));
+    } else {
         // 上面にも同じかぶりを取るときの厚さ。縦と横の補強筋が1段ずつ重なる
         let needed = 2.0 * (base_cover + tie_diameter.0);
         assumptions.push(format!(

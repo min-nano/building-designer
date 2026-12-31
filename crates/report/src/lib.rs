@@ -1846,7 +1846,9 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
                 s.contains(&format!("\"{width}以上\"")) && s.contains("\"底盤の両端部 各1-D10以上\""),
                 "{s}"
             );
-            assert!(!s.contains("縦横") && !before.contains("140 mm"));
+            assert!(
+                !s.contains("縦横") && !before.contains("140 mm") && before.contains("159 mm 以上の厚さ")
+            );
         }
     }
 

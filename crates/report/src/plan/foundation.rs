@@ -4,6 +4,7 @@
 
 use super::*;
 use bd_wood::FoundationSection;
+use std::f64::consts::FRAC_1_SQRT_2;
 
 /// 縮尺の分母
 const SCALE: u32 = 10;
@@ -63,7 +64,7 @@ impl Note {
 struct Bars {
     /// 縦の補強筋。上端は主筋に掛けて内側へ折り返し、下端は底盤の中で曲げる
     upright: Vec<[f64; 2]>,
-    /// 底盤の、断面に沿う補強筋。先端は、べた基礎では 90 度に曲げ、布基礎では曲げない
+    /// 底盤の、断面に沿う補強筋。先端は、べた基礎では 90 度、布基礎では 180 度に曲げる
     cross: Vec<[f64; 2]>,
     top_main: [f64; 2],
     bottom_main: [f64; 2],
@@ -96,10 +97,16 @@ impl Bars {
             upright.extend(bend(lowest));
             upright.push([(x + FOOT).min(end), lowest]);
             let cross_z = lowest + tie;
-            // 両端部の鉄筋は、底盤の補強筋の両端に載せる
+            // 両端部の鉄筋は、底盤の補強筋の両端の折り返しで囲む
             let on_cross = cross_z + tie;
             let along = [[tie - end, on_cross], [end - tie, on_cross]];
-            let cross = vec![[-end, cross_z], [end, cross_z]];
+            // 折り返した先は、底盤の幅が狭ければ、立上り下部の主筋に当たらない所まで
+            let [near, far] = along;
+            let back = (4.0 * tie).min(far[0] - tail).max(0.0);
+            let mut cross = vec![[near[0] + back, on_cross + tie]];
+            cross.extend(arc(near, tie, 90.0, 270.0));
+            cross.extend(arc(far, tie, -90.0, 90.0));
+            cross.push([far[0] - back, on_cross + tie]);
             Self {
                 upright,
                 cross,
@@ -219,38 +226,58 @@ impl Bed {
         Ok(())
     }
 
-    /// 砕石。砕いた石に見立てた小さな三角形を、向きを変えながら上下2段に散らす
+    /// 砕石。大きさの不揃いな円を、大きいものから順に、縁や隣の円に触れそうな大きさで詰める
     fn stones(&self, c: &mut Canvas, at: &impl Fn([f64; 2]) -> At) -> Result {
-        const STEP: f64 = 26.0;
-        const RADIUS: f64 = 9.0;
-        const MARGIN: f64 = 3.0;
-        let below = self.bottom[0][1] - 1.0;
-        // 位置 `x` での、層の下端と上端の高さ
-        let layer = |x: f64| {
-            let edge = |line| hit(line, [x, below], [0.0, 1.0]).map(|p| p[1]);
-            Some((edge(&self.bottom)?, edge(&self.top)?))
-        };
-        let (start, end) = (self.top[0][0], self.top[self.top.len() - 1][0]);
-        let count = ((end - start) / STEP) as usize;
-        for i in 0..count {
-            let x = start + (i as f64 + 0.5) * STEP;
-            let Some((low, high)) = layer(x) else { continue };
-            let z = low + (high - low) * if i % 2 == 0 { 0.3 } else { 0.7 };
-            // 向きは、隣どうしで似ない角度ずつ回す
-            let corners = [0.0, 110.0, 230.0].map(|a: f64| {
-                let a = (a + i as f64 * 47.0).to_radians();
-                [x + RADIUS * a.cos(), z + RADIUS * a.sin()]
-            });
-            let inside = |[x, z]: [f64; 2]| {
-                (start + MARGIN..end - MARGIN).contains(&x)
-                    && layer(x).is_some_and(|(low, high)| (low + MARGIN..high - MARGIN).contains(&z))
-            };
-            if corners.into_iter().all(inside) {
-                c.polygon(&corners.map(at), "white", HATCH)?;
-            }
+        for ([x, z], r) in self.pack() {
+            c.circle(at([x, z]), r / f64::from(SCALE), HATCH)?;
         }
         Ok(())
     }
+
+    /// 砕石の円の中心と半径。同じ形には、いつも同じ並びを返す
+    fn pack(&self) -> Vec<([f64; 2], f64)> {
+        /// 円の半径の範囲。大きい円の場所がなくなったら、次の範囲で隙間を埋める
+        const SIZES: [(f64, f64); 4] = [(13.0, 17.0), (9.0, 13.0), (6.0, 9.0), (3.5, 6.0)];
+        const GAP: f64 = 1.5;
+        /// 1つの範囲で試す点の密さ(点1つあたりの面積)
+        const AREA_PER_TRIAL: f64 = 60.0;
+        let outline: Vec<_> =
+            self.top.iter().chain(self.bottom.iter().rev()).chain(&self.top[..1]).copied().collect();
+        let (left, right) = (self.top[0][0], self.top[self.top.len() - 1][0]);
+        let heights = || outline.iter().map(|p| p[1]);
+        let (low, high) = (heights().fold(f64::MAX, f64::min), heights().fold(f64::MIN, f64::max));
+        let trials = ((right - left) * (high - low) / AREA_PER_TRIAL) as usize;
+        let mut stones: Vec<([f64; 2], f64)> = Vec::new();
+        for (pass, (least, most)) in SIZES.into_iter().enumerate() {
+            for i in 0..trials {
+                // 乱数を使わず、まんべんなく散る点の列(黄金比を2次元に広げた比の倍数の端数)
+                let n = (pass * trials + i) as f64;
+                let p = [
+                    left + (right - left) * (n * 0.754_877_67).fract(),
+                    low + (high - low) * (n * 0.569_840_29).fract(),
+                ];
+                let inside =
+                    hit(&self.top, p, [0.0, 1.0]).is_some() && hit(&self.bottom, p, [0.0, -1.0]).is_some();
+                if !inside {
+                    continue;
+                }
+                let edges = outline.windows(2).map(|w| distance(p, w));
+                let others = stones.iter().map(|(q, r)| (p[0] - q[0]).hypot(p[1] - q[1]) - r);
+                let room = edges.chain(others).fold(f64::MAX, f64::min) - GAP;
+                if room >= least {
+                    stones.push((p, room.min(most)));
+                }
+            }
+        }
+        stones
+    }
+}
+
+/// 点 `p` から線分 `w` までの距離
+fn distance(p: [f64; 2], w: &[[f64; 2]]) -> f64 {
+    let (side, to) = ([w[1][0] - w[0][0], w[1][1] - w[0][1]], [p[0] - w[0][0], p[1] - w[0][1]]);
+    let t = ((to[0] * side[0] + to[1] * side[1]) / (side[0].powi(2) + side[1].powi(2))).clamp(0.0, 1.0);
+    (to[0] - t * side[0]).hypot(to[1] - t * side[1])
 }
 
 /// 基礎断面図と、縮尺の分母
@@ -410,7 +437,7 @@ fn notes(f: &FoundationSection, bars: &Bars, right: f64) -> [Vec<Note>; 2] {
         let mut base = [
             (bars.bottom_main, main),
             (*at, format!("底盤の両端部 {end}")),
-            ([at[0] + tie / 2.0, at[1] - tie], format!("底盤の補強筋 {}", f.tie)),
+            ([at[0] + tie * FRAC_1_SQRT_2, at[1] - tie * FRAC_1_SQRT_2], format!("底盤の補強筋 {}", f.tie)),
             (middle(base_cover), cover(f.base_cover)),
         ];
         // 底盤の幅で位置の順が変わるので、左上の所を指すものから上に並べる
@@ -502,5 +529,25 @@ mod tests {
         }
         // 縦の辺にも当たる
         assert_eq!(hit(&line, [9.0, 1.0], [1.0, 2.0]), Some([10.0, 3.0]));
+    }
+
+    #[test]
+    fn stones_fill_the_bed_without_overlapping() {
+        let bed = Bed {
+            lean: [[0.0, 30.0], [300.0, 30.0], [300.0, 0.0], [0.0, 0.0]],
+            top: vec![[0.0, 0.0], [300.0, 0.0]],
+            bottom: vec![[0.0, -70.0], [300.0, -70.0]],
+        };
+        let stones = bed.pack();
+        for (i, (p, r)) in stones.iter().enumerate() {
+            assert!(p[0] - r > 0.0 && p[0] + r < 300.0 && p[1] - r > -70.0 && p[1] + r < 0.0, "{p:?} {r}");
+            for (q, other) in &stones[..i] {
+                assert!((p[0] - q[0]).hypot(p[1] - q[1]) > r + other, "{p:?} {q:?}");
+            }
+        }
+        // 層の半分より広く円で埋まり、大きさは不揃い
+        let area: f64 = stones.iter().map(|(_, r)| std::f64::consts::PI * r * r).sum();
+        assert!(area > 0.5 * 300.0 * 70.0, "{area}");
+        assert!(stones.iter().any(|(_, r)| *r > 13.0) && stones.iter().any(|(_, r)| *r < 6.0));
     }
 }
