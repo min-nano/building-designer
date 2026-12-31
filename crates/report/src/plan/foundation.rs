@@ -58,15 +58,17 @@ const NOTE_GAP: f64 = 25.0;
 const ROW: f64 = 4.0;
 
 // 引き出して書く文字の、いちばん下の行の高さ(実際の寸法)と、その上に続く行の数
-const STRIP_ROWS: (f64, i32) = (-120.0, 4);
+const STRIP_ROWS: (f64, i32) = (-120.0, 3);
 const MAT_ROWS: (f64, i32) = (100.0, 3);
 /// 布基礎の、底盤を指す文字の行を決めたときの根入れ
 const STRIP_EMBEDMENT: f64 = 240.0;
+/// 布基礎の底盤主筋の文字の行の、砕石の下端からの下がり
+const BELOW: f64 = 30.0;
 /// べた基礎の立上り下端主筋がこの高さより低ければ、文字を右の空きに、この高さだけ上げて書く
 const ASIDE: f64 = -300.0;
 const ASIDE_RISE: f64 = 60.0;
 
-/// 引き出して書く文字。引き出し線は、指す所から右上へ 45 度で上げ、文字の高さで水平に折る
+/// 引き出して書く文字。引き出し線は、指す所から右へ 45 度で上げるか下げ、文字の高さで水平に折る
 struct Note {
     point: [f64; 2],
     /// 文字の高さ(実際の寸法)
@@ -80,7 +82,7 @@ impl Note {
     }
     /// 引き出し線の折れる所
     fn turn(&self) -> [f64; 2] {
-        [self.point[0] + self.z - self.point[1], self.z]
+        [self.point[0] + (self.z - self.point[1]).abs(), self.z]
     }
 }
 
@@ -516,22 +518,27 @@ fn notes(f: &FoundationSection, bars: &Bars, right: f64) -> [Vec<Note>; 3] {
     ];
     let main = format!("立上り下端主筋: {}", f.main);
     if let (Some(end), Some(at)) = (&f.end, bars.along.last()) {
-        let tie = f.tie_diameter.0;
-        // 折り返しの先端までの長さ
-        let reach = bars.cross.iter().map(|p| p[0]).fold(f64::MIN, f64::max) - at[0];
-        let mut base = [
-            (bars.bottom_main, main),
-            (*at, format!("底盤端部配力筋: {end}")),
-            ([at[0] + reach * FRAC_1_SQRT_2, at[1] - tie * FRAC_1_SQRT_2], format!("底盤主筋: {}", f.tie)),
-            (middle(base_cover), cover(f.base_cover)),
-        ];
+        let mut base = vec![(bars.bottom_main, main), (*at, format!("底盤端部配力筋: {end}"))];
+        let cover_text = (middle(base_cover), cover(f.base_cover));
+        // 底盤主筋は、底盤端部配力筋と紛れないように、その手前のまっすぐな所から下へ引き出す
+        let cross = [(at[0] - NOTE_GAP).max(cover_text.0[0]), at[1] - f.tie_diameter.0];
+        let below = -f.embedment.0 - BED_THICKNESS - BELOW;
+        let mut under = vec![Note::new(cross, below, format!("底盤主筋: {}", f.tie))];
+        // 底盤が狭くて、かぶり厚さの線を上へ通す空きがなければ、底盤主筋と平行に下へ引き出す
+        let ([ax, az], [bx, bz]) = (*at, cover_text.0);
+        if bx - bz > ax - az - NOTE_GAP {
+            under.push(Note::new(cover_text.0, below - ROW * f64::from(SCALE), cover_text.1));
+        } else {
+            base.push(cover_text);
+        }
         // 根入れが深ければ、底盤を指す文字も一緒に下げる
         let base_low = low + STRIP_EMBEDMENT - f.embedment.0;
         // 底盤の幅で位置の順が変わるので、左上の所を指すものから上に並べる
         base.sort_by(|([ax, az], _), ([bx, bz], _)| (ax - az).total_cmp(&(bx - bz)));
         stem.extend(
-            base.into_iter().zip([3, 2, 1, 0]).map(|((p, text), n)| Note::new(p, row(base_low, n), text)),
+            base.into_iter().zip([2, 1, 0]).map(|((p, text), n)| Note::new(p, row(base_low, n), text)),
         );
+        stem.extend(under);
         [stem, Vec::new(), Vec::new()]
     } else {
         let mut aside = Vec::new();
@@ -553,14 +560,11 @@ fn notes(f: &FoundationSection, bars: &Bars, right: f64) -> [Vec<Note>; 3] {
 fn cover_points(f: &FoundationSection, bars: &Bars, right: f64) -> [[[f64; 2]; 2]; 2] {
     let (half, bottom) = (f.stem_thickness.0 / 2.0, base_bottom(f));
     let z = f.stem_height.0 - 225.0;
-    // 布基礎では縦筋を曲げた先の下、べた基礎では右端の補強筋の手前
-    let foot = bars.upright[bars.upright.len() - 1][0];
+    // 布基礎では縦筋を曲げた先の下で、引き出し線を底盤端部配力筋の線から離せる所、べた基礎では右端の補強筋の手前
     let x = if f.base_width.is_some() {
-        // 引き出し線が重ならないように、底盤主筋の先端か、底盤端部配力筋を指す線から離す
         let far = bars.along[bars.along.len() - 1];
-        let shift = |x: f64, z: f64| x - z + bottom + f.base_cover.0 / 2.0;
-        let outer = shift(right - f.base_cover.0, far[1]) + NOTE_GAP;
-        if outer < foot { outer } else { shift(far[0], far[1]) - NOTE_GAP }
+        let foot = bars.web() + (BEND + f.tie_diameter.0) / 2.0;
+        (far[0] - far[1] + bottom + f.base_cover.0 / 2.0 - 2.0 * NOTE_GAP).max(foot)
     } else {
         right - 130.0
     };
