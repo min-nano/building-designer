@@ -42,6 +42,9 @@ const BESIDE: f64 = 13.0;
 const GROUND_START: f64 = 4.0;
 /// 地面の線を、布基礎の底盤の右端より右へ出す長さ
 const GROUND_OUT: f64 = 2.0;
+/// 鉄筋の断面の印。D13 の×の幅は、縦筋の折り返しから先が突き出る大きさで、D10 の黒丸の約 1.6 倍
+const MAIN_MARK: f64 = 2.6;
+const TIE_MARK: f64 = 1.6;
 /// べた基礎の底盤の厚さの寸法線の、底盤の右端からの位置
 const BEYOND: f64 = 6.0;
 /// 引き出し線の、折れてから文字の手前までの最小の長さと、文字との空き
@@ -81,10 +84,9 @@ struct Bars {
 /// 縦筋を底盤で曲げる長さ。底盤の幅が狭ければ、かぶりを取れる所まで
 const FOOT: f64 = 100.0;
 
-/// D13 の断面を示す×の、中心から端までの縦と横の長さ。D10 の黒丸の半径の 1.5 倍で、
-/// 見分けられるように、実際の太さ(1.3 倍)より大きくする
-fn mark_arm(f: &FoundationSection) -> f64 {
-    f.tie_diameter.0 / 2.0 * 1.5
+/// 紙の上の幅の半分を、実際の寸法で
+fn half_of(mark: f64) -> f64 {
+    mark / 2.0 * f64::from(SCALE)
 }
 
 impl Bars {
@@ -95,24 +97,22 @@ impl Bars {
 
     fn new(f: &FoundationSection) -> Self {
         let (tie, half) = (f.tie_diameter.0, f.stem_thickness.0 / 2.0);
-        // 縦筋を曲げる半径(芯まで)。主筋の×が、線に重ならずに収まる大きさ
-        let arm = mark_arm(f);
-        let touching = arm * std::f64::consts::SQRT_2 + tie / 2.0;
+        // 曲げの半径(芯まで)。主筋の×の先が、線から突き出る大きさ
+        let bend = tie;
         let inset = f.base_cover.0 + tie / 2.0;
         // 底盤でいちばん下の鉄筋の芯
         let lowest = base_bottom(f) + inset;
-        // 折り返した先と内側の面の間に、かぶりを取る。上端の主筋は、立上り部分のほぼ中心になる
-        let tail = half - f.stem_cover.0 - tie / 2.0;
-        let x = tail - 2.0 * touching;
-        let top_main = [x + touching, f.stem_height.0 - f.stem_cover.0 - tie / 2.0 - touching];
+        // 主筋を立上り部分の中心に置き、縦筋はその左を通して、右へ折り返す
+        let (x, tail) = (-bend, bend);
+        let top_main = [0.0, f.stem_height.0 - f.stem_cover.0 - tie / 2.0 - bend];
         let mut upright = vec![[tail, top_main[1] - 4.0 * tie]];
-        upright.extend(arc(top_main, touching, 0.0, 180.0));
+        upright.extend(arc(top_main, bend, 0.0, 180.0));
         // 縦筋の下端の曲げ
-        let bend = |z: f64| arc([x + touching, z + touching], touching, 180.0, 270.0);
+        let foot = |z: f64| arc([0.0, z + bend], bend, 180.0, 270.0);
         if let Some(width) = f.base_width {
             let end = width.0 / 2.0 - inset;
             // 縦筋は、底盤の補強筋の下まで通してから内側へ曲げる
-            upright.extend(bend(lowest));
+            upright.extend(foot(lowest));
             upright.push([(x + FOOT).min(end), lowest]);
             let cross_z = lowest + tie;
             // 両端部の鉄筋は、底盤の補強筋の両端の折り返しで囲む
@@ -120,18 +120,15 @@ impl Bars {
             let along = [[tie - end, on_cross], [end - tie, on_cross]];
             // 折り返した先は、底盤の幅が狭ければ、立上り下端主筋に当たらない所まで
             let [near, far] = along;
-            let back = (4.0 * tie).min(far[0] - tail).max(0.0);
+            let back = (4.0 * tie).min(far[0] - half_of(MAIN_MARK)).max(0.0);
+            // 両端部の鉄筋に重なるほど底盤が狭ければ、主筋は折り返した先の上に載せる
+            let on_hooks = far[0] < half_of(MAIN_MARK + TIE_MARK);
+            let main_z = if on_hooks { on_cross + 2.0 * tie } else { on_cross };
             let mut cross = vec![[near[0] + back, on_cross + tie]];
             cross.extend(arc(near, tie, 90.0, 270.0));
             cross.extend(arc(far, tie, -90.0, 90.0));
             cross.push([far[0] - back, on_cross + tie]);
-            Self {
-                upright,
-                cross,
-                top_main,
-                bottom_main: [x + touching, cross_z + tie / 2.0 + arm],
-                along: along.into(),
-            }
+            Self { upright, cross, top_main, bottom_main: [0.0, main_z], along: along.into() }
         } else {
             // 縦筋は地中梁部分の下端で曲げ、斜めの底と平行に上げて、底盤の補強筋に重ねる
             let foot_z = -f.embedment.0 + inset;
@@ -139,7 +136,7 @@ impl Bars {
             let lap_z = cross_z + tie;
             let turn = half - inset * SLOPE_SHIFT;
             let rise = turn + lap_z - foot_z;
-            upright.extend(bend(foot_z));
+            upright.extend(foot(foot_z));
             upright.extend([[turn, foot_z], [rise, lap_z], [rise + FOOT, lap_z]]);
             // 底盤の補強筋の先端は、縦筋を越えてから、地中梁部分の中へ下げる
             let leg = x - tie;
@@ -151,7 +148,7 @@ impl Bars {
                 let z = if i == 0 { cross_z - tie } else { lap_z };
                 [x + tie + f64::from(i) * f.spacing.0, z]
             });
-            let (along, bottom_main) = (along.collect(), [x + touching, foot_z + touching]);
+            let (along, bottom_main) = (along.collect(), [0.0, foot_z + bend]);
             Self { upright, cross, top_main, bottom_main, along }
         }
     }
@@ -492,15 +489,14 @@ fn reinforcement(c: &mut Canvas, f: &FoundationSection, bars: &Bars, at: &impl F
     for bar in [&bars.upright, &bars.cross] {
         c.path(&bar.iter().copied().map(at).collect::<Vec<_>>(), BAR)?;
     }
-    let k = 1.0 / f64::from(SCALE);
     // D13 の断面は×、D10 は黒丸で見分ける
-    let r = mark_arm(f) * k;
+    let r = MAIN_MARK / 2.0;
     for (x, y) in [bars.top_main, bars.bottom_main].map(at) {
         c.line((x - r, y - r), (x + r, y + r), MAIN)?;
         c.line((x - r, y + r), (x + r, y - r), MAIN)?;
     }
     for p in &bars.along {
-        c.disc(at(*p), f.tie_diameter.0 / 2.0 * k)?;
+        c.disc(at(*p), TIE_MARK / 2.0)?;
     }
     // かぶり厚さ
     for [a, b] in cover_points(f, bars, f.base_width.map_or(SLAB, |w| w.0 / 2.0)) {
