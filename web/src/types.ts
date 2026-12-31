@@ -124,7 +124,7 @@ export interface Building {
   /** 計算書の用紙と縮尺の分母(null は自動) */
   report: { paper: string; scale: number | null };
   /** 基礎。書かれていなければ null */
-  foundation: { type: FoundationType; bearing_capacity: number } | null;
+  foundation: { type: FoundationType; bearing_capacity: number; frost_depth: number | null } | null;
   /** 重さの集計の仕方 */
   loads: {
     aggregation: Aggregation; /** 重さの表が書かれている集計の仕方 */ written: Aggregation[];
@@ -148,6 +148,8 @@ export interface Analysis {
   column_method_place: { file: string; path: string[] } | null;
   /** 基礎の種類と地耐力が書かれた場所。[foundation] がなければ null */
   foundation_places: [Place, Place] | null;
+  /** 凍結深度が書かれた場所。書かれていなければ null */
+  frost_place: Place | null;
   /** 面の id と、荷重が書かれた場所 */
   load_places: Record<string, { dead: Place[]; live: Place | null }>;
   building: Building | null; bars: Bar[]; panels: Panel[]; wall_quantity: WallQuantity | null;

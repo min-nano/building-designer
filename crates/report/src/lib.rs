@@ -1855,6 +1855,17 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         }
     }
 
+    /// 浅い地中梁、文字を上へ引き出す深さ、右の空きに書く深さと、入力できるいちばん深い値
+    #[test]
+    fn a_deep_foundation_fits_on_the_sheet() {
+        for (kind, frost) in
+            [("べた基礎", "200"), ("べた基礎", "600"), ("べた基礎", "2000"), ("布基礎", "2000")]
+        {
+            let (_, s) = foundation_of(&format!("{kind}\"\nfrost_depth = {frost} # \""), "50");
+            assert!(s.contains(&format!("\"{frost}以上\"")) && s.contains("\"立上り下端主筋: 1-D13以上\""));
+        }
+    }
+
     #[test]
     fn a_foundation_unfit_for_the_ground_is_not_drawn() {
         let (before, s) = foundation_of("布基礎", "25");

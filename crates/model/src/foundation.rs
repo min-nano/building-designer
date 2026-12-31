@@ -4,7 +4,7 @@
 
 use crate::Place;
 use crate::doc::Table;
-use crate::units::KnPerM2;
+use crate::units::{KnPerM2, Mm};
 use serde::{Serialize, Serializer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,14 +38,20 @@ pub struct Foundation {
     pub kind: FoundationKind,
     /// 地盤の長期に生ずる力に対する許容応力度(地耐力)。改良した地盤では、改良後の値
     pub bearing_capacity: KnPerM2,
+    /// 凍結深度。書かれていなければ、値を決めずに設計者の確認とする
+    pub frost_depth: Option<Mm>,
     /// `type` と `long_term_bearing_capacity` が書かれた場所
     #[serde(skip)]
     pub places: [Place; 2],
+    /// `frost_depth` が書かれた場所
+    #[serde(skip)]
+    pub frost_place: Option<Place>,
 }
 
 impl Foundation {
     pub(crate) fn read(t: &Table) -> Option<Self> {
         const KEYS: [&str; 2] = ["type", "long_term_bearing_capacity"];
+        const FROST: &str = "frost_depth";
         let kind = t.string(KEYS[0]).and_then(|name| {
             let kind = FoundationKind::ALL.into_iter().find(|k| k.label() == name);
             if kind.is_none() {
@@ -55,7 +61,16 @@ impl Foundation {
             kind
         });
         let bearing_capacity = t.number(KEYS[1], 1.0..=1_000.0).map(KnPerM2);
+        // 0 は、凍結しない土地。上限は、m や cm で書いた間違いではなく、桁の誤りを見つけるため
+        let is_frost_given = t.has(FROST);
+        let frost_depth = if is_frost_given { t.number(FROST, 0.0..=2_000.0).map(Mm) } else { None };
         t.finish();
-        Some(Self { kind: kind?, bearing_capacity: bearing_capacity?, places: KEYS.map(|k| t.place_of(k)) })
+        Some(Self {
+            kind: kind?,
+            bearing_capacity: bearing_capacity?,
+            frost_depth,
+            places: KEYS.map(|k| t.place_of(k)),
+            frost_place: is_frost_given.then(|| t.place_of(FROST)),
+        })
     }
 }

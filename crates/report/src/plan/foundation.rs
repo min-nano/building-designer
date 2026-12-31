@@ -26,6 +26,8 @@ const HATCH: Pen = Pen(LineWidth::ExtraFine, "#777777", Dash::Solid);
 const SLAB: f64 = 690.0;
 /// べた基礎の底盤の上端の、地面からの高さ。雨水が入らないよう地面より高くする例で、図に寸法は書かない
 const SLAB_TOP: f64 = 50.0;
+/// べた基礎の地中梁部分から底盤へ、45 度で上げる高さ
+const HAUNCH: f64 = 50.0;
 /// 捨てコンの厚さ、捨てコンを含めた砕石の厚さ、基礎の外へ出す長さ。層を見せるだけで、図に寸法は書かない
 const LEAN_THICKNESS: f64 = 30.0;
 const BED_THICKNESS: f64 = 100.0;
@@ -58,6 +60,11 @@ const ROW: f64 = 4.0;
 // 引き出して書く文字の、いちばん下の行の高さ(実際の寸法)と、その上に続く行の数
 const STRIP_ROWS: (f64, i32) = (-120.0, 4);
 const MAT_ROWS: (f64, i32) = (100.0, 3);
+/// 布基礎の、底盤を指す文字の行を決めたときの根入れ
+const STRIP_EMBEDMENT: f64 = 240.0;
+/// べた基礎の立上り下端主筋がこの高さより低ければ、文字を右の空きに、この高さだけ上げて書く
+const ASIDE: f64 = -300.0;
+const ASIDE_RISE: f64 = 60.0;
 
 /// 引き出して書く文字。引き出し線は、指す所から右上へ 45 度で上げ、文字の高さで水平に折る
 struct Note {
@@ -93,8 +100,9 @@ struct Bars {
 const BEND: f64 = 30.0;
 const HOOK_TAIL: f64 = 40.0;
 const FOOT: f64 = 80.0;
-/// べた基礎の縦筋のフックを斜めに倒したときに見える幅の半分(芯まで)
-const MAT_HOOK: f64 = 12.0;
+/// 縦筋のフックを斜めに倒したときに見える幅の半分(芯まで)。立上り部分の両面にかぶりを取り、
+/// べた基礎では底盤補強筋の先端が縦筋の外側を通るだけ空けた幅を、どちらの基礎にも使う
+const HOOK_ACROSS: f64 = 12.0;
 
 /// 紙の上の幅の半分を、実際の寸法で
 fn half_of(mark: f64) -> f64 {
@@ -115,10 +123,9 @@ impl Bars {
         let inset = f.base_cover.0 + tie / 2.0;
         // 底盤でいちばん下の鉄筋の芯
         let lowest = base_bottom(f) + inset;
-        // フックは断面に対して斜めに倒すので、縦長の楕円に見える。幅は、両面にかぶりを取れるいちばん広い幅。
-        // べた基礎では、底盤補強筋の先端が縦筋の外側を通るので、狭くして外側を空ける
+        // フックは断面に対して斜めに倒すので、縦長の楕円に見える
         let tail = half - f.stem_cover.0 - tie / 2.0;
-        let across = if f.base_width.is_some() { tail } else { MAT_HOOK };
+        let across = HOOK_ACROSS;
         let x = tail - 2.0 * across;
         let hook = [tail - across, f.stem_height.0 - f.stem_cover.0 - tie / 2.0 - bend];
         let top_main = [hook[0], hook[1] + seat([across, bend], touching)];
@@ -155,18 +162,28 @@ impl Bars {
             let lap_z = cross_z + tie;
             let turn = half - inset * SLOPE_SHIFT;
             let rise = turn + lap_z - foot_z;
-            upright.extend(foot(foot_z));
-            // 斜めの部分の両端も、同じ半径で曲げる
-            let tangent = bend * SLOPE_SHIFT;
-            upright.extend(arc([turn - tangent, foot_z + bend], [bend; 2], 270.0, 315.0));
-            upright.extend(arc([rise + tangent, lap_z - bend], [bend; 2], 135.0, 90.0));
-            upright.push([rise + FOOT, lap_z]);
+            // 立上り下端主筋は、縦筋の曲げの内側に沿わせる
+            let bottom_main = if is_deep(f) {
+                // 深い地中梁では底盤まで斜めに上げられないので、上端と同じ形のフックで主筋を囲む
+                upright.extend(arc([hook[0], foot_z + bend], [across, bend], 180.0, 360.0));
+                upright.push([tail, foot_z + bend + HOOK_TAIL]);
+                [hook[0], foot_z + bend - seat([across, bend], touching)]
+            } else {
+                upright.extend(foot(foot_z));
+                // 斜めの部分の両端も、同じ半径で曲げる
+                let tangent = bend * SLOPE_SHIFT;
+                upright.extend(arc([turn - tangent, foot_z + bend], [bend; 2], 270.0, 315.0));
+                upright.extend(arc([rise + tangent, lap_z - bend], [bend; 2], 135.0, 90.0));
+                upright.push([rise + FOOT, lap_z]);
+                let nestle = bend - (bend - touching) * FRAC_1_SQRT_2;
+                [x + nestle, foot_z + nestle]
+            };
             // 底盤補強筋の先端は、縦筋を越えてから、地中梁部分の中へ下げる。立上り部分のかぶりは取る。
             // 曲げと余長が地中梁部分に収まるまで斜めに倒すので、下がりは短く見える
             let leg = (x - tie).max(-tail);
-            let drop = cross_z - foot_z;
+            let drop = (cross_z - foot_z).min(bend + FOOT);
             let fall = bend * drop / (bend + FOOT);
-            let mut cross = vec![[leg, foot_z]];
+            let mut cross = vec![[leg, cross_z - drop]];
             cross.extend(arc([leg + bend, cross_z - fall], [bend, fall], 180.0, 90.0));
             cross.push([SLAB, cross_z]);
             // 1本目は、底盤補強筋の曲げの内側に置く
@@ -174,10 +191,7 @@ impl Bars {
                 let z = if i == 0 { cross_z - tie } else { lap_z };
                 [leg + bend + f64::from(i) * f.spacing.0, z]
             });
-            // 立上り下端主筋は、縦筋の曲げの内側に沿わせる
-            let nestle = bend - (bend - touching) * std::f64::consts::FRAC_1_SQRT_2;
-            let (along, bottom_main) = (along.collect(), [x + nestle, foot_z + nestle]);
-            Self { upright, cross, top_main, bottom_main, along }
+            Self { upright, cross, top_main, bottom_main, along: along.collect() }
         }
     }
 }
@@ -191,6 +205,11 @@ fn seat([a, b]: [f64; 2], gap: f64) -> f64 {
 
 /// 45 度に折れる線を平行にずらすとき、折れ点が横へ動く割合(22.5 度の正接)
 const SLOPE_SHIFT: f64 = std::f64::consts::SQRT_2 - 1.0;
+
+/// 地中梁部分が、底盤へ 45 度で上げる分より深いか。深い分は、内側の面を鉛直に下げる
+fn is_deep(f: &FoundationSection) -> bool {
+    f.base_width.is_none() && f.embedment.0 > HAUNCH - base_bottom(f)
+}
 
 /// 底盤の下端の高さ。べた基礎では、外周の地中梁部分より浅い
 fn base_bottom(f: &FoundationSection) -> f64 {
@@ -241,12 +260,16 @@ impl Bed {
         if f.base_width.is_some() {
             bottom.push([end, z - BED_THICKNESS]);
         } else {
-            let rise = slab - z;
-            top.extend([[end, z], [end + rise, slab], [SLAB, slab]]);
+            top.extend([[end, slab - HAUNCH], [end + HAUNCH, slab], [SLAB, slab]]);
             // 下端は、基礎の底から同じ厚さだけ離して平行に引く
             let turn = end + BED_THICKNESS * SLOPE_SHIFT;
             let deep = slab - BED_THICKNESS;
-            bottom.extend([[turn, z - BED_THICKNESS], [turn + rise, deep], [SLAB, deep]]);
+            if is_deep(f) {
+                let side = end + BED_THICKNESS;
+                bottom.extend([[side, z - BED_THICKNESS], [side, deep], [SLAB, deep]]);
+            } else {
+                bottom.extend([[turn, z - BED_THICKNESS], [turn + HAUNCH, deep], [SLAB, deep]]);
+            }
         }
         Self { lean, top, bottom }
     }
@@ -349,10 +372,12 @@ fn draw(s: &mut String, f: &FoundationSection) -> Result {
     let origin = INNER + BESIDE - left * k;
     let at = |[x, z]: [f64; 2]| (origin + x * k, HEAD + (top - z) * k);
     // 引き出しの文字は、組ごとに左端をそろえる
-    let groups = notes(f, &bars, right).map(|notes| {
+    let mut groups = notes(f, &bars, right).map(|notes| {
         let turn = notes.iter().map(|n| at(n.turn()).0).fold(0.0, f64::max);
         (turn + LEVEL, notes)
     });
+    // 深い地中梁の脇の文字は、砕石より右に書く
+    groups[2].0 = groups[2].0.max(at([half + BED_THICKNESS, 0.0]).0 + LEVEL);
     let edge = at([right, 0.0]).0;
     let under = at([0.0, bottom - BED_THICKNESS]).1;
     let ends = groups
@@ -378,7 +403,7 @@ fn draw(s: &mut String, f: &FoundationSection) -> Result {
             [right, base_top],
         ]
     } else {
-        // 地中梁部分の底は立上り部分と同じ幅で、底盤へは 45 度で上げる
+        // 地中梁部分は立上り部分と同じ幅で、底盤へは 45 度で広げる
         vec![
             [right, base_top],
             [half, base_top],
@@ -386,7 +411,8 @@ fn draw(s: &mut String, f: &FoundationSection) -> Result {
             [-half, top],
             [-half, bottom],
             [half, bottom],
-            [half + slab_bottom - bottom, slab_bottom],
+            [half, slab_bottom - HAUNCH],
+            [half + HAUNCH, slab_bottom],
             [right, slab_bottom],
         ]
     };
@@ -471,7 +497,7 @@ fn draw(s: &mut String, f: &FoundationSection) -> Result {
 
 /// 引き出して書く文字を、左端をそろえる組ごとに返す。組の中では上から順で、
 /// 引き出し線どうしは平行なので、下の文字ほど右下の所を指せば重ならない
-fn notes(f: &FoundationSection, bars: &Bars, right: f64) -> [Vec<Note>; 2] {
+fn notes(f: &FoundationSection, bars: &Bars, right: f64) -> [Vec<Note>; 3] {
     let [stem_cover, base_cover] = cover_points(f, bars, right);
     let middle = |[[ax, az], [bx, bz]]: [[f64; 2]; 2]| [(ax + bx) / 2.0, (az + bz) / 2.0];
     let cover = |v: Mm| format!("かぶり厚さ: {}以上", length_text(v.0));
@@ -479,6 +505,9 @@ fn notes(f: &FoundationSection, bars: &Bars, right: f64) -> [Vec<Note>; 2] {
     // 文字の行。`n` 行目の高さを、いちばん下の行 `low` から数える
     let row = |low: f64, n: i32| low + f64::from(n) * ROW * f64::from(SCALE);
     let (low, first) = if f.base_width.is_some() { STRIP_ROWS } else { MAT_ROWS };
+    // 深い地中梁の下端主筋は、上まで引き出すとほかの線と交わるので、砕石の右の空きに書く
+    let is_aside = is_deep(f) && bars.bottom_main[1] < ASIDE;
+    let first = if is_aside { first - 1 } else { first };
     let web = [bars.web(), top - 150.0];
     let mut stem = vec![
         Note::new(bars.top_main, row(low, first + 2), format!("立上り上端主筋: {}", f.main)),
@@ -496,18 +525,27 @@ fn notes(f: &FoundationSection, bars: &Bars, right: f64) -> [Vec<Note>; 2] {
             ([at[0] + reach * FRAC_1_SQRT_2, at[1] - tie * FRAC_1_SQRT_2], format!("底盤主筋: {}", f.tie)),
             (middle(base_cover), cover(f.base_cover)),
         ];
+        // 根入れが深ければ、底盤を指す文字も一緒に下げる
+        let base_low = low + STRIP_EMBEDMENT - f.embedment.0;
         // 底盤の幅で位置の順が変わるので、左上の所を指すものから上に並べる
         base.sort_by(|([ax, az], _), ([bx, bz], _)| (ax - az).total_cmp(&(bx - bz)));
-        stem.extend(base.into_iter().zip([3, 2, 1, 0]).map(|((p, text), n)| Note::new(p, row(low, n), text)));
-        [stem, Vec::new()]
+        stem.extend(
+            base.into_iter().zip([3, 2, 1, 0]).map(|((p, text), n)| Note::new(p, row(base_low, n), text)),
+        );
+        [stem, Vec::new(), Vec::new()]
     } else {
-        stem.push(Note::new(bars.bottom_main, row(low, 2), main));
+        let mut aside = Vec::new();
+        if is_aside {
+            aside.push(Note::new(bars.bottom_main, bars.bottom_main[1] + ASIDE_RISE, main));
+        } else {
+            stem.push(Note::new(bars.bottom_main, row(low, 2), main));
+        }
         let cross = [base_cover[0][0] - 50.0, bars.cross[bars.cross.len() - 1][1]];
         let slab = vec![
             Note::new(cross, row(low, 1), format!("底盤補強筋: {}", f.tie)),
             Note::new(middle(base_cover), row(low, 0), cover(f.base_cover)),
         ];
-        [stem, slab]
+        [stem, slab, aside]
     }
 }
 

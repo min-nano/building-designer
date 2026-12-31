@@ -107,12 +107,17 @@ fn strip_width(storeys: usize, capacity: KnPerM2) -> Option<Mm> {
 /// 基礎の仕様。入力に基礎がなければ None。基準を決められなければ、項目と理由を返す
 pub(crate) fn foundation(b: &Building) -> Result<Option<FoundationCheck>, (String, String)> {
     let Some(f) = &b.foundation else { return Ok(None) };
-    check(f.kind, f.bearing_capacity, b.storeys.len())
+    check(f.kind, f.bearing_capacity, f.frost_depth, b.storeys.len())
         .map(Some)
         .map_err(|message| ("foundation".into(), message))
 }
 
-fn check(kind: FoundationKind, capacity: KnPerM2, storeys: usize) -> Result<FoundationCheck, String> {
+fn check(
+    kind: FoundationKind,
+    capacity: KnPerM2,
+    frost_depth: Option<Mm>,
+    storeys: usize,
+) -> Result<FoundationCheck, String> {
     let strip = kind == FoundationKind::Strip;
     let least = if strip { 30.0 } else { 20.0 };
     let is_allowed = capacity.0 >= least;
@@ -146,7 +151,9 @@ fn check(kind: FoundationKind, capacity: KnPerM2, storeys: usize) -> Result<Foun
             "{storeys}階建ての布基礎の底盤の幅は、告示の表の木造の欄(平家建てと二階建て)にないので決められません"
         ));
     }
-    let (embedment, base_thickness) = if strip { (240.0, 150.0) } else { (120.0, 120.0) };
+    let (least_embedment, base_thickness) = if strip { (240.0, 150.0) } else { (120.0, 120.0) };
+    // 告示の下限と凍結深度の、深いほう
+    let embedment = frost_depth.map_or(least_embedment, |d| d.0.max(least_embedment));
     let (stem_height, stem_thickness) = (300.0, 120.0);
     let (stem_cover, base_cover) = (40.0, 60.0);
     let ((main_name, main_diameter), (tie_name, tie_diameter)) = (bar(MAIN_DIAMETER), bar(TIE_DIAMETER));
@@ -169,11 +176,12 @@ fn check(kind: FoundationKind, capacity: KnPerM2, storeys: usize) -> Result<Foun
         of("平12建告1347号 第一第3項第一号", "平12建告1347号 第一第4項第一号(第3項第一号)"),
         true,
     );
+    let frost = frost_depth.map_or("凍結深度".into(), |d| format!("凍結深度 {} mm ", d.0));
     add(
         "全体",
         "根入れの深さ",
-        format!("{}、かつ凍結深度より深く", at_least(embedment)),
-        format!("{}、かつ凍結深度より深く", at_least(embedment)),
+        format!("{}、かつ{frost}より深く", at_least(embedment)),
+        format!("{}、かつ{frost}より深く", at_least(least_embedment)),
         of("平12建告1347号 第一第3項第四号", "平12建告1347号 第一第4項第一号(第3項第四号)"),
         true,
     );
@@ -324,15 +332,29 @@ mod tests {
             (200.0, 180.0, 240.0),
         ] {
             for (storeys, width) in [(1, one), (2, two)] {
-                let found = check(Strip, KnPerM2(capacity), storeys).unwrap();
+                let found = check(Strip, KnPerM2(capacity), None, storeys).unwrap();
                 assert!(found.ok);
                 assert_eq!(found.section.unwrap().base_width, Some(Mm(width)), "{capacity} {storeys}");
             }
         }
         assert_eq!(strip_width(2, KnPerM2(29.9)), None);
         // 木造の欄にない階数では、近い値で代わりにしない
-        assert!(check(Strip, KnPerM2(50.0), 3).unwrap_err().contains("3階建て"));
-        assert!(check(Mat, KnPerM2(50.0), 3).unwrap().ok);
+        assert!(check(Strip, KnPerM2(50.0), None, 3).unwrap_err().contains("3階建て"));
+        assert!(check(Mat, KnPerM2(50.0), None, 3).unwrap().ok);
+    }
+
+    #[test]
+    fn the_deeper_of_the_limit_and_the_frost_line_is_drawn() {
+        for (kind, frost, depth) in [
+            (Mat, None, 120.0),
+            (Mat, Some(0.0), 120.0),
+            (Mat, Some(450.0), 450.0),
+            (Strip, Some(200.0), 240.0),
+            (Strip, Some(600.0), 600.0),
+        ] {
+            let found = check(kind, KnPerM2(50.0), frost.map(Mm), 2).unwrap();
+            assert_eq!(found.section.unwrap().embedment, Mm(depth), "{kind:?} {frost:?}");
+        }
     }
 
     #[test]
@@ -344,7 +366,7 @@ mod tests {
             (Strip, 29.9, false, "べた基礎か基礎ぐい"),
             (Strip, 19.9, false, "使えません。基礎ぐいを"),
         ] {
-            let found = check(kind, KnPerM2(capacity), 2).unwrap();
+            let found = check(kind, KnPerM2(capacity), None, 2).unwrap();
             assert_eq!((found.ok, found.section.is_some()), (ok, ok), "{kind:?} {capacity}");
             assert!(found.assumptions[0].contains(other) || ok, "{:?}", found.assumptions);
         }

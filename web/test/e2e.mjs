@@ -215,6 +215,14 @@ try {
   assert.equal(await page.inputValue('#text'), start.replace('type = "べた基礎"', 'type = "布基礎"').replace('capacity = 30 ', 'capacity = 50 '));
   assert.match(await base(), /360 mm以上/);
   await shot(page, 'foundation');
+  // 凍結深度は書かれていなければ書き足し、次からは値だけを変える
+  assert.equal(await page.inputValue('#frost'), '');
+  for (const [depth, pattern] of [['600', /600 mm以上/], ['100', /240 mm以上、かつ凍結深度 100 mm/], ['', /240 mm以上、かつ凍結深度 0 mm/]]) {
+    await page.fill('#frost', depth);
+    await page.press('#frost', 'Enter');
+    assert.equal((await page.inputValue('#text')).split(`\nfrost_depth = ${depth || 0}\n`).length, 2);
+    assert.match(await base(), pattern);
+  }
   await page.fill('#capacity', '25');
   await page.press('#capacity', 'Enter');
   assert.match(await page.textContent('#result'), /布基礎は、この地耐力の地盤に使えません/);

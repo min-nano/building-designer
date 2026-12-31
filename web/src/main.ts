@@ -235,7 +235,7 @@ function reportSetup(): HTMLElement {
 // ---- 基礎 ----
 const FOUNDATIONS: FoundationType[] = ['べた基礎', '布基礎'];
 
-/** 種類と地耐力の欄。入力になければ、両方を決めたときに書き足す。地耐力の値は補わない */
+/** 種類、地耐力、凍結深度の欄。入力になければ、種類と地耐力の両方を決めたときに書き足す。値は補わない */
 function foundationSetup(): HTMLElement {
   const now = analysis.building!.foundation, places = analysis.foundation_places;
   const none = now ? [] : [el('option', { value: '', selected: true }, '確かめない')];
@@ -253,9 +253,19 @@ function foundationSetup(): HTMLElement {
     }
     document.getElementById(id)?.focus();
   };
+  // 凍結深度は省けるので、書かれていなければ表に書き足す。消したら 0 にする
+  const frost = el('input', { id: 'frost', type: 'number', min: '0', max: '2000', step: 'any', disabled: !places, value: String(now?.frost_depth ?? '') }) as HTMLInputElement;
+  frost.onchange = () => {
+    const place = analysis.frost_place;
+    if (!places || !frost.checkValidity() || (!place && !frost.value)) return;
+    const { file, path } = places[0];
+    if (place) set(place, frost.value || '0');
+    else change({ ...files, [file]: engine.addValue(files[file]!, path.slice(0, -1), 'frost_depth', frost.value) });
+    document.getElementById('frost')?.focus();
+  };
   type.onchange = update('foundation');
   capacity.onchange = update('capacity');
-  return el('div', { className: 'size' }, el('label', {}, '基礎', type), el('label', {}, '地耐力(長期)', capacity, 'kN/m²'));
+  return el('div', { className: 'size' }, el('label', {}, '基礎', type), el('label', {}, '地耐力(長期)', capacity, 'kN/m²'), el('label', {}, '凍結深度', frost, 'mm'));
 }
 
 /** 基礎の仕様。断面図は計算書に描く */

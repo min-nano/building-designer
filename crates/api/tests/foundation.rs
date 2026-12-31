@@ -66,6 +66,34 @@ fn a_strip_follows_the_notification() {
 }
 
 #[test]
+fn a_deeper_frost_line_deepens_the_embedment() {
+    for (kind, frost, spec, required) in [
+        (
+            "べた基礎",
+            "450",
+            "450 mm以上、かつ凍結深度 450 mm より深く",
+            "120 mm以上、かつ凍結深度 450 mm より深く",
+        ),
+        (
+            "布基礎",
+            "100",
+            "240 mm以上、かつ凍結深度 100 mm より深く",
+            "240 mm以上、かつ凍結深度 100 mm より深く",
+        ),
+    ] {
+        let a = analyze(&edited(
+            "project.toml",
+            "type = \"べた基礎\"",
+            &format!("type = \"{kind}\"\nfrost_depth = {frost}"),
+        ));
+        assert_eq!(a.frost_place.unwrap().path, ["foundation", "frost_depth"]);
+        let found = a.wall_quantity.unwrap().foundation.unwrap();
+        let row = found.items.iter().find(|x| x.name == "根入れの深さ").unwrap();
+        assert_eq!([row.spec.as_str(), row.required.as_str()], [spec, required]);
+    }
+}
+
+#[test]
 fn a_kind_that_does_not_suit_the_ground_fails() {
     let (found, ok) = items("布基礎", "25");
     assert!(!ok && found.len() == 1, "{found:?}");
@@ -92,6 +120,7 @@ fn wrong_foundations() {
         (KIND, "", "foundation.type がありません"),
         (CAPACITY, "", "long_term_bearing_capacity がありません"),
         (CAPACITY, "long_term_bearing_capacity = 30000 ", "範囲外"),
+        (KIND, "type = \"べた基礎\"\nfrost_depth = 4500", "範囲外"),
         (KIND, "type = \"べた基礎\"\nwidth = 450", "知らない項目"),
     ] {
         let d = analyze(&edited("project.toml", from, to)).diagnostics;
