@@ -228,7 +228,9 @@ fn slabs_are_written_only_for_floors() {
     let lean_to = rectangle(faces(&[WHOLE], &[WHOLE], &[WEST]));
     // 下屋の上に残る2階の壁も、柱と横架材に囲まれているので数える
     let w = ok(&lean_to);
-    assert!(w.assumptions.iter().any(|a| a.starts_with("壁 W22、W24、W27、W28 は、屋内の範囲に接していない")));
+    assert!(
+        w.assumptions.iter().any(|a| a.starts_with("壁 W22、W24、W27、W28 は、屋内の範囲に接していない"))
+    );
     let cut = slabs(&lean_to);
     // 床の番号は、切り取っても変わらない
     assert_eq!(cut.iter().map(guid).collect::<Vec<_>>(), whole.iter().map(guid).collect::<Vec<_>>());

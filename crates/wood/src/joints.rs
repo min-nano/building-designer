@@ -243,20 +243,30 @@ fn is_corner(region: &Region, p: Point) -> bool {
 }
 
 /// 柱の上の横架材が、X方向かY方向に、柱の両側へ続くか。屋外の柱が出隅でないことを、これで決める。
-/// 柱の面で止めて書いた横架材も、続くとみなす
+/// 芯から [`PROBE`] より先まで延びるものを続くとみなし、直交する梁の面や木鼻までの短い延びは数えない。
+/// 天端の高さが違う梁は、つながっていないとみなす。柱の面で止めて書いた横架材は、つながっているとみなす
 fn is_passed(b: &Building, storey: usize, column: &Member) -> bool {
     let [width, depth] = column.size();
+    let head = column.range()[1].0;
     [(Direction::X, width), (Direction::Y, depth)].into_iter().any(|(direction, size)| {
         let (along, across) = split(direction, column.from.at);
         let half = size.0 / 2.0 + b.eps;
-        let ends = beams(b, b.storeys[storey].upper_layer).filter_map(|(m, _)| {
+        // 両端の位置と天端の高さ
+        let here = beams(b, b.storeys[storey].upper_layer).filter_map(|(m, top)| {
             let ((s, p), (t, q)) = (split(direction, m.from.at), split(direction, m.to.at));
             let is_on = (p - across).abs() <= b.eps && (q - across).abs() <= b.eps;
-            is_on.then_some([s.min(t), s.max(t)])
+            let is_reached = top - m.size()[1].0 < head + b.eps;
+            (is_on && is_reached).then_some((s.min(t), s.max(t), top))
         });
-        let ends: Vec<[f64; 2]> = ends.collect();
-        ends.iter().any(|[low, high]| *low < along - half && *high > along - half)
-            && ends.iter().any(|[low, high]| *low < along + half && *high > along + half)
+        let here: Vec<(f64, f64, f64)> = here.collect();
+        let before = here.iter().filter(|(low, high, _)| *low < along - PROBE && *high > along - half);
+        let mut before = before.map(|(.., top)| top);
+        before.any(|top| {
+            let is_after = |(low, high, other): &(f64, f64, f64)| {
+                *low < along + half && *high > along + PROBE && (other - top).abs() <= b.eps
+            };
+            here.iter().any(is_after)
+        })
     })
 }
 
@@ -755,7 +765,7 @@ fn joint(p: &Post, has_storey_above: bool, checks: Vec<Check>) -> Option<ColumnJ
 fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>; 2]) -> Vec<String> {
     let mut v: Vec<String> = vec![
         "N値計算の対象は、存在壁量に入れた耐力壁の付く柱と、その2階の柱を受ける1階の柱だけです。ほかの柱の接合方法は決めていません。準耐力壁等と、存在壁量に入れていない壁は、N値に入れていません。".into(),
-        "柱のまわりの4か所のうち、屋内が1か所だけの柱を出隅とみなしています。まわりに1階の屋内がない1階の柱(ポーチの柱など)は、2階の屋内で同じように決めています。まわりにどちらの屋内もない柱は、上の横架材がX方向にもY方向にも柱の両側へは続かなければ、出隅とみなしています(明文が見つからない、独自の解釈です)。1階の柱のまわりのどこかが2階の屋内(吹抜けを含む)の下なら、上に2階があるとみなしています。".into(),
+        "柱のまわりの4か所のうち、屋内が1か所だけの柱を出隅とみなしています。まわりに1階の屋内がない1階の柱(ポーチの柱など)は、2階の屋内で同じように決めています。まわりにどちらの屋内もない柱は、上の横架材がX方向にもY方向にも柱の両側へは続かなければ(300 mm を超えて延びるものを続くとみなします)、出隅とみなしています(明文が見つからない、独自の解釈です)。1階の柱のまわりのどこかが2階の屋内(吹抜けを含む)の下なら、上に2階があるとみなしています。".into(),
         "選んだ接合方法は必要な最低の仕様です。実際に使う金物の耐力、樹種、取付けの条件と、基礎のアンカーボルトは確かめていません。".into(),
     ];
     // 壁が付かず、上の階の引抜き力を受けるだけの柱も含める

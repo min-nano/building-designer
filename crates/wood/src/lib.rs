@@ -553,7 +553,10 @@ fn is_framed(b: &Building, w: &Wall, layer: usize, z: f64) -> bool {
         .filter(|(m, _)| is_on(m.from.at) && is_on(m.to.at))
         .map(|(m, _)| [split(m.from.at).0, split(m.to.at).0]);
     let beams: Vec<[f64; 2]> = beams.map(|[p, q]| [p.min(q), p.max(q)]).collect();
-    let columns = b.columns_between([w.bottom.z, w.top.z]).filter(|c| is_on(c.from.at)).map(|c| {
+    // 途中の高さで終わる柱は、横架材の間を埋めない
+    let is_reaching = |c: &&Member| c.range()[0].0 < z + b.eps && c.range()[1].0 > z - b.eps;
+    let columns = b.columns_between([w.bottom.z, w.top.z]).filter(is_reaching);
+    let columns = columns.filter(|c| is_on(c.from.at)).map(|c| {
         let (at, [x, y]) = (split(c.from.at).0, c.size());
         let half = if w.direction == Direction::X { x.0 } else { y.0 } / 2.0;
         [at - half, at + half]

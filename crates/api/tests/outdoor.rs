@@ -97,6 +97,34 @@ fn posts_outside_take_their_corner_from_the_beams() {
     check(&short, "X5+910Y2", Y, true, 1.6, "ほ");
 }
 
+/// 短い延びと、天端の高さが違う梁では、柱の両側へ続くとみなさない
+#[test]
+fn stubs_and_stepped_beams_leave_a_corner() {
+    let corner = |f: &Files, place: &str| {
+        let w = ok(f);
+        w.joints.columns[0].iter().find(|c| c.at.concat() == place).unwrap().is_corner
+    };
+    let row = PORCH.iter().find(|l| l.starts_with("BY")).unwrap();
+    let from = r#"from = ["X5", "Y1", "2F梁"]"#;
+    let to = r#"to = ["X5", "Y3", "2F梁"]"#;
+    assert!(row.contains(from) && row.contains(to));
+    // 隅の柱より 200 mm 延ばした木鼻
+    let nose = row.replace(from, r#"from = { at = ["X5", "Y1", "2F梁"], offset = [0, -200, 0] }"#);
+    assert!(corner(&porch(row, &nose), "X5+910Y1"));
+    // Y2 から先の梁を 150 mm 下げる
+    let near = row.replace(to, r#"to = ["X5", "Y2", "2F梁"]"#);
+    let split = |level: &str| {
+        let far = row.replace("BY =", "BW =").replace(from, r#"from = ["X5", "Y2", "2F梁"]"#);
+        let mut f = porch(row, &format!("{near}\n{}", far.replace("2F梁", level)));
+        let t = f.get_mut("frame.toml").unwrap();
+        *t = t.replace("[layers]\n", "\"2F段差\" = { base = \"2F梁\", offset = -150 }\n[layers]\n");
+        *t = t.replace(r#"beam_level = "2F梁""#, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
+        f
+    };
+    assert!(!corner(&split("2F梁"), "X5+910Y2"));
+    assert!(corner(&split("2F段差"), "X5+910Y2"));
+}
+
 /// 上下のどちらかに横架材がなければ止まる
 #[test]
 fn walls_outside_without_beams_are_stopped() {
@@ -139,5 +167,17 @@ fn beams_may_stop_at_the_columns_or_be_joined() {
     ok(&porch(row, &beam("BX", 60, 850)));
     ok(&porch(row, &[beam("BX", 0, 400), beam("BW", 400, 910)].join("\n")));
     let s = stops(&porch(row, &[beam("BX", 0, 400), beam("BW", 410, 910)].join("\n")));
+    assert_eq!(s[0].0, "walls.ZX");
+    // 梁まで届かない柱は、梁のすき間を埋めない
+    let stub = |top: &str| {
+        format!(
+            "PS = {{ role = \"柱\", from = {{ at = [\"X5\", \"Y1\", \"1F土台\"], offset = [460, 0, 0] }}, to = {{ at = [\"X5\", \"Y1\", {top}], offset = [460, 0, 0] }}, section = \"120x120\" }}"
+        )
+    };
+    let split = |post: String| porch(row, &[beam("BX", 0, 400), beam("BW", 520, 910), post].join("\n"));
+    ok(&split(stub("\"2F梁\"")));
+    let s = stops(&split(
+        stub("\"1F土台\"").replace("offset = [460, 0, 0] }, section", "offset = [460, 0, 1000] }, section"),
+    ));
     assert_eq!(s[0].0, "walls.ZX");
 }
