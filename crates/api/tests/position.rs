@@ -48,7 +48,9 @@ fn offsets_can_be_given_in_several_ways() {
     // 高さを 300 mm 下げる4つの書き方が、同じ位置になる
     let plain = r#"from = ["X3", "Y1", "2F梁"], to = ["X3", "Y5", "2F梁"]"#;
     let level = "\"段差\" = { base = \"2F梁\", offset = -300 }";
-    let expected = bar(&analyze(&sample()), "members.G5").map(|[x, y, z]| [x, y, z - 300.0]);
+    // 胴差(せい 240)より下がり、面で切られなくなる
+    let [_, _, z] = bar(&analyze(&sample()), "members.G5")[0];
+    let expected = [0.0, 3640.0].map(|y| [1820.0, y, z - 300.0]);
     for (level, g5) in [
         ("", format!("{plain}, offset = [0, 0, -300]")),
         (level, plain.replace("2F梁", "段差")),

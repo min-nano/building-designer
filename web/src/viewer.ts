@@ -18,7 +18,7 @@ const GRID = 4;
 export const PANEL = { 外壁: 5, 屋根: 6, 屋外床: 7, 内壁: 8, 間仕切壁: 9 } as const;
 /** 表と裏のある面の、裏の色 */
 export const BACK = '#c4547a';
-const N = 14; // 部材1つの数値の数: 中心3、半分の寸法3、材軸3、せいの向き3、種類1、円の断面なら1
+const N = 18; // 部材1つの数値の数: 中心3、半分の寸法3、材軸3、せいの向き3、種類1、円の断面なら1、両端の切り口の傾き4
 const SIDES = 32; // 円柱の側面の数
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -30,10 +30,10 @@ const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) 
 
 const VERTEX = `#version 300 es
 layout(location=0)in vec3 p;layout(location=1)in vec3 n;
-layout(location=2)in vec3 c;layout(location=3)in vec3 h;layout(location=4)in vec3 ax;layout(location=5)in vec3 az;layout(location=6)in float k;layout(location=7)in float r;
+layout(location=2)in vec3 c;layout(location=3)in vec3 h;layout(location=4)in vec3 ax;layout(location=5)in vec3 az;layout(location=6)in float k;layout(location=7)in float r;layout(location=8)in vec4 q;
 uniform mat4 V;uniform float R;uniform vec3 eye;uniform vec2 S;uniform vec3 K[${LAYERS.length}];uniform float hid[${LAYERS.length}];
 out vec3 vl;out float vd;flat out vec3 vh,vc;flat out float vs;out vec3 vn;
-void main(){vec3 ay=cross(az,ax);mat3 B=mat3(ax,ay,az);vec3 w=c+B*(p*h);int i=int(k+.5);
+void main(){vec3 ay=cross(az,ax);mat3 B=mat3(ax,ay,az);vec3 w=c+B*(p*h)+ax*p.x*dot(p.x>0.?q.zw:q.xy,p.yz*h.yz);int i=int(k+.5);
  vl=p*h;vh=h;vn=B*n;vd=distance(eye,w);float id=float(gl_InstanceID);vs=id>=S.x&&id<S.y?1.:0.;vc=K[i];
  gl_Position=hid[i]>.5||r!=R?vec4(2,2,2,1):V*vec4(w,1);}`;
 const FRAGMENT = `#version 300 es
@@ -112,11 +112,13 @@ export class Viewer {
     const first = this.count === 0;
     this.bars = a.bars;
     const out: number[] = [];
-    const push = (s: Vec3, e: Vec3, width: number, depth: number, up: Vec3, layer: number, round = false) => {
+    const push = (s: Vec3, e: Vec3, width: number, depth: number, up: Vec3, layer: number, round = false, slopes = [0, 0, 0, 0]) => {
       const v = mix(e, s, -1), len = Math.hypot(...v);
-      out.push(...mix(mix(s, e, 1), [0, 0, 0], 0).map((x) => x / 2000), len / 2000, width / 2000, depth / 2000, ...norm(v), ...up, layer, Number(round));
+      out.push(...mix(mix(s, e, 1), [0, 0, 0], 0).map((x) => x / 2000), len / 2000, width / 2000, depth / 2000, ...norm(v), ...up, layer, Number(round), ...slopes);
     };
-    for (const b of a.bars) push(b.start, b.end, b.width, b.depth, b.up, LAYER_OF[b.kind], b.section?.shape === 'circle');
+    // 斜めに切った端は、いちばん短くなる面だけを描く。ほかの面で切れる所は、取り付く材の中に隠れる
+    const slope = (cuts: Bar['cuts'][0]) => cuts.find((c) => c.offset === 0)?.slope ?? [0, 0];
+    for (const b of a.bars) push(b.start, b.end, b.width, b.depth, b.up, LAYER_OF[b.kind], b.section?.shape === 'circle', b.cuts.flatMap(slope));
     this.hasRound = a.bars.some((b) => b.section?.shape === 'circle');
     const { grid_x: gx, grid_y: gy } = a.building;
     const ends = (g: GridLine[]) => [g[0]!.position - 1000, g[g.length - 1]!.position + 1000] as const;
@@ -227,7 +229,7 @@ export class Viewer {
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mesh), gl.STATIC_DRAW);
       for (const l of [0, 1]) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 24, l * 12); }
       gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-      for (const [l, n, o] of [[2, 3, 0], [3, 3, 3], [4, 3, 6], [5, 3, 9], [6, 1, 12], [7, 1, 13]] as const) {
+      for (const [l, n, o] of [[2, 3, 0], [3, 3, 3], [4, 3, 6], [5, 3, 9], [6, 1, 12], [7, 1, 13], [8, 4, 14]] as const) {
         gl.enableVertexAttribArray(l);
         gl.vertexAttribPointer(l, n, gl.FLOAT, false, N * 4, o * 4);
         gl.vertexAttribDivisor(l, 1);

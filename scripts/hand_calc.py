@@ -241,12 +241,13 @@ def shares(columns: list[tuple[float, float]], width: float, height: float, stri
     return out
 
 
-# 見本の柱。1階は、せい 240 と 180 の胴差の下まで。角ではせいの小さい 180 で測る。2階は、せい 180 の軒桁と小屋梁の下まで
+# 見本の柱。1階は、せい 240 と 180 の胴差の下まで。角の通し柱は、X方向をせい 240、Y方向を 180 の胴差の下までで測る。2階は、せい 180 の軒桁と小屋梁の下まで
 LENGTHS = ((2800 - 240, 2800 - 180), (2700 - 180,))
 v = actual(**SAMPLE, floor2=S * (FLOOR + FRAME_LIVE))
 column("見本の柱", (v["Σw1 kN"] / S * 1000, v["Σw2 kN"] / S * 1000), LENGTHS)
 wd = v["Σw1 kN"] / S * 1000
-print("円の柱 1階 l=2620: 負担できる床面積 m²", {d: round_capacity(d, 2620, 17.7) / wd for d in (103, 104, 120)})
+for l in (2560, 2620):
+    print(f"円の柱 1階 l={l}: 負担できる床面積 m²", {d: round_capacity(d, l, 17.7) / wd for d in (102, 103, 104, 120)})
 print("長方形の柱 1階 l=2560: 90×130 の X方向と Y方向の負担できる床面積 m²", [capacity(d, 2560, 17.7) * 90 * 130 / d**2 / wd for d in (90, 130)])
 v = rectangle(S, S)  # 積載だけを架構用に替える
 column("見本の柱、長方形と仮定", ((v["Σw1 kN"] / S - LIVE + FRAME_LIVE) * 1000, v["Σw2 kN"] / S * 1000), LENGTHS)

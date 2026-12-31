@@ -2,6 +2,7 @@
 
 use crate::envelope::normal;
 use crate::finish::finished;
+use crate::trim::EndCut;
 use crate::wall::{Layer, Placement, Role};
 use crate::*;
 
@@ -46,6 +47,8 @@ pub struct Bar {
     pub up: Vec3,
     /// 線材の断面。`width` と `depth` は、これを囲む長方形になる。壁の部品は長方形だけなので None
     pub section: Option<Section>,
+    /// start と end の端を切る面。どちらも材軸に直交する面で終わる端は空
+    pub cuts: [Vec<EndCut>; 2],
 }
 
 pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -77,12 +80,6 @@ fn beams_at(b: &Building, z: Mm) -> impl Iterator<Item = &Member> {
         Alignment::Center => m.from.height.z + Mm(m.size()[1].0 / 2.0),
     };
     b.members.iter().filter(move |m| m.is_horizontal() && (top(m).0 - z.0).abs() <= b.eps)
-}
-
-/// 高さ `z` に天端をそろえて、柱の上に載る横架材のせい。なければ 0。
-pub(crate) fn beam_depth_over(b: &Building, z: Mm, p: Point) -> f64 {
-    let over = beams_at(b, z).filter(|m| on_segment(p, m.from.at, m.to.at, b.eps));
-    over.map(|g| g.size()[1].0).fold(0.0, f64::max)
 }
 
 /// 壁の上に載る横架材のせい。`along` は両端の柱の壁に沿う方向の寸法、`across` は直交する方向の寸法。
@@ -223,25 +220,10 @@ pub(crate) fn is_too_low(spec: &WallSpec, at: &Placement) -> bool {
 /// 床以外の部材の立体
 pub fn bars(b: &Building) -> Vec<Bar> {
     let mut out = Vec::new();
-    for m in &b.members {
+    for (m, trimmed) in b.members.iter().zip(&b.trimmed) {
         let item = format!("members.{}", m.id);
-        let point = |e: End| [e.at.x.0, e.at.y.0, e.height.z.0];
-        let [low, high] = m.low_high();
         let [width, depth] = m.size().map(|v| v.0);
-        // 横架材は書かれた向きのまま、ほかは低い方から描く
-        let (mut start, mut end) = (point(low), point(high));
-        let up = if m.is_vertical() {
-            // 上端に天端のそろう横架材があれば、その下で止める
-            end[2] -= beam_depth_over(b, high.height.z, high.at);
-            [0.0, 1.0, 0.0]
-        } else {
-            // 材軸を含む鉛直面の中で、材軸に直交する上向き
-            let axis = unit(sub(end, start));
-            unit(add(Z, axis, -axis[2]))
-        };
-        if m.alignment == Alignment::Top {
-            [start, end] = [start, end].map(|p| add(p, up, -depth / 2.0));
-        }
+        let [start, end] = trimmed.ends;
         out.push(Bar {
             place: b.place(&item),
             item,
@@ -254,13 +236,14 @@ pub fn bars(b: &Building) -> Vec<Bar> {
             },
             part: 0,
             name: m.role.label(),
-            storey: b.storey_of(low.height),
+            storey: b.storey_of(m.low_high()[0].height),
             start,
             end,
             width,
             depth,
-            up,
+            up: trimmed.up,
             section: Some(m.section.clone()),
+            cuts: trimmed.cuts.clone(),
         });
     }
     for w in &b.walls {
@@ -296,6 +279,7 @@ pub fn bars(b: &Building) -> Vec<Bar> {
                 depth: solid.depth,
                 up,
                 section: None,
+                cuts: [Vec::new(), Vec::new()],
             });
         }
     }

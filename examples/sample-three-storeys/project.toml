@@ -117,24 +117,24 @@ M36 = { role = "柱", from = ["X1", "Y3", "3F梁"], to = ["X1", "Y3", "RFL"], se
 M37 = { role = "柱", from = ["X3", "Y2", "3F梁"], to = ["X3", "Y2", "RFL"], section = "120x120" }
 M38 = { role = "柱", from = ["X3", "Y4", "3F梁"], to = ["X3", "Y4", "RFL"], section = "120x120" }
 M39 = { role = "柱", from = ["X3", "Y3", "3F梁"], to = ["X3", "Y3", "RFL"], section = "120x120" }
-M40 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X5", "Y1", "1F土台"], alignment = "top", section = "120x120" }
+M40 = { role = "土台", from = { at = ["X1", "Y1", "1F土台"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y1", "1F土台"], offset = [60, 0, 0] }, alignment = "top", section = "120x120" }
 M41 = { role = "土台", from = ["X5", "Y1", "1F土台"], to = ["X5", "Y5", "1F土台"], alignment = "top", section = "120x120" }
-M42 = { role = "土台", from = ["X1", "Y5", "1F土台"], to = ["X5", "Y5", "1F土台"], alignment = "top", section = "120x120" }
+M42 = { role = "土台", from = { at = ["X1", "Y5", "1F土台"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y5", "1F土台"], offset = [60, 0, 0] }, alignment = "top", section = "120x120" }
 M43 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X1", "Y5", "1F土台"], alignment = "top", section = "120x120" }
-M44 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y1", "2F梁"], alignment = "top", section = "120x240" }
+M44 = { role = "胴差", from = { at = ["X1", "Y1", "2F梁"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y1", "2F梁"], offset = [60, 0, 0] }, alignment = "top", section = "120x240" }
 M45 = { role = "胴差", from = ["X5", "Y1", "2F梁"], to = ["X5", "Y5", "2F梁"], alignment = "top", section = "120x240" }
-M46 = { role = "胴差", from = ["X1", "Y5", "2F梁"], to = ["X5", "Y5", "2F梁"], alignment = "top", section = "120x240" }
+M46 = { role = "胴差", from = { at = ["X1", "Y5", "2F梁"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y5", "2F梁"], offset = [60, 0, 0] }, alignment = "top", section = "120x240" }
 M47 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X1", "Y5", "2F梁"], alignment = "top", section = "120x240" }
-M48 = { role = "胴差", from = ["X1", "Y1", "3F梁"], to = ["X4", "Y1", "3F梁"], alignment = "top", section = "120x240" }
+M48 = { role = "胴差", from = { at = ["X1", "Y1", "3F梁"], offset = [-60, 0, 0] }, to = { at = ["X4", "Y1", "3F梁"], offset = [60, 0, 0] }, alignment = "top", section = "120x240" }
 M49 = { role = "胴差", from = ["X4", "Y1", "3F梁"], to = ["X4", "Y5", "3F梁"], alignment = "top", section = "120x240" }
-M50 = { role = "胴差", from = ["X1", "Y5", "3F梁"], to = ["X4", "Y5", "3F梁"], alignment = "top", section = "120x240" }
+M50 = { role = "胴差", from = { at = ["X1", "Y5", "3F梁"], offset = [-60, 0, 0] }, to = { at = ["X4", "Y5", "3F梁"], offset = [60, 0, 0] }, alignment = "top", section = "120x240" }
 M51 = { role = "胴差", from = ["X1", "Y1", "3F梁"], to = ["X1", "Y5", "3F梁"], alignment = "top", section = "120x240" }
 M52 = { role = "床大梁", from = ["X4", "Y1", "2F梁"], to = ["X4", "Y5", "2F梁"], alignment = "top", section = "120x270" }
 M53 = { role = "床大梁", from = ["X3", "Y1", "2F梁"], to = ["X3", "Y5", "2F梁"], alignment = "top", section = "120x270" }
 M54 = { role = "床大梁", from = ["X3", "Y1", "3F梁"], to = ["X3", "Y5", "3F梁"], alignment = "top", section = "120x270" }
-M55 = { role = "軒桁", from = ["X1", "Y1", "RFL"], to = ["X3", "Y1", "RFL"], alignment = "top", section = "120x180" }
+M55 = { role = "軒桁", from = { at = ["X1", "Y1", "RFL"], offset = [-60, 0, 0] }, to = { at = ["X3", "Y1", "RFL"], offset = [60, 0, 0] }, alignment = "top", section = "120x180" }
 M56 = { role = "軒桁", from = ["X3", "Y1", "RFL"], to = ["X3", "Y5", "RFL"], alignment = "top", section = "120x180" }
-M57 = { role = "軒桁", from = ["X1", "Y5", "RFL"], to = ["X3", "Y5", "RFL"], alignment = "top", section = "120x180" }
+M57 = { role = "軒桁", from = { at = ["X1", "Y5", "RFL"], offset = [-60, 0, 0] }, to = { at = ["X3", "Y5", "RFL"], offset = [60, 0, 0] }, alignment = "top", section = "120x180" }
 M58 = { role = "軒桁", from = ["X1", "Y1", "RFL"], to = ["X1", "Y5", "RFL"], alignment = "top", section = "120x180" }
 
 # 耐力壁。side は面材を張る側
