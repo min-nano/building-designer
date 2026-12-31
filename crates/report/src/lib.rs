@@ -1849,7 +1849,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
             assert!(
                 !s.contains("縦横")
                     && !before.contains("140 mm")
-                    && before.contains("179 mm 以上の厚さ")
+                    && before.contains("159 mm 以上の厚さ")
                     && before.contains("130 mm 以上の厚さ")
             );
         }

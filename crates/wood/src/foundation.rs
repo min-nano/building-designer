@@ -267,14 +267,15 @@ fn check(kind: FoundationKind, capacity: KnPerM2, storeys: usize) -> Result<Foun
     // D10 の 180 度フックの外側の幅。折曲げ内法直径 3d 以上で、d は呼び名の 10 mm
     let hook = 3.0 * 10.0 + 2.0 * tie_diameter.0;
     assumptions.push(format!(
-        "断面図のフックは、位置と向きを示す記号として小さく描いています。実際の曲げは、折曲げ内法直径 3d 以上(D10 で 30 mm 以上、公共建築工事標準仕様書 令和7年版 表5.3.1)を見込んでください。立上り部分の両面に {stem_cover} mm のかぶりを取り、縦筋の 180 度フックを断面と平行に納めるには、{} mm 以上の厚さが要ります。",
+        "断面図のフックは、折曲げ内法直径 3d(D10 で 30 mm、公共建築工事標準仕様書 令和7年版 表5.3.1)のものを、断面に対して斜めに倒した形で描いています。立上り部分の厚さが {stem_thickness} mm で、両面に {stem_cover} mm のかぶりを取るときは、縦筋のフックを斜めに配置してください(断面と平行に納めるには {} mm 以上の厚さが要ります)。",
         crate::ceil_text(2.0 * stem_cover + hook, 0)
     ));
     if strip {
-        // 縦筋を曲げた先の上に、180 度に折り返した底盤主筋(中に底盤端部配力筋)が載る
-        let needed = 2.0 * base_cover + tie_diameter.0 + hook;
+        // 縦筋を曲げた先の上に、180 度に折り返した底盤主筋(中に底盤端部配力筋)が載る。フックを斜めに倒しても、
+        // 4段の太さより薄くはならない
+        let needed = 2.0 * base_cover + 4.0 * tie_diameter.0;
         assumptions.push(format!(
-            "布基礎の底盤の上面にも {base_cover} mm のかぶりを取るときは、図のように縦筋を底盤主筋の下で曲げ、底盤主筋を 180 度に折り返すと {} mm 以上の厚さが要り、告示の下限の {base_thickness} mm では納まりません。底盤の厚さは、かぶりが取れるように決めてください。",
+            "布基礎の底盤の上面にも {base_cover} mm のかぶりを取るときは、図のように縦筋を底盤主筋の下で曲げ、底盤主筋を 180 度に折り返すと、フックを斜めに倒しても {} mm 以上の厚さが要り、告示の下限の {base_thickness} mm では納まりません。底盤の厚さは、かぶりが取れるように決めてください。",
             crate::ceil_text(needed, 0)
         ));
     } else {
