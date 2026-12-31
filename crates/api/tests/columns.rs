@@ -33,6 +33,12 @@ fn load(c: &Columns, storey: usize) -> f64 {
     c.steps.iter().find(|s| s.id == format!("load-{storey}")).unwrap().value
 }
 
+/// X方向とY方向の、横架材の間の距離 mm
+fn lengths(c: &Columns, storey: usize, id: &str, expected: [f64; 2]) {
+    let got = find(c, storey, id).checks.each_ref().map(|k| k.length.0);
+    assert!(got.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-6), "{id}: {got:?} と {expected:?}");
+}
+
 fn near(a: f64, b: f64, tolerance: f64) {
     assert!((a - b).abs() < tolerance * b.abs(), "{a} と {b}");
 }
@@ -41,8 +47,9 @@ fn near(a: f64, b: f64, tolerance: f64) {
 fn sample_matches_hand_calculation() {
     let actual = [6745.912768243261, 2584.539141869634];
     let rectangle = [4494.857142857143, 1563.4285714285718];
-    // 1階の柱はせい 240 の胴差の下まで、角の通し柱はせい 180 の胴差の下まで。2階はせい 180 の下まで
-    let places = [(1, "C5", 2560.0), (1, "C1", 2620.0), (2, "C1", 2520.0)];
+    // 1階の管柱はせい 240 の胴差の下まで。角の通し柱は、X方向がせい 240、Y方向がせい 180 の胴差の下まで。
+    // 2階はせい 180 の下まで
+    let places = [(1, "C5", 0, 2560.0), (1, "C1", 1, 2620.0), (2, "C1", 0, 2520.0)];
     for (method, aggregation, loads, expected) in [
         (FORMULA, "actual", actual, [128.41024893963802, 128.6724569791883, 91.11624233812172]),
         (BUCKLING, "actual", actual, [7.771822428145544, 7.531868924693539, 20.702790767946126]),
@@ -55,16 +62,19 @@ fn sample_matches_hand_calculation() {
         for (i, wd) in loads.into_iter().enumerate() {
             near(load(&c, i + 1), wd, 1e-9);
         }
-        for ((storey, id, l), value) in places.into_iter().zip(expected) {
+        lengths(&c, 1, "C1", [2560.0, 2620.0]);
+        lengths(&c, 1, "C5", [2560.0; 2]);
+        for ((storey, id, d, l), value) in places.into_iter().zip(expected) {
             let x = find(&c, storey, id);
-            near(x.length.0, l, 1e-12);
+            let k = &x.checks[d];
+            near(k.length.0, l, 1e-12);
             // 算定式では必要な小径、理論式では負担できる床面積
             assert_eq!(
-                (x.required.is_some(), x.load_area.is_some()),
+                (k.required.is_some(), x.load_area.is_some()),
                 (method == FORMULA, method == BUCKLING)
             );
-            near(x.required.map(|v| v.0).or(x.checks[0].allowable.map(|v| v.0)).unwrap(), value, 1e-9);
-            near(x.checks[0].slenderness, 12f64.sqrt() * l / 120.0, 1e-12);
+            near(k.required.map(|v| v.0).or(k.allowable.map(|v| v.0)).unwrap(), value, 1e-9);
+            near(k.slenderness, 12f64.sqrt() * l / 120.0, 1e-12);
         }
         assert_eq!(c.storeys.each_ref().map(Vec::len), [11, 11]);
         // 小さい建物は床面積あたりの外壁が重く、実荷重と告示の算定式では 120 角で足りない
@@ -195,12 +205,16 @@ fn a_round_column_is_weaker_than_its_square() {
         *t = t.replace(&row, &brace.replace(&format!(", side = \"{side}\""), ""));
     }
     let given = change(f.clone(), NEAREST, "load_area = 2.4");
-    for (diameter, area, ok) in [(103, 2.3229584693682517, false), (104, 2.4144927394348397, true)] {
+    for (diameter, area, ok) in [
+        (102, [2.3400001521566525, 2.234051773960409], [false, false]),
+        (103, [2.451554969977021, 2.3229584693682517], [true, false]),
+        (104, [2.57751404333044, 2.4144927394348397], [true, true]),
+    ] {
         let c = columns_of_c1(&round(given.clone(), diameter));
-        for k in c.checks {
+        for ((k, l), (area, ok)) in c.checks.iter().zip([2560.0, 2620.0]).zip(area.into_iter().zip(ok)) {
             near(k.size.0, f64::from(diameter), 1e-12);
             near(k.allowable.unwrap().0, area, 1e-9);
-            near(k.slenderness, 4.0 * 2620.0 / f64::from(diameter), 1e-12);
+            near(k.slenderness, 4.0 * l / f64::from(diameter), 1e-12);
             assert!(k.is_enough == Some(ok) && k.is_stocky && k.ok == ok, "{diameter}");
         }
     }
@@ -211,7 +225,9 @@ fn a_round_column_is_weaker_than_its_square() {
     let f = change(f, BUCKLING, FORMULA);
     for (diameter, ok) in [(128, false), (129, true)] {
         let c = columns_of_c1(&round(f.clone(), diameter));
-        near(c.required.unwrap().0, 128.6724569791883, 1e-9);
+        for (k, required) in c.checks.iter().zip([128.41024893963802, 128.6724569791883]) {
+            near(k.required.unwrap().0, required, 1e-9);
+        }
         assert!(c.checks.iter().all(|k| k.ok == ok), "{diameter}");
     }
 }
@@ -222,13 +238,13 @@ fn columns_of_c1(c: &Columns) -> ColumnCheck {
 
 #[test]
 fn slenderness_is_checked_even_behind_a_board() {
-    // 60 角は √12×2620/60 = 151.3 で、両方向に面材があっても足りない
-    let c = columns(&resized(sample(), r#"to = ["X1", "Y1", "RFL"]"#, &rectangle(60, 120)));
+    // Y方向の寸法 60 は √12×2620/60 = 151.3 で、両方向に面材があっても足りない
+    let c = columns(&resized(sample(), r#"to = ["X1", "Y1", "RFL"]"#, &rectangle(120, 60)));
     let x = find(&c, 1, "C1");
     assert!(
-        x.checks.iter().all(|k| k.is_enough.is_none()) && !x.checks[0].ok && x.checks[1].ok && !x.ok && !c.ok
+        x.checks.iter().all(|k| k.is_enough.is_none()) && x.checks[0].ok && !x.checks[1].ok && !x.ok && !c.ok
     );
-    assert_eq!(x.checks.each_ref().map(|k| k.is_stocky), [false, true]);
+    assert_eq!(x.checks.each_ref().map(|k| k.is_stocky), [true, false]);
     // 2階は √12×2520/60 = 145.5
     assert!(find(&c, 2, "C1").ok);
 }
@@ -290,8 +306,9 @@ fn columns_without_a_beam_are_not_guessed() {
         "from = [\"X1\", \"Y1\", \"2F梁\"], to = [\"X5\", \"Y1\", \"2F梁\"], alignment",
         "from = [\"X2\", \"Y1\", \"2F梁\"], to = [\"X5\", \"Y1\", \"2F梁\"], alignment",
     );
-    // 直交する胴差が残っていれば、それで支える
+    // 直交する胴差が残っていれば、どちらの向きもそれで支える
     assert!(columns(&f).undecided.is_empty());
+    lengths(&columns(&f), 1, "C1", [2620.0; 2]);
     let f = change(
         f,
         "from = [\"X1\", \"Y1\", \"2F梁\"], to = [\"X1\", \"Y5\", \"2F梁\"], alignment",
@@ -306,7 +323,7 @@ fn columns_without_a_beam_are_not_guessed() {
     // 土台のない1階の柱は、柱の下端から測る
     let c = columns(&edited_out(sample(), "D"));
     assert!(c.undecided.is_empty());
-    near(find(&c, 1, "C1").length.0, 2620.0, 1e-12);
+    lengths(&c, 1, "C1", [2560.0, 2620.0]);
 }
 
 #[test]
@@ -395,11 +412,13 @@ fn beams_moved_off_the_level_are_measured() {
     };
     let one = lower(sample(), r#"["X1", "Y1", "2F梁"]"#, r#"["X5", "Y1", "2F梁"]"#);
     let both = lower(one.clone(), r#"["X1", "Y1", "2F梁"]"#, r#"["X1", "Y5", "2F梁"]"#);
-    for (f, first) in [(one, 2620.0), (both, 2320.0)] {
+    for (f, [first, second]) in
+        [(one, [[2260.0, 2620.0], [2820.0, 2520.0]]), (both, [[2260.0, 2320.0], [2820.0; 2]])]
+    {
         let c = columns(&f);
         assert!(!c.undecided.iter().any(|u| u.item == "members.C1"), "{:?}", c.undecided);
-        near(find(&c, 1, "C1").length.0, first, 1e-12);
-        near(find(&c, 2, "C1").length.0, 2820.0, 1e-12);
+        lengths(&c, 1, "C1", first);
+        lengths(&c, 2, "C1", second);
     }
 }
 
@@ -416,9 +435,37 @@ fn a_rail_above_the_foot_does_not_shorten_the_column() {
     assert_eq!(t.matches("[0, 0, 900]").count(), 2);
     let c = columns(&f);
     assert!(c.undecided.is_empty(), "{:?}", c.undecided);
-    for (id, length) in [("C1", 2620.0), ("C5", 2560.0)] {
-        near(find(&c, 1, id).length.0, length, 1e-12);
+    for (id, length) in [("C1", [2560.0, 2620.0]), ("C5", [2560.0; 2])] {
+        lengths(&c, 1, id, length);
     }
+}
+
+/// 勝ち負けの決まらない柱は、長さを推し量らない。壁量計算は続ける
+#[test]
+fn an_open_joint_leaves_the_length_unknown() {
+    // 床大梁 G5 の真ん中の柱を、梁の天端より上へ延ばすと、どちらも相手を越える
+    let row = r#"C99 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = { at = ["X3", "Y3", "2F梁"], offset = [0, 0, 100] }, section = "120x120", material = "すぎ無等級" }"#;
+    let c = columns(&change(sample(), "\nC29 = ", &format!("\n{row}\nC29 = ")));
+    // 上へ延びた分だけ2階にもかかるので、階ごとに知らせる
+    assert!(!c.ok && c.undecided.len() == 2, "{:?}", c.undecided);
+    let is_named = |m: &str| m.contains("横架材 G5 との勝ち負けが決まらない");
+    assert!(c.undecided.iter().all(|u| u.item == "members.C99" && is_named(&u.message)));
+    assert_eq!(c.storeys.each_ref().map(Vec::len), [11, 11]);
+}
+
+/// 柱頭で梁に勝つ管柱は、通し柱と同じに、向きごとの梁で測る
+#[test]
+fn a_column_that_wins_its_head_is_measured_in_each_direction() {
+    // 胴差 G1 を X2 で切り、どちらも柱 C5 の芯まで書く
+    let g1 = r#"G1 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X5", "Y1", "2F梁"], alignment = "top", section = "120x240" }"#;
+    let parts = [("G1", "X1", "X2"), ("G9", "X2", "X5")].map(|(id, a, b)| {
+        let row = g1.replace("G1", id).replace("X1", "XA").replace("X5", "XB");
+        row.replace("XA", a).replace("XB", b)
+    });
+    // 直交する、せい 180 の梁も芯まで書く
+    let across = r#"G8 = { role = "床小梁", from = ["X2", "Y1", "2F梁"], to = ["X2", "Y5", "2F梁"], alignment = "top", section = "120x180" }"#;
+    let c = columns(&change(sample(), g1, &format!("{}\n{across}", parts.join("\n"))));
+    lengths(&c, 1, "C5", [2560.0, 2620.0]);
 }
 
 #[test]

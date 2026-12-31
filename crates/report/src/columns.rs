@@ -232,17 +232,25 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
     }
     common.extend(is_split.then_some("区分"));
     common.push("柱の位置");
-    common.extend(["l [mm]", if is_buckling { "Ae [m²]" } else { "de [mm]" }]);
-    let each = ["λ", "判定", if is_buckling { "Aa [m²]" } else { "d [mm]" }, "判定"];
+    // 長さは向きごとに違うことがある
+    let mut each = vec!["l [mm]", "λ", "判定"];
+    if is_buckling {
+        common.push("Ae [m²]");
+        each.extend(["Aa [m²]", "判定"]);
+    } else {
+        each.extend(["de [mm]", "d [mm]", "判定"]);
+    }
     let tall: String = common.iter().map(|t| format!("table.cell(rowspan: 2, {}), ", head(t))).collect();
     let wide: String =
         ["X方向", "Y方向"].map(|t| format!("table.cell(colspan: {}, {}), ", each.len(), head(t))).concat();
     let low: String = each.iter().chain(&each).map(|t| head(t).replace(" \\ ", " ") + ", ").collect();
     let table = format!(
-        "#block(sticky: true)[*{}階*]\n#[#set text(size: 8pt)\n#merged-table(\"columns-{}\", (..(auto,) * {}, ..(auto, 1fr) * 4),",
+        "#block(sticky: true)[*{}階*]\n#[#set text(size: 8pt)\n#set table(inset: (x: 3pt, y: 5pt))\n#merged-table(\"columns-{}\", (..(auto,) * {}, ..({}) * 2),",
         storey + 1,
         storey + 1,
-        common.len()
+        common.len(),
+        // 判定の欄を広げる
+        each.iter().map(|t| if *t == "判定" { "1fr" } else { "auto" }).collect::<Vec<_>>().join(", ")
     );
     writeln!(s, "{table}")?;
     writeln!(s, "table.header({tall}{wide}{low}),")?;
@@ -252,12 +260,12 @@ fn table(s: &mut String, checks: &[ColumnCheck], storey: usize) -> Result {
         keys.extend(c.material.iter().flat_map(|(name, v)| [text(name), text(&number(v.0))]));
         keys.extend(c.is_outer.map(|v| text(if v { "外周" } else { "内部" })));
         let mut row = vec![format!("#{}", text(&c.at.join(" ")))];
-        row.push(number(c.length.0));
-        let demand = c.load_area.map(|v| ceil_text(v.0, 2)).or(c.required.map(|v| ceil_text(v.0, 1)));
-        row.push(format!("*{}*", demand.unwrap_or_default()));
+        row.extend(c.load_area.map(|v| format!("*{}*", ceil_text(v.0, 2))));
         for k in &c.checks {
+            row.push(number(k.length.0));
             row.push(ceil_text(k.slenderness, 1));
             row.push(crate::verdict(k.is_stocky).into());
+            row.extend(k.required.map(|v| format!("*{}*", ceil_text(v.0, 1))));
             // 面材の耐力壁が付く向きは、有効細長比だけを確かめる
             row.extend(match k.is_enough {
                 Some(ok) => {

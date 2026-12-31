@@ -22,6 +22,7 @@ pub mod seismic;
 pub mod shape;
 mod source;
 mod storey;
+pub mod trim;
 pub mod units;
 pub mod wall;
 
@@ -126,6 +127,12 @@ pub struct Building {
     /// 同じ長さ、同じ位置とみなす差 mm。入力に出てくるいちばん大きい座標から [`round_off`] で決める
     #[serde(skip)]
     pub eps: f64,
+    /// 線材の、勝ち負けで切ったあとの形。`members` と同じ順
+    #[serde(skip)]
+    pub trimmed: Vec<trim::Trimmed>,
+    /// 線材の勝ち負けについての注意
+    #[serde(skip)]
+    pub trim_notes: Vec<trim::Note>,
 }
 
 #[derive(Debug, Clone, Serialize)]

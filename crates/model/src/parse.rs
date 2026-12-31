@@ -8,7 +8,8 @@ use crate::envelope::{Face, FaceRole};
 use crate::geometry::{edges, on_segment};
 use crate::position::Frame;
 use crate::section::Sections;
-use crate::shape::{beam_depth_over, is_too_low, placement};
+use crate::shape::{dot, is_too_low, placement, sub, unit};
+use crate::trim::{tolerance, trim};
 use crate::units::{KnPerM2, Meter, Mm};
 use crate::wall::{Layer, SpecInput, WallType};
 use crate::*;
@@ -201,8 +202,11 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         report: report?,
         places,
         eps: 0.0,
+        trimmed: Vec::new(),
+        trim_notes: Vec::new(),
     };
     b.eps = round_off([b.farthest()]);
+    (b.trimmed, b.trim_notes) = trim(&b);
     check_floors(&b, docs);
     check_members(&b, docs);
     // 柱の書き間違い1件が、壁の誤りとして何件も出るのを防ぐ
@@ -739,16 +743,12 @@ fn check_floors(b: &Building, docs: &Docs) {
 }
 
 fn check_members(b: &Building, docs: &Docs) {
-    for (i, m) in b.members.iter().enumerate() {
-        let [low, high] = m.low_high();
-        let length = high.height.z.0 - low.height.z.0;
-        // 柱は、上に載る横架材の下で止める。長さが残らなければ形にできない
-        let beam = if m.is_vertical() { beam_depth_over(b, high.height.z, high.at) } else { 0.0 };
-        if m.is_vertical() && length - beam <= b.eps {
-            let message = format!(
-                "下端から上端までの {length} mm が、上に載る横架材のせい {beam} mm 以下なので、横架材の下に部材が残りません。from と to の高さか、横架材の断面を確かめてください"
-            );
-            error_on(b, docs, format!("members.{}", m.id), message);
+    for (i, (m, t)) in b.members.iter().zip(&b.trimmed).enumerate() {
+        // 両端で勝った材に切られて、長さが残らなければ形にできない
+        let [low, high] = m.low_high().map(|e| [e.at.x.0, e.at.y.0, e.height.z.0]);
+        if dot(sub(t.ends[1], t.ends[0]), unit(sub(high, low))) <= tolerance(b) {
+            let message = "端の取り付く材の面で切ると、部材が残りません。from と to の位置か、取り付く材の断面を確かめてください";
+            error_on(b, docs, format!("members.{}", m.id), message.into());
         }
         let same = |o: &&Member| {
             let ends = |p: End, q: End| p.at.same(q.at, b.eps) && p.height.same(q.height.z, b.eps);

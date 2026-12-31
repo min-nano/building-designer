@@ -326,10 +326,11 @@ function columnTables(c: Columns, open: Set<string>): Node[] {
     ...c.steps.map((s) => stepDetails(s, `column-${s.id}`, open)),
     ...c.rules.map((r) => el('p', {}, `${r.symbol} = ${r.formula}`, el('br'), el('span', { className: 'src' }, `根拠: ${r.source.title}`))),
     ...(c.rules.length === 0 ? [] : [el('p', {}, '「—」は、面材の耐力壁がその向きに付くので、小径の検討を要しない向きです。有効細長比は、どの向きでも確かめます。' + (c.storeys.flat().some((x) => x.is_outer === false) ? '(内部)は、外壁に面しない柱です。外壁の重さを除いた荷重 Wni で確かめます。' : ''))]),
-    ...[1, 0].flatMap((i) => (c.storeys[i]!.length ? [table([`${i + 1}階の柱`, '位置', 'l [mm]', c.method === 'formula' ? '必要な小径 [mm]' : '負担する床面積 [m²]', '断面', '方向', '有効細長比', '判定', c.method === 'formula' ? '柱の小径 [mm]' : '負担できる床面積 [m²]', '判定'],
+    ...[1, 0].flatMap((i) => (c.storeys[i]!.length ? [table([`${i + 1}階の柱`, '位置', '断面', '方向', 'l [mm]', '有効細長比', '判定', ...(c.method === 'formula' ? ['必要な小径 [mm]', '柱の小径 [mm]'] : ['負担する床面積 [m²]', '負担できる床面積 [m²]']), '判定'],
       c.storeys[i]!.flatMap((x) => x.checks.map((k) => [
-        x.column, x.at.join(' ') + (x.is_outer === false ? '(内部)' : ''), down(x.length), x.required === null ? areaUp(x.load_area!) : up(x.required),
-        x.section.id, k.direction.toUpperCase(), up(k.slenderness), verdict(k.is_stocky),
+        x.column, x.at.join(' ') + (x.is_outer === false ? '(内部)' : ''),
+        x.section.id, k.direction.toUpperCase(), down(k.length), up(k.slenderness), verdict(k.is_stocky),
+        k.required === null ? areaUp(x.load_area!) : up(k.required),
         k.is_enough === null ? '—' : k.allowable === null ? down(k.size) : areaDown(k.allowable), verdict(k.is_enough)]))), el('br')] : [])),
   ];
 }

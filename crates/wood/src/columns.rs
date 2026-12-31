@@ -61,7 +61,7 @@ pub struct Rule {
 
 const FORMULA_RULES: [Rule; 1] = [Rule {
     symbol: "必要な小径 de [mm]",
-    formula: "(0.027 + 22.5·Wdi/l²)·l、l は横架材の間の垂直距離 [mm]",
+    formula: "(0.027 + 22.5·Wdi/l²)·l、l はその方向の、横架材の間の垂直距離 [mm]",
     source: RATIO,
 }];
 const BUCKLING_RULES: [Rule; 2] = [
@@ -83,7 +83,7 @@ const NEAREST_RULE: Rule = Rule {
 };
 const SLENDERNESS_RULE: Rule = Rule {
     symbol: "有効細長比 λ",
-    formula: "l/i ≦ 150。l は横架材の間の垂直距離 [mm]、i は断面二次半径 [mm] で、長方形では d/√12、円では d/4。d は柱のその方向の寸法 [mm]",
+    formula: "l/i ≦ 150。l はその方向の、横架材の間の垂直距離 [mm]、i は断面二次半径 [mm] で、長方形では d/√12、円では d/4。d は柱のその方向の寸法 [mm]",
     source: SLENDERNESS,
 };
 
@@ -93,6 +93,10 @@ pub struct SizeCheck {
     pub direction: Direction,
     /// この方向の柱の寸法。円では直径
     pub size: Mm,
+    /// この方向の、横架材の間の垂直距離
+    pub length: Mm,
+    /// 必要な小径。告示の算定式だけで求める。有効細長比による分は含まない
+    pub required: Option<Mm>,
     /// 有効細長比
     pub slenderness: f64,
     /// 有効細長比が上限以下か。面材の耐力壁によらず確かめる
@@ -115,12 +119,8 @@ pub struct ColumnCheck {
     pub position: Point,
     /// 断面の名前と形
     pub section: Section,
-    /// 横架材の間の垂直距離
-    pub length: Mm,
     /// 木材の名前と基準強度。座屈の理論式だけで使う
     pub material: Option<(String, NPerMm2)>,
-    /// 必要な小径。告示の算定式だけで求める。有効細長比による分は含まない
-    pub required: Option<Mm>,
     /// 柱が負担する床面積。座屈の理論式だけで使う
     pub load_area: Option<SquareMeter>,
     /// 外壁に面する柱か。柱ごとに床面積を割り振るときだけ分ける
@@ -174,21 +174,35 @@ fn allowable_area(wd: f64, section: f64, strength: f64, slenderness: f64) -> f64
     1.1 / 3.0 * reduction * strength * section / wd
 }
 
-/// 層の横架材のうち、柱の芯が幅の中に入るものの、[下端, 天端] の高さ mm。
+/// 柱の芯が幅の中に入る横架材
+struct Beam {
+    /// `Building::members` の番号
+    index: usize,
+    /// 下端と天端の高さ mm
+    low: f64,
+    top: f64,
+    /// X方向とY方向に延びるか。斜めなら両方
+    runs: [bool; 2],
+}
+
+/// 層の横架材のうち、柱の芯が幅の中に入るもの。
 /// 層のレベルを基準に書いた横架材は、レベルからずらしてあっても、その層のものとする
-fn beams_at(b: &Building, layer: usize, p: Point) -> Vec<[f64; 2]> {
+fn beams_at(b: &Building, layer: usize, p: Point) -> Vec<Beam> {
     let [low, high] = b.layer_range(layer);
     let FloorLayer { levels, floor_level, .. } = &b.layers[layer];
     let is_based = |level| levels.contains(&level) || floor_level.is_some_and(|f| f.level == level);
-    let beams = b.members.iter().filter(|m| matches!(m.role, MemberRole::Beam(_)) && m.is_horizontal());
-    let range = |m: &Member| {
+    let beams = b.members.iter().enumerate();
+    let beams = beams.filter(|(_, m)| matches!(m.role, MemberRole::Beam(_)) && m.is_horizontal());
+    let beam = |(index, m): (usize, &Member)| {
         let [width, depth] = m.size().map(|v| v.0);
         let top = m.from.height.z.0 + if m.alignment == Alignment::Center { depth / 2.0 } else { 0.0 };
         let is_within = low.0 - b.eps < top && top < high.0 + b.eps;
         let is_here = is_within || is_based(m.from.height.level);
-        (is_here && is_on(m, p, width / 2.0, b.eps)).then_some([top - depth, top])
+        let (from, to) = (m.from.at, m.to.at);
+        let runs = [to.x.0 - from.x.0, to.y.0 - from.y.0].map(|d| d.abs() > b.eps);
+        (is_here && is_on(m, p, width / 2.0, b.eps)).then_some(Beam { index, low: top - depth, top, runs })
     };
-    beams.filter_map(range).collect()
+    beams.filter_map(beam).collect()
 }
 
 /// 点が、水平な部材の芯から `half` までの範囲にあるか
@@ -201,15 +215,43 @@ fn is_on(m: &Member, p: Point, half: f64, eps: f64) -> bool {
     across.abs() < half + eps && -half - eps < along && along < length + half + eps
 }
 
-/// 階の柱の、横架材の間の垂直距離 mm。高さの違う横架材が集まる所では、いちばん長くなる組み合わせ
-fn clear_length(b: &Building, storey: usize, m: &Member) -> Result<f64, String> {
+/// X方向とY方向の、柱を止める高さ。柱の端がそこで終わるなら、その横架材の面がどちらの向きにも止める。
+/// 柱が通り抜けるなら、向きごとに、その向きに延びる横架材が止める。その向きになければ、ほかの向きの横架材で測る。
+/// 高さの違う横架材があれば、`farther` で長くなる方を選ぶ
+fn held_at(
+    beams: &[Beam],
+    ends_at: impl Fn(&Beam) -> bool,
+    height: impl Fn(&Beam) -> f64,
+    farther: fn(f64, f64) -> f64,
+) -> Option<[f64; 2]> {
+    let far =
+        |is_used: &dyn Fn(&Beam) -> bool| beams.iter().filter(|x| is_used(x)).map(&height).reduce(farther);
+    let whole = far(&|_| true)?;
+    let end = far(&ends_at);
+    Some([0, 1].map(|d| end.or_else(|| far(&|x| x.runs[d])).unwrap_or(whole)))
+}
+
+/// 階の柱の、座屈する長さ mm。X方向とY方向の、上下の横架材の面の間の垂直距離
+fn clear_lengths(b: &Building, storey: usize, index: usize) -> Result<[f64; 2], String> {
+    let (m, trimmed) = (&b.members[index], &b.trimmed[index]);
     let [bottom, top] = m.range().map(|v| v.0);
     let [lower, upper] = b.storeys[storey].layers();
     let name = |layer: usize| &b.layers[layer].name;
-    let over = beams_at(b, upper, m.from.at).into_iter().map(|[low, _]| low);
+    let loses = |x: &Beam| trimmed.loses_to.contains(&x.index);
+    let mut over = beams_at(b, upper, m.from.at);
     // 柱が届かない高さの横架材には、支えられていない
-    let over = over.filter(|z| bottom < *z && *z < top + b.eps).reduce(f64::max);
-    let Some(high) = over else {
+    over.retain(|x| bottom < x.low && x.low < top + b.eps);
+    let mut under = beams_at(b, lower, m.from.at);
+    // この階から立つ柱は、柱の下端に掛かる横架材だけが足元になる。途中の高さの横架材(窓台など)では測らない
+    let is_from_here = storey == 0 || b.storey_columns(0).all(|o| o.id != m.id);
+    under.retain(|x| x.top > bottom - b.eps && !(is_from_here && x.low > bottom + b.eps));
+    if let Some(x) = over.iter().chain(&under).find(|x| trimmed.undecided.contains(&x.index)) {
+        return Err(format!(
+            "横架材 {} との勝ち負けが決まらないので、横架材の間の距離を決められません。端を書いた位置を、警告に従って直してください",
+            b.members[x.index].id
+        ));
+    }
+    let Some(high) = held_at(&over, |x| loses(x) || (x.low - top).abs() < b.eps, |x| x.low, f64::max) else {
         return Err(format!(
             "層 {} の高さで、柱を支える横架材が見つからないので、横架材の間の距離を決められません。横架材まで届かない柱や、横架材のない所(吹抜けなど)を通る柱には、まだ対応していません",
             name(upper)
@@ -217,21 +259,15 @@ fn clear_length(b: &Building, storey: usize, m: &Member) -> Result<f64, String> 
     };
     // 土台のない柱脚は、柱の下端から測る
     let [low, _] = b.layer_range(lower);
-    // この階から立つ柱は、柱の下端に掛かる横架材だけが足元になる。途中の高さの横架材(窓台など)では測らない
-    let is_from_here = storey == 0 || b.storey_columns(0).all(|o| o.id != m.id);
-    let under = beams_at(b, lower, m.from.at).into_iter();
-    let under = under.filter(|[low, top]| *top > bottom - b.eps && !(is_from_here && *low > bottom + b.eps));
-    let foot = under
-        .map(|[_, top]| top)
-        .reduce(f64::min)
-        .or_else(|| (bottom > low.0 - b.eps && storey == 0).then_some(bottom));
+    let foot = held_at(&under, |x| loses(x) || (x.top - bottom).abs() < b.eps, |x| x.top, f64::min)
+        .or_else(|| (bottom > low.0 - b.eps && storey == 0).then_some([bottom; 2]));
     let Some(foot) = foot else {
         return Err(format!(
             "層 {} の高さで、柱を支える横架材が見つからないので、横架材の間の距離を決められません。横架材のない所(吹抜けなど)を通る柱には、まだ対応していません",
             name(lower)
         ));
     };
-    Ok(high - foot)
+    Ok([high[0] - foot[0], high[1] - foot[1]])
 }
 
 /// 面材の耐力壁が、階の高さいっぱいに、`direction` の向きで柱に取り付くか
@@ -428,7 +464,8 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
         }
         for m in b.storey_columns(i) {
             let mut stop = |message: String| stop(format!("members.{}", m.id), message);
-            let length = match clear_length(b, i, m) {
+            let Some(index) = b.members.iter().position(|x| x.id == m.id) else { continue };
+            let lengths = match clear_lengths(b, i, index) {
                 Ok(v) => v,
                 Err(message) => {
                     stop(format!("{}階: {message}", i + 1));
@@ -461,8 +498,8 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
             let is_inner = held.is_some_and(|(_, is_outer)| is_outer == Some(false));
             let wd = if is_inner { unit.inner } else { unit.outer };
             let shape = m.section.shape;
-            let required = load_area.is_none().then(|| by_formula(wd, length));
-            let check = |direction, size: Mm, radius: f64| {
+            let check = |direction, size: Mm, radius: f64, length: f64| {
+                let required = load_area.is_none().then(|| by_formula(wd, length));
                 let slenderness = length / radius;
                 let allowable = material.filter(|_| held.is_some()).map(|x| {
                     SquareMeter(allowable_area(wd, shape.area(), x.compressive_strength.0, slenderness))
@@ -473,18 +510,27 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
                 let is_stocky = slenderness <= MAX_SLENDERNESS * (1.0 + TOLERANCE);
                 let is_enough = (!is_braced(b, i, m.from.at, direction)).then_some(is_thick && is_strong);
                 let ok = is_stocky && is_enough != Some(false);
-                SizeCheck { direction, size, slenderness, is_stocky, allowable, is_enough, ok }
+                SizeCheck {
+                    direction,
+                    size,
+                    length: Mm(length),
+                    required: required.map(Mm),
+                    slenderness,
+                    is_stocky,
+                    allowable,
+                    is_enough,
+                    ok,
+                }
             };
             let ([width, depth], [x, y]) = (m.size(), shape.radii_of_gyration());
-            let checks = [check(Direction::X, width, x), check(Direction::Y, depth, y)];
+            let checks =
+                [check(Direction::X, width, x, lengths[0]), check(Direction::Y, depth, y, lengths[1])];
             out.push(ColumnCheck {
                 column: m.id.clone(),
                 at: position_name(b, m.from.at),
                 position: m.from.at,
                 section: m.section.clone(),
-                length: Mm(length),
                 material: material.filter(|_| held.is_some()).map(|x| (x.id.clone(), x.compressive_strength)),
-                required: required.map(Mm),
                 load_area: held.map(|(area, _)| area),
                 is_outer: held.and_then(|(_, is_outer)| is_outer),
                 ok: checks.iter().all(|c| c.ok),
@@ -531,7 +577,7 @@ pub(crate) fn columns(b: &Building, loads: &[SurfaceLoad]) -> Option<Columns> {
 fn assumptions(b: &Building, load_area: Option<LoadArea>, storeys: &[Vec<ColumnCheck>; 2]) -> Vec<String> {
     let mut v = vec![
         "柱の小径は、固定荷重と架構用の積載による長期の荷重だけで確かめています。積雪荷重は、令和6年の改正に関する国の資料のとおり、含めていません。架構用の積載が、施行令第85条の表で大ばり、柱、基礎の計算に使う値かどうかは、設計者が確かめてください。".to_string(),
-        "柱の小径に使う長さは、下の横架材の天端から、上の横架材の下端までの距離です。天端やせいの違う横架材が集まる所では、いちばん長くなる組み合わせで測り、向きによらず両方向に使っています。複数の横架材が集まる所の扱いは独自の解釈です。".into(),
+        "柱の小径に使う長さは、下の横架材の天端から、上の横架材の下端までの距離です。横架材に切られて終わる柱は、切った面の間の距離を両方向に使います。横架材の高さで切れずに通る柱(通し柱など)は、向きごとに、その向きに延びる横架材の間で測ります。その向きに横架材がなければ、ほかの向きの横架材で測ります。高さやせいの違う横架材があれば、長くなる方を使います。この測り方は独自の解釈です。".into(),
         "柱の小径について、柱の切り欠き(施行令第43条第4項)、2階建ての隅柱を通し柱とすること(同第5項)、柱の下の横架材のめり込みは確かめていません。".into(),
     ];
     if storeys.iter().flatten().flat_map(|c| &c.checks).any(|c| c.is_enough.is_none()) {

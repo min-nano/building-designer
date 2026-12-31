@@ -117,7 +117,7 @@ fn points_at_the_wrong_line() {
         ("roof.toml", r#"R1 = { role = "軒桁""#, r#"R1 = { role = "けた""#, "どれか"),
         (
             "roof.toml",
-            r#"R1 = { role = "軒桁", from = ["X1", "Y1", "RFL"]"#,
+            r#"R1 = { role = "軒桁", from = { at = ["X1", "Y1", "RFL"], offset = [-60, 0, 0] }"#,
             r#"R1 = { role = "軒桁", from = ["X1", "Y1"]"#,
             "offset = [455, 0, 0]",
         ),
