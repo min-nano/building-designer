@@ -205,6 +205,53 @@ try {
   assert.match(await page.inputValue('#text'), /\}\n\n[^\n]*\n\[report\]\npaper = "A3"\n/);
   await page.fill('#text', start);
 
+  // 基礎の種類と地耐力を選ぶと、入力の1項目だけが変わり、仕様の表も変わる
+  const base = () => page.textContent('#foundation-items');
+  assert.deepEqual([await page.inputValue('#foundation'), await page.inputValue('#capacity')], ['べた基礎', '30']);
+  assert.match(await base(), /縦横に D10以上@300以下/);
+  await page.selectOption('#foundation', '布基礎');
+  await page.fill('#capacity', '50');
+  await page.press('#capacity', 'Enter');
+  assert.equal(await page.inputValue('#text'), start.replace('type = "べた基礎"', 'type = "布基礎"').replace('capacity = 30 ', 'capacity = 50 '));
+  assert.match(await base(), /360 mm以上/);
+  await shot(page, 'foundation');
+  // 凍結深度は書かれていなければ書き足し、次からは値だけを変える
+  assert.equal(await page.inputValue('#frost'), '');
+  for (const [depth, pattern] of [['600', /600 mm以上/], ['100', /240 mm以上、かつ凍結深度 100 mm/], ['0450', /450 mm以上/]]) {
+    await page.fill('#frost', depth);
+    await page.press('#frost', 'Enter');
+    assert.equal((await page.inputValue('#text')).split(`\nfrost_depth = ${Number(depth)}\n`).length, 2);
+    assert.match(await base(), pattern);
+  }
+  // 範囲の外の値は書き込まない
+  for (const wrong of ['3000', '0.6']) {
+    await page.fill('#frost', wrong);
+    await page.press('#frost', 'Enter');
+    assert.match(await page.inputValue('#text'), /\nfrost_depth = 450\n/);
+  }
+  // 消すと、書かれていない状態に戻る
+  await page.fill('#frost', '');
+  await page.press('#frost', 'Enter');
+  assert.doesNotMatch(await page.inputValue('#text'), /frost_depth/);
+  assert.match(await base(), /240 mm以上、かつ凍結深度より深く/);
+  await page.fill('#capacity', '25');
+  await page.press('#capacity', 'Enter');
+  assert.match(await page.textContent('#result'), /布基礎は、この地耐力の地盤に使えません/);
+  // 範囲の外の値は書き込まない
+  await page.fill('#capacity', '0');
+  await page.press('#capacity', 'Enter');
+  assert.match(await page.inputValue('#text'), /capacity = 25 /);
+  // 入力になければ、種類と地耐力の両方を決めたときに書き足す
+  await page.fill('#text', start.replace(/\n[^\n]*\n\[foundation\][^[]*/, '\n').trimEnd());
+  assert.equal(await page.locator('#foundation-items').count(), 0);
+  await page.selectOption('#foundation', '布基礎');
+  assert.doesNotMatch(await page.inputValue('#text'), /\[foundation\]/);
+  await page.fill('#capacity', '70');
+  await page.press('#capacity', 'Enter');
+  assert.match(await page.inputValue('#text'), /\}\n\n[^\n]*\n\[foundation\]\ntype = "布基礎"\nlong_term_bearing_capacity = 70\n$/);
+  assert.match(await base(), /240 mm以上/);
+  await page.fill('#text', start);
+
   // 重さの集計の仕方を選ぶと、入力の1項目だけが変わり、計算し直す
   assert.equal(await page.inputValue('#aggregation'), 'actual');
   await page.selectOption('#aggregation', 'rectangle');
@@ -373,6 +420,13 @@ try {
   assert.doesNotMatch(await page.textContent('#result'), /柱頭・柱脚の接合部\(N値計算法\)/);
   await settle(page);
   await shot(page, 'three-storeys');
+  // 布基礎は2階建てまで。選んで計算が止まっても、べた基礎に戻せる
+  await page.selectOption('#foundation', '布基礎');
+  await page.fill('#capacity', '50');
+  await page.press('#capacity', 'Enter');
+  assert.match(await page.textContent('#result h2'), /計算していません/);
+  await page.selectOption('#foundation', 'べた基礎');
+  assert.match(await page.textContent('#foundation-items'), /底盤補強筋/);
   // 柱の小径は2階建てだけに対応している。理由だけを示し、確かめたことに入れない
   await page.fill('#text', `${await page.inputValue('#text')}\n[column_size]\nmethod = "formula"\n`);
   await page.waitForFunction(() => /足りないか/.test(document.getElementById('columns')?.textContent));

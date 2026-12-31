@@ -6,6 +6,7 @@
 mod balance;
 mod columns;
 mod floor_area;
+mod foundation;
 mod joints;
 mod load_area;
 mod seismic;
@@ -14,6 +15,7 @@ mod wind;
 pub use balance::{BALANCE, Balance, BalanceCheck, BalanceSide, UNCAPPED};
 pub use columns::{ColumnCheck, Columns, Rule, SizeCheck};
 pub use floor_area::{FloorArea, meters};
+pub use foundation::{FoundationCheck, FoundationItem, FoundationSection};
 pub use joints::{Check, ColumnJoint, Connection, End, Joints, METHODS, Method, Side, Term, Undecided};
 pub use load_area::{LoadAreas, LoadCell};
 pub use seismic::{SurfaceLoad, number, storeys_name};
@@ -204,11 +206,13 @@ pub struct WallQuantity {
     pub balance_steps: Vec<Step>,
     /// 柱頭・柱脚の接合部。壁量の判定(`ok`)には入れない
     pub joints: Joints,
+    /// 基礎の仕様。入力に基礎がなければ None
+    pub foundation: Option<FoundationCheck>,
     /// 使った根拠(重複なし)
     pub sources: Vec<Source>,
     /// 計算の前提と、この版が確かめないこと
     pub assumptions: Vec<String>,
-    /// 壁量と壁の配置が、どちらもよいか
+    /// 壁量と壁の配置、基礎の仕様(書いてあれば)が、どれもよいか
     pub ok: bool,
 }
 
@@ -430,6 +434,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         used.push(COMBINATION);
     }
 
+    let foundation = foundation::foundation(b).map_err(|(item, message)| vec![stop(item, message)])?;
     let surface_loads = seismic::surface_loads(b);
     let floor_areas = floor_area::floor_areas(b);
     let (mut steps, seismic) = seismic::required(b, &floor_areas, &surface_loads);
@@ -482,7 +487,9 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             sources.push(s);
         }
     }
-    let ok = judgements.iter().all(|j| j.ok) && balances.iter().all(|x| x.ok);
+    let ok = judgements.iter().all(|j| j.ok)
+        && balances.iter().all(|x| x.ok)
+        && foundation.as_ref().is_none_or(|f| f.ok);
     let placed = |s: &&WallSpec| walls.iter().flatten().any(|w| w.symbol == s.id);
     let specs: Vec<&WallSpec> = b.wall_specs.iter().filter(placed).collect();
     let columns = columns::columns(b, &surface_loads);
@@ -515,6 +522,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         balances,
         balance_steps,
         joints,
+        foundation,
         sources,
         assumptions,
         ok,
@@ -918,6 +926,26 @@ fn check_live(f: &FloorSpace, live: bool, storey: usize, sliver: f64) -> Option<
     }
 }
 
+/// 確かめたことの並びの終わり。接合部と基礎の仕様のうち、確かめたものをつなぐ
+fn last_checked(joints: Option<&str>, foundation: bool) -> String {
+    match (joints, foundation) {
+        (Some(joints), true) => format!("、{joints}と、基礎の仕様"),
+        (Some(joints), false) => format!("と、{joints}"),
+        (None, true) => "と、基礎の仕様".into(),
+        (None, false) => String::new(),
+    }
+}
+
+impl WallQuantity {
+    /// 確かめたことの並び。「…だけです」に続ける
+    pub fn checked(&self) -> String {
+        let sizing =
+            if self.columns.as_ref().is_some_and(Columns::is_supported) { "、柱の小径" } else { "" };
+        let joints = self.joints.unsupported.is_none().then_some("柱頭・柱脚の接合部");
+        format!("壁量、壁の配置{sizing}{}", last_checked(joints, self.foundation.is_some()))
+    }
+}
+
 fn assumptions(
     b: &Building,
     specs: &[&WallSpec],
@@ -927,12 +955,16 @@ fn assumptions(
     columns: Option<&Columns>,
 ) -> Vec<String> {
     let sizing = if columns.is_some_and(Columns::is_supported) { "、柱の小径" } else { "" };
-    let rest = "筋かい端部の接合部、基礎、横架材は、この版では計算していません。";
-    let missing = "柱の小径は、入力に column_size がないので計算していません。";
+    let unsized_columns = if columns.is_some() {
+        ""
+    } else {
+        "柱の小径は、入力に column_size がないので計算していません。"
+    };
+    let two = b.storeys.len() == 2;
+    let rest = last_checked(two.then_some("N値計算法で求めた柱頭・柱脚の接合部"), b.foundation.is_some());
+    let foundation = if b.foundation.is_some() { "基礎の強さ" } else { "基礎" };
     let checked = format!(
-        "確かめたのは壁量、壁の配置(四分割法){sizing}{}だけです。{}{rest}",
-        if b.storeys.len() == 2 { "と、N値計算法で求めた柱頭・柱脚の接合部" } else { "" },
-        if columns.is_some() { "" } else { missing },
+        "確かめたのは壁量、壁の配置(四分割法){sizing}{rest}だけです。{unsized_columns}筋かい端部の接合部、{foundation}、横架材は、この版では計算していません。"
     );
     let mut v: Vec<String> = [
         &checked,

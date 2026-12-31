@@ -1,7 +1,7 @@
 //! 画面・コマンド・AI が共通で呼ぶ入口。結果は JSON にできる型で返す。
 
 pub use bd_ifc::Timestamp;
-pub use bd_model::edit::set_value;
+pub use bd_model::edit::{add_value, remove_value, set_value};
 pub use bd_model::{Building, Diagnostic, Direction, ENTRY, Files, input_hash, load};
 pub use bd_wood::{Stop, WallQuantity, ceil_text, floor_text};
 
@@ -28,6 +28,10 @@ pub struct Analysis {
     pub aggregation_place: Option<bd_model::Place>,
     /// 柱の小径の求め方が書かれた場所。`[column_size]` がなければ None。画面からの編集に使う
     pub column_method_place: Option<bd_model::Place>,
+    /// 基礎の種類と地耐力が書かれた場所。`[foundation]` がなければ None。画面からの編集に使う
+    pub foundation_places: Option<[bd_model::Place; 2]>,
+    /// 凍結深度が書かれた場所
+    pub frost_place: Option<bd_model::Place>,
     /// 面の id と、荷重を選んだ場所。画面からの編集に使う
     pub load_places: BTreeMap<String, LoadPlaces>,
     pub building: Option<Building>,
@@ -57,6 +61,8 @@ pub fn analyze(files: &Files) -> Analysis {
         report_place: None,
         aggregation_place: None,
         column_method_place: None,
+        foundation_places: None,
+        frost_place: None,
         load_places: BTreeMap::new(),
         building: None,
         bars: Vec::new(),
@@ -69,6 +75,8 @@ pub fn analyze(files: &Files) -> Analysis {
             out.report_place = b.report.place.clone();
             out.aggregation_place = Some(b.loads.aggregation_place.clone());
             out.column_method_place = b.column_sizing.as_ref().map(|c| c.method_place.clone());
+            out.foundation_places = b.foundation.as_ref().map(|f| f.places.clone());
+            out.frost_place = b.foundation.as_ref().and_then(|f| f.frost_place.clone());
             let places = |id: &String, of: &bd_model::SurfaceLoads| {
                 let dead = of.dead.iter().map(|c| c.place.clone()).collect();
                 (id.clone(), LoadPlaces { dead, live: of.live.as_ref().map(|c| c.place.clone()) })

@@ -6,6 +6,7 @@
 
 mod area;
 mod balance;
+mod foundation;
 mod joint;
 mod load_area;
 mod projection;
@@ -14,6 +15,7 @@ mod sides;
 
 pub use area::area_plan;
 pub use balance::{balance_plan, on_paper};
+pub use foundation::foundation_section;
 pub use joint::joint_plans;
 pub use load_area::load_area_plans;
 pub use projection::projection_plan;
@@ -546,9 +548,13 @@ impl Canvas<'_> {
     }
 
     /// 寸法線の端の点
-    fn dot(&mut self, (x, y): At) -> Result {
-        const R: f64 = 0.35;
-        writeln!(self.s, "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {R}mm, fill: black))", x - R, y - R)
+    fn dot(&mut self, at: At) -> Result {
+        self.disc(at, 0.35)
+    }
+
+    /// 塗りつぶした丸
+    fn disc(&mut self, (x, y): At, r: f64) -> Result {
+        writeln!(self.s, "place(dx: {:.3}mm, dy: {:.3}mm, circle(radius: {r}mm, fill: black))", x - r, y - r)
     }
 
     /// 白抜きの丸

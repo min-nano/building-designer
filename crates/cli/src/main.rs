@@ -140,11 +140,14 @@ fn run(command: Command) -> Result<ExitCode> {
                     None => "柱の小径は、入力に column_size がないので計算していません。",
                 };
                 println!("{columns}柱ごとの結果と前提は計算書を見てください。");
-                let and =
-                    if w.columns.as_ref().is_some_and(|c| c.is_supported()) { "、柱の小径" } else { "" };
-                let joints =
-                    if w.joints.unsupported.is_some() { "" } else { "と、柱頭・柱脚の接合部" };
-                println!("確かめたのは壁量、壁の配置{and}{joints}だけです。");
+                if let Some(f) = &w.foundation {
+                    println!("基礎の仕様(平12建告1347号)");
+                    for x in &f.items {
+                        let verdict = if x.ok { "OK" } else { "NG" };
+                        println!("{} {}: {}  {verdict}", x.part, x.name, x.spec);
+                    }
+                }
+                println!("確かめたのは{}だけです。", w.checked());
             }
             let ok = w.ok && w.columns.as_ref().is_none_or(|c| c.ok);
             Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) })

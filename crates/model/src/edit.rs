@@ -27,6 +27,38 @@ pub fn set_value(text: &str, path: &[&str], value: &str) -> Result<String, Strin
     Ok(doc.to_string())
 }
 
+/// 既にある表 `path` の終わりに、まだない項目 `key` を書き足す。
+pub fn add_value(text: &str, path: &[&str], key: &str, value: &str) -> Result<String, String> {
+    let mut doc: DocumentMut = text.parse().map_err(|e| format!("TOML として読めません: {e}"))?;
+    let new: Value = value.parse().map_err(|_| format!("値 {value} を読めません"))?;
+    let mut item: &mut Item = doc.as_item_mut();
+    for name in path {
+        item = item
+            .as_table_like_mut()
+            .and_then(|t| t.get_mut(name))
+            .ok_or_else(|| format!("{} がありません", path.join(".")))?;
+    }
+    let table = item.as_table_like_mut().ok_or_else(|| format!("{} は表ではありません", path.join(".")))?;
+    if table.contains_key(key) {
+        return Err(format!("{key} は、もう書かれています"));
+    }
+    table.insert(key, Item::Value(new));
+    Ok(doc.to_string())
+}
+
+/// 項目 `path` を、その行のコメントごと消す。省ける項目を、書かれていない状態に戻すときに使う。
+pub fn remove_value(text: &str, path: &[&str]) -> Result<String, String> {
+    let mut doc: DocumentMut = text.parse().map_err(|e| format!("TOML として読めません: {e}"))?;
+    let missing = || format!("{} がありません", path.join("."));
+    let (key, parents) = path.split_last().ok_or_else(missing)?;
+    let mut item: &mut Item = doc.as_item_mut();
+    for name in parents {
+        item = item.as_table_like_mut().and_then(|t| t.get_mut(name)).ok_or_else(missing)?;
+    }
+    item.as_table_like_mut().and_then(|t| t.remove(key)).ok_or_else(missing)?;
+    Ok(doc.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -47,6 +79,27 @@ mod tests {
             assert!(set_value(text, &["R1", "dead_load", wrong], "\"断熱\"").is_err());
         }
         assert!(set_value(text, &["R1", "dead_load", "1", "0"], "\"断熱\"").is_err());
+    }
+
+    #[test]
+    fn adds_a_key_to_the_end_of_a_table() {
+        let text = "[a]\nb = 1 # 注\n\n# 次の表\n[c]\nd = 2\n";
+        assert_eq!(add_value(text, &["a"], "e", "3").unwrap(), text.replace("注\n", "注\ne = 3\n"));
+        assert!(add_value("a = { b = 1 }\n", &["a"], "e", "3").unwrap().contains("e = 3"));
+        for (path, key, value) in [("a", "b", "3"), ("x", "e", "3"), ("a", "e", "3\nf = 4")] {
+            assert!(add_value(text, &[path], key, value).is_err(), "{path} {key} {value}");
+        }
+        assert!(add_value("a = 1\n", &["a"], "e", "3").is_err() && add_value("a =", &[], "e", "3").is_err());
+    }
+
+    #[test]
+    fn removes_a_key_and_leaves_the_rest() {
+        let text = "[a]\nb = 1 # 注\ne = 3 # 消す\n\n# 次の表\n[c]\nd = 2\n";
+        assert_eq!(remove_value(text, &["a", "e"]).unwrap(), text.replace("e = 3 # 消す\n", ""));
+        for path in [&["a", "x"][..], &["x", "e"], &["a", "b", "e"], &[]] {
+            assert!(remove_value(text, path).is_err(), "{path:?}");
+        }
+        assert!(remove_value("a =", &["a"]).is_err());
     }
 
     #[test]

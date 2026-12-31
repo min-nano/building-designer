@@ -130,6 +130,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let combinations = root.optional_table("wall_combinations");
     let materials = root.optional_table("materials");
     let column_sizing = root.optional_table("column_size").map(|t| column::ColumnSizing::read(&t));
+    let foundation = root.optional_table("foundation").map(|t| Foundation::read(&t));
     let report = match root.optional_table("report") {
         Some(t) => report::ReportSetup::read(&t),
         None => Some(report::ReportSetup::default()),
@@ -196,6 +197,8 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         sections: sections.into_list(),
         members,
         walls,
+        // 読めなかったときは、誤りとして止まる
+        foundation: foundation.flatten(),
         report: report?,
         places,
         eps: 0.0,

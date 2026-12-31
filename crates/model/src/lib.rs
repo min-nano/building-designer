@@ -11,6 +11,7 @@ pub mod edit;
 pub mod envelope;
 pub mod finish;
 mod formula;
+mod foundation;
 mod geometry;
 mod line;
 mod parse;
@@ -27,6 +28,7 @@ pub mod wall;
 
 pub use diag::Diagnostic;
 pub use doc::{ENTRY, load, used_files};
+pub use foundation::{Foundation, FoundationKind};
 pub use geometry::{Area, Half, Point, Rectangle, Region, area, on_segment};
 pub use line::LineWidth;
 pub use parse::parse;
@@ -115,6 +117,8 @@ pub struct Building {
     /// 柱、斜材、横架材。書かれた順
     pub members: Vec<Member>,
     pub walls: Vec<Wall>,
+    /// 基礎。書かれていなければ、基礎の仕様は確かめない
+    pub foundation: Option<Foundation>,
     /// 計算書の用紙と縮尺
     pub report: report::ReportSetup,
     /// 項目の場所(例 "members.C1")→ 書かれたファイルと行

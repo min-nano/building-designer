@@ -116,6 +116,18 @@ fn calc_tells_the_verdict_by_the_exit_code() {
     );
 
     assert!(o.out.contains("柱頭・柱脚の接合方法は、すべて告示の表から選べました。"), "{}", o.out);
+    assert!(o.out.contains("底盤 底盤補強筋: 縦横に D10以上@300以下  OK"), "{}", o.out);
+
+    // 地耐力に合わない基礎だけでも NG とする
+    let weak = edited("calc-weak-ground", |t| t.replace("capacity = 30 ", "capacity = 10 "));
+    let o = run(&["calc", &weak]);
+    assert!(o.code == 1 && o.out.contains("地耐力 10 kN/m²  NG"), "{}", o.out);
+    let without = edited("calc-no-foundation", |t| {
+        t.replace("[foundation]\ntype = \"べた基礎\"\n", "")
+            .replace("long_term_bearing", "# long_term_bearing")
+    });
+    let o = run(&["calc", &without]);
+    assert!(o.code == 0 && !o.out.contains("基礎"), "{}", o.out);
 
     // 壁量が足りていても、壁が片側に寄っていれば NG にする
     let dir = edited("calc-unbalanced", |t| {

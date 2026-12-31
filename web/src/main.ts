@@ -1,6 +1,6 @@
 import { decodeBody, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Balance, Bar, ColumnMethod, Columns, Connection, Files, Joints, Place, Section, Step } from './types';
+import type { Aggregation, Analysis, Balance, Bar, ColumnMethod, Columns, Connection, Files, FoundationCheck, FoundationType, Joints, Place, Section, Step } from './types';
 import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -232,6 +232,60 @@ function reportSetup(): HTMLElement {
     pick('scale', '図の縮尺', [['auto', '自動'], ...scales.map((n): [string, string] => [`1/${n}`, `1/${n}`])]));
 }
 
+// ---- 基礎 ----
+const FOUNDATIONS: FoundationType[] = ['べた基礎', '布基礎'];
+
+/** 種類、地耐力、凍結深度の欄。入力になければ、種類と地耐力の両方を決めたときに書き足す。値は補わない */
+function foundationSetup(): HTMLElement {
+  const now = analysis.building!.foundation, places = analysis.foundation_places;
+  const none = now ? [] : [el('option', { value: '', selected: true }, '確かめない')];
+  const type = el('select', { id: 'foundation' }, ...none, ...FOUNDATIONS.map((t) => el('option', { value: t, selected: t === now?.type }, t))) as HTMLSelectElement;
+  const capacity = el('input', { id: 'capacity', type: 'number', min: '1', max: '1000', step: 'any', required: true, value: now ? String(now.bearing_capacity) : '' }) as HTMLInputElement;
+  const set = (place: Place, value: string) => change({ ...files, [place.file]: engine.setValue(files[place.file]!, place.path, value) });
+  const update = (id: string) => () => {
+    if (!type.value || !capacity.checkValidity()) return;
+    if (places) {
+      if (id === 'foundation') set(places[0], JSON.stringify(type.value));
+      else set(places[1], String(capacity.valueAsNumber));
+    } else {
+      const body = files[ENTRY]!;
+      change({ ...files, [ENTRY]: `${body}${body.endsWith('\n') ? '' : '\n'}\n# 基礎の種類と、地盤の長期に生ずる力に対する許容応力度(地耐力) kN/m²\n[foundation]\ntype = "${type.value}"\nlong_term_bearing_capacity = ${capacity.valueAsNumber}\n` });
+    }
+    document.getElementById(id)?.focus();
+  };
+  // 凍結深度は省けるので、書かれていなければ表に書き足す。消したら項目ごと消す
+  const frost = el('input', { id: 'frost', type: 'number', min: '0', max: '2000', step: 'any', disabled: !places, value: String(now?.frost_depth ?? '') }) as HTMLInputElement;
+  frost.onchange = () => {
+    // 0 より大きく 10 に満たない値は、m で書いた誤りとして計算が止まるので、書き込まない
+    frost.setCustomValidity(frost.valueAsNumber > 0 && frost.valueAsNumber < 10 ? 'mm で入れてください' : '');
+    if (!frost.checkValidity()) return;
+    const place = analysis.frost_place, value = String(frost.valueAsNumber);
+    if (!frost.value) {
+      if (place) change({ ...files, [place.file]: engine.removeValue(files[place.file]!, place.path) });
+    } else if (place) set(place, value);
+    else {
+      const { file, path } = places![0]; // [foundation] がなければ欄を使えない
+      change({ ...files, [file]: engine.addValue(files[file]!, path.slice(0, -1), 'frost_depth', value) });
+    }
+    document.getElementById('frost')?.focus();
+  };
+  type.onchange = update('foundation');
+  capacity.onchange = update('capacity');
+  return el('div', { className: 'size' }, el('label', {}, '基礎', type), el('label', {}, '地耐力(長期)', capacity, 'kN/m²'), el('label', {}, '凍結深度', frost, 'mm'));
+}
+
+/** 基礎の仕様。断面図は計算書に描く */
+function foundationTable(f: FoundationCheck): Node[] {
+  return [
+    el('h3', {}, `基礎の仕様(${f.type})`),
+    ...(f.ok ? [] : [el('p', { className: 'ng' }, f.assumptions[0]!)]),
+    el('div', { id: 'foundation-items' }, table(['部位', '項目', '仕様', '法令の基準', '判定'], f.items.map((x) => [
+      x.part, x.name, el('td', { className: 'wrap' }, x.spec), el('td', { className: 'wrap' }, x.required),
+      el('span', { className: x.ok ? 'ok' : 'ng' }, x.ok ? 'OK' : 'NG')]))),
+    el('p', {}, '断面図と根拠は計算書に書きます。'),
+  ];
+}
+
 // ---- 結果 ----
 const up = (v: number) => (Math.ceil(v * 10 - 1e-6) / 10).toFixed(1);
 const down = (v: number) => (Math.floor(v * 10 + 1e-6) / 10).toFixed(1);
@@ -330,8 +384,8 @@ function drawResult() {
   if (!w) {
     box.replaceChildren(el('h2', { className: 'ng' }, '計算していません'),
       el('p', {}, analysis.diagnostics.length ? '入力の誤りを直すと計算します。' : 'この版の対応範囲を外れています。理由は入力欄の下にあります。'),
-      // 集計の仕方を切り替えて止まったときに、戻せるようにする
-      ...(analysis.building ? [loadAggregation()] : []), ...enclosure());
+      // 集計の仕方や基礎の種類を切り替えて止まったときに、戻せるようにする
+      ...(analysis.building ? [loadAggregation(), foundationSetup()] : []), ...enclosure());
     return;
   }
   const open = new Set([...box.querySelectorAll('details[open]')].map((d) => d.id));
@@ -341,12 +395,14 @@ function drawResult() {
   const nodes: Node[] = [
     el('h2', { className: short ? 'ng' : 'ok' }, short ? `壁量が足りません(${short})` : '壁量は足りています'),
     ...(unbalanced ? [el('h2', { className: 'ng' }, `壁の配置が偏っています(${unbalanced})`)] : []),
-    el('p', {}, `確かめたのは壁量、壁の配置(四分割法)${w.columns?.rules.length ? '、柱の小径' : ''}${w.joints.unsupported ? '' : '、柱頭・柱脚の接合部'}だけです。${w.columns ? '' : '柱の小径は、入力に column_size がないので計算していません。'}基礎は計算していません。`),
+    ...(w.foundation && !w.foundation.ok ? [el('h2', { className: 'ng' }, `${w.foundation.type}は、この地耐力の地盤に使えません`)] : []),
+    el('p', {}, `確かめたのは壁量、壁の配置(四分割法)${w.columns?.rules.length ? '、柱の小径' : ''}${w.joints.unsupported ? '' : '、柱頭・柱脚の接合部'}${w.foundation ? '、基礎の仕様' : ''}だけです。${w.columns ? '' : '柱の小径は、入力に column_size がないので計算していません。'}${w.foundation ? '基礎の強さ' : '基礎'}は計算していません。`),
     ...(analysis.warnings.length ? [el('p', { className: 'ng' }, `入力に、書き誤りかもしれない所が ${analysis.warnings.length} 件あります。「入力」の下の警告を見てください。`)] : []),
     ...(w.joints.ok ? [] : [el('p', { className: 'ng' }, w.joints.unsupported ?? '接合方法を告示の表から選べない柱があります。「柱頭・柱脚の接合部」を見てください。')]),
     ...(w.columns ? [el('p', { id: 'columns', className: w.columns.ok ? 'ok' : 'ng' }, w.columns.ok ? '柱の小径は足りています。'
       : '柱の小径が足りないか、確かめられない柱があります。下の「柱の小径」を見てください。')] : []),
     loadAggregation(),
+    foundationSetup(),
     reportSetup(),
     table(['階・方向', '必要 [cm]', '存在 [cm]', '壁量充足率', '判定'], w.judgements.map((j) => [
       `${j.storey}階 ${j.direction.toUpperCase()}`, up(j.required), down(j.existing), j.sufficiency_text,
@@ -366,9 +422,10 @@ function drawResult() {
       down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),
     ...jointTables(w.joints),
     ...(w.columns ? columnTables(w.columns, open) : []),
+    ...(w.foundation ? foundationTable(w.foundation) : []),
     ...enclosure(),
     el('h3', {}, '前提と、確かめていないこと'),
-    el('ul', {}, ...[...w.assumptions, ...w.joints.assumptions, ...(w.columns?.assumptions ?? [])].map((a) => el('li', {}, a))),
+    el('ul', {}, ...[...w.assumptions, ...w.joints.assumptions, ...(w.columns?.assumptions ?? []), ...(w.foundation?.assumptions ?? [])].map((a) => el('li', {}, a))),
   ];
   box.replaceChildren(...nodes);
 }
