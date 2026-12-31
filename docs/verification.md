@@ -2,7 +2,7 @@
 
 ## 計算
 
-[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs)、[crates/api/tests/balance.rs](../crates/api/tests/balance.rs)、[crates/api/tests/joints.rs](../crates/api/tests/joints.rs)、[crates/api/tests/columns.rs](../crates/api/tests/columns.rs) の期待値にしています。
+[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs)、[crates/api/tests/balance.rs](../crates/api/tests/balance.rs)、[crates/api/tests/joints.rs](../crates/api/tests/joints.rs)、[crates/api/tests/outdoor.rs](../crates/api/tests/outdoor.rs)、[crates/api/tests/columns.rs](../crates/api/tests/columns.rs) の期待値にしています。
 
 外壁、屋根、間仕切壁の面積は、寸法から手で起こした式で求め、Rust の分け方は使いません。
 
@@ -135,6 +135,8 @@
 | 見本の1階の階高を 3.4 m にしたときの X1Y5 | 5.90963 | 表の範囲を超える |
 | 見本の X3〜X5 を平屋にしたときの X5Y5(下屋の出隅、たすき掛け) Y | 2.80 | と |
 | 同じ建物の X3Y1(2階の出隅と、同じ梁に載る2階の柱2本を受ける) Y | 2.90 | ち |
+| 見本の東の外に、面材の壁を2枚付けたポーチの隅の柱(出隅) | 1.60 | ほ |
+| 同じポーチの、梁が両側へ続く柱(平部) | 0.65 | ろ |
 
 真上の2階の柱が出隅で、1階の柱が平部のときの押さえの効果 L は、審査マニュアルの式の説明に、どちらの階の出隅かが書かれていません。同じマニュアルの 104頁 表3-15 で「上階が出隅、当該階が平部」の欄を逆算し、1階の柱の位置で決まる 1.6 が合うことを確かめました(倍率 2.5、3.0、4.0 で N = 1.65、2.30、3.60、接合方法は へ、と、ち。1.0 とすると、どれも合いません)。
 

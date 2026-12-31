@@ -376,18 +376,24 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             ));
         }
     }
-    // 屋外の壁を数えると、床面積と重さから除いた所の壁で、必要壁量を満たすことになる
+    // 屋外の耐力壁も、柱と横架材に囲まれていれば数える。両端の柱は、入力を読むときに確かめている
     if stops.is_empty() {
         for i in 0..count {
-            let indoor = b.indoor(i);
-            for w in b.storey_walls(i).filter(|w| !indoor.is_beside(w.from, w.to, b.gap())) {
-                stops.push(stop(
-                    format!("walls.{}", w.id),
-                    format!(
-                        "{}階の屋内の範囲に接していない部分があるので、耐力壁として数えられるか決められません。外皮、床、小屋梁面の書き方を確かめてください",
-                        i + 1
-                    ),
-                ));
+            let [lower, upper] = b.storeys[i].layers();
+            for w in outdoor_walls(b, i) {
+                let ends = [("下端", lower, w.bottom), ("上端", upper, w.top)];
+                let open = ends.into_iter().filter(|(_, layer, end)| !is_framed(b, w, *layer, end.z.0));
+                let open: Vec<&str> = open.map(|(name, ..)| name).collect();
+                if !open.is_empty() {
+                    stops.push(stop(
+                        format!("walls.{}", w.id),
+                        format!(
+                            "{}階の屋内の範囲に接していない部分があり、{}に、壁の端から端まで続く横架材がありません。屋外の耐力壁は、両端の柱と上下の横架材で囲んでください。屋内の壁なら、外皮、床、小屋梁面の書き方を確かめてください",
+                            i + 1,
+                            open.join("と")
+                        ),
+                    ));
+                }
             }
         }
     }
@@ -527,6 +533,41 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         assumptions,
         ok,
     })
+}
+
+/// 階の耐力壁のうち、屋内の範囲に接していない部分のあるもの
+fn outdoor_walls(b: &Building, storey: usize) -> impl Iterator<Item = &Wall> {
+    let (indoor, gap) = (b.indoor(storey), b.gap());
+    b.storey_walls(storey).filter(move |w| !indoor.is_beside(w.from, w.to, gap))
+}
+
+/// 壁の上端か下端の高さ `z` に、層 `layer` の横架材が、壁の端から端まで切れ目なく続くか。
+/// 横架材どうしの間は、柱の幅までなら空いていてもよい(柱の面で止めて書いた横架材)
+fn is_framed(b: &Building, w: &Wall, layer: usize, z: f64) -> bool {
+    let ([start, end], line) = w.span();
+    // 壁に沿う位置と、直交する位置
+    let split = |p: Point| if w.direction == Direction::X { (p.x.0, p.y.0) } else { (p.y.0, p.x.0) };
+    let is_on = |p: Point| (split(p).1 - line).abs() <= b.eps;
+    let beams = joints::beams(b, layer)
+        .filter(|(m, top)| joints::is_within([top - m.size()[1].0, *top], z, b.eps))
+        .filter(|(m, _)| is_on(m.from.at) && is_on(m.to.at))
+        .map(|(m, _)| [split(m.from.at).0, split(m.to.at).0]);
+    let beams: Vec<[f64; 2]> = beams.map(|[p, q]| [p.min(q), p.max(q)]).collect();
+    let columns = b.columns_between([w.bottom.z, w.top.z]).filter(|c| is_on(c.from.at)).map(|c| {
+        let (at, [x, y]) = (split(c.from.at).0, c.size());
+        let half = if w.direction == Direction::X { x.0 } else { y.0 } / 2.0;
+        [at - half, at + half]
+    });
+    let mut parts: Vec<[f64; 2]> = columns.chain(beams.iter().copied()).collect();
+    parts.sort_by(|p, q| p[0].total_cmp(&q[0]));
+    let reach = parts.iter().fold(
+        start,
+        |reach, [from, to]| {
+            if *from < reach + b.eps { reach.max(*to) } else { reach }
+        },
+    );
+    // 柱だけで埋まる短い壁でも、横架材は要る
+    reach > end - b.eps && beams.iter().any(|[from, to]| *from < end - b.eps && *to > start + b.eps)
 }
 
 /// 1つの線の上にある壁を、要素の重なりが変わる位置で区切る。`rows` は `walls` と同じ並び。
@@ -1006,6 +1047,14 @@ fn assumptions(
         v.push(format!(
             "壁 {} は、段差のある層の、床のない所にあります。上下端がその場所の横架材に届いているかは確かめていません。",
             unknown.join("、")
+        ));
+    }
+    let outdoor: Vec<&str> =
+        (0..b.storeys.len()).flat_map(|i| outdoor_walls(b, i)).map(|w| w.id.as_str()).collect();
+    if !outdoor.is_empty() {
+        v.push(format!(
+            "壁 {} は、屋内の範囲に接していない部分があります。両端の柱と上下の横架材で囲まれているので、屋内の壁と同じように、存在壁量と四分割法に入れています。屋外の部分は、屋根の下でも床面積に入れていません。",
+            outdoor.join("、")
         ));
     }
     let ids = |role, inclined: bool| {

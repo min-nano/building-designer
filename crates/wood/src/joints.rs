@@ -242,8 +242,26 @@ fn is_corner(region: &Region, p: Point) -> bool {
     count == 1 || inside == [true, false, false, true] || inside == [false, true, true, false]
 }
 
+/// 柱の上の横架材が、X方向かY方向に、柱の両側へ続くか。屋外の柱が出隅でないことを、これで決める。
+/// 柱の面で止めて書いた横架材も、続くとみなす
+fn is_passed(b: &Building, storey: usize, column: &Member) -> bool {
+    let [width, depth] = column.size();
+    [(Direction::X, width), (Direction::Y, depth)].into_iter().any(|(direction, size)| {
+        let (along, across) = split(direction, column.from.at);
+        let half = size.0 / 2.0 + b.eps;
+        let ends = beams(b, b.storeys[storey].upper_layer).filter_map(|(m, _)| {
+            let ((s, p), (t, q)) = (split(direction, m.from.at), split(direction, m.to.at));
+            let is_on = (p - across).abs() <= b.eps && (q - across).abs() <= b.eps;
+            is_on.then_some([s.min(t), s.max(t)])
+        });
+        let ends: Vec<[f64; 2]> = ends.collect();
+        ends.iter().any(|[low, high]| *low < along - half && *high > along - half)
+            && ends.iter().any(|[low, high]| *low < along + half && *high > along + half)
+    })
+}
+
 /// 層の横架材と、その天端の高さ mm
-fn beams(b: &Building, layer: usize) -> impl Iterator<Item = (&Member, f64)> {
+pub(crate) fn beams(b: &Building, layer: usize) -> impl Iterator<Item = (&Member, f64)> {
     let [low, high] = b.layer_range(layer);
     let beams = b.members.iter().filter(|m| matches!(m.role, MemberRole::Beam(_)) && m.is_horizontal());
     beams
@@ -261,7 +279,7 @@ fn beams_at(b: &Building, layer: usize, p: Point) -> impl Iterator<Item = [f64; 
 }
 
 /// 柱の端が、横架材の下端から天端までの間にあるか
-fn is_within([bottom, top]: [f64; 2], end: f64, eps: f64) -> bool {
+pub(crate) fn is_within([bottom, top]: [f64; 2], end: f64, eps: f64) -> bool {
     bottom < end + eps && top > end - eps
 }
 
@@ -330,9 +348,10 @@ fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
     // 下端が梁の中に入った2階の柱を、1階の柱に数えない
     for m in b.storey_columns(storey).filter(|m| storey == 1 || risen(m.from.at).is_some()) {
         let i = out.iter().position(|p| p.position.same(m.from.at, b.eps)).unwrap_or_else(|| {
-            // 2階の張り出しを支える屋外の柱は、まわりに1階の屋内がないので、支える2階で決める
-            let is_outdoor = !around(&indoor, m.from.at).contains(&true);
-            let is_corner = is_corner(if is_outdoor { &above } else { &indoor }, m.from.at);
+            // 2階の張り出しを支える屋外の柱は、まわりに1階の屋内がないので、支える2階で決める。
+            // それもなければ、上の横架材の続き方で決める
+            let near = [&indoor, &above].into_iter().find(|r| around(r, m.from.at).contains(&true));
+            let is_corner = near.map_or_else(|| !is_passed(b, storey, m), |r| is_corner(r, m.from.at));
             out.push(Post {
                 position: m.from.at,
                 at: [line_label(&b.grid_x, m.from.at.x, b.eps), line_label(&b.grid_y, m.from.at.y, b.eps)],
@@ -736,7 +755,7 @@ fn joint(p: &Post, has_storey_above: bool, checks: Vec<Check>) -> Option<ColumnJ
 fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>; 2]) -> Vec<String> {
     let mut v: Vec<String> = vec![
         "N値計算の対象は、存在壁量に入れた耐力壁の付く柱と、その2階の柱を受ける1階の柱だけです。ほかの柱の接合方法は決めていません。準耐力壁等と、存在壁量に入れていない壁は、N値に入れていません。".into(),
-        "柱のまわりの4か所のうち、屋内が1か所だけの柱を出隅とみなしています。まわりに1階の屋内がない1階の柱(ポーチの柱など)は、2階の屋内で同じように決めています。1階の柱のまわりのどこかが2階の屋内(吹抜けを含む)の下なら、上に2階があるとみなしています。".into(),
+        "柱のまわりの4か所のうち、屋内が1か所だけの柱を出隅とみなしています。まわりに1階の屋内がない1階の柱(ポーチの柱など)は、2階の屋内で同じように決めています。まわりにどちらの屋内もない柱は、上の横架材がX方向にもY方向にも柱の両側へは続かなければ、出隅とみなしています(明文が見つからない、独自の解釈です)。1階の柱のまわりのどこかが2階の屋内(吹抜けを含む)の下なら、上に2階があるとみなしています。".into(),
         "選んだ接合方法は必要な最低の仕様です。実際に使う金物の耐力、樹種、取付けの条件と、基礎のアンカーボルトは確かめていません。".into(),
     ];
     // 壁が付かず、上の階の引抜き力を受けるだけの柱も含める
