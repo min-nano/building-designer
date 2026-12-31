@@ -81,6 +81,12 @@ struct Bars {
 /// 縦筋を底盤で曲げる長さ。底盤の幅が狭ければ、かぶりを取れる所まで
 const FOOT: f64 = 100.0;
 
+/// D13 の断面を示す×の、中心から端までの縦と横の長さ。D10 の黒丸の半径の 1.5 倍で、
+/// 見分けられるように、実際の太さ(1.3 倍)より大きくする
+fn mark_arm(f: &FoundationSection) -> f64 {
+    f.tie_diameter.0 / 2.0 * 1.5
+}
+
 impl Bars {
     /// 縦筋のまっすぐな所の芯の位置
     fn web(&self) -> f64 {
@@ -88,9 +94,10 @@ impl Bars {
     }
 
     fn new(f: &FoundationSection) -> Self {
-        let (main, tie, half) = (f.main_diameter.0, f.tie_diameter.0, f.stem_thickness.0 / 2.0);
-        // 触れ合う主筋と補強筋の芯の間
-        let touching = (main + tie) / 2.0;
+        let (tie, half) = (f.tie_diameter.0, f.stem_thickness.0 / 2.0);
+        // 縦筋を曲げる半径(芯まで)。主筋の×が、線に重ならずに収まる大きさ
+        let arm = mark_arm(f);
+        let touching = arm * std::f64::consts::SQRT_2 + tie / 2.0;
         let inset = f.base_cover.0 + tie / 2.0;
         // 底盤でいちばん下の鉄筋の芯
         let lowest = base_bottom(f) + inset;
@@ -122,7 +129,7 @@ impl Bars {
                 upright,
                 cross,
                 top_main,
-                bottom_main: [x + touching, cross_z + touching],
+                bottom_main: [x + touching, cross_z + tie / 2.0 + arm],
                 along: along.into(),
             }
         } else {
@@ -487,7 +494,7 @@ fn reinforcement(c: &mut Canvas, f: &FoundationSection, bars: &Bars, at: &impl F
     }
     let k = 1.0 / f64::from(SCALE);
     // D13 の断面は×、D10 は黒丸で見分ける
-    let r = f.main_diameter.0 / 2.0 * k;
+    let r = mark_arm(f) * k;
     for (x, y) in [bars.top_main, bars.bottom_main].map(at) {
         c.line((x - r, y - r), (x + r, y + r), MAIN)?;
         c.line((x - r, y + r), (x + r, y - r), MAIN)?;
