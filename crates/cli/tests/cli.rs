@@ -116,7 +116,7 @@ fn calc_tells_the_verdict_by_the_exit_code() {
     );
 
     assert!(o.out.contains("柱頭・柱脚の接合方法は、すべて告示の表から選べました。"), "{}", o.out);
-    assert!(o.out.contains("底盤 補強筋: 縦横に D10以上@300以下  OK"), "{}", o.out);
+    assert!(o.out.contains("底盤 底盤補強筋: 縦横に D10以上@300以下  OK"), "{}", o.out);
 
     // 地耐力に合わない基礎だけでも NG とする
     let weak = edited("calc-weak-ground", |t| t.replace("capacity = 30 ", "capacity = 10 "));

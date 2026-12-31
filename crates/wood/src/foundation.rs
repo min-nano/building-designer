@@ -62,7 +62,7 @@ pub struct FoundationSection {
     /// 図に書く、鉄筋の仕様
     pub main: String,
     pub tie: String,
-    /// 底盤の両端の鉄筋。べた基礎では None
+    /// 底盤端部配力筋。べた基礎では None
     pub end: Option<String>,
 }
 
@@ -152,7 +152,7 @@ fn check(kind: FoundationKind, capacity: KnPerM2, storeys: usize) -> Result<Foun
     let ((main_name, main_diameter), (tie_name, tie_diameter)) = (bar(MAIN_DIAMETER), bar(TIE_DIAMETER));
     let main = format!("1-{main_name}以上");
     let tie = format!("{tie_name}以上@{SPACING}以下");
-    let end = strip.then(|| format!("各1-{tie_name}以上"));
+    let end = strip.then(|| format!("1-{tie_name}以上"));
 
     let mut add = |part, name, spec: String, required: String, source, ok| {
         items.push(FoundationItem { part, name, spec, required, source, ok });
@@ -193,12 +193,12 @@ fn check(kind: FoundationKind, capacity: KnPerM2, storeys: usize) -> Result<Foun
     let main_required = format!("径 {MAIN_DIAMETER} mm以上の異形鉄筋を1本以上、補強筋と緊結");
     let main_spec = format!("{main}、補強筋と緊結");
     let main_ok = has(main_diameter, MAIN_DIAMETER);
-    add(stem, "上端の主筋", main_spec.clone(), main_required.clone(), mains, main_ok);
+    add(stem, "立上り上端主筋", main_spec.clone(), main_required.clone(), mains, main_ok);
     let ties_ok = has(tie_diameter, TIE_DIAMETER);
     let ties_required = format!("径 {TIE_DIAMETER} mm以上を {SPACING} mm以下の間隔");
     add(
         stem,
-        "縦の補強筋",
+        "縦筋",
         tie.clone(),
         ties_required.clone(),
         of("平12建告1347号 第一第3項第五号ロ", "平12建告1347号 第一第4項第一号(第3項第五号ロ)"),
@@ -220,17 +220,17 @@ fn check(kind: FoundationKind, capacity: KnPerM2, storeys: usize) -> Result<Foun
             true,
         );
     }
-    add(base, "立上り下部の主筋", main_spec, main_required, mains, main_ok);
+    add(base, "立上り下端主筋", main_spec, main_required, mains, main_ok);
     if strip {
         let source = notification("平12建告1347号 第一第4項第三号");
         let wide = "(幅が 240 mm を超えるとき)";
-        add(base, "補強筋", tie.clone(), format!("{ties_required}{wide}"), source, ties_ok);
-        let ends = format!("両端部に{}、補強筋と緊結", end.as_deref().unwrap_or_default());
+        add(base, "底盤主筋", tie.clone(), format!("{ties_required}{wide}"), source, ties_ok);
+        let ends = format!("両端部に各{}、補強筋と緊結", end.as_deref().unwrap_or_default());
         let required = format!("両端部に径 {TIE_DIAMETER} mm以上、補強筋と緊結{wide}");
-        add(base, "両端部の鉄筋", ends, required, source, ties_ok);
+        add(base, "底盤端部配力筋", ends, required, source, ties_ok);
     } else {
         let source = notification("平12建告1347号 第一第3項第五号ハ");
-        add(base, "補強筋", format!("縦横に {tie}"), format!("縦横に{ties_required}"), source, ties_ok);
+        add(base, "底盤補強筋", format!("縦横に {tie}"), format!("縦横に{ties_required}"), source, ties_ok);
     }
     let cover = format!("{}(捨コンクリートを除く)", at_least(base_cover));
     add(
@@ -265,10 +265,10 @@ fn check(kind: FoundationKind, capacity: KnPerM2, storeys: usize) -> Result<Foun
         "凍結深度は特定行政庁に、地耐力は地盤調査の結果などで、設計者が確かめてください。".into(),
     ];
     if strip {
-        // 縦の補強筋を曲げた先の上に、180 度に折り返した補強筋(中に両端部の鉄筋)が載る
+        // 縦筋を曲げた先の上に、180 度に折り返した底盤主筋(中に底盤端部配力筋)が載る
         let needed = 2.0 * base_cover + 4.0 * tie_diameter.0;
         assumptions.push(format!(
-            "布基礎の底盤の上面にも {base_cover} mm のかぶりを取るときは、図のように縦の補強筋を底盤の補強筋の下で曲げ、底盤の補強筋を 180 度に折り返すと {} mm 以上の厚さが要り、告示の下限の {base_thickness} mm では納まりません。底盤の厚さは、かぶりが取れるように決めてください。",
+            "布基礎の底盤の上面にも {base_cover} mm のかぶりを取るときは、図のように縦筋を底盤主筋の下で曲げ、底盤主筋を 180 度に折り返すと {} mm 以上の厚さが要り、告示の下限の {base_thickness} mm では納まりません。底盤の厚さは、かぶりが取れるように決めてください。",
             crate::ceil_text(needed, 0)
         ));
     } else {
