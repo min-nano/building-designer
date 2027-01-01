@@ -174,16 +174,21 @@ fn posts_shorten_the_eaves() {
     assert_eq!(eaves.face, "PORCH");
 }
 
-/// 屋内にかからないポーチの屋根は、高さが2階の梁より上でも、いちばん近い1階の外壁から測る
+/// 屋内にかからない屋根。付いている階の外壁から測り、どの外壁にも付かなければ、いちばん近い外壁か柱から測る
 #[test]
-fn a_porch_roof_is_measured_from_the_nearest_wall() {
-    let mut f = sample();
-    // 1F の床から 3 m ほどの高さで、2階の床の層(2800)より上
-    add_porch(&mut f, &[(0, -900, 3000), (1820, -900, 3000), (1820, 0, 3270), (0, 0, 3270)]);
-    let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
-    let eaves = b.roof_shape.eaves.unwrap();
-    near(eaves.value, 900.0);
-    assert_eq!(eaves.face, "PORCH");
+fn a_roof_beside_the_rooms_is_measured_from_the_wall() {
+    // 2階の床の層(2800)より高く、重さは2階の上の層に入る
+    for (near_side, far_side, expected) in [(0, -900, 900.0), (-300, -1100, 1100.0)] {
+        let mut f = sample();
+        add_porch(
+            &mut f,
+            &[(0, far_side, 3000), (1820, far_side, 3000), (1820, near_side, 3270), (0, near_side, 3270)],
+        );
+        let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
+        let eaves = b.roof_shape.eaves.unwrap();
+        near(eaves.value, expected);
+        assert_eq!(eaves.face, "PORCH");
+    }
 }
 
 /// 面の形から決められないときは、仮の値で計算せず、項目を示して止める。建物の形は返す
@@ -217,11 +222,11 @@ fn values_that_cannot_be_found_stop_the_calculation() {
     for item in ["height", "loads.rectangle.eaves", "loads.rectangle.roof_slope"] {
         stopped(&none, item, "面がない");
     }
-    // 屋根だけを書く前。高さは、外壁の上端になる
-    let mut walls = read("sample-2x2-modules");
-    let t = walls.get_mut("surfaces.toml").unwrap();
-    *t = t.lines().filter(|l| !l.contains("role = \"屋根\"")).collect::<Vec<_>>().join("\n");
-    assert!(analyze(&walls).building.is_some());
+    // 屋根だけを先に書いたとき
+    let mut roofs = sample();
+    let t = roofs.get_mut("surfaces.toml").unwrap();
+    *t = t.lines().filter(|l| !l.contains("role = \"外壁\"")).collect::<Vec<_>>().join("\n");
+    stopped(&roofs, "loads.rectangle.eaves", "外皮が閉じていなくて");
 }
 
 /// m と mm の換算の端数で、層と同じ高さの陸屋根を、層より低いとしない

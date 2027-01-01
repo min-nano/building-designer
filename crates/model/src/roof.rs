@@ -55,9 +55,12 @@ pub(crate) fn shape(b: &Building) -> RoofShape {
     });
     let roofs = || b.surfaces.iter().enumerate().filter(|(_, f)| f.role == FaceRole::Roof);
     let gap = b.gap();
+    // 外皮が書きかけで屋内が決まらなければ、測る相手がない
+    let has_rooms = (0..b.storeys.len()).any(|i| !b.indoor(i).is_empty());
+    let over = roofs().filter(|_| has_rooms).map(|(i, f)| (eaves(b, i, f), f.id.clone()));
     RoofShape {
         height: largest(outer, gap / 1000.0),
-        eaves: largest(roofs().map(|(i, f)| (eaves(b, i, f), f.id.clone())), gap),
+        eaves: largest(over, gap),
         slope: largest(roofs().map(|(_, f)| (slope(f), f.id.clone())), 1e-9).filter(|s| s.value <= STEEPEST),
     }
 }
@@ -69,22 +72,27 @@ fn slope(f: &Face) -> f64 {
 
 /// 屋根の面1枚の軒の出。`index` は [`Building::surfaces`] の番号
 fn eaves(b: &Building, index: usize, f: &Face) -> f64 {
-    let tops = b.enclosure.iter().flat_map(|e| &e.faces[index].tops).enumerate();
     let plan: Vec<Point> = f.outline.iter().map(|e| e.at).collect();
-    let covers = |i: &usize| covers(&plan, &b.indoor(*i), b.sliver().0);
+    let covers = |i: usize| covers(&plan, &b.indoor(i), b.sliver().0);
+    let walls = |storeys: &[usize]| -> Vec<[Point; 2]> {
+        let indoor = storeys.iter().map(|&i| b.indoor(i)).fold(Region::default(), Region::joined);
+        Area::of([&indoor], |[here]| here).boundary()
+    };
+    let nearest =
+        |p: Point, to: &[[Point; 2]]| to.iter().map(|s| distance(p, *s)).fold(f64::INFINITY, f64::min);
     // 下屋の先にある2階の屋根を、1階の外壁から測らないように、屋根がかかる階だけを見る
-    let mut under: Vec<usize> = tops.filter(|(_, a)| a.0 > b.sliver().0).map(|(i, _)| i).collect();
-    if !under.iter().any(covers) {
-        // ポーチの屋根や庇。重さが入る階は高さだけで決まり、取り付く外壁の階とは限らないので、屋根の下にない階をすべて見る
-        under = (0..b.storeys.len()).filter(|i| !covers(i)).collect();
+    let tops = b.enclosure.iter().flat_map(|e| &e.faces[index].tops).enumerate();
+    let mut storeys: Vec<usize> = tops.filter(|(_, a)| a.0 > b.sliver().0).map(|(i, _)| i).collect();
+    let touches = |i: usize| plan.iter().any(|p| nearest(*p, &walls(&[i])) <= b.gap());
+    if !storeys.iter().any(|&i| covers(i) || touches(i)) {
+        // 屋内にかからず、外壁にも付かない、ポーチの屋根など。重さが入る階は高さだけで決まり、支える階とは限らないので、
+        // 真下に屋内がない階をすべて見る
+        storeys = (0..b.storeys.len()).filter(|&i| !covers(i)).collect();
     }
-    let indoor = under.iter().map(|&i| b.indoor(i)).fold(Region::default(), Region::joined);
-    let walls = Area::of([&indoor], |[here]| here).boundary();
-    let posts = under.iter().flat_map(|&i| b.columns_on_plan(i)).map(|(p, _)| [p, p]);
-    let supports: Vec<[Point; 2]> = walls.into_iter().chain(posts).collect();
-    let out = plan.iter().copied().filter(|p| !indoor.contains_point(p.x.0, p.y.0));
-    let nearest = |p: Point| supports.iter().map(|s| distance(p, *s)).fold(f64::INFINITY, f64::min);
-    out.map(nearest).fold(0.0, f64::max)
+    let posts = storeys.iter().flat_map(|&i| b.columns_on_plan(i)).map(|(p, _)| [p, p]);
+    let to: Vec<[Point; 2]> = walls(&storeys).into_iter().chain(posts).collect();
+    let is_out = |p: &&Point| !storeys.iter().any(|&i| b.indoor(i).contains_point(p.x.0, p.y.0));
+    plan.iter().filter(is_out).map(|p| nearest(*p, &to)).fold(0.0, f64::max)
 }
 
 /// 平面に映した屋根が、範囲に重なるか

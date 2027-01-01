@@ -227,7 +227,7 @@ impl RoofArea {
             match &found.eaves {
                 Some(f) if EAVES_RANGE.contains(&f.value) => *eaves = Mm(f.value),
                 Some(f) => undecided.push((EAVES, format!("屋根の面 {} の先が、外壁の線から {:.0} mm 出ているので、軒の出とみなせません。軒の出を mm で書いてください", f.face, f.value))),
-                None => undecided.push((EAVES, "屋根の面がないので、軒の出を求められません。面を書くか、mm で書いてください".into())),
+                None => undecided.push((EAVES, "屋根の面がないか、外皮が閉じていなくて外壁の線が決まらないので、軒の出を求められません。面を直すか、mm で書いてください".into())),
             }
         }
         if auto.slope {
