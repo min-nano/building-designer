@@ -203,11 +203,10 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     } else {
         "床面積に入れていません"
     };
-    write!(
-        s,
+    s.push_str(&format!(
         "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁、屋根、屋外床)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
          太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は屋内で床のない所(吹抜け)で、{void}。\n\n",
-    )?;
+    ));
     for i in 0..b.storeys.len() {
         if let Some(x) = w.steps.iter().find(|x| x.id == format!("area-{}", i + 1)) {
             floor_area(s, b, w, i, scale, x)?;
