@@ -2,12 +2,23 @@ use bd_api::Files;
 
 pub fn read(example: &str) -> Files {
     let dir = format!("{}/../../examples/{example}", env!("CARGO_MANIFEST_DIR"));
-    bd_api::load(|n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap()
+    bd_api::load(bd_api::ENTRY, |n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap()
 }
 
 /// モジュールに分けた見本。書き換える場所をファイルで選べるので、ほとんどのテストがこちらを使う。
+/// 高さと屋根の形は、面の形によらず検算と同じ結果になるように、決まった値にする。形から求める場合は roof_shape.rs で確かめる
 pub fn sample() -> Files {
-    read("sample-2x2-modules")
+    let mut f = read("sample-2x2-modules");
+    let text = f.get_mut("project.toml").unwrap();
+    for (from, to) in [
+        ("height = \"auto\"", "height = 7.2"),
+        ("eaves = \"auto\"", "roof_area_ratio = 1.3"),
+        ("roof_slope = \"auto\"", ""),
+    ] {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        *text = text.replace(from, to);
+    }
+    f
 }
 
 /// 見本の1か所を書き換える。元の文字が1か所だけにあることを確かめる。

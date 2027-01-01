@@ -54,16 +54,19 @@ fn sample_matches_hand_calculation() {
 const ACTUAL: &str = "aggregation = \"actual\"";
 const RECTANGLE: &str = "aggregation = \"rectangle\"";
 
-/// 期待値は、実物の表計算ツールに見本の値(屋根はツールの割増済みの 1000 N/m²)を入れた結果と床面積の積
+/// 期待値は、実物の表計算ツール(多機能版 ver1.2.1)に見本の値を入れた結果と床面積の積
 #[test]
 fn sample_matches_the_published_tool() {
     let mut f = edited("project.toml", ACTUAL, RECTANGLE);
     let t = f.get_mut("project.toml").unwrap();
-    *t = t.replace("roof_area_ratio = 1.3", "roof_area_ratio = 1.0").replace("roof = 0.74", "roof = 1.00");
+    *t = t.replace("roof_area_ratio = 1.3", "eaves = 455\nroof_slope = \"4/10\"");
     let w = ok(&f);
-    near(value(&w, "weight-1"), 3.832857142857143 * 13.2496);
-    near(value(&w, "seismic-1"), 40.0 * 13.2496);
-    near(value(&w, "seismic-2"), 22.0 * 13.2496);
+    near(value(&w, "roof-ratio"), 1.3087919602205718);
+    near(value(&w, "period"), 0.03 * 6.589);
+    near(value(&w, "weight-1"), 3.80136319342037 * 13.2496);
+    near(value(&w, "seismic-1"), 39.0 * 13.2496);
+    near(value(&w, "seismic-2"), 21.0 * 13.2496);
+    assert!(w.assumptions.iter().any(|a| a.contains("四方に同じ軒の出") && !a.contains("roof_area_ratio")));
     // 風圧力に対する必要壁量と存在壁量は、重さの集計によらない
     let outline = ok(&sample());
     for (a, b) in w.judgements.iter().zip(&outline.judgements) {
@@ -116,8 +119,10 @@ fn sums_walls_on_each_grid_line() {
 
 #[test]
 fn uses_the_symbols_of_the_input() {
-    let f = edited("project.toml", "A = {", "K1 = {");
-    let f = f.into_iter().map(|(n, t)| (n, t.replace("spec = \"A\"", "spec = \"K1\""))).collect();
+    let mut f = edited("project.toml", "A = {", "K1 = {");
+    for t in f.values_mut() {
+        *t = t.replace("spec = \"A\"", "spec = \"K1\"");
+    }
     let w = ok(&f);
     let specs: Vec<_> = w.specs.iter().map(|s| (s.symbol.as_str(), s.multiplier)).collect();
     assert_eq!(specs, [("K1", 2.5), ("B", 2.0), ("C", 4.0)]);
@@ -334,7 +339,7 @@ fn no_walls_in_a_direction_is_ng() {
 
 #[test]
 fn stops_outside_the_supported_range() {
-    let overhang = edited(
+    let mut overhang = edited(
         "floor-2.toml",
         r#"["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]]"#,
         r#"{ at = ["X5", "Y5", "2F梁"], offset = [0, 910, 0] }, { at = ["X1", "Y5", "2F梁"], offset = [0, 910, 0] }]"#,
@@ -348,7 +353,9 @@ fn stops_outside_the_supported_range() {
         "{}",
         a.stops[0].message
     );
-    let overhang = overhang.into_iter().map(|(n, t)| (n, t.replace(ACTUAL, RECTANGLE))).collect();
+    for t in overhang.values_mut() {
+        *t = t.replace(ACTUAL, RECTANGLE);
+    }
     let a = analyze(&overhang);
     assert!(a.wall_quantity.is_none());
     assert_eq!(a.stops[0].item, "surfaces.F2");

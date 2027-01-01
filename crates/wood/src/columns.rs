@@ -632,10 +632,10 @@ mod tests {
         }
     }
 
-    /// 実物の表計算ツール(ver1.2)に同じ値を入れて得た結果と比べる。作り方は docs/verification.md
+    /// 実物の表計算ツール(在来軸組工法用 ver1.2。多機能版 ver1.2.1 も同じ)に同じ値を入れて得た結果と比べる。作り方は docs/verification.md
     #[test]
     fn buckling_matches_the_published_tool() {
-        use bd_model::seismic::RectangleWeights;
+        use bd_model::seismic::{RectangleWeights, RoofArea};
         use bd_model::units::KnPerM2;
         let mut count = 0;
         for line in include_str!("../tests/columns.csv").lines().skip(1) {
@@ -643,7 +643,7 @@ mod tests {
             let kn = |i: usize| KnPerM2(c[i] / 1000.0);
             let weights = RectangleWeights {
                 void_area: bd_model::seismic::VoidArea::Include,
-                roof_area_ratio: 1.0,
+                roof_area: RoofArea::Ratio { roof_area_ratio: 1.0 },
                 opening_ratio: 0.09,
                 roof: kn(2),
                 solar: kn(3),
@@ -683,7 +683,7 @@ mod tests {
     /// 同じツールの、柱の小径別に負担可能面積を求める表と比べる。外周の柱と内部の柱、正方形と長方形
     #[test]
     fn allowable_areas_match_the_published_tool() {
-        use bd_model::seismic::RectangleWeights;
+        use bd_model::seismic::{RectangleWeights, RoofArea};
         use bd_model::units::KnPerM2;
         let mut count = 0;
         for line in include_str!("../tests/column-areas.csv").lines().skip(1) {
@@ -692,7 +692,7 @@ mod tests {
             let kn = |i: usize| KnPerM2(at(i) / 1000.0);
             let weights = RectangleWeights {
                 void_area: bd_model::seismic::VoidArea::Include,
-                roof_area_ratio: 1.0,
+                roof_area: RoofArea::Ratio { roof_area_ratio: 1.0 },
                 opening_ratio: 0.09,
                 roof: kn(2),
                 solar: kn(3),

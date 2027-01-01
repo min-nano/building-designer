@@ -1,6 +1,6 @@
 //! 建物データの型と、TOML からの読み取り・検査。
 //!
-//! 入力は `project.toml` から始まり、どの表も `import` で別のファイルに分けられる([`load`])。
+//! 入力は `format` を書いたファイル(名前は自由)から始まり、どの表も `import` で別のファイルに分けられる([`load`])。
 //! 「ファイル名 → 本文」の組で受け取る。ファイルを読む処理はここに置かない
 //! (ブラウザでも同じ処理を使うため)。
 
@@ -17,6 +17,7 @@ mod line;
 mod parse;
 mod position;
 pub mod report;
+pub mod roof;
 mod section;
 pub mod seismic;
 pub mod shape;
@@ -27,7 +28,7 @@ pub mod units;
 pub mod wall;
 
 pub use diag::Diagnostic;
-pub use doc::{ENTRY, load, used_files};
+pub use doc::{ENTRY, Files, is_entry, load, used_files};
 pub use foundation::{Foundation, FoundationKind};
 pub use geometry::{Area, Half, Point, Rectangle, Region, area, on_segment};
 pub use line::LineWidth;
@@ -53,9 +54,6 @@ pub fn round_off(values: impl IntoIterator<Item = f64>) -> f64 {
 /// この版が読める入力形式
 pub const FORMAT: i64 = 1;
 
-/// 物件1件の入力ファイル(ファイル名 → 本文)
-pub type Files = BTreeMap<String, String>;
-
 /// 項目が書かれた場所
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Place {
@@ -67,21 +65,25 @@ pub struct Place {
 }
 
 /// 計算に使う入力ファイル全体の SHA-256。計算書に印字し、どの入力の結果かを後から確かめられるようにする。
+/// 最初に読むファイルの名前は結果に影響しないので、名前を変えても値が変わらないように、いつも [`ENTRY`] として数える。
 pub fn input_hash(files: &Files) -> String {
     let mut h = Sha256::new();
     for name in used_files(files) {
-        if let Some(text) = files.get(&name) {
-            h.update((name.len() as u64).to_le_bytes());
-            h.update(&name);
-            h.update((text.len() as u64).to_le_bytes());
-            h.update(text);
-        }
+        let text = &files[&name];
+        let name = if name == files.entry { ENTRY } else { &name };
+        h.update((name.len() as u64).to_le_bytes());
+        h.update(name);
+        h.update((text.len() as u64).to_le_bytes());
+        h.update(text);
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Building {
+    /// 最初に読むファイル
+    #[serde(skip)]
+    pub entry: String,
     /// IFC の番号(GUID)の元になる。物件ごとに変え、途中で変えない。
     pub id: String,
     pub name: String,
@@ -89,8 +91,15 @@ pub struct Building {
     pub standard_shear_coefficient: f64,
     /// 見付面積に乗じる値 cm/m²
     pub wind_wall_quantity_per_area: f64,
-    /// 建築物の高さ
+    /// 建築物の高さ。入力した値か、面の形から求めた値
     pub height: Meter,
+    /// 面の形から求めた、最高の高さ、軒の出、勾配
+    pub roof_shape: roof::RoofShape,
+    /// 計算に使う値を、入力でなく、面の形から求めたか
+    pub auto: roof::Auto,
+    /// 面の形から求めるはずの値が決まらない項目(例 "loads.rectangle.eaves")と、その理由。あれば、壁量は計算できない
+    #[serde(skip)]
+    pub undecided: Vec<(String, String)>,
     pub loads: seismic::Loads,
     pub grid_x: Vec<GridLine>,
     pub grid_y: Vec<GridLine>,
@@ -493,9 +502,9 @@ impl Building {
         let ends = floors.chain(faces).chain(members).chain(walls);
         lines.chain(levels).chain(ends.flat_map(|e| e.coordinates()))
     }
-    /// 項目が書かれた場所。表の名前なら、その最初の行。分からなければ `project.toml` の先頭
+    /// 項目が書かれた場所。表の名前なら、その最初の行。分からなければ最初に読むファイルの先頭
     pub fn place(&self, item: &str) -> Place {
-        let unknown = || Place { file: ENTRY.into(), line: 1, path: Vec::new() };
+        let unknown = || Place { file: self.entry.clone(), line: 1, path: Vec::new() };
         let first_row = || {
             let rows =
                 self.places.iter().filter(|(k, _)| k.strip_prefix(item).is_some_and(|k| k.starts_with('.')));
