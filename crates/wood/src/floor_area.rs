@@ -1,7 +1,7 @@
-//! 床面積に入れた範囲。長方形に分けて、寸法と面積をたどれるようにする。
+//! 床面積に入れた範囲。長方形・台形・三角形に分けて、寸法と面積をたどれるようにする。
 
 use bd_model::units::{Mm, SquareMeter};
-use bd_model::{Area, Building, Point, Rectangle, Region};
+use bd_model::{Area, Building, Point, Region, Trapezoid};
 use serde::Serialize;
 
 /// 階の床面積の算定範囲
@@ -9,15 +9,15 @@ use serde::Serialize;
 pub struct FloorArea {
     /// 計算に使う床面積
     pub area: SquareMeter,
-    /// 範囲を分けた長方形。平面図で上から、左から
-    pub parts: Vec<Rectangle>,
-    /// 床面積から長方形の面積の合計を引いた残り。面と面の細いすき間の分で、ふつうは 0
+    /// 範囲を分けた長方形・台形・三角形。平面図で上から、左から
+    pub parts: Vec<Trapezoid>,
+    /// 床面積から分けた形の面積の合計を引いた残り。面と面の細いすき間の分で、ふつうは 0
     pub rest: SquareMeter,
     /// 範囲の縁の線分
     #[serde(skip)]
     pub boundary: Vec<[Point; 2]>,
     /// 屋内のうち、階の床のない所(吹抜け)
-    pub voids: Vec<Rectangle>,
+    pub voids: Vec<Trapezoid>,
     /// 床のない所の縁の線分
     #[serde(skip)]
     pub void_boundary: Vec<[Point; 2]>,
@@ -36,18 +36,36 @@ pub fn meters(v: Mm) -> String {
     format!("{:.digits$}", v.0 / 1000.0)
 }
 
+/// 分けた形1つの面積の式。単位は m
+pub fn part_formula(part: &Trapezoid) -> String {
+    let height = meters(part.height());
+    let [a, b] = part.sides();
+    if let Some(r) = part.rectangle() {
+        let [x, y] = r.size().map(meters);
+        return format!("{x}×{y}");
+    }
+    match (a.0 > 0.0, b.0 > 0.0) {
+        (true, false) => format!("{}×{height}÷2", meters(a)),
+        (false, true) => format!("{}×{height}÷2", meters(b)),
+        _ => format!("({}+{})×{height}÷2", meters(a), meters(b)),
+    }
+}
+
 pub(crate) fn floor_areas(b: &Building) -> Vec<FloorArea> {
     let one = |storey: usize| {
         let found = b.enclosure.as_ref().map(|e| &e.storeys[storey]);
         let parts = found.map(|s| s.floor_parts.clone()).unwrap_or_default();
         let area = found.map(|s| s.floor).unwrap_or_default();
-        let corners: Vec<[Point; 4]> = parts.iter().map(Rectangle::corners).collect();
+        let corners: Vec<[Point; 4]> = parts.iter().map(Trapezoid::corners).collect();
         let floor: Region = corners.iter().map(<[Point; 4]>::as_slice).collect();
         let void = Area::of([&b.indoor(storey), &floor], |[inside, floor]| inside && !floor);
         // 床の縁と外壁の、計算機の端数によるずれの分は、床のない所とみなさない
         let gap = b.gap();
-        let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > gap);
-        let voids = Some(void.rectangles()).filter(|v| v.iter().any(is_wide));
+        let is_wide = |r: &Trapezoid| {
+            let [x, y] = r.bounds().size().map(|v| v.0);
+            r.area().0 * 1e6 > gap * (x + y)
+        };
+        let voids = Some(void.pieces()).filter(|v| v.iter().any(is_wide));
         FloorArea {
             area,
             rest: SquareMeter(area.0 - parts.iter().map(|r| r.area().0).sum::<f64>()),
@@ -58,4 +76,21 @@ pub(crate) fn floor_areas(b: &Building) -> Vec<FloorArea> {
         }
     };
     (0..b.storeys.len()).map(one).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_triangle_has_its_own_formula() {
+        for y in [[0.0, 0.0, 1000.0], [1000.0, 1000.0, 0.0]] {
+            let p = [Point::new(0.0, y[0]), Point::new(2000.0, y[1]), Point::new(2000.0, y[2])];
+            let region: Region = [p.as_slice()].into_iter().collect();
+            let pieces = Area::of([&region], |[inside]| inside).pieces();
+            let formulas: Vec<String> = pieces.iter().map(part_formula).collect();
+            assert!(formulas == ["2.000×1.000÷2"] || formulas == ["1.000×2.000÷2"], "{formulas:?}");
+            assert!((pieces[0].area().0 - 1.0).abs() < 1e-9);
+        }
+    }
 }

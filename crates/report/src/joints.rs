@@ -1,9 +1,11 @@
 //! 柱頭・柱脚の接合部の章。値は [`bd_wood::Joints`] のもので、ここでは計算しない。
 
 use crate::typeset::{math, text};
-use crate::{direction, plan, unverified};
+use crate::{plan, unverified};
 use bd_model::Building;
-use bd_wood::{Check, ColumnJoint, Connection, End, Joints, METHODS, Side, Term, WallQuantity, ceil_text};
+use bd_wood::{
+    Check, ColumnJoint, Connection, End, Joints, METHODS, Side, Term, WallQuantity, ceil_text, direction_name,
+};
 use std::fmt::{Result, Write};
 
 /// 接合方法を決められない所に書く字
@@ -118,9 +120,15 @@ pub(crate) fn section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32
         )?;
     }
 
+    let is_slanted =
+        joints.columns.iter().flatten().flat_map(|c| &c.checks).any(|x| x.bearing.axis().is_none());
     s.push_str(
-        "柱は、図の通りの名前で表します。通りから外れた柱は、手前の通りからのずれ [mm] を付けて、X2+455 のように書きます。「左右の倍率」は、X方向では西(Xの小さい側)、Y方向では南(Yの小さい側)を左に書いた、柱の両側の倍率です。縦棒が柱で、／ と ＼ は片筋かいの傾き、× はたすき掛けです。柱頭と柱脚は、方向ごとのN値の大きい方で選び、上下の階でつながる所は強い方にそろえます。\n\n",
+        "柱は、図の通りの名前で表します。通りから外れた柱は、手前の通りからのずれ [mm] を付けて、X2+455 のように書きます。「左右の倍率」は、X方向では西(Xの小さい側)、Y方向では南(Yの小さい側)を左に書いた、柱の両側の倍率です。縦棒が柱で、／ と ＼ は片筋かいの傾き、× はたすき掛けです。柱頭と柱脚は、方向ごとのN値の大きい方で選び、上下の階でつながる所は強い方にそろえます。",
     );
+    if is_slanted {
+        s.push_str("「斜め」は、斜めの耐力壁に沿う向きです。角度はX軸から測り、左回りを正とします。左右の倍率は、Xの小さい側を左に書き、向きの違う壁の倍率には、なす角の余弦を掛けています。");
+    }
+    s.push_str("\n\n");
     for i in [1, 0] {
         table(s, &joints.columns[i], i, has_ratio)?;
     }
@@ -197,7 +205,7 @@ fn table(s: &mut String, columns: &[ColumnJoint], storey: usize, has_ratio: bool
                 };
                 write!(s, "{}{}", cell(&position(&c.at)), cell(place))?;
             }
-            write!(s, "{}[{}], ", spanned(x), direction(x.direction))?;
+            write!(s, "{}[{}], ", spanned(x), direction_name(x.bearing))?;
             check(s, x, is_lower, has_ratio)?;
             if i == 0 {
                 for t in symbols(c) {
@@ -302,7 +310,7 @@ mod tests {
             height: Some(2800.0),
             height_ratio: 1.0,
         };
-        let check = Check { direction: Direction::Y, term, upper: Vec::new(), l: 0.4, n: 2.8 };
+        let check = Check { bearing: Direction::Y.into(), term, upper: Vec::new(), l: 0.4, n: 2.8 };
         let column = |is_corner| ColumnJoint {
             columns: vec!["C1".into()],
             at: ["X1".into(), "Y1".into()],

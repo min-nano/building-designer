@@ -14,7 +14,7 @@ mod wind;
 
 pub use balance::{BALANCE, Balance, BalanceCheck, BalanceSide, UNCAPPED};
 pub use columns::{ColumnCheck, Columns, Rule, SizeCheck};
-pub use floor_area::{FloorArea, meters};
+pub use floor_area::{FloorArea, meters, part_formula};
 pub use foundation::{FoundationCheck, FoundationItem, FoundationSection};
 pub use joints::{Check, ColumnJoint, Connection, End, Joints, METHODS, Method, Side, Term, Undecided};
 pub use load_area::{LoadAreas, LoadCell};
@@ -27,7 +27,7 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
-    Area, Building, Direction, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole, Point,
+    Area, Bearing, Building, Direction, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole, Point,
     STOREY_HEIGHTS, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
 };
 use serde::Serialize;
@@ -73,6 +73,14 @@ pub const COMBINATION: Source = Source {
     checked_on: "2026-12-23",
     unverified: LATER_AMENDMENT,
 };
+/// 平面で斜めの耐力壁を、X方向と Y方向に分けて数える根拠
+pub const SLANTED: Source = Source {
+    title: "国土交通省 平成24年度 建築基準整備促進事業「木造建築物の基準の整備に資する検討」48〜55頁(斜め壁の剛性 K・cos²θ、有効長さ L・cos²θ と L・sin²θ)",
+    checked_on: "2027-01-01",
+    unverified: "告示の条文には、斜めの壁の扱いが見つからない",
+};
+/// 直交する壁に対する斜めの壁の壁量の割合。[`SLANTED`] は、この程度までなら問題は少ないとしている
+const SLANTED_SHARE: f64 = 0.1;
 /// 計算の1段
 #[derive(Debug, Clone, Serialize)]
 pub struct Step {
@@ -108,7 +116,8 @@ pub struct WallRow {
     pub id: String,
     /// [`SpecRow`] の記号
     pub symbol: String,
-    pub direction: Direction,
+    #[serde(rename = "direction")]
+    pub bearing: Bearing,
     pub length_mm: f64,
     /// 計算に使う倍率
     pub multiplier: f64,
@@ -119,14 +128,17 @@ pub struct WallRow {
 /// 同じ要素が重なっている区間。壁量はこの単位で求める
 #[derive(Debug, Clone, Serialize)]
 pub struct Segment {
-    pub direction: Direction,
-    /// 通りの名前
+    #[serde(rename = "direction")]
+    pub bearing: Bearing,
+    /// 通りの名前。斜めの壁では、X軸からの角度
     pub line: String,
-    /// 両端の位置の名前(小さい順)
+    /// 両端の位置の名前(小さい順)。斜めの壁では、X通りと Y通りの両方の名前
     pub ends: [String; 2],
+    /// 両端の位置。`ends` と同じ順
+    pub points: [Point; 2],
     /// 壁に沿う向きの両端の位置 mm
     pub span: [f64; 2],
-    /// 通りに直交する向きの位置
+    /// 壁に直交する向きの位置
     pub position: Mm,
     /// 重なっている要素の id と記号。仕様が入力に書かれた順
     pub walls: Vec<String>,
@@ -137,7 +149,27 @@ pub struct Segment {
     pub multiplier: f64,
     /// 使った `wall_combinations` の id
     pub combination: Option<String>,
+    /// 壁に沿う向きの壁量
     pub quantity: WallCm,
+    /// X方向と Y方向に数える壁量。斜めの壁では、壁とのなす角を θ として cos²θ を掛ける
+    pub counted: [WallCm; 2],
+}
+
+impl Segment {
+    /// その方向に数える壁量
+    pub fn quantity_in(&self, direction: Direction) -> WallCm {
+        let [x, y] = self.counted;
+        if direction == Direction::X { x } else { y }
+    }
+}
+
+/// X方向か Y方向の集計での、斜めの耐力壁の角度
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Slant {
+    /// 集計する方向と壁のなす角。度。0 から 90
+    pub angle: f64,
+    /// 壁量に掛ける cos²θ
+    pub share: f64,
 }
 
 /// 同じ倍率の壁の長さの合計
@@ -152,12 +184,15 @@ pub struct MultiplierGroup {
 pub struct WallLine {
     /// 壁の向き。X方向の壁は Y通りごと、Y方向の壁は X通りごとに集計する
     pub direction: Direction,
-    /// 通りの名前。通りからずれていれば "Y3+455" のように書く
+    /// 通りの名前。通りからずれていれば "Y3+455"、斜めの壁では "Y2〜Y3" のように書く
     pub label: String,
-    /// 通りに直交する向きの位置
+    /// 通りに直交する向きの位置。斜めの壁では、両端の中央
     pub position: Mm,
-    /// 倍率の大きい順
+    /// 斜めの壁なら、その角度。斜めの壁は1本ずつ集計し、通りにはまとめない
+    pub slant: Option<Slant>,
+    /// 倍率の大きい順。長さは壁に沿う長さ
     pub groups: Vec<MultiplierGroup>,
+    /// 斜めの壁では、cos²θ を掛けたあとの値
     pub quantity: WallCm,
 }
 
@@ -170,6 +205,8 @@ pub struct Judgement {
     pub wind: WallCm,
     pub required: WallCm,
     pub existing: WallCm,
+    /// 存在壁量のうち、斜めの耐力壁の分
+    pub slanted: WallCm,
     /// 壁量充足率 = 存在壁量 ÷ 必要壁量。1 以上で OK。必要壁量が 0 なら None
     pub sufficiency: Option<f64>,
     /// 小数第2位に切り捨てた壁量充足率
@@ -333,8 +370,100 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
         );
         warning(item, message)
     });
+    // X方向か Y方向から、わずかに傾いた線。傾きの幅が `SLIP` 未満のもの
+    let tilt = |a: Point, c: Point| {
+        let [dx, dy] = [a.x.0 - c.x.0, a.y.0 - c.y.0].map(f64::abs);
+        let by = dx.min(dy);
+        (by > b.eps && by < SLIP && dx.max(dy) >= SLIP).then_some(by)
+    };
+    let tilted = b.walls.iter().filter_map(|w| Some((w, tilt(w.from, w.to)?))).map(|(w, by)| {
+        let message = format!(
+            "両端の位置が、X方向か Y方向の線から {} mm だけずれています({SLIP} mm 未満)。まっすぐな壁には直さず、斜めの耐力壁として、X方向と Y方向に分けて数えます。両端の位置を確かめてください",
+            shown(by)
+        );
+        warning(format!("walls.{}", w.id), message)
+    });
+    let askew = askew_walls(b).into_iter().map(|(item, message)| warning(item, message));
+    let outlines = b.floors.iter().map(|f| (&f.id, f.outline.clone()));
+    let outlines =
+        outlines.chain(b.surfaces.iter().map(|f| (&f.id, f.outline.iter().map(|e| e.at).collect())));
+    let leaning = outlines.filter_map(|(id, p): (_, Vec<Point>)| {
+        let next = p.iter().cycle().skip(1);
+        let by = p.iter().zip(next).filter_map(|(a, c)| tilt(*a, *c)).reduce(f64::max)?;
+        let message = format!(
+            "X方向か Y方向の線から {} mm だけ傾いた辺があります({SLIP} mm 未満)。まっすぐには直さず、書いた形のまま、斜めの辺として計算します。角の位置を確かめてください",
+            shown(by)
+        );
+        Some(warning(format!("surfaces.{id}"), message))
+    });
     let trims = b.trim_notes.iter().map(|n| warning(format!("members.{}", n.id), n.message.clone()));
-    overlaps.chain(narrow).chain(strays).chain(close).chain(trims).collect()
+    overlaps
+        .chain(narrow)
+        .chain(strays)
+        .chain(close)
+        .chain(tilted)
+        .chain(askew)
+        .chain(leaning)
+        .chain(trims)
+        .collect()
+}
+
+/// 斜めの耐力壁と、わずかに線のずれた壁や柱。斜めの線の上の位置は、桁を切って書くとずれやすい
+fn askew_walls(b: &Building) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    // 壁の線からの離れと、壁に沿う向きの位置
+    let from_line = |w: &Wall, p: Point| {
+        let [along, across] = w.bearing.split(p);
+        (along, (across - w.span().1).abs())
+    };
+    let crosses = |[a, c]: [Mm; 2], [d, e]: [Mm; 2]| c.0.min(e.0) - a.0.max(d.0) > b.eps;
+    for (i, w) in b.walls.iter().enumerate() {
+        let [start, end] = w.span().0;
+        for other in &b.walls[i + 1..] {
+            let ends = [other.from, other.to].map(|p| from_line(w, p));
+            let by = ends[0].1.max(ends[1].1);
+            let shared = end.min(ends[0].0.max(ends[1].0)) - start.max(ends[0].0.min(ends[1].0));
+            let is_slanted = [w, other].iter().any(|w| w.bearing.axis().is_none());
+            if is_slanted
+                && by < SLIP
+                && shared > SLIP
+                && crosses([w.bottom.z, w.top.z], [other.bottom.z, other.top.z])
+                && !w.is_in_line(other, b.eps)
+            {
+                out.push((
+                    format!("walls.{}", other.id),
+                    format!(
+                        "壁 {} と重なりますが、線が {} mm だけずれています({SLIP} mm 未満)。同じ所に重ねた壁とはみなさず、別々の壁として両方の壁量を足し、重ねたときの倍率の上限は掛けません。重ねる壁なら、位置を同じ線の上に直してください。割り切れない寸法は、\"1820/3\" のように式で書けます",
+                        w.id,
+                        shown(by)
+                    ),
+                ));
+            }
+        }
+        if w.bearing.axis().is_some() {
+            continue;
+        }
+        for m in b.members.iter().filter(|m| m.role == MemberRole::Column && m.is_vertical()) {
+            let (along, by) = from_line(w, m.from.at);
+            let [low, high] = m.low_high();
+            if by < SLIP
+                && start + b.eps < along
+                && along < end - b.eps
+                && !on_segment(m.from.at, w.from, w.to, b.eps)
+                && crosses([w.bottom.z, w.top.z], [low.height.z, high.height.z])
+            {
+                out.push((
+                    format!("members.{}", m.id),
+                    format!(
+                        "斜めの耐力壁 {} の線から、柱の芯が {} mm だけずれています({SLIP} mm 未満)。この壁は付いていない柱として、接合部を計算します。壁の線の上の柱なら、位置を直してください。割り切れない寸法は、\"1820/3\" のように式で書けます",
+                        w.id,
+                        shown(by)
+                    ),
+                ));
+            }
+        }
+    }
+    out
 }
 
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
@@ -471,15 +600,21 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
                 format!("{} [cm]", ceil_text(wind.0, 1)),
                 WIND,
             ));
-            let existing =
-                segments[storey].iter().filter(|s| s.direction == direction).map(|s| s.quantity).sum();
-            judgements.push(judge(storey, direction, seismic[storey], wind, existing));
+            let here = || segments[storey].iter().filter(|s| s.bearing.share(direction) > 0.0);
+            let existing = here().map(|s| s.quantity_in(direction)).sum();
+            let slanted = here().filter(|s| s.bearing.axis().is_none());
+            let slanted = WallCm(slanted.fold(0.0, |sum, s| sum + s.quantity_in(direction).0));
+            judgements
+                .push(Judgement { slanted, ..judge(storey, direction, seismic[storey], wind, existing) });
         }
     }
-    let lines: Vec<Vec<WallLine>> = segments.iter().map(|s| wall_lines(s, b.eps)).collect();
-    let (balances, balance_steps) = balance::balances(b, &steps, &segments, &lines);
+    let lines: Vec<Vec<WallLine>> = segments.iter().map(|s| wall_lines(b, s)).collect();
+    let (balances, balance_steps) = balance::balances(b, &steps, &segments);
     if balances.iter().any(|x| x.checks.len() > 1) {
         used.push(UNCAPPED);
+    }
+    if segments.iter().flatten().any(|s| s.bearing.axis().is_none()) {
+        used.push(SLANTED);
     }
     let mut sources = Vec::new();
     let calculated = steps.iter().chain(&balance_steps).map(|s| s.source);
@@ -498,6 +633,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let counted = |w: &Wall| walls.iter().flatten().any(|r| r.id == w.id);
     let uncounted: Vec<String> = b.walls.iter().filter(|w| !counted(w)).map(|w| w.id.clone()).collect();
     let mut assumptions = assumptions(b, &specs, &segments, &uncounted, &projections, columns.as_ref());
+    assumptions.extend(slanted_note(&segments, &judgements, columns.is_some()));
     assumptions.extend(balance::assumptions(b, &balances, &floor_areas));
     let specs = specs
         .into_iter()
@@ -538,28 +674,25 @@ fn find_segments(
     rows: &[WallRow],
 ) -> Result<Vec<Segment>, Vec<(String, String)>> {
     let walls: Vec<&Wall> = b.storey_walls(storey).collect();
-    let mut lines: Vec<(Direction, f64)> = Vec::new();
+    // 線ごとの、最初の壁
+    let mut lines: Vec<&Wall> = Vec::new();
     for w in &walls {
-        let line = w.span().1;
-        if !lines.iter().any(|l| l.0 == w.direction && (l.1 - line).abs() <= b.eps) {
-            lines.push((w.direction, line));
+        if !lines.iter().any(|l| l.is_in_line(w, b.eps)) {
+            lines.push(w);
         }
     }
-    lines.sort_by(|a, b| a.1.total_cmp(&b.1));
+    // 斜めの壁は、通りに沿う壁のあとに並べる
+    lines.sort_by(|a, b| {
+        let is_slanted = |w: &Wall| w.bearing.axis().is_none();
+        is_slanted(a).cmp(&is_slanted(b)).then(a.span().1.total_cmp(&b.span().1))
+    });
 
     let order = |id: &str| b.wall_specs.iter().position(|s| s.id == id);
     let (mut out, mut errors) = (Vec::new(), Vec::new());
-    for (direction, position) in lines {
-        let (across, along) = match direction {
-            Direction::X => (&b.grid_y, &b.grid_x),
-            Direction::Y => (&b.grid_x, &b.grid_y),
-        };
-        let mut on_line: Vec<(&Wall, &WallRow)> = walls
-            .iter()
-            .copied()
-            .zip(rows)
-            .filter(|(w, _)| w.direction == direction && (w.span().1 - position).abs() <= b.eps)
-            .collect();
+    for line in lines {
+        let (bearing, position) = (line.bearing, line.span().1);
+        let mut on_line: Vec<(&Wall, &WallRow)> =
+            walls.iter().copied().zip(rows).filter(|(w, _)| line.is_in_line(w, b.eps)).collect();
         on_line.sort_by_key(|(w, _)| order(&w.spec));
         let mut cuts: Vec<f64> = on_line.iter().flat_map(|(w, _)| w.span().0).collect();
         cuts.sort_by(f64::total_cmp);
@@ -586,7 +719,12 @@ fn find_segments(
                 continue;
             }
             let symbols: Vec<String> = here.iter().map(|(w, _)| w.spec.clone()).collect();
-            let ends = [*start, *end].map(|v| line_label(along, Mm(v), b.eps));
+            let points = [*start, *end].map(|v| bearing.point([v, position]));
+            let ends = match bearing.axis() {
+                Some(Direction::X) => points.map(|p| line_label(&b.grid_x, p.x, b.eps)),
+                Some(Direction::Y) => points.map(|p| line_label(&b.grid_y, p.y, b.eps)),
+                None => points.map(|p| position_name(b, p).join(" ")),
+            };
             let (combination, max) = match limit(b, &symbols) {
                 Ok(v) => v,
                 Err(m) => {
@@ -598,10 +736,16 @@ fn find_segments(
             };
             let sum: f64 = here.iter().map(|(_, r)| r.multiplier).sum();
             let multiplier = max.map_or(sum, |max| sum.min(max));
+            let quantity = Mm(end - start).wall_quantity(multiplier);
             out.push(Segment {
-                direction,
-                line: line_label(across, Mm(position), b.eps),
+                bearing,
+                line: match bearing.axis() {
+                    Some(Direction::X) => line_label(&b.grid_y, Mm(position), b.eps),
+                    Some(Direction::Y) => line_label(&b.grid_x, Mm(position), b.eps),
+                    None => direction_name(bearing),
+                },
                 ends,
+                points,
                 span: [*start, *end],
                 position: Mm(position),
                 walls: here.iter().map(|(w, _)| w.id.clone()).collect(),
@@ -609,7 +753,8 @@ fn find_segments(
                 sum,
                 multiplier,
                 combination: combination.map(|c| c.id.clone()),
-                quantity: Mm(end - start).wall_quantity(multiplier),
+                quantity,
+                counted: [Direction::X, Direction::Y].map(|d| WallCm(quantity.0 * bearing.share(d))),
             });
         }
     }
@@ -657,33 +802,79 @@ fn matches(slots: &[Vec<String>], ids: &[String]) -> bool {
         })
 }
 
-/// 区間を通りごとに集計する。`segments` は位置の順
-fn wall_lines(segments: &[Segment], eps: f64) -> Vec<WallLine> {
+/// 壁の向きの名前。斜めなら、X軸からの角度(左回りが正)
+pub fn direction_name(bearing: Bearing) -> String {
+    match bearing.axis() {
+        Some(Direction::X) => "X".into(),
+        Some(Direction::Y) => "Y".into(),
+        None => format!("斜め{:.1}°", bearing.angle()),
+    }
+}
+
+/// 区間を通りごとに集計する。`segments` は位置の順。斜めの壁は区間ごとに分け、X方向と Y方向のそれぞれに1本ずつ、
+/// 区間の中央の位置で入れる
+fn wall_lines(b: &Building, segments: &[Segment]) -> Vec<WallLine> {
     let mut lines: Vec<WallLine> = Vec::new();
     for s in segments {
-        let same = |l: &WallLine| l.direction == s.direction && (l.position.0 - s.position.0).abs() <= eps;
-        let i = lines.iter().position(same).unwrap_or_else(|| {
-            lines.push(WallLine {
-                direction: s.direction,
-                label: s.line.clone(),
-                position: s.position,
-                groups: Vec::new(),
-                quantity: WallCm(0.0),
-            });
-            lines.len() - 1
-        });
-        let line = &mut lines[i];
-        line.quantity = WallCm(line.quantity.0 + s.quantity.0);
-        let length_cm = (s.span[1] - s.span[0]) / 10.0;
-        match line.groups.iter_mut().find(|g| (g.multiplier - s.multiplier).abs() < TOLERANCE) {
-            Some(g) => g.length_cm += length_cm,
-            None => line.groups.push(MultiplierGroup { multiplier: s.multiplier, length_cm }),
+        for direction in [Direction::X, Direction::Y] {
+            let share = s.bearing.share(direction);
+            if share == 0.0 {
+                continue;
+            }
+            let quantity = s.quantity_in(direction).0;
+            let group =
+                MultiplierGroup { multiplier: s.multiplier, length_cm: (s.span[1] - s.span[0]) / 10.0 };
+            if share < 1.0 {
+                let (grid, [from, to]) = match direction {
+                    Direction::X => (&b.grid_y, s.points.map(|p| p.y)),
+                    Direction::Y => (&b.grid_x, s.points.map(|p| p.x)),
+                };
+                let position = Mm((from.0 + to.0) / 2.0);
+                lines.push(WallLine {
+                    direction,
+                    label: center_label(grid, position, b.eps),
+                    position,
+                    slant: Some(Slant { angle: s.bearing.cos(direction.into()).acos().to_degrees(), share }),
+                    groups: vec![group],
+                    quantity: WallCm(quantity),
+                });
+                continue;
+            }
+            let same = |l: &&mut WallLine| {
+                l.direction == direction && l.slant.is_none() && (l.position.0 - s.position.0).abs() <= b.eps
+            };
+            let Some(line) = lines.iter_mut().find(same) else {
+                lines.push(WallLine {
+                    direction,
+                    label: s.line.clone(),
+                    position: s.position,
+                    slant: None,
+                    groups: vec![group],
+                    quantity: WallCm(quantity),
+                });
+                continue;
+            };
+            line.quantity = WallCm(line.quantity.0 + quantity);
+            match line.groups.iter_mut().find(|g| (g.multiplier - s.multiplier).abs() < TOLERANCE) {
+                Some(g) => g.length_cm += group.length_cm,
+                None => line.groups.push(group),
+            }
         }
     }
+    lines.sort_by(|a, b| a.position.0.total_cmp(&b.position.0));
     for l in &mut lines {
         l.groups.sort_by(|a, b| b.multiplier.total_cmp(&a.multiplier));
     }
     lines
+}
+
+/// 斜めの壁の中央の位置を通りの名前で表す。割り切れない位置にもなるので、ずれは 0.1 mm まで書く
+fn center_label(grid: &[GridLine], position: Mm, eps: f64) -> String {
+    let before = grid.iter().rfind(|g| g.position.0 <= position.0 + eps).or(grid.first());
+    before.map_or(String::new(), |line| {
+        let offset = ((position.0 - line.position.0) * 10.0).round() / 10.0;
+        if offset == 0.0 { line.label.clone() } else { format!("{}{offset:+}", line.label) }
+    })
 }
 
 /// 平面の位置を、X通りとY通りの名前で表す
@@ -714,6 +905,7 @@ fn judge(storey: usize, direction: Direction, seismic: WallCm, wind: WallCm, exi
         wind,
         required,
         existing,
+        slanted: WallCm(0.0),
         sufficiency,
         sufficiency_text: sufficiency.map_or("—".into(), |r| floor_text(r, 2)),
         ok: sufficiency.is_some_and(|r| r >= 1.0 - TOLERANCE),
@@ -726,7 +918,7 @@ fn wall_row(b: &Building, w: &Wall) -> Option<WallRow> {
     Some(WallRow {
         id: w.id.clone(),
         symbol: w.spec.clone(),
-        direction: w.direction,
+        bearing: w.bearing,
         length_mm: w.length().0,
         multiplier: element.multiplier() * reduction.as_ref().map_or(1.0, |r| r.factor),
         reduction,
@@ -818,13 +1010,6 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             ceil_text(area.0, 2)
         );
         stops.push((on(id), message));
-    }
-    for s in found.storeys.iter().filter(|s| s.has_slanted_edge) {
-        let message = format!(
-            "{} の屋内の範囲の縁に、X方向にもY方向にも平行でない所があります。斜めの外形には、まだ対応していません",
-            s.name
-        );
-        stops.push((format!("storeys.{}", s.name), message));
     }
     let some = |area: SquareMeter| area.0 > sliver;
     let size = |area: SquareMeter| format!("{} m²", ceil_text(area.0, 2));
@@ -1072,6 +1257,54 @@ fn assumptions(
             c.id,
             specs.join(" + "),
             c.max
+        ));
+    }
+    v
+}
+
+/// 斜めの耐力壁の数え方と、直交する壁に対する割合
+fn slanted_note(segments: &[Vec<Segment>], judgements: &[Judgement], is_sized: bool) -> Vec<String> {
+    let slanted = || segments.iter().flatten().filter(|s| s.bearing.axis().is_none());
+    let mut names: Vec<String> = Vec::new();
+    for s in slanted() {
+        let name = format!("{}({})", s.walls.join("、"), direction_name(s.bearing));
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let mut v = vec![format!(
+        "斜めの耐力壁 {} の壁量は、集計する方向と壁のなす角を θ として cos²θ を掛け、X方向と Y方向の両方に数えています。国の平成24年度の建築基準整備促進事業の報告では、剛性は cos²θ 倍、耐力は cosθ 倍で、耐力も cos²θ 倍とするのは小さめの見積もりです。",
+        names.join("、")
+    )];
+    if is_sized {
+        v.push(
+            "斜めの耐力壁の面材は、柱の小径の検討で、X方向と Y方向の座屈を止めるものとは数えていません。"
+                .into(),
+        );
+    }
+    // 斜めの壁だけで、比べる壁がない方向も知らせる
+    let ratio = |j: &Judgement| j.slanted.0 / (j.existing.0 - j.slanted.0).max(0.0);
+    let over = judgements.iter().filter(|j| j.slanted.0 > 0.0 && ratio(j) > SLANTED_SHARE + TOLERANCE);
+    let over: Vec<String> = over
+        .map(|j| {
+            let name = direction_name(j.direction.into());
+            let r = ratio(j);
+            let share = if r.is_finite() {
+                format!("{} %", ceil_text(r * 100.0, 1))
+            } else {
+                "斜めの壁だけ".into()
+            };
+            format!("{}階{name}方向({share})", j.storey)
+        })
+        .collect();
+    if !over.is_empty() {
+        v.push(format!(
+            "斜めの耐力壁の壁量が、その方向に平行な耐力壁の壁量の {} % を超える所があります: {}。同じ報告は、斜めの壁には直交する壁が十分に要り、{0} % 程度までなら問題は少ないとしています。この方法で数えてよいかは設計者が判断してください。",
+            SLANTED_SHARE * 100.0,
+            over.join("、")
         ));
     }
     v

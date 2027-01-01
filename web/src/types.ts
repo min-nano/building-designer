@@ -34,20 +34,24 @@ export interface Step {
 export interface WallSpec { symbol: string; spec: string; multiplier: number; source: Source }
 /** 役割と荷重が同じ面の集まり。weight は固定荷重と地震用の積載を合わせた kN/m² */
 export interface SurfaceLoad { role: string; dead: string[]; live: string | null; weight: number; ids: string[] }
+/** 壁の向き。斜めなら、X軸からの角度(左回りが正、度) */
+export type Bearing = 'x' | 'y' | number;
 export interface WallRow {
-  id: string; symbol: string; direction: 'x' | 'y'; length_mm: number; multiplier: number; reduction: { symbol: string; factor: number; reason: string } | null;
+  id: string; symbol: string; direction: Bearing; length_mm: number; multiplier: number; reduction: { symbol: string; factor: number; reason: string } | null;
 }
-/** 同じ要素が重なっている区間 */
+/** 同じ要素が重なっている区間。quantity は壁に沿う向きの壁量で、斜めの壁では集計する前の値 */
 export interface Segment {
-  direction: 'x' | 'y'; line: string; ends: [string, string]; span: [number, number]; position: number;
+  direction: Bearing; line: string; ends: [string, string]; span: [number, number]; position: number;
   walls: string[]; symbols: string[]; sum: number; multiplier: number; combination: string | null; quantity: number;
+  /** X方向と Y方向に数える壁量 */
+  counted: [number, number];
 }
 export interface WallLine {
-  direction: 'x' | 'y'; label: string; position: number;
+  direction: 'x' | 'y'; label: string; position: number; slant: { angle: number; share: number } | null;
   groups: { multiplier: number; length_cm: number }[]; quantity: number;
 }
 export interface Judgement {
-  storey: number; direction: 'x' | 'y'; seismic: number; wind: number; required: number; existing: number;
+  storey: number; direction: 'x' | 'y'; seismic: number; wind: number; required: number; existing: number; slanted: number;
   sufficiency: number | null; sufficiency_text: string; ok: boolean;
 }
 /** 柱1本の、1つの階の小径の検討。長さは mm */
@@ -82,7 +86,7 @@ export interface Connection { symbol: string | null; strength: number }
 /** 柱1本の、1つの階の接合部。head と foot は、通し柱で継ぎ目がなければ null。柱脚を決められないときも、foot は null */
 export interface ColumnJoint {
   columns: string[]; at: [string, string]; is_corner: boolean;
-  checks: { direction: 'x' | 'y'; n: number }[]; n: number; head: Connection | null; foot: Connection | null; is_foot_undecided: boolean;
+  checks: { direction: Bearing; n: number }[]; n: number; head: Connection | null; foot: Connection | null; is_foot_undecided: boolean;
 }
 /** N値計算法で求めた、柱頭と柱脚の接合部 */
 export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: Stop[]; /** 計算できない建物なら、その理由 */ unsupported: string | null; unresolved: { columns: string[]; at: [string, string] }[]; sources: Source[]; assumptions: string[]; ok: boolean }

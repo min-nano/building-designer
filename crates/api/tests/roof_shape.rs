@@ -187,6 +187,34 @@ fn a_roof_beside_the_rooms_is_measured_from_its_storey() {
     }
 }
 
+/// 斜めの外壁に付く屋根は、斜めの外壁から直角に測る。落とした角だけを覆う屋根は、屋内にかかるとみなさない
+#[test]
+fn a_roof_beside_a_slanted_wall_is_measured_squarely() {
+    // 位置は X4、Y1 からのずれ mm。斜めの外壁は (0, 0) から (1820, 910) まで
+    let length = 1820_f64.hypot(910.0);
+    for (corners, expected) in [
+        (
+            vec![(400, -800, 2000), (2220, 110, 2000), (1820, 910, 2500), (0, 0, 2500)],
+            800.0 * 1.25_f64.sqrt(),
+        ),
+        (vec![(0, 0, 2000), (1820, 0, 2000), (1820, 910, 2000)], 1820.0 * 910.0 / length),
+    ] {
+        let mut f = read("sample-slanted");
+        let at = |(x, y, z): &(i32, i32, i32)| {
+            format!("{{ at = [\"X4\", \"Y1\", \"1FL\"], offset = [{x}, {y}, {z}] }}")
+        };
+        let outline = corners.iter().map(at).collect::<Vec<_>>().join(", ");
+        let row = format!(
+            "[surfaces]\nPORCH = {{ role = \"屋根\", dead_load = \"屋根\", thickness = 50, outline = [{outline}] }}\n"
+        );
+        replace(&mut f, "project.toml", "[surfaces]\n", &row);
+        let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
+        let eaves = b.roof_shape.eaves.unwrap();
+        near(eaves.value, expected);
+        assert_eq!(eaves.face, "PORCH");
+    }
+}
+
 /// 面の形から決められないときは、仮の値で計算せず、項目を示して止める。建物の形は返す
 #[test]
 fn values_that_cannot_be_found_stop_the_calculation() {

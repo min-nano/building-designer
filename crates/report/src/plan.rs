@@ -6,6 +6,7 @@
 
 mod area;
 mod balance;
+mod callout;
 mod foundation;
 mod joint;
 mod load_area;
@@ -28,8 +29,10 @@ use crate::typeset::{self, text};
 use bd_model::shape::placement;
 use bd_model::units::Mm;
 use bd_model::wall::{Paper, Placement, Shape, WallElement};
-use bd_model::{Building, Direction, LineWidth, Point, SectionShape, Side, Wall, round_off};
-use bd_wood::{Balance, Judgement, MultiplierGroup, Segment, WallLine, WallQuantity, ceil_text, floor_text};
+use bd_model::{Bearing, Building, Direction, LineWidth, Point, SectionShape, Side, Wall, round_off};
+use bd_wood::{
+    Balance, Judgement, MultiplierGroup, Segment, Slant, WallLine, WallQuantity, ceil_text, floor_text,
+};
 use std::fmt::{Result, Write};
 
 // 紙の上の寸法 mm
@@ -78,6 +81,11 @@ const VERDICT_GAP: f64 = 1.5;
 /// 集計表の1行の高さと、行の上下の余白
 const LINE: f64 = 3.1;
 const PADDING: f64 = 1.3;
+/// 分数を組む行の高さ mm と、分数の線から上下の中身までの空き、2乗の数字が文字の上に出る高さ、線が中身より左右に出る長さ
+const FRACTION: f64 = 6.2;
+const BAR: [f64; 3] = [0.5, 0.35, 0.3];
+/// 根号の記号の幅 mm、根号の線から2乗の数字までの空き、中の文字の高さ
+const ROOT: [f64; 3] = [1.6, 0.25, 1.7];
 /// 見出しの行の高さ
 const HEADER: f64 = LINE + PADDING;
 /// 通りと通りの間の空き(約0.7行分)。平面の長さに収まらなくても狭めず、はみ出させる
@@ -187,7 +195,12 @@ fn fit(b: &Building, w: &WallQuantity, content: &Content, scale: u32) -> f64 {
 }
 
 fn row_height(l: &WallLine) -> f64 {
-    l.groups.len() as f64 * LINE + PADDING
+    l.groups.len() as f64 * step(l) + PADDING
+}
+
+/// 倍率ごとの1行の高さ mm。斜めの壁の行には分数を組む
+fn step(l: &WallLine) -> f64 {
+    if l.slant.is_some() { FRACTION } else { LINE }
 }
 
 /// 集計表の中身。側端部分のように分けて合計するときは、組を並べる
@@ -242,9 +255,9 @@ impl<'w> Content<'w> {
     }
 
     /// 壁を集計に入れているか。入れていない壁は灰色で描く
-    fn counts(&self, direction: Direction, position: Mm) -> bool {
-        let mut here = self.balances.iter().filter(|x| x.direction == direction).peekable();
-        here.peek().is_none() || here.any(|x| x.sides.iter().any(|s| s.holds(position)))
+    fn counts(&self, bearing: Bearing, ends: [Point; 2]) -> bool {
+        let mut here = self.balances.iter().filter(|x| bearing.share(x.direction) > 0.0).peekable();
+        here.peek().is_none() || here.any(|x| x.sides.iter().any(|s| s.holds(ends)))
     }
 }
 
@@ -726,9 +739,79 @@ fn reach(b: &Building, paper: &Paper, storey: usize, segment: &Segment, toward: 
         .fold(0.0, f64::max)
 }
 
-/// 倍率 × 長さの欄の文字
-fn formula(g: &MultiplierGroup) -> String {
-    format!("{} × {}", floor_text(g.multiplier, 2), floor_text(g.length_cm, 1))
+/// 倍率 × 長さの欄の中身と、その幅 mm。斜めの壁の長さは cos²θ を掛けたものを、図の寸法で確かめられるように、
+/// 集計する方向の長さ p と直交する方向の長さ q の分数 p²/√(p² + q²) で書く
+fn formula(g: &MultiplierGroup, slant: Option<Slant>) -> (String, f64) {
+    let width = |t: &str| typeset::width(SMALL_TEXT, false, t);
+    let multiplier = format!("{} × ", floor_text(g.multiplier, 2));
+    let Some(Slant { share, .. }) = slant else {
+        let product = multiplier + &floor_text(g.length_cm, 1);
+        return (plain(SMALL_TEXT, &product), width(&product));
+    };
+    let [p, q] = [share, 1.0 - share].map(|v| centimeters(g.length_cm * v.sqrt()));
+    let (over, under) = (format!("{p}²"), format!("{p}² + {q}²"));
+    let ([gap, rise, overhang], [sign, clear, tall]) = (BAR, ROOT);
+    let root = sign + width(&under) + SLACK;
+    let (lead, bar) = (width(&multiplier) + SLACK, root + 2.0 * overhang);
+    let (top, pen) = (rise + clear, LineWidth::ExtraFine.mm());
+    let bottom = top + tall;
+    // 根号は、記号と上の線をひと続きの線で描く
+    let points = [(0.0, 0.62), (0.2, 0.55), (0.52, 1.0), (0.9, 0.0)].map(|(x, y)| (x * sign, y * bottom));
+    let mut steps = String::new();
+    for (i, (x, y)) in points.into_iter().chain([(root, 0.0)]).enumerate() {
+        let to = if i == 0 { "move" } else { "line" };
+        steps += &format!(", curve.{to}(({x:.3}mm, {y:.3}mm))");
+    }
+    let body = format!(
+        "grid(columns: ({lead:.3}mm, {bar:.3}mm), align: (left + horizon, center + horizon), {}, \
+         grid(columns: 100%, row-gutter: {gap}mm, align: center, pad(top: {top}mm, {}), \
+         line(length: 100%, stroke: {pen}mm), \
+         box(width: {root:.3}mm, height: {bottom:.3}mm, align(left + top, {{ \
+         place(curve(stroke: {pen}mm{steps})); place(dx: {sign}mm, dy: {top}mm, {}) }}))))",
+        plain(SMALL_TEXT, &multiplier),
+        plain(SMALL_TEXT, &over),
+        plain(SMALL_TEXT, &under),
+    );
+    (body, lead + bar)
+}
+
+/// 図の寸法(mm、小数第1位まで)を cm で書く。ほかの長さにそろえて、小数第1位は省かない
+fn centimeters(cm: f64) -> String {
+    let t = format!("{cm:.2}");
+    t.strip_suffix('0').map_or(t.clone(), str::to_string)
+}
+
+/// 図の上で、横より縦に近い向きか
+fn is_up(bearing: Bearing) -> bool {
+    let [x, y] = bearing.vector();
+    y.abs() > x.abs()
+}
+
+/// 壁に直交する、紙の上の単位ベクトル。縦に近い壁では右、横に近い壁では下を向く
+fn paper_normal(bearing: Bearing) -> At {
+    // 紙の上では Y の正の側が上になる
+    let [x, y] = bearing.normal();
+    let (x, y) = (x, -y);
+    if (if is_up(bearing) { x } else { y }) < 0.0 { (0.0 - x, 0.0 - y) } else { (x, y) }
+}
+
+/// [`Side::Plus`] の側が、[`paper_normal`] の向きか
+fn is_plus(bearing: Bearing) -> bool {
+    let ([x, y], (px, py)) = (bearing.normal(), paper_normal(bearing));
+    x * px - y * py > 0.0
+}
+
+/// 壁の文字を添える側を決める位置
+fn anchor(bearing: Bearing, [from, to]: [At; 2]) -> At {
+    if bearing.axis().is_some() { from } else { ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0) }
+}
+
+/// 壁の文字を添える側。[`paper_normal`] の向きなら 1、逆なら -1。平面の端にある壁では外側、ほかでは平面の中央に近い側
+fn label_side(bearing: Bearing, (x, y): At, (left, top): At, [width, height]: [f64; 2]) -> f64 {
+    let (v, start, length) = if is_up(bearing) { (x, left, width) } else { (y, top, height) };
+    let is_low = v < start + length / 2.0;
+    let is_edge = bearing.axis().is_some() && (v < start + 0.1 || v > start + length - 0.1);
+    if is_low == is_edge { -1.0 } else { 1.0 }
 }
 
 /// 存在壁量の合計欄
@@ -757,12 +840,11 @@ fn heading_width(groups: &[Group]) -> f64 {
 
 /// 集計表の3つの欄の幅 mm。左右の余白を含む
 fn fields(groups: &[Group]) -> [f64; 3] {
-    let small = |t: &str| typeset::width(SMALL_TEXT, false, t);
     let strong = |t: &str| typeset::width(TEXT, true, t);
     let [mut name, mut length, mut quantity] = HEADS.map(|t| typeset::width(SMALL_TEXT, true, t));
     for l in groups.iter().flat_map(|g| &g.lines) {
         name = name.max(typeset::width(TEXT, false, &l.label));
-        length = l.groups.iter().map(|g| small(&formula(g))).fold(length, f64::max);
+        length = l.groups.iter().map(|g| formula(g, l.slant).1).fold(length, f64::max);
         quantity = quantity.max(strong(&floor_text(l.quantity.0, 1)));
     }
     // 合計欄の値は壁量の欄、見出しは壁量の欄より前に収める。表のほうが狭ければ、真ん中の欄を広げる
@@ -819,14 +901,6 @@ impl Plane {
     fn at(&self, p: Point) -> At {
         let ((x0, y1), (left, top)) = (self.origin, self.corner);
         (left + (p.x.0 - x0) * self.k, top + (y1 - p.y.0) * self.k)
-    }
-
-    /// 記号の文字を添える側。平面の端にある壁では外側、ほかでは平面の中央に近い側。紙の上の向きで返す
-    fn label_side(&self, direction: Direction, (x, y): At) -> f64 {
-        let ((left, top), [width, height]) = (self.corner, self.plan);
-        let (v, start, length) = if direction == Direction::Y { (x, left, width) } else { (y, top, height) };
-        let (low, edge) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
-        if low == edge { -1.0 } else { 1.0 }
     }
 
     /// 基準線と通り名、寸法線と補助線。`labels` の文字の所は線を空ける
@@ -912,7 +986,7 @@ impl Layout {
 
         // 寸法線と通り名は、壁に添える記号より外側に書く
         let margin = |d: Direction| {
-            let of = w.segments[storey].iter().filter(move |s| s.direction == d);
+            let of = w.segments[storey].iter().filter(move |s| s.bearing.axis() == Some(d));
             of.map(|s| symbol_offset(reach(b, &paper, storey, s, false, true)) + LABEL / 2.0 + 1.5)
                 .fold(3.5, f64::max)
         };
@@ -976,41 +1050,40 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, content: &Content, layou
     table(&mut c, *beside, &content.rows, rows, |v| top + v, |l| top + (y1 - l.position.0) * k)?;
     table(&mut c, *above, &content.columns, columns, |v| left + v, |l| left + (l.position.0 - x0) * k)?;
 
-    let label_side = |direction: Direction, at: At| plane.label_side(direction, at);
+    let label_side = |bearing: Bearing, at: At| label_side(bearing, at, plane.corner, plane.plan);
     let mut fixed: Vec<Rect> = Vec::new();
     for (position, shape) in b.columns_on_plan(storey) {
         fixed.push(Rect::around(at(position), shape.bounds().map(|v| paper.column(v.0))));
     }
     for wall in &walls {
         let ends = [at(wall.from), at(wall.to)];
-        fixed.extend(wall_rects(b, paper, wall, ends, label_side(wall.direction, ends[0])));
+        fixed.extend(wall_rects(b, paper, wall, ends, label_side(wall.bearing, anchor(wall.bearing, ends))));
     }
     let mut texts = Vec::new();
     let mut requests = Vec::new();
     for segment in &w.segments[storey] {
-        let up = segment.direction == Direction::Y;
+        let bearing = segment.bearing;
         let middle = (segment.span[0] + segment.span[1]) / 2.0;
-        let (x, y) = if up {
-            at(Point { x: segment.position, y: Mm(middle) })
-        } else {
-            at(Point { x: Mm(middle), y: segment.position })
-        };
-        // 重なっている要素の記号は A+B と並べる。縦の壁では、寸法と同じく下から上へ読む向きにする
+        let (x, y) = at(bearing.point([middle, segment.position.0]));
+        // 重なっている要素の記号は A+B と並べる。文字は壁に沿わせ、縦の壁では、寸法と同じく下から上へ読む向きにする
         let t = segment.symbols.join("+");
         let long = typeset::width(LABEL_TEXT, false, &t) + 0.8;
-        let size = if up { [LABEL, long] } else { [long, LABEL] };
+        let [ux, uy] = bearing.vector();
+        let size = [long * ux + LABEL * uy.abs(), long * uy.abs() + LABEL * ux];
         let mut t = plain(LABEL_TEXT, &t);
-        if !content.counts(segment.direction, segment.position) {
+        if !content.counts(bearing, segment.points) {
             t = format!("text(fill: rgb(\"{LEFT_OUT}\"), {t})");
         }
-        let t = if up { format!("rotate(-90deg, reflow: true, {t})") } else { t };
-        let away = label_side(segment.direction, (x, y));
-        // 紙の上では Y の正の側が上になる
-        let toward = if up { away > 0.0 } else { away < 0.0 };
+        if bearing.axis() != Some(Direction::X) {
+            t = format!("rotate({}deg, reflow: true, {t})", -bearing.angle());
+        }
+        let away = label_side(bearing, (x, y));
+        let toward = (away > 0.0) == is_plus(bearing);
         let distance = [(toward, true), (!toward, false)]
             .map(|(toward, usual)| symbol_offset(reach(b, paper, storey, segment, toward, usual)));
         let span = (segment.span[1] - segment.span[0]) * k;
-        requests.push(Request { size, middle: (x, y), up, span, away, distance });
+        let (along, normal) = ((ux, -uy), paper_normal(bearing));
+        requests.push(Request { size, long, middle: (x, y), along, normal, span, away, distance });
         texts.push(t);
     }
     let centers =
@@ -1038,16 +1111,10 @@ fn draw(s: &mut String, b: &Building, w: &WallQuantity, content: &Content, layou
     // 筋かいなどは、面材の上に重ねる
     let (faces, inner): (Vec<&Wall>, Vec<&Wall>) = walls.into_iter().partition(|w| w.side.is_some());
     for wall in faces.into_iter().chain(inner) {
-        let color = if content.counts(wall.direction, Mm(wall.span().1)) { WALL } else { LEFT_OUT };
-        wall_shape(
-            &mut c,
-            b,
-            paper,
-            wall,
-            [at(wall.from), at(wall.to)],
-            label_side(wall.direction, at(wall.from)),
-            color,
-        )?;
+        let color = if content.counts(wall.bearing, [wall.from, wall.to]) { WALL } else { LEFT_OUT };
+        let ends = [at(wall.from), at(wall.to)];
+        let label = label_side(wall.bearing, anchor(wall.bearing, ends));
+        wall_shape(&mut c, b, paper, wall, ends, label, color)?;
     }
     for (center, size, t) in labels {
         c.cell(center, size, "center", false, &t)?;
@@ -1074,17 +1141,16 @@ fn wall_shape(
 
 /// 壁の形の正の側の向き(紙の上)
 fn across(wall: &Wall, label: f64) -> At {
-    let vertical = wall.direction == Direction::Y;
-    let across = match wall.side {
-        // 紙の上では Y の正の側が上になる
-        Some(side) if (side == Side::Plus) == vertical => 1.0,
+    let (x, y) = paper_normal(wall.bearing);
+    let sign = match wall.side {
+        Some(side) if (side == Side::Plus) == is_plus(wall.bearing) => 1.0,
         Some(_) => -1.0,
         None => -label,
     };
-    if vertical { (across, 0.0) } else { (0.0, across) }
+    (sign * x, sign * y)
 }
 
-/// 壁の形が占める四角。形ごとに1つ
+/// 壁の形が占める四角。形ごとに1つ。斜めの壁では、小さい四角の並び
 fn wall_rects(b: &Building, paper: &Paper, wall: &Wall, [from, to]: [At; 2], label: f64) -> Vec<Rect> {
     let Some(spec) = b.wall_spec(&wall.spec) else { return Vec::new() };
     let (dx, dy) = across(wall, label);
@@ -1094,9 +1160,13 @@ fn wall_rects(b: &Building, paper: &Paper, wall: &Wall, [from, to]: [At; 2], lab
     let shapes = spec.element.symbol(&placement(b, wall), paper);
     shapes
         .iter()
-        .map(|shape| {
+        .flat_map(|shape| {
             let ([low, high], [start, end]) = (shape.extent(), shape.along());
-            Rect::between(at(start, low), at(end, high))
+            if wall.bearing.axis().is_some() {
+                return vec![Rect::between(at(start, low), at(end, high))];
+            }
+            let middle = (low + high) / 2.0;
+            labels::strip([at(start, middle), at(end, middle)], high - low)
         })
         .collect()
 }
@@ -1129,13 +1199,8 @@ fn table(
             } else {
                 String::from("[]")
             };
-            let line = v + (i as f64 - last as f64 / 2.0) * LINE;
-            c.row(
-                f,
-                line,
-                LINE,
-                [("left", label), ("left", plain(SMALL_TEXT, &formula(g))), ("right", sum)],
-            )?;
+            let line = v + (i as f64 - last as f64 / 2.0) * step(l);
+            c.row(f, line, step(l), [("left", label), ("left", formula(g, l.slant).0), ("right", sum)])?;
         }
         let (line, under) = (origin(l), v + h / 2.0);
         let points = [
@@ -1194,6 +1259,7 @@ mod tests {
             position: Mm(0.0),
             label: label.into(),
             groups: vec![MultiplierGroup { multiplier, length_cm }],
+            slant: None,
             quantity: bd_model::units::WallCm(multiplier * length_cm),
         }
     }
@@ -1222,6 +1288,19 @@ mod tests {
             assert_near(&[s.start, s.end], &[centers[0] - 2.2 - HEADER, end]);
         }
         assert!(stack(20.0, &[group(vec![], 0)], &|v| v).lines.is_empty());
+    }
+
+    /// 分数を組む行は、ほかの行より高くする
+    #[test]
+    fn rows_with_fractions_are_taller() {
+        let plain = line("Y1", 2.5, 91.0);
+        let slant = Some(Slant { angle: 26.565, share: 0.8 });
+        let slanted = WallLine { slant, ..line("Y1+227.5", 4.5, 91_f64.hypot(45.5)) };
+        assert_near(&[row_height(&plain), row_height(&slanted)], &[4.4, 7.5]);
+        let (body, width) = formula(&slanted.groups[0], slant);
+        assert!(body.contains("\"91.0²\"") && body.contains("\"91.0² + 45.5²\""), "{body}");
+        assert!(width > typeset::width(SMALL_TEXT, false, "4.50 × 91.0² + 45.5²"));
+        assert_eq!([22.75, 91.0, 30.333].map(centimeters), ["22.75", "91.0", "30.33"]);
     }
 
     /// 側端部分ごとの集計は、見出しと合計欄も含めて、それぞれの側端部分の中央に置く
@@ -1308,6 +1387,7 @@ mod tests {
             seismic: bd_model::units::WallCm(0.0),
             wind: bd_model::units::WallCm(0.0),
             required: bd_model::units::WallCm(880.0),
+            slanted: bd_model::units::WallCm(0.0),
             existing: bd_model::units::WallCm(1_234_567.8),
             sufficiency: Some(1.24),
             sufficiency_text: "1.24".into(),

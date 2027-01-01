@@ -29,14 +29,18 @@ impl Rect {
 /// 文字1つの置き方
 #[derive(Debug, Clone, Copy)]
 pub struct Request {
+    /// 文字を囲む四角の大きさ
     pub size: [f64; 2],
+    /// 文字の、読む向きの長さ
+    pub long: f64,
     /// 壁の芯の上の、区間の中央
     pub middle: At,
-    /// 縦の壁かどうか
-    pub up: bool,
+    /// 壁に沿う向きと、壁から離す向きの単位ベクトル。文字は壁に沿わせる
+    pub along: At,
+    pub normal: At,
     /// 区間の長さ
     pub span: f64,
-    /// いつもの側(紙の上の向き。1 か -1)と、その側と反対側での、壁の芯からの距離
+    /// いつもの側(`normal` の向きなら 1、逆なら -1)と、その側と反対側での、壁の芯からの距離
     pub away: f64,
     pub distance: [f64; 2],
 }
@@ -52,8 +56,7 @@ const TOUCH: f64 = 0.01;
 impl Request {
     /// 置ける所を、いつもの位置に近い順に並べる。先頭がいつもの位置。動かすときは `plan` の中に限る
     fn candidates(&self, plan: &Rect) -> Vec<At> {
-        let long = if self.up { self.size[1] } else { self.size[0] };
-        let along = ((self.span - long) / 2.0).max(0.0);
+        let along = ((self.span - self.long) / 2.0).max(0.0);
         let count = |limit: f64| (limit / STEP).floor() as i32;
         let mut all = Vec::new();
         for (side, base) in [(self.away, 0.0), (-self.away, OPPOSITE)] {
@@ -62,8 +65,8 @@ impl Request {
                 for shift in -count(along)..=count(along) {
                     let (far, shift) = (f64::from(far) * STEP, f64::from(shift) * STEP);
                     let away = side * (distance + far);
-                    let (x, y) = self.middle;
-                    let center = if self.up { (x + away, y + shift) } else { (x + shift, y + away) };
+                    let ((x, y), (ax, ay), (nx, ny)) = (self.middle, self.along, self.normal);
+                    let center = (x + ax * shift + nx * away, y + ay * shift + ny * away);
                     // 平面の外は、寸法や集計表のために空けた幅が決まっている
                     if (base == 0.0 && far == 0.0) || plan.contains(&Rect::around(center, self.size)) {
                         // 壁から離すと、どの壁の文字か分かりにくくなるので、沿って動かすより後にする
@@ -75,29 +78,53 @@ impl Request {
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
         all.into_iter().map(|(_, center)| center).collect()
     }
+
+    /// `center` に置いた文字が占める四角。斜めの文字は、小さい四角の並びとみなす
+    fn boxes(&self, center: At) -> Vec<Rect> {
+        let (ax, ay) = self.along;
+        if ax == 0.0 || ay == 0.0 {
+            return vec![Rect::around(center, self.size)];
+        }
+        // 囲む四角から、文字の帯の幅を戻す
+        let width = (self.size[0] - self.long * ax.abs()) / ay.abs();
+        let ends = [-0.5, 0.5].map(|s| (center.0 + ax * self.long * s, center.1 + ay * self.long * s));
+        strip(ends, width)
+    }
+}
+
+/// 2点を結ぶ、幅 `width` の斜めの帯を、中に収まる小さい四角の並びに置き換えたもの
+pub fn strip([a, b]: [At; 2], width: f64) -> Vec<Rect> {
+    let side = (width * std::f64::consts::FRAC_1_SQRT_2).max(0.2);
+    let count = ((b.0 - a.0).hypot(b.1 - a.1) / side).ceil().max(1.0);
+    let at = |i: i32| {
+        let t = (f64::from(i) + 0.5) / count;
+        Rect::around((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t), [side; 2])
+    };
+    (0..count as i32).map(at).collect()
 }
 
 /// 文字の中心を決める。`fixed` は壁と柱。どこに置いても重なるときは、重なりが一番小さい所にする
 pub fn arrange(requests: &[Request], fixed: &[Rect], plan: Rect) -> Vec<At> {
-    let hidden = |rect: &Rect, others: &[Rect]| others.iter().map(|o| rect.overlap(o)).sum::<f64>();
+    let hidden = |rects: &[Rect], others: &[Rect]| {
+        rects.iter().flat_map(|r| others.iter().map(|o| r.overlap(o))).sum::<f64>()
+    };
     let candidates: Vec<Vec<At>> = requests.iter().map(|r| r.candidates(&plan)).collect();
-    let usual: Vec<Rect> =
-        requests.iter().zip(&candidates).map(|(r, c)| Rect::around(c[0], r.size)).collect();
+    let usual: Vec<Vec<Rect>> = requests.iter().zip(&candidates).map(|(r, c)| r.boxes(c[0])).collect();
     // いつもの位置で重ならない文字を先に決め、動かすのは残りだけにする
     let free = |i: usize| {
-        let others: f64 = (0..usual.len()).filter(|j| *j != i).map(|j| usual[i].overlap(&usual[j])).sum();
+        let others: f64 = (0..usual.len()).filter(|j| *j != i).map(|j| hidden(&usual[i], &usual[j])).sum();
         others + hidden(&usual[i], fixed) <= TOUCH
     };
     let (keep, mut rest): (Vec<usize>, Vec<usize>) = (0..requests.len()).partition(|i| free(*i));
     let mut out: Vec<At> = candidates.iter().map(|c| c[0]).collect();
     let mut taken: Vec<Rect> = fixed.to_vec();
-    taken.extend(keep.iter().map(|i| usual[*i]));
+    taken.extend(keep.iter().flat_map(|i| &usual[*i]));
     // 動ける所の少ない文字から決める
     rest.sort_by_key(|i| candidates[*i].len());
     for i in rest {
         let mut best = f64::INFINITY;
         for center in &candidates[i] {
-            let covered = hidden(&Rect::around(*center, requests[i].size), &taken);
+            let covered = hidden(&requests[i].boxes(*center), &taken);
             if covered < best - TOUCH {
                 (best, out[i]) = (covered, *center);
             }
@@ -105,7 +132,7 @@ pub fn arrange(requests: &[Request], fixed: &[Rect], plan: Rect) -> Vec<At> {
                 break;
             }
         }
-        taken.push(Rect::around(out[i], requests[i].size));
+        taken.extend(requests[i].boxes(out[i]));
     }
     out
 }
@@ -118,7 +145,8 @@ mod tests {
 
     fn request(middle: At, up: bool, long: f64) -> Request {
         let size = if up { [3.0, long] } else { [long, 3.0] };
-        Request { size, middle, up, span: 10.0, away: 1.0, distance: [2.5, 4.0] }
+        let (along, normal) = if up { ((0.0, 1.0), (1.0, 0.0)) } else { ((1.0, 0.0), (0.0, 1.0)) };
+        Request { size, long, middle, along, normal, span: 10.0, away: 1.0, distance: [2.5, 4.0] }
     }
 
     #[test]
@@ -149,5 +177,20 @@ mod tests {
         let r = Request { away: -1.0, ..request((0.0, 10.0), true, 9.5) };
         let c = arrange(&[r], &[Rect([-4.0, 5.0, -1.0, 15.0])], PLAN);
         assert_eq!(c, [(4.0, 10.0)]);
+    }
+
+    /// 斜めの壁の文字は、自分の壁に重ならず、壁に沿わせた帯だけで重なりを調べる
+    #[test]
+    fn a_label_along_a_slanted_wall_stays() {
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let size = [(6.0 + 3.0) * h; 2];
+        let r =
+            Request { size, long: 6.0, along: (h, -h), normal: (h, h), ..request((20.0, 20.0), false, 6.0) };
+        let wall = strip([(10.0, 30.0), (30.0, 10.0)], 0.6);
+        let c = arrange(&[r], &wall, PLAN);
+        assert!(
+            (c[0].0 - (20.0 + 2.5 * h)).abs() < 1e-9 && (c[0].1 - (20.0 + 2.5 * h)).abs() < 1e-9,
+            "{c:?}"
+        );
     }
 }
