@@ -2,7 +2,7 @@
 
 pub use bd_ifc::Timestamp;
 pub use bd_model::edit::{add_value, remove_value, set_value};
-pub use bd_model::{Building, Diagnostic, Direction, ENTRY, Files, input_hash, load};
+pub use bd_model::{Building, Diagnostic, Direction, ENTRY, Files, input_hash, is_entry, load};
 pub use bd_wood::{Stop, WallQuantity, ceil_text, floor_text};
 
 use bd_model::shape::{Bar, Panel};
@@ -17,7 +17,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Analysis {
     pub version: &'static str,
     pub input_hash: String,
-    /// 計算に使うファイル。`project.toml` から読み込みをたどった順
+    /// 計算に使うファイル。最初のファイルから読み込みをたどった順
     pub files: Vec<String>,
     pub diagnostics: Vec<Diagnostic>,
     pub stops: Vec<Stop>,

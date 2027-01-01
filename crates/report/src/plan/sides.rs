@@ -301,7 +301,9 @@ mod tests {
     /// 1階の図の (符号の四角, その長方形, 区切り線)。`is_split` なら、側端部分の長方形をどれも長い方の 1/2 で分ける
     fn drawn(is_split: bool) -> (Vec<Rect>, Vec<Rect>, Vec<Rect>) {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sample-2x2");
-        let files = bd_model::load(|n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap();
+        let files =
+            bd_model::load(bd_model::ENTRY, |n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some))
+                .unwrap();
         let b = bd_model::parse(&files, bd_walls::TYPES).unwrap();
         let mut w = bd_wood::wall_quantity(&b).unwrap();
         for side in w.balances.iter_mut().flat_map(|x| &mut x.sides).filter(|_| is_split) {

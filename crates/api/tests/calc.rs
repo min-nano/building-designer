@@ -116,8 +116,10 @@ fn sums_walls_on_each_grid_line() {
 
 #[test]
 fn uses_the_symbols_of_the_input() {
-    let f = edited("project.toml", "A = {", "K1 = {");
-    let f = f.into_iter().map(|(n, t)| (n, t.replace("spec = \"A\"", "spec = \"K1\""))).collect();
+    let mut f = edited("project.toml", "A = {", "K1 = {");
+    for t in f.values_mut() {
+        *t = t.replace("spec = \"A\"", "spec = \"K1\"");
+    }
     let w = ok(&f);
     let specs: Vec<_> = w.specs.iter().map(|s| (s.symbol.as_str(), s.multiplier)).collect();
     assert_eq!(specs, [("K1", 2.5), ("B", 2.0), ("C", 4.0)]);
@@ -334,7 +336,7 @@ fn no_walls_in_a_direction_is_ng() {
 
 #[test]
 fn stops_outside_the_supported_range() {
-    let overhang = edited(
+    let mut overhang = edited(
         "floor-2.toml",
         r#"["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]]"#,
         r#"{ at = ["X5", "Y5", "2F梁"], offset = [0, 910, 0] }, { at = ["X1", "Y5", "2F梁"], offset = [0, 910, 0] }]"#,
@@ -348,7 +350,9 @@ fn stops_outside_the_supported_range() {
         "{}",
         a.stops[0].message
     );
-    let overhang = overhang.into_iter().map(|(n, t)| (n, t.replace(ACTUAL, RECTANGLE))).collect();
+    for t in overhang.values_mut() {
+        *t = t.replace(ACTUAL, RECTANGLE);
+    }
     let a = analyze(&overhang);
     assert!(a.wall_quantity.is_none());
     assert_eq!(a.stops[0].item, "surfaces.F2");

@@ -271,12 +271,13 @@ fn a_wall_needs_height_below_the_beam() {
     let m = messages(&with_sections(f, &rectangle(150, 390)));
     assert!(m.len() == 1 && m[0].contains("せい 390 mm を引くと"), "{m:?}");
     // 上に横架材が載らない腰壁
-    let f = low("K", 200.0);
+    let mut f = low("K", 200.0);
     let wainscot = f["floor-1.toml"].replace(
         r#"bottom = { level = "2F梁", offset = -200 }, top = "2F梁""#,
         r#"bottom = "1F土台", top = { level = "1F土台", offset = 200 }"#,
     );
-    let m = messages(&f.into_iter().chain([("floor-1.toml".to_string(), wainscot)]).collect());
+    f.insert("floor-1.toml".into(), wainscot);
+    let m = messages(&f);
     assert!(m.len() == 1 && m[0].contains("高さが、200 mm で、仕様 K"), "{m:?}");
     // 大壁の面材は横架材の天端から天端まで張るので、低くても形になる
     assert!(messages(&low("A", 200.0)).is_empty());

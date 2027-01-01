@@ -15,7 +15,9 @@ mod tests {
     #[test]
     fn returns_a_pdf_or_the_reason() {
         let text = include_str!("../../../examples/sample-2x2/project.toml");
-        let input = |text: &str| serde_json::json!({ "project.toml": text }).to_string();
+        let input = |text: &str| {
+            serde_json::json!({ "entry": "project.toml", "texts": { "project.toml": text } }).to_string()
+        };
         assert!(pdf(&input(text)).unwrap().starts_with(b"%PDF-"));
         // 画面がそのまま表示する文
         let reason = pdf(&input(&text.replace("scale = \"auto\"", "scale = \"1/20\""))).unwrap_err();

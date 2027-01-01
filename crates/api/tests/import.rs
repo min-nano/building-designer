@@ -3,12 +3,12 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
-use bd_api::{Files, Timestamp, analyze, ifc};
+use bd_api::{Files, Timestamp, analyze, ifc, is_entry};
 use common::{edited, read, sample};
 use serde_json::{Value, json};
 
-fn files(list: &[(&str, &str)]) -> Files {
-    list.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect()
+fn files<const N: usize>(list: &[(&str, &str); N]) -> Files {
+    list.map(|(n, t)| (n.to_string(), t.to_string())).into()
 }
 
 /// 書かれた場所を除いた結果
@@ -118,7 +118,7 @@ fn reports_wrong_imports_once() {
 #[test]
 fn finds_loops_and_duplicates() {
     let mut f = sample();
-    f.insert("roof.toml".into(), format!("import = \"more.toml\"\n{}", f["roof.toml"]));
+    f.get_mut("roof.toml").unwrap().insert_str(0, "import = \"more.toml\"\n");
     f.insert("more.toml".into(), "import = \"roof.toml\"\n".into());
     let m = messages(&f);
     assert_eq!(m.len(), 1, "{m:?}");
@@ -155,4 +155,31 @@ fn unused_files_do_not_change_the_result() {
     let a = analyze(&f);
     assert!(a.wall_quantity.is_some() && a.input_hash == before);
     assert!(!a.files.contains(&"memo.toml".to_string()));
+}
+
+/// 物件のファイルは、名前でなく、いちばん外側の `format` で見分ける。書きかけでも見分けられる
+#[test]
+fn the_project_file_is_told_by_its_format() {
+    for text in ["format = 1", "# 見本\n  format=1\n[grid]", "format = 1\nname = \n[grid]", "\"format\" = 9"]
+    {
+        assert!(is_entry(text), "{text}");
+    }
+    for text in ["", "# format = 1", "[a]\nformat = 1", "a = \n[b]\nformat = 1", "formats = 1\nname ="] {
+        assert!(!is_entry(text), "{text}");
+    }
+}
+
+#[test]
+fn loads_each_file_once_from_the_given_entry() {
+    let disk = [
+        ("案A.toml", "a = { import = \"x.toml\" }\nb = { import = [\"x.toml\", \"none.toml\"] }"),
+        ("x.toml", ""),
+    ];
+    let mut read = Vec::new();
+    let f = bd_api::load("案A.toml", |name| {
+        read.push(name.to_string());
+        Ok::<_, ()>(disk.iter().find(|(n, _)| *n == name).map(|(_, t)| t.to_string()))
+    });
+    assert_eq!(f.unwrap(), files(&disk));
+    assert_eq!(read, ["案A.toml", "x.toml", "none.toml"]);
 }
