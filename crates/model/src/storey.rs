@@ -8,8 +8,8 @@ use crate::parse::Places;
 use crate::position::Frame;
 use crate::units::{Mm, SquareMeter};
 use crate::{
-    Alignment, Building, Direction, End, Floor, FloorLayer, Height, Member, MemberRole, Point, Region,
-    Storey, Wall, WindArea, round_off,
+    Alignment, Bearing, Building, End, Floor, FloorLayer, Height, Member, MemberRole, Point, Region, Storey,
+    Wall, WindArea, round_off,
 };
 
 /// 横架材の天端どうしの距離(階高)として受け付ける範囲 mm
@@ -261,11 +261,6 @@ impl Storey {
     }
 }
 
-/// 壁に沿う位置と、直交する位置
-fn along(direction: Direction, p: Point) -> (f64, f64) {
-    if direction == Direction::X { (p.x.0, p.y.0) } else { (p.y.0, p.x.0) }
-}
-
 /// 高さ `end` が、横架材の下端から天端までの間にあるか
 pub fn is_within([bottom, top]: [f64; 2], end: f64, eps: f64) -> bool {
     bottom < end + eps && top > end - eps
@@ -305,14 +300,20 @@ impl Building {
             .filter(move |(_, top)| low.0 - self.eps < *top && *top < high.0 + self.eps)
     }
 
+    /// 線の上にあるとみなす離れ。斜めの線の向きは座標から求めるので、外皮の交点と同じだけ端数が増える
+    pub fn on_line(&self, bearing: Bearing) -> f64 {
+        if bearing.axis().is_some() { self.eps } else { self.gap() }
+    }
+
     /// 壁の線が幅の中を通る、層の横架材の、壁に沿う範囲と、下端と天端の高さ
     fn beams_along(&self, wall: &Wall, layer: usize) -> impl Iterator<Item = ([f64; 2], [f64; 2])> {
-        let (direction, (_, line)) = (wall.direction, wall.span());
+        let (bearing, (_, line)) = (wall.bearing, wall.span());
+        let near = self.on_line(bearing);
         self.layer_beams(layer).filter_map(move |(m, top)| {
-            let ((s, p), (t, q)) = (along(direction, m.from.at), along(direction, m.to.at));
+            let [[s, p], [t, q]] = [m.from.at, m.to.at].map(|at| bearing.split(at));
             let half = m.size()[0].0 / 2.0;
             // 柱の外の面にそろえて、芯をずらして書いた横架材も入れる
-            let is_on = (p - q).abs() <= self.eps && (p - line).abs() < half;
+            let is_on = (p - q).abs() <= near && (p - line).abs() < half;
             is_on.then_some(([s.min(t), s.max(t)], [top - m.size()[1].0, top]))
         })
     }
@@ -328,9 +329,10 @@ impl Building {
         let is_reaching = |c: &&Member| c.range()[0].0 < z.0 + eps && c.range()[1].0 > z.0 - eps;
         let columns = self.columns_between([wall.bottom.z, wall.top.z]).filter(is_reaching);
         let columns = columns.filter_map(|c| {
-            let ((at, across), [x, y]) = (along(wall.direction, c.from.at), c.size());
-            let half = if wall.direction == Direction::X { x.0 } else { y.0 } / 2.0;
-            ((across - line).abs() <= eps).then_some([at - half, at + half])
+            let ([at, across], [size, _]) =
+                (wall.bearing.split(c.from.at), wall.bearing.extent(c.section.shape));
+            let half = size / 2.0;
+            ((across - line).abs() <= self.on_line(wall.bearing)).then_some([at - half, at + half])
         });
         let mut parts: Vec<[f64; 2]> = columns.chain(beams.iter().copied()).collect();
         parts.sort_by(|p, q| p[0].total_cmp(&q[0]));
@@ -372,22 +374,22 @@ impl Building {
         if self.is_framed(wall, layers) {
             return Some(true);
         }
-        let ([start, end], line) = wall.span();
-        let along_x = wall.direction == Direction::X;
         let floors = self.layers_under(lower).chain(layers).flat_map(|l| self.layer_floors(l));
-        let corners = floors.flat_map(|f| &f.outline);
-        let mut cuts: Vec<f64> = corners.map(|p| if along_x { p.x.0 } else { p.y.0 }).collect();
-        cuts.retain(|v| start < *v && *v < end);
-        cuts.extend([start, end]);
-        cuts.sort_by(f64::total_cmp);
+        let floors: Region = floors.map(|f| f.outline.as_slice()).collect();
+        let ([start, _], line) = wall.span();
+        let ends = if wall.bearing.split(wall.from)[0] == start {
+            [wall.from, wall.to]
+        } else {
+            [wall.to, wall.from]
+        };
         let above = self.covered(lower);
         let mut known = true;
-        for (a, b) in cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > self.eps) {
-            let middle = (a + b) / 2.0;
+        for [a, b] in floors.cuts(ends[0], ends[1], self.eps) {
+            let middle = start + (a + b) / 2.0;
             // 線の両側をわずかに外れた点で調べる
             let sides = [-2.0, 2.0].map(|v| {
-                let side = line + v * self.eps;
-                if along_x { [middle, side] } else { [side, middle] }
+                let p = wall.bearing.point([middle, line + v * self.eps]);
+                [p.x.0, p.y.0]
             });
             let mut bottom = self.ends_at(lower, wall.bottom, sides);
             // 下屋の小屋梁面は、同じ層にあっても床ではない

@@ -915,3 +915,15 @@ fn a_post_within_a_step_is_drawn_once() {
         assert_eq!(count(&f), [first + 1, second], "{low}");
     }
 }
+
+/// 壁の両端をどちらから書いても、床の高さに合うかの判定は同じ
+#[test]
+fn the_order_of_the_ends_does_not_change_the_floor_check() {
+    let b = analyze(&split_level()).building.unwrap();
+    for storey in [0, 1] {
+        for w in b.storey_walls(storey) {
+            let turned = bd_model::Wall { from: w.to, to: w.from, ..w.clone() };
+            assert_eq!(b.fits(&turned, storey), b.fits(w, storey), "{}", w.id);
+        }
+    }
+}

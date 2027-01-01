@@ -83,7 +83,7 @@ fn posts_outside_take_their_corner_from_the_beams() {
         let w = ok(f);
         let c = w.joints.columns[0].iter().find(|c| c.at.concat() == place).unwrap();
         assert_eq!((c.is_corner, c.has_storey_above), (is_corner, false), "{place}");
-        near(c.checks.iter().find(|c| c.direction == direction).unwrap().n, n);
+        near(c.checks.iter().find(|c| c.bearing == direction.into()).unwrap().n, n);
         assert_eq!(c.foot.unwrap().symbol, Some(symbol), "{place}");
     };
     let f = porch("", "");
@@ -442,4 +442,80 @@ fn only_real_corners_need_a_full_post() {
     let w = ok(&around(300));
     near(w.floor_areas[0].area.0, 13.2496);
     assert_eq!(open_corners(&w).len(), 4);
+}
+
+/// 北東の角を斜めに落としたポーチ。柱 PB から外壁の角 X5・Y3 まで、斜めの横架材と耐力壁を渡し、途中に柱 PM を立てる。
+/// 床は 0.91 m 角の正方形と、その半分の三角形
+fn slanted_porch(beam: &str) -> Files {
+    let at = |x: u32, y: u32, level: &str| {
+        format!("{{ at = [\"X5\", \"Y1\", \"{level}\"], offset = [{x}, {y}, 0] }}")
+    };
+    let [low, high] = ["1F土台", "2F梁"].map(|level| [at(910, 910, level), at(0, 1820, level)]);
+    let members = [
+        format!(
+            "PM = {{ role = \"柱\", from = {}, to = {}, section = \"120x120\" }}",
+            at(455, 1365, "1F土台"),
+            at(455, 1365, "2F梁")
+        ),
+        format!(
+            "SS = {{ role = \"土台\", from = {}, to = {}, alignment = \"top\", section = \"120x120\" }}",
+            low[0], low[1]
+        ),
+        beam.replace("FROM", &high[0]).replace("TO", &high[1]),
+        r#"PD = { role = "柱", from = ["X5", "Y3", "1F土台"], to = ["X5", "Y3", "2F梁"], section = "120x120" }"#
+            .to_string(),
+    ];
+    let wall = r#"ZS = { spec = "A", from = { at = ["X5", "Y1"], offset = [910, 910] }, to = { at = ["X5", "Y1"], offset = [0, 1820] }, bottom = "1F土台", top = "2F梁", side = "+X" }"#;
+    let corners = [at(0, 0, "1F土台"), at(910, 0, "1F土台"), low[0].clone(), low[1].clone()].join(", ");
+    let mut f = with_floor(&format!(
+        "PF = {{ role = \"屋外床\", thickness = 0, dead_load = \"合板24\", outline = [{corners}] }}"
+    ));
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t.replace("[members]\n", &format!("[members]\n{}\n", members.join("\n")));
+    *t = t.replace("[walls]\n", &format!("[walls]\n{wall}\n"));
+    f
+}
+
+const SLANTED_BEAM: &str =
+    r#"BS = { role = "床大梁", from = FROM, to = TO, alignment = "top", section = "120x180" }"#;
+
+/// 斜めの外形のポーチと、屋外の斜めの耐力壁も、まっすぐなものと同じように数える
+#[test]
+fn a_slanted_porch_and_its_wall_are_counted() {
+    let (before, after) = (ok(&porch("", "")), ok(&slanted_porch(SLANTED_BEAM)));
+    near(after.floor_areas[0].area.0, 13.2496 + 0.8281 * 1.5);
+    assert!(open_corners(&after).is_empty(), "{:?}", after.assumptions);
+    for direction in [X, Y] {
+        let of = |w: &WallQuantity| {
+            w.judgements.iter().find(|j| j.storey == 1 && j.direction == direction).unwrap().existing.0
+        };
+        // 長さ 91√2 cm × 2.5 倍 × cos²45°
+        near(of(&after), of(&before) + 91.0 * 2.0_f64.sqrt() * 2.5 / 2.0);
+    }
+    // 途中の柱の上を、斜めの梁がまっすぐ通るので、出隅ではない
+    let post = after.joints.columns[0].iter().find(|c| c.columns == ["PM"]).unwrap();
+    assert!(!post.is_corner);
+}
+
+/// 斜めの耐力壁も、上下に横架材がなければ止まる。柱のない斜めの角は、床面積に入れない
+#[test]
+fn slanted_corners_and_walls_need_their_frame() {
+    let s = stops(&slanted_porch(""));
+    assert!(s.len() == 1 && s[0].0 == "walls.ZS" && s[0].1.contains("上端に"), "{s:?}");
+    let mut f = slanted_porch(SLANTED_BEAM);
+    for t in f.values_mut() {
+        *t = t
+            .lines()
+            .filter(|l| !l.starts_with("ZS = ") && !l.starts_with("ZY = "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        *t = t.lines().filter(|l| !l.starts_with("PB = ")).collect::<Vec<_>>().join("\n");
+    }
+    let w = ok(&f);
+    near(w.floor_areas[0].area.0, 13.2496);
+    assert!(
+        open_corners(&w).len() == 1 && open_corners(&w)[0].contains("X5+910 Y2"),
+        "{:?}",
+        open_corners(&w)
+    );
 }

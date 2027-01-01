@@ -273,8 +273,9 @@ fn clear_lengths(b: &Building, storey: usize, index: usize) -> Result<[f64; 2], 
 /// 面材の耐力壁が、階の高さいっぱいに、`direction` の向きで柱に取り付くか
 fn is_braced(b: &Building, storey: usize, p: Point, direction: Direction) -> bool {
     let is_face = |spec: &str| b.wall_spec(spec).is_some_and(|s| s.element.layer() == Layer::Face);
-    b.storey_walls(storey)
-        .any(|w| w.direction == direction && on_segment(p, w.from, w.to, b.eps) && is_face(&w.spec))
+    b.storey_walls(storey).any(|w| {
+        w.bearing.is_parallel(direction.into()) && on_segment(p, w.from, w.to, b.eps) && is_face(&w.spec)
+    })
 }
 
 const ITEM: &str = "column_size";

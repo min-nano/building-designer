@@ -385,3 +385,44 @@ LW3 = {(n, i + 1): row["Lw"] for n, rows in BY_STOREYS.items() for i, row in enu
 for i, (west, east) in {1: (4 * PLY, 2 * (PLY + CROSS)), 2: (4 * PLY, 2 * PLY), 3: (4 * PLY, 2 * PLY)}.items():
     side = AREAS[i - 1] / 4
     print(f"{i}階 Y方向", balance((LW3[3, i] * side, LW3[i, i] * side), (west, east)))
+
+print("以下は斜めの壁の見本(examples/sample-slanted)。7.28 m × 5.46 m の南東の角を、X 1.82 m、Y 0.91 m の三角形で落とした総2階の陸屋根")
+CUT_X, CUT_Y = 1.82, 0.91
+CUT = CUT_X * CUT_Y / 2
+SLANT = sqrt(CUT_X**2 + CUT_Y**2)  # 斜めの外壁の長さ。その西の半分が耐力壁
+IN_X, IN_Y = CUT_X / SLANT, CUT_Y / SLANT  # 斜めの壁と X軸、Y軸のなす角の余弦
+AREA_S = 7.28 * 5.46 - CUT
+AROUND = 5.46 + SLANT + (5.46 - CUT_Y) + 7.28 + 5.46
+s1, s2 = stacked(
+    [AREA_S * (FLOOR + LIVE), AREA_S * (0.50 + CEILING)],
+    [shell(AROUND * 2.8), shell(AROUND * 2.7)], 0.03 * 6.2, [AREA_S, AREA_S],
+)
+show("床面積と外壁の面積", {"床 m²": AREA_S, "1階の外壁 m²": AROUND * 2.8, "2階の外壁 m²": AROUND * 2.7})
+show("1階", s1)
+show("2階", s2)
+SIDES_S = [7.28 * 1.365 - CUT, 7.28 * 1.365, 5.46 * 1.82, 5.46 * 1.82 - CUT]  # Y1側、Y4側、X1側、X5側
+HALF = SLANT * 100 / 2
+for i, (row, m, east) in enumerate(((s1, 4.5, 455), (s2, 2.5, 273))):
+    x = (364 * 2.5 + m * HALF * IN_X**2, 364 * 2.5)
+    y = (364 * 2.5, east * 2.5 + m * HALF * IN_Y**2)
+    show(f"{i + 1}階の存在壁量 cm", {"X": sum(x), "Y": sum(y)})
+    need = [row["Lw"] * a for a in SIDES_S]
+    print(f"{i + 1}階 必要壁量", [round(v, 6) for v in need])
+    print(f"{i + 1}階 壁量充足率", [round(v / r, 6) for v, r in zip((*x, *y), need)])
+    # X3・Y3 と X4・Y4 を結ぶ壁(X 1.82 m、Y 2.73 m)を足す。上の側端部分は Y 4.095 m からで、壁の半分が入る。X5側には入らない
+    if i == 0:
+        share = 1.82**2 / (1.82**2 + 2.73**2)
+        more = 2.5 * 100 * sqrt(1.82**2 + 2.73**2)
+        show("1階に、側端部分の境をまたぐ斜めの壁を足す", {
+            "X": sum(x) + more * share, "Y": sum(y) + more * (1 - share), "Y4側": x[1] + more * share / 2, "X5側": y[1],
+        })
+# N値。向きの違う壁は、なす角の余弦を掛けて向こう側の倍率とする。角の柱には筋かいの上端、中間の柱には下端が付く
+up_x, up_s = (abs(2.5 - 2.5 * IN_X), 0.8, 2.7), (abs(2.5 * IN_X - 2.5), 0.8, 2.7)
+show("斜めの壁の2階", {
+    "角 X": tension(0.4, up_x), "角 斜め": tension(0.4, up_s), "中間 斜め": tension(0.6, UPPER),
+})
+show("斜めの壁の1階", {
+    "角 X": tension(1.0, (abs(2.5 - 4.5 * IN_X) + 0.5 * IN_X, 0.8, 2.7), up_x),
+    "角 斜め": tension(1.0, (abs(2.5 * IN_X - 4.5) + 0.5, 0.8, 2.7), up_s),
+    "中間 斜め": tension(1.6, (4.5 - 0.5, 0.5, 2.7), UPPER),
+})

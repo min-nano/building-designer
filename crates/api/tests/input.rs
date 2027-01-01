@@ -59,8 +59,8 @@ fn points_at_the_wrong_line() {
         (
             "floor-1.toml",
             r#"W7 = { spec = "A", from = ["X5", "Y1"], to = ["X5", "Y2"]"#,
-            r#"W7 = { spec = "A", from = ["X5", "Y1"], to = ["X4", "Y2"]"#,
-            "斜め",
+            r#"W7 = { spec = "A", from = ["X5", "Y1"], to = ["X5", "Y1"]"#,
+            "同じ位置",
         ),
         ("floor-1.toml", r#"foot = "to""#, r#"foot = "left""#, "\"to\""),
         ("floor-1.toml", r#", foot = "to""#, "", "\"to\""),
@@ -496,7 +496,7 @@ fn rejects_crossing_outline() {
     for outline in [
         r#"[["X1", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X2", "Y5"], ["X2", "Y1"], { at = ["X1", "Y1"], offset = [0, 1, 0] }]"#,
         r#"[["X1", "Y1"], ["X5", "Y1"], ["X3", "Y1"], ["X3", "Y5"], ["X1", "Y5"]]"#,
-        r#"[["X1", "Y1"], ["X5", "Y5"], ["X1", "Y5"]]"#,
+        r#"[["X1", "Y1"], ["X5", "Y5"]]"#,
         "[]",
     ] {
         let f = edited("floor-2.toml", &at_level(SQUARE, "2F梁"), &at_level(outline, "2F梁"));

@@ -797,7 +797,7 @@ fn places_that_cannot_be_counted_stop_with_a_reason() {
     let mut h = lean_to().wall("Z", [3., 1., 3., 5.], FIRST, SECOND);
     h.floors.remove(2);
     has(&h, "surfaces.F1", "1階の部屋ともつながっていない所が 6.63 m²");
-    // 平面で斜めの外壁
+    // 床の角を落とさずに、外壁だけを斜めにした。落ちる三角形は 0.91 m × 0.91 m ÷ 2
     let corners = [(1., 1.), (4., 1.), (5., 2.), (5., 5.), (1., 5.)];
     let mut h = House::new(&plain().floors);
     for (level, top) in [(FIRST, SECOND), (SECOND, ROOF)] {
@@ -806,7 +806,7 @@ fn places_that_cannot_be_counted_stop_with_a_reason() {
             h = h.wall(&format!("{}{i}", if level == FIRST { "A" } else { "B" }), [a, b, c, d], level, top);
         }
     }
-    has(&h.gable(), "storeys.1F", "斜めの外形には、まだ対応していません");
+    has(&h.gable(), "surfaces.F1", "外皮で囲まれていない所が 0.42 m²");
     // 床下まで囲んだ建物で、1階の床の一部を書いていない
     let mut h = plain().gable().face(
         "U",
@@ -1153,7 +1153,13 @@ fn a_small_cut_corner_is_not_taken_as_a_rectangle() {
         h.wall(&format!("A{i}"), [a, b, c, d], FIRST, SECOND)
     });
     let e = h.walls("B", FULL, SECOND, ROOF).gable().judge();
-    assert_eq!(e.storeys.iter().map(|s| s.has_slanted_edge).collect::<Vec<_>>(), [true, false]);
+    // 1階だけ、角が 100 mm × 100 mm の三角形の分だけ小さい
+    let corners: Vec<usize> = e.storeys.iter().map(|s| s.indoor.iter().map(Vec::len).sum()).collect();
+    assert_eq!(corners, [5, 4]);
+    let floors = e.storeys.iter().map(|s| s.floor_parts.iter().map(|t| t.area().0).sum::<f64>());
+    for ((found, storey), expected) in floors.zip(&e.storeys).zip([squares(16.) - 0.005, squares(16.)]) {
+        assert!((found - expected).abs() < 1e-9 && (storey.floor.0 - expected).abs() < 1e-9, "{found}");
+    }
 }
 
 /// 小屋梁面に空きがあっても(勾配天井など)、妻壁の重さの入る階は変わらない

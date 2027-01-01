@@ -4,6 +4,7 @@
 //! 「ファイル名 → 本文」の組で受け取る。ファイルを読む処理はここに置かない
 //! (ブラウザでも同じ処理を使うため)。
 
+mod bearing;
 pub mod column;
 mod diag;
 mod doc;
@@ -21,16 +22,18 @@ pub mod roof;
 mod section;
 pub mod seismic;
 pub mod shape;
+mod slabs;
 mod source;
 mod storey;
 pub mod trim;
 pub mod units;
 pub mod wall;
 
+pub use bearing::Bearing;
 pub use diag::Diagnostic;
 pub use doc::{ENTRY, Files, is_entry, load, used_files};
 pub use foundation::{Foundation, FoundationKind};
-pub use geometry::{Area, Half, Point, Rectangle, Region, area, on_segment};
+pub use geometry::{Area, Half, Point, Rectangle, Region, Trapezoid, area, on_segment};
 pub use line::LineWidth;
 pub use parse::parse;
 pub use section::{Section, SectionShape};
@@ -436,7 +439,7 @@ pub struct WallCombination {
     pub max: f64,
 }
 
-/// 面材を張る側。壁に直交する軸の向き
+/// 面材を張る側。壁に直交する軸の向き([`Bearing::normal`])
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
@@ -453,7 +456,8 @@ pub struct Wall {
     pub to: Point,
     pub bottom: Height,
     pub top: Height,
-    pub direction: Direction,
+    #[serde(rename = "direction")]
+    pub bearing: Bearing,
     /// 面材を張る側。面材でなければ None
     pub side: Option<Side>,
     /// 下端のある側。向きのない要素なら None
@@ -466,17 +470,25 @@ impl Wall {
     }
     /// 壁に沿う向きの両端の位置(小さい順)と、直交する向きの位置
     pub fn span(&self) -> ([f64; 2], f64) {
-        let (a, b, line) = match self.direction {
-            Direction::X => (self.from.x.0, self.to.x.0, self.from.y.0),
-            Direction::Y => (self.from.y.0, self.to.y.0, self.from.x.0),
-        };
+        let [[a, line], [b, _]] = [self.from, self.to].map(|p| self.bearing.split(p));
         ([a.min(b), a.max(b)], line)
+    }
+    /// もう1枚の壁の両端が、この壁を通る線の上にあるか
+    pub fn is_in_line(&self, other: &Wall, eps: f64) -> bool {
+        let length = self.length().0;
+        let line = self.span().1;
+        self.bearing.is_parallel(other.bearing)
+            && [other.from, other.to].iter().all(|p| {
+                // 斜めの壁の向きは端の座標から求めるので、離れた所ほど端数が大きくなる
+                let reach = (p.x.0 - self.from.x.0).hypot(p.y.0 - self.from.y.0);
+                let grown = if self.bearing.axis().is_some() { 1.0 } else { 1.0 + reach / length };
+                (self.bearing.split(*p)[1] - line).abs() <= eps * grown
+            })
     }
     /// 同じ線の上で、長さも高さも重なるか
     pub fn overlaps(&self, other: &Wall, eps: f64) -> bool {
-        let (([a0, a1], a), ([b0, b1], b)) = (self.span(), other.span());
-        self.direction == other.direction
-            && (a - b).abs() <= eps
+        let ([a0, a1], [b0, b1]) = (self.span().0, other.span().0);
+        self.is_in_line(other, eps)
             && a1.min(b1) - a0.max(b0) > eps
             && overlaps([self.bottom.z, self.top.z], [other.bottom.z, other.top.z], eps)
     }

@@ -49,7 +49,7 @@ pub(super) fn held(balances: &[Balance]) -> [Vec<f64>; 2] {
         let of = |p: &Point| if k == 0 { p.x.0 } else { p.y.0 };
         let sides = balances.iter().flat_map(|x| &x.sides);
         let mut all: Vec<f64> =
-            sides.flat_map(|s| &s.parts).flat_map(|r| [of(&r.low), of(&r.high)]).collect();
+            sides.flat_map(|s| &s.parts).flat_map(|r| r.corners().map(|p| of(&p))).collect();
         for x in balances.iter().filter(|x| (x.direction == Direction::Y) == (k == 0)) {
             let [low, high] = x.sides.each_ref().map(|s| s.half.at.0);
             let quarter = (high - low) / 2.0;
@@ -63,7 +63,7 @@ pub(super) fn content(w: &WallQuantity, storey: usize) -> Content<'_> {
     let balances = of_storey(w, storey);
     let groups = |d: Direction| {
         let here = balances.iter().filter(move |x| x.direction == d);
-        here.flat_map(|x| groups(x, &lines_on_paper(w, storey, d))).collect()
+        here.flat_map(groups).collect()
     };
     Content {
         storey,
@@ -75,12 +75,13 @@ pub(super) fn content(w: &WallQuantity, storey: usize) -> Content<'_> {
 }
 
 /// 側端部分ごとの集計。壁率比を検討するときは、その間に置く。集計は側端部分の中央に合わせる。倍率の上限をかけた値で書く
-fn groups<'w>(x: &Balance, lines: &[&'w WallLine]) -> Vec<Group<'w>> {
+fn groups(x: &Balance) -> Vec<Group<'_>> {
     let Some(c) = x.checks.first() else { return Vec::new() };
     let [low, high] = x.sides.each_ref().map(|s| s.half.at.0);
     // 端から 1/4 の幅の半分
     let half = (high - low) / 4.0;
-    let side = |side: &BalanceSide| {
+    let side = |side| {
+        let side: &BalanceSide = side;
         let i = usize::from(side.half.upper);
         let sufficiency = Total::new("壁量充足率", &c.sufficiency_text[i]);
         let totals = vec![
@@ -89,7 +90,12 @@ fn groups<'w>(x: &Balance, lines: &[&'w WallLine]) -> Vec<Group<'w>> {
             Total { verdict: c.is_sufficient.then_some(c.ok), ..sufficiency },
         ];
         let center = Some(side.half.at.0 + if side.half.upper { half } else { -half });
-        Group { center, lines: lines.iter().filter(|l| side.holds(l.position)).copied().collect(), totals }
+        // Y の大きい通りが上に来る
+        let mut lines: Vec<&WallLine> = side.lines.iter().collect();
+        if x.direction == Direction::X {
+            lines.reverse();
+        }
+        Group { center, lines, totals }
     };
     let [first, second] = on_paper(x).map(side);
     if c.is_sufficient {
