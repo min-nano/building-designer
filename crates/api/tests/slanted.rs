@@ -270,3 +270,21 @@ fn tells_how_corners_of_a_slanted_outline_are_decided() {
     assert!(text(&f).contains(by_angle) && !text(&f).contains("斜めの耐力壁が付く柱"), "{}", text(&f));
     assert!(!text(&read("sample-2x2")).contains(by_angle));
 }
+
+/// 通し柱は両方の階に現れるが、前提には1度だけ書く
+#[test]
+fn names_a_column_through_both_storeys_once() {
+    let mut f = slanted();
+    let toml = f.get_mut("project.toml").unwrap();
+    let rows = toml.lines().filter(|l| !l.starts_with("C24 = ") && !l.starts_with("C26 = "));
+    let rise = |l: &str| {
+        let is_through = l.starts_with("C4 = ") || l.starts_with("C6 = ");
+        if is_through { l.replace("\"2F梁\"", "\"RFL\"") } else { l.to_string() }
+    };
+    *toml = rows.map(rise).collect::<Vec<_>>().join("\n");
+    let w = calc(&f);
+    let about = |text: &str| w.joints.assumptions.iter().find(|a| a.contains(text)).unwrap();
+    for text in [about("近くに斜めの外壁がある"), about("斜めの耐力壁が付く柱")] {
+        assert_eq!(text.matches("C4(X4 Y1)").count(), 1, "{text}");
+    }
+}

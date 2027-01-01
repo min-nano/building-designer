@@ -815,6 +815,17 @@ fn joint(p: &Post, has_storey_above: bool, checks: Vec<Check>) -> Option<ColumnJ
     })
 }
 
+/// 重複を除いた名前。通し柱は両方の階に現れる
+fn distinct(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for name in names {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>; 2]) -> Vec<String> {
     let mut v: Vec<String> = vec![
         "N値計算の対象は、存在壁量に入れた耐力壁の付く柱と、その2階の柱を受ける1階の柱だけです。ほかの柱の接合方法は決めていません。準耐力壁等と、存在壁量に入れていない壁は、N値に入れていません。".into(),
@@ -833,8 +844,7 @@ fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>
     }
     // 平行でない壁が1つの柱に付くか、斜めの壁が付く柱
     let slanted = columns.iter().flatten().filter(|c| c.checks.iter().any(|x| x.bearing.axis().is_none()));
-    let mut slanted: Vec<String> = slanted.map(|c| named(&c.columns, &c.at)).collect();
-    slanted.dedup();
+    let slanted = distinct(slanted.map(|c| named(&c.columns, &c.at)));
     if !slanted.is_empty() {
         v.push(format!(
             "斜めの耐力壁が付く柱 {} は、付く壁の向きごとにN値を求め、いちばん大きい値を使っています。検討する向きに対して斜めの壁の倍率と筋かいの補正値(正のものだけ)には、なす角の余弦を掛けて加えています。国の資料に記載は見つからず、独自の解釈です。",
@@ -842,8 +852,7 @@ fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>
         ));
     }
     let by_angle = posts.iter().flatten().filter(|p| p.is_by_angle && p.members.iter().any(is_joined));
-    let mut by_angle: Vec<String> = by_angle.map(Post::name).collect();
-    by_angle.dedup();
+    let by_angle = distinct(by_angle.map(Post::name));
     if !by_angle.is_empty() {
         v.push(format!(
             "柱 {} は、近くに斜めの外壁があるので、まわりの4か所でなく、外壁の角の角度で出隅かを決めています。柱の芯から X方向と Y方向に {PROBE} mm 以内にある角が、どれも内側の角度が 180° より小さければ出隅です。180° との差が {STRAIGHT}° 以下の角は、作図のずれとみなして数えません。国の資料に記載は見つからず、独自の解釈です。",
