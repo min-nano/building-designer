@@ -331,6 +331,7 @@ fn wrong_loads() {
         ("roof_area_ratio = 1.3", "eaves = 0.455\nroof_slope = 0.4", "eaves", "mm で"),
         // 寸で書いた間違い
         ("roof_area_ratio = 1.3", "eaves = 455\nroof_slope = 4", "roof_slope", "4/10"),
+        ("roof_area_ratio = 1.3", "eaves = 455\nroof_slope = 1", "roof_slope", "4/10"),
         ("\nopening_ratio = 0.09", "\nopening_ratio = 9", "opening_ratio", "範囲外"),
         // N/m² で書いた間違い
         ("outer_wall = 0.60", "outer_wall = 600", "outer_wall", "範囲外"),

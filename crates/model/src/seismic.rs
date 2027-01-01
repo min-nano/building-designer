@@ -197,11 +197,11 @@ impl RoofArea {
         }
         let [eaves, slope] = SHAPE;
         let (eaves_mm, roof_slope) = (t.number(eaves, 0.0..=3000.0), t.number(slope, 0.0..=10.0));
-        // 寸の値をそのまま書いた間違い
-        if roof_slope.is_some_and(|v| v > 1.5) {
+        // 寸の値をそのまま書いた間違い。1 は1寸勾配とも10寸勾配とも読めるので、受け付けない
+        if roof_slope.is_some_and(|v| v >= 1.0) {
             t.error(
                 slope,
-                "急すぎます。4寸勾配なら \"4/10\" か 0.4 のように、水平に対する高さの比で書いてください",
+                "急すぎます。4寸勾配なら \"4/10\" か 0.4 のように、水平に対する高さの比で書いてください。10寸勾配以上の屋根は、roof_area_ratio に屋根面の面積の比を書いてください",
             );
             return None;
         }
