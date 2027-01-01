@@ -28,7 +28,7 @@ use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
     Area, Bearing, Building, Direction, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole, Point,
-    STOREY_HEIGHTS, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
+    STOREY_HEIGHTS, STRAIGHT, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
 };
 use serde::Serialize;
 
@@ -1241,7 +1241,7 @@ fn assumptions(
         let ids: Vec<&str> = b.counted_outdoor(i).map(|f| f.id.as_str()).collect();
         if !ids.is_empty() {
             v.push(format!(
-                "{n}階の屋外床 {} の {:.2} m² を、屋根か上の階の下で外壁と柱の芯に囲まれた範囲として、{n}階の床面積に入れています。壁量計算のための床面積で、確認申請書に書く建築基準法上の床面積(ポーチや吹きさらしのバルコニーは原則として算入しない)とは違うことがあります。{OUTDOOR_BASIS}",
+                "{n}階の屋外床 {} の {:.2} m² を、屋根か上の階の下で外壁と柱の芯に囲まれた範囲として、{n}階の床面積に入れています。壁量計算のための床面積で、確認申請書に書く建築基準法上の床面積(ポーチや吹きさらしのバルコニーは原則として算入しない)とは違うことがあります。{OUTDOOR_BASIS}外形の縁の {STRAIGHT}° 以下の折れは、作図のずれとみなして角に数えず、柱があるかを確かめていません(独自の値です)。",
                 ids.join("、"),
                 found.outdoor.0
             ));

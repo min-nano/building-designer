@@ -274,7 +274,7 @@ fn is_passed(b: &Building, storey: usize, column: &Member, head: f64) -> bool {
         [Direction::X, Direction::Y].map(Bearing::from).into_iter().chain(walls.map(|w| w.bearing));
     bearings.into_iter().any(|bearing| {
         let (along, across) = split(bearing, column.from.at);
-        let half = bearing.extent(column.section.shape)[0] / 2.0;
+        let half = column.reach(bearing);
         // 両端の位置と天端の高さ
         let on_line = b.layer_beams(layer).filter_map(|(m, top)| {
             let is_reached = top - m.size()[1].0 < head + b.eps;
@@ -850,7 +850,7 @@ fn distinct(names: impl Iterator<Item = String>) -> Vec<String> {
 fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>; 2]) -> Vec<String> {
     let mut v: Vec<String> = vec![
         "N値計算の対象は、存在壁量に入れた耐力壁の付く柱と、その2階の柱を受ける1階の柱だけです。ほかの柱の接合方法は決めていません。準耐力壁等と、存在壁量に入れていない壁は、N値に入れていません。".into(),
-        "柱のまわりの4か所のうち、屋内が1か所だけの柱を出隅とみなしています。まわりに1階の屋内がない1階の柱(ポーチの柱など)は、2階の屋内で同じように決めています。まわりにどちらの屋内もない柱は、上の横架材がX方向にもY方向にも柱の両側へは続かなければ(300 mm を超えて延びるものを続くとみなします)、出隅とみなしています(明文が見つからない、独自の解釈です)。その柱にも、屋根などの鉛直荷重がかかるとみなし、押さえの効果 L を屋内の柱と同じ値で見込んでいます。屋根のかからない柱では、設計者が確かめてください。1階の柱のまわりのどこかが2階の屋内(吹抜けを含む)の下なら、上に2階があるとみなしています。".into(),
+        "柱のまわりの4か所のうち、屋内が1か所だけの柱を出隅とみなしています。まわりに1階の屋内がない1階の柱(ポーチの柱など)は、2階の屋内で同じように決めています。まわりにどちらの屋内もない柱は、上の横架材が、X方向、Y方向、その柱に付く耐力壁の向きのどれにも、柱の両側へは続かなければ(300 mm を超えて延びるものを続くとみなします)、出隅とみなしています(明文が見つからない、独自の解釈です)。その柱にも、屋根などの鉛直荷重がかかるとみなし、押さえの効果 L を屋内の柱と同じ値で見込んでいます。屋根のかからない柱では、設計者が確かめてください。1階の柱のまわりのどこかが2階の屋内(吹抜けを含む)の下なら、上に2階があるとみなしています。".into(),
         "選んだ接合方法は必要な最低の仕様です。実際に使う金物の耐力、樹種、取付けの条件と、基礎のアンカーボルトは確かめていません。".into(),
     ];
     // 壁が付かず、上の階の引抜き力を受けるだけの柱も含める

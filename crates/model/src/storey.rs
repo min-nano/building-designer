@@ -261,6 +261,16 @@ impl Storey {
     }
 }
 
+impl Member {
+    /// 柱の芯から `bearing` の向きに、柱の面で止めた横架材とつながるとみなす距離 mm。
+    /// 斜めの向きでは、柱の面の位置を丸めて書いても届くように、いちばん遠い角までとする
+    pub fn reach(&self, bearing: Bearing) -> f64 {
+        let [x, y] = self.size().map(|v| v.0);
+        let is_slanted = bearing.axis().is_none();
+        if is_slanted { x.hypot(y) / 2.0 } else { bearing.extent(self.section.shape)[0] / 2.0 }
+    }
+}
+
 /// 高さ `end` が、横架材の下端から天端までの間にあるか
 pub fn is_within([bottom, top]: [f64; 2], end: f64, eps: f64) -> bool {
     bottom < end + eps && top > end - eps
@@ -338,11 +348,9 @@ impl Building {
         let columns = self.columns_between([wall.bottom.z, wall.top.z]).filter(is_reaching);
         let columns = columns.filter_map(|c| {
             let [at, across] = wall.bearing.split(c.from.at);
-            let [[size, _], [x, y]] = [wall.bearing.extent(c.section.shape), c.size().map(|v| v.0)];
-            // 斜めの壁では、柱の面の位置を丸めて書いても届くように、いちばん遠い角までとする
-            let is_slanted = wall.bearing.axis().is_none();
-            let (half, near) =
-                if is_slanted { (x.hypot(y) / 2.0, x.min(y) / 2.0) } else { (size / 2.0, eps) };
+            let half = c.reach(wall.bearing);
+            let [x, y] = c.size().map(|v| v.0);
+            let near = if wall.bearing.axis().is_none() { x.min(y) / 2.0 } else { eps };
             ((across - line).abs() <= near).then_some([at - half, at + half])
         });
         let mut parts: Vec<[f64; 2]> = columns.chain(beams.iter().copied()).collect();

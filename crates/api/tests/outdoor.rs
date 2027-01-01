@@ -552,6 +552,12 @@ fn rounded_points_on_a_slanted_line_stay_in_line() {
     assert!(open_corners(&w).is_empty(), "{:?}", open_corners(&w));
     assert!((w.floor_areas[0].area.0 - whole.floor_areas[0].area.0).abs() < 1e-4);
     near(w.judgements[0].existing.0, whole.judgements[0].existing.0);
+    // 途中の柱 PM の面で、梁の端を丸めて止めても、柱の両側へ続く
+    let [low, high] = [at(412.58, 1407.43, "2F梁"), at(497.43, 1322.58, "2F梁")];
+    let beams = format!("{}\n{}", beam("BS", "FROM", &high), beam("BT", &low, "TO"));
+    let w = ok(&slanted_porch(&beams));
+    assert!(!w.joints.columns[0].iter().find(|c| c.columns == ["PM"]).unwrap().is_corner);
+    assert!(w.assumptions.iter().any(|a| a.contains("外形の縁の 3° 以下の折れは")));
 }
 
 /// 囲まれた2枚と、柱のない1点だけを共有する持ち出しの三角形は、三角形だけを除く
