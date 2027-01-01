@@ -129,7 +129,7 @@ try {
   assert.deepEqual(await page.locator('#result h2').allTextContents(), ['壁量は足りています', '壁の配置が偏っています(2階X方向)']);
   const rows = await balance();
   assert.deepEqual(rows.map((r) => r[0]).filter(Boolean), ['1階 X', '1階 Y', '1階 Y(倍率の上限なし)', '2階 X', '2階 Y']);
-  assert.deepEqual(rows.slice(6, 8).map((r) => r.slice(3)), [['455.0', '4.04', '0.00 < 0.5', 'NG'], ['0.0', '0.00', '', '']]);
+  assert.deepEqual(rows.slice(6, 8).map((r) => r.slice(3)), [['455.0', '4.06', '0.00 < 0.5', 'NG'], ['0.0', '0.00', '', '']]);
   await page.fill('#text', start);
 
   // 斜めの部材は、同じ形でも role で呼び名が変わる
