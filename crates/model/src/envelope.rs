@@ -514,7 +514,7 @@ pub struct StoreySpace {
     /// 床面積に入れる屋外床の、[`Building::floors`] での番号
     #[serde(skip)]
     pub outdoor_floors: Vec<usize>,
-    /// 床面積に入れない1階の屋外床の番号と、柱にも屋内の範囲にも当たらない角の1つ。上に屋根も上の階もない所があるなら None
+    /// 階の床の層にあって、床面積に入れない屋外床の番号と、柱にも屋内の範囲にも当たらない角の1つ。上に屋根も上の階もない所があるなら None
     #[serde(skip)]
     pub open_floors: Vec<(usize, Option<Point>)>,
     /// 吹抜けの面積
@@ -1021,25 +1021,22 @@ impl Model {
             let (merged, is_slanted) = self.merged(&indoor[s]);
             storeys[s].has_slanted_edge = is_slanted;
             storeys[s].indoor = merged.outlines();
-            // 上の階の屋外床(屋上とバルコニー)は、床面積に入れない
-            if s == 0 {
-                let inside: Region = storeys[s].indoor.iter().map(Vec::as_slice).collect();
-                let first = Some(storey.lower_layer);
-                let (covered, bare): (Vec<usize>, Vec<usize>) = (0..b.floors.len())
-                    .filter(|&f| b.floors[f].role == FloorRole::Outdoor && layers[f] == first)
-                    .partition(|&f| self.is_covered(f, &outside, b.sliver()));
-                let (enclosed, open) = enclosed_outdoor(b, &inside, covered);
-                let open = bare.into_iter().map(|f| (f, None)).chain(open).collect();
-                for (i, space) in self.spaces.iter().enumerate().filter(|(i, _)| outside[*i].is_some()) {
-                    if self.floor_of(space.below).is_some_and(|f| enclosed.contains(&f)) {
-                        let area = self.cells[space.cell].area();
-                        storeys[s].floor.0 += area;
-                        storeys[s].outdoor.0 += area;
-                        counted.push(self.spaces[i].cell);
-                    }
+            let inside: Region = storeys[s].indoor.iter().map(Vec::as_slice).collect();
+            let here = Some(storey.lower_layer);
+            let (covered, bare): (Vec<usize>, Vec<usize>) = (0..b.floors.len())
+                .filter(|&f| b.floors[f].role == FloorRole::Outdoor && layers[f] == here)
+                .partition(|&f| self.is_covered(f, &outside, b.sliver()));
+            let (enclosed, open) = enclosed_outdoor(b, s, &inside, covered);
+            let open = bare.into_iter().map(|f| (f, None)).chain(open).collect();
+            for (i, space) in self.spaces.iter().enumerate().filter(|(i, _)| outside[*i].is_some()) {
+                if self.floor_of(space.below).is_some_and(|f| enclosed.contains(&f)) {
+                    let area = self.cells[space.cell].area();
+                    storeys[s].floor.0 += area;
+                    storeys[s].outdoor.0 += area;
+                    counted.push(self.spaces[i].cell);
                 }
-                (storeys[s].outdoor_floors, storeys[s].open_floors) = (enclosed, open);
             }
+            (storeys[s].outdoor_floors, storeys[s].open_floors) = (enclosed, open);
             storeys[s].floor_parts = self.merged(&counted).0.rectangles();
         }
         let owners = self.owners(b, &rooms, &outside, &layers);
@@ -1717,26 +1714,26 @@ fn prefer(owner: &Owner) -> (bool, usize) {
     (!owner.attic, owner.storey)
 }
 
-/// 1階の屋外床 `floors` を、外壁と柱の芯で囲まれたものと、そうでないもの(柱にも屋内の範囲 `indoor` にも当たらない角を添える)に分ける。
+/// 階の屋外床 `floors` を、外壁と柱の芯で囲まれたものと、そうでないもの(柱にも屋内の範囲 `indoor` にも当たらない角を添える)に分ける。
 /// 続けて書いた面は1つの範囲とみなし、当たらない角のいちばん多い面から除きながら、残りを確かめ直す。
 /// 持ち出したデッキの角を共有するだけの、囲まれた面を、一緒に除かないため
 fn enclosed_outdoor(
     b: &Building,
+    storey: usize,
     indoor: &Region,
     floors: Vec<usize>,
 ) -> (Vec<usize>, Vec<(usize, Option<Point>)>) {
-    let storey = &b.storeys[0];
     let mut enclosed = floors;
     let mut open = Vec::new();
     let gap = b.gap();
-    // 短い束と、張り出しの下へ少し出た2階の柱を除くため、階の高さの中央を通る柱だけを数える
-    let [lower, upper] = storey.layers().map(|l| b.layer_range(l)[1].0);
+    // 短い束と、張り出しの下へ少し出た上の階の柱を除くため、階の高さの中央を通る柱だけを数える
+    let [lower, upper] = b.storeys[storey].layers().map(|l| b.layer_range(l)[1].0);
     let middle = (lower + upper) / 2.0;
     let is_post = |m: &Member| {
         let [bottom, top] = m.range();
         bottom.0 <= middle && middle <= top.0
     };
-    let posts: Vec<Point> = b.storey_columns(0).filter(|m| is_post(m)).map(|m| m.from.at).collect();
+    let posts: Vec<Point> = b.storey_columns(storey).filter(|m| is_post(m)).map(|m| m.from.at).collect();
     let is_held = |p: Point| {
         let touches = |(x, y)| indoor.contains_point(p.x.0 + x * 2.0 * gap, p.y.0 + y * 2.0 * gap);
         posts.iter().any(|c| c.same(p, gap))

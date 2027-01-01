@@ -187,10 +187,7 @@ pub(crate) fn balances(
                 // 屋内の範囲の縁は、外皮の判定で出る端数の分だけずれる
                 let gap = b.gap();
                 // 一番上の階で決め、間の階がここにかかるかは問わない
-                let is_over = |i: &usize| {
-                    let found = b.enclosure.iter().flat_map(|e| &e.storeys[*i].indoor);
-                    found.flatten().any(|p| half.depth(*p) > gap)
-                };
+                let is_over = |i: &usize| b.with_outdoor(*i).corners().any(|p| half.depth(p) > gap);
                 let storeys = (storey + 1..count).rev().find(is_over).unwrap_or(storey) + 1;
                 let as_storeys = Some(storeys).filter(|n| *n < count);
                 let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position, b.gap());

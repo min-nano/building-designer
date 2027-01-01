@@ -36,13 +36,13 @@ pub struct LoadAreas {
 }
 
 impl LoadAreas {
-    /// 階の屋内(1階では、床面積に入れる屋外床と2階が張り出した所も)を、`columns` の位置に割り振る。
+    /// 階の屋内(床面積に入れる屋外床と、1階では2階が張り出した所も)を、`columns` の位置に割り振る。
     /// 範囲の外にある柱には割り振らず、結果にも入れない
     pub(crate) fn of(b: &Building, storey: usize, columns: impl Iterator<Item = Point>) -> Self {
         let above: Vec<Region> = (storey..2).map(|i| b.with_outdoor(i)).collect();
         let empty = Region::default();
         // 屋外床に面する外壁の下の柱も、外周の柱とする
-        let inside = b.indoor(storey);
+        let inside: Vec<Region> = (storey..2).map(|i| b.indoor(i)).collect();
         let [here, upper] = [above.first(), above.get(1)].map(|r| r.unwrap_or(&empty));
         let area = Area::of([here, upper], |[a, b]| a || b);
         // 境の角は、垂直二等分線の交点として求めるので、外皮の交点と同じだけ端数が増える
@@ -82,7 +82,8 @@ impl LoadAreas {
             }
             // 1階では、上に2階がない所との境にも2階の外壁が載る
             let is_out = around(here, p).iter().zip(around(upper, p)).any(|(a, b)| !a && !b);
-            let is_outer = is_out || is_edge(here, p) || is_edge(&inside, p) || is_edge(upper, p);
+            let is_outer =
+                is_out || is_edge(here, p) || inside.iter().any(|r| is_edge(r, p)) || is_edge(upper, p);
             cells.push(LoadCell {
                 position: p,
                 outlines,

@@ -567,7 +567,7 @@ impl Building {
     pub fn with_outdoor(&self, storey: usize) -> Region<'_> {
         self.indoor(storey).joined(self.counted_outdoor(storey).map(|f| f.outline.as_slice()).collect())
     }
-    /// 階の床面積に入れる屋外床。外皮がなければない
+    /// 階の床面積に入れる屋外床。ポーチやインナーバルコニーなど。外皮がなければない
     pub fn counted_outdoor(&self, storey: usize) -> impl Iterator<Item = &Floor> {
         let found = self.enclosure.iter().flat_map(move |e| &e.storeys[storey].outdoor_floors);
         found.map(|&i| &self.floors[i])
@@ -577,7 +577,7 @@ impl Building {
     pub fn floor_parts(&self, floor: &Floor) -> Vec<Vec<Point>> {
         let Some(layer) = self.layer_of(floor.height) else { return Vec::new() };
         let above = self.covered(layer);
-        let is_counted = self.counted_outdoor(0).any(|f| f.id == floor.id);
+        let is_counted = (0..self.storeys.len()).any(|s| self.counted_outdoor(s).any(|f| f.id == floor.id));
         if self.enclosure.is_none() || is_counted {
             return vec![floor.outline.clone()];
         }

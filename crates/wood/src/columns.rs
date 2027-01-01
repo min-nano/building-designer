@@ -376,7 +376,7 @@ fn unit_loads(
                 return Err(vec!["loads.rectangle に、架構用の積載 frame_live がありません。柱の小径の検討に使うので、書いてください".into()]);
             };
             // 2階の張り出しを、離れた所の屋外床で埋め合わせない
-            let under = [&b.indoor(0), &b.with_outdoor(0), &b.indoor(1)];
+            let under = [&b.indoor(0), &b.with_outdoor(0), &b.with_outdoor(1)];
             let apart = Area::of(under, |[indoor, first, above]| first && !indoor && !above).area().0;
             if sizes[1].area > (sizes[0].area - apart) * (1.0 + TOLERANCE) {
                 return Err(vec!["2階の床面積が1階より大きいので、長方形と仮定する集計では、柱が負担する荷重が小さく出ます。この場合には対応していません。aggregation を \"actual\" にしてください".into()]);
@@ -592,7 +592,7 @@ fn assumptions(b: &Building, load_area: Option<LoadArea>, storeys: &[Vec<ColumnC
             area.0
         )),
         Some(LoadArea::Nearest) => {
-            v.push("柱が負担する床面積は、階の屋内の範囲(吹抜けと、1階では床面積に入れた屋外床と2階が張り出した所を含む)を、いちばん近い柱に割り振って求めています。横架材の架け方と、真下に柱のない2階の柱から梁を伝わる荷重の偏りは考えていません。傾いた柱と屋内の範囲の外にある柱には割り振らず、その分は近くの柱に加えています。".into());
+            v.push("柱が負担する床面積は、階の屋内の範囲(吹抜けと床面積に入れた屋外床と、1階では2階が張り出した所を含む)を、いちばん近い柱に割り振って求めています。横架材の架け方と、真下に柱のない2階の柱から梁を伝わる荷重の偏りは考えていません。傾いた柱と屋内の範囲の外にある柱には割り振らず、その分は近くの柱に加えています。".into());
             v.push("外周の柱は外壁に面する柱(芯から 300 mm の4か所のどれかが外壁の向こうに出る柱。1階では、2階の外壁の下の柱も含む)、内部の柱はほかの柱です。".into());
             if storeys.iter().flatten().any(|c| c.is_outer == Some(false)) {
                 v.push("外周の柱の荷重に使う外壁の重さは、表計算ツールと同じように、階の全体の床面積で割った平均です。内部の柱がある階では、外周の柱が実際に支える外壁より軽いことがあります。".into());
@@ -603,7 +603,7 @@ fn assumptions(b: &Building, load_area: Option<LoadArea>, storeys: &[Vec<ColumnC
     if load_area.is_some() {
         v.push("柱の小径に使う木材の基準強度が、樹種と等級に合うかは、設計者が確かめてください。".into());
     }
-    let lean_to = Area::of([&b.with_outdoor(0), &b.indoor(1)], |[here, above]| here && !above);
+    let lean_to = Area::of([&b.with_outdoor(0), &b.with_outdoor(1)], |[here, above]| here && !above);
     if matches!(b.loads.weights, Weights::Actual(_)) && !lean_to.is_empty() {
         v.push(format!(
             "1階のうち {:.2} m² は、上に2階がありません。柱の小径に使う1階の荷重は、階の全体の床面積で割った平均なので、2階のある部分の柱では、実際より小さくなることがあります。",

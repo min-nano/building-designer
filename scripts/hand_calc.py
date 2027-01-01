@@ -132,6 +132,11 @@ HALF = dict(floor=(S, W), roof=(0, 3.64 * sqrt(1.82**2 + 0.5**2)), ceiling=(0, W
 TERRACE = (W * (1.10 + 0.60), 0)
 print("同じ平面の下屋を、固定荷重 1.10、積載 0.60 の屋上にする", actual(**HALF, wall=(E * 2.8, 10.92 * 2.7), extra=TERRACE))
 print("同じ所の1階をなくし、2階の外のバルコニーにする", actual(**{**HALF, "floor": (W, W)}, wall=(10.92 * 2.8, 10.92 * 2.7), extra=TERRACE))
+# 2階の東の半分が、屋根の下で柱に囲まれた屋外床。陸屋根が全体を覆い、天井は西だけ。床の固定荷重 1.10、積載 0.60
+INNER_BALCONY = actual(
+    floor=(S, S), wall=(E * 2.8, 10.92 * 2.7), roof=(0, S), ceiling=(0, W), floor2=W * (FLOOR + LIVE), extra=TERRACE)
+print("2階の東の半分をインナーバルコニーにする", INNER_BALCONY, "側端部分", INNER_BALCONY["2階 cm"] / 4)
+print("同じ建物、長方形と仮定", rectangle(S, S))
 SIDE = 4.55 * 2.275 * STEEP  # 見本の屋根の片面
 print("見本の屋根の片面に、固定荷重 0.15 を重ねる", actual(**SAMPLE, extra=(0, SIDE * 0.15)))
 print("見本の屋根の片面に、積載 0.60 をかける", actual(**SAMPLE, extra=(0, SIDE * 0.60)))
@@ -169,6 +174,8 @@ flat = roofs * (ROOF + SOLAR) + shell(gables) + S * CEILING + shell(E * 2.8) / 2
 one = CO * flat / 0.0196 / S * Q
 print("下屋の建物を平屋とみなす。重さ kN", flat, "1 m² あたり", one / Q)
 print("下屋の建物 1階 Y方向", balance((v["1階 cm"] / S * Q, one), (4 * PLY, PLY + CROSS)))
+flat = S * (ROOF + SOLAR) + W * CEILING + shell(E * 2.8) / 2
+print("2階の東の半分がインナーバルコニーで、1階の東に 1.82 m のポーチ。平屋とみなす重さ kN", flat, "1 m² あたり", CO * flat / 0.0196 / (S + W))
 w1 = rectangle(S, W)["1階 cm"] / S
 wall1 = 45 * 2.8 / 99
 wall1 = sum(ceil(p * 100 - 1e-9) / 100 for p in (OUTER * wall1 * 0.91, INSULATION * wall1 * 0.91, WINDOW * wall1 * 0.09)) + INNER
