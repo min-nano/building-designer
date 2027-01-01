@@ -16,6 +16,17 @@ function el(tag: string, props: Record<string, unknown> = {}, ...children: (Node
   return e;
 }
 
+/** 式の中の「数/数」を、横線の分数にする */
+function withFractions(text: string): (Node | string)[] {
+  const of = (tag: string, ...children: (Node | string)[]) => {
+    const e = document.createElementNS('http://www.w3.org/1998/Math/MathML', tag);
+    e.append(...children);
+    return e;
+  };
+  return text.split(/([\d.]+\/[\d.]+)/).filter((t) => t)
+    .map((t) => t.includes('/') ? of('math', of('mfrac', ...t.split('/').map((n) => of('mn', n)))) : t);
+}
+
 let files: Files = {};
 /** 最初に読むファイル。名前は自由 */
 let entry = ENTRY;
@@ -429,7 +440,7 @@ function drawResult() {
     el('h3', {}, '存在壁量'),
     table(['符号', '仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier?.toFixed(2) ?? s.formulas.join('、')])), el('br'),
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
-      r.line, r.ends.join('〜'), r.symbols.join('+'), (r.formula ?? r.multiplier.toFixed(2)) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
+      r.line, r.ends.join('〜'), r.symbols.join('+'), el('span', {}, ...withFractions(r.formula ?? r.multiplier.toFixed(2)), r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), segmentQuantity(r)])), el('br')]),
     ...jointTables(w.joints),
     ...(w.columns ? columnTables(w.columns, open) : []),

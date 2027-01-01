@@ -195,12 +195,12 @@ fn fit(b: &Building, w: &WallQuantity, content: &Content, scale: u32) -> f64 {
 }
 
 fn row_height(l: &WallLine) -> f64 {
-    l.groups.len() as f64 * step(l) + PADDING
+    l.groups.iter().map(|g| step(l, g)).sum::<f64>() + PADDING
 }
 
-/// 倍率ごとの1行の高さ mm。斜めの壁の行には分数を組む
-fn step(l: &WallLine) -> f64 {
-    if l.slant.is_some() { FRACTION } else { LINE }
+/// 倍率ごとの1行の高さ mm。斜めの壁と、倍率を式で書く壁の行には、分数を組む
+fn step(l: &WallLine, g: &MultiplierGroup) -> f64 {
+    if l.slant.is_some() || g.formula.is_some() { FRACTION } else { LINE }
 }
 
 /// 集計表の中身。側端部分のように分けて合計するときは、組を並べる
@@ -739,20 +739,62 @@ fn reach(b: &Building, paper: &Paper, storey: usize, segment: &Segment, toward: 
         .fold(0.0, f64::max)
 }
 
+/// 式の中の「数/数」を、横線の分数に組む。中身と、その幅 mm
+fn with_fractions(t: &str) -> (String, f64) {
+    let width = |t: &str| typeset::width(SMALL_TEXT, false, t);
+    let is_number = |c: char| c.is_ascii_digit() || c == '.';
+    let ([gap, _, overhang], pen) = (BAR, LineWidth::ExtraFine.mm());
+    let mut cells: Vec<(f64, String)> = Vec::new();
+    let mut rest = t;
+    while let Some((left, right)) = rest.split_once('/') {
+        let (text, over) = left.split_at(left.trim_end_matches(is_number).len());
+        let (under, after) = right.split_at(right.find(|c| !is_number(c)).unwrap_or(right.len()));
+        cells.push(text_cell(text));
+        let bar = width(over).max(width(under)) + SLACK + 2.0 * overhang;
+        let [over, under] = [over, under].map(|t| plain(SMALL_TEXT, t));
+        let fraction = format!(
+            "grid(columns: 100%, row-gutter: {gap}mm, align: center, {over}, line(length: 100%, stroke: {pen}mm), {under})"
+        );
+        cells.push((bar, fraction));
+        rest = after;
+    }
+    if cells.is_empty() {
+        return (plain(SMALL_TEXT, t), width(t));
+    }
+    cells.push(text_cell(rest));
+    let columns: String = cells.iter().map(|(w, _)| format!("{w:.3}mm, ")).collect();
+    let bodies: Vec<&str> = cells.iter().map(|(_, body)| &**body).collect();
+    let body = format!("grid(columns: ({columns}), align: left + horizon, {})", bodies.join(", "));
+    (body, cells.iter().map(|(w, _)| w).sum())
+}
+
+/// 分数の前後の文字の、幅 mm と中身。頭と終わりの空白は組むと消えるので、幅と余白で空ける
+fn text_cell(t: &str) -> (f64, String) {
+    let width = |t: &str| typeset::width(SMALL_TEXT, false, t);
+    let space = width("0 0") - width("00");
+    let [before, after] = [t.trim_start(), t.trim_end()].map(|x| (t.len() - x.len()) as f64 * space);
+    let text = t.trim();
+    if text.is_empty() {
+        return (before, "[]".into());
+    }
+    let body = format!("pad(left: {before:.3}mm, {})", plain(SMALL_TEXT, text));
+    (before + width(text) + after + SLACK, body)
+}
+
 /// 倍率 × 長さの欄の中身と、その幅 mm。斜めの壁の長さは cos²θ を掛けたものを、図の寸法で確かめられるように、
 /// 集計する方向の長さ p と直交する方向の長さ q の分数 p²/√(p² + q²) で書く
 fn formula(g: &MultiplierGroup, slant: Option<Slant>) -> (String, f64) {
     let width = |t: &str| typeset::width(SMALL_TEXT, false, t);
     let multiplier = format!("{} × ", g.formula.clone().unwrap_or_else(|| floor_text(g.multiplier, 2)));
     let Some(Slant { share, .. }) = slant else {
-        let product = multiplier + &floor_text(g.length_cm, 1);
-        return (plain(SMALL_TEXT, &product), width(&product));
+        return with_fractions(&(multiplier + &floor_text(g.length_cm, 1)));
     };
     let [p, q] = [share, 1.0 - share].map(|v| centimeters(g.length_cm * v.sqrt()));
     let (over, under) = (format!("{p}²"), format!("{p}² + {q}²"));
     let ([gap, rise, overhang], [sign, clear, tall]) = (BAR, ROOT);
     let root = sign + width(&under) + SLACK;
-    let (lead, bar) = (width(&multiplier) + SLACK, root + 2.0 * overhang);
+    let (multiplier, lead) = with_fractions(&multiplier);
+    let (lead, bar) = (lead + SLACK, root + 2.0 * overhang);
     let (top, pen) = (rise + clear, LineWidth::ExtraFine.mm());
     let bottom = top + tall;
     // 根号は、記号と上の線をひと続きの線で描く
@@ -768,7 +810,7 @@ fn formula(g: &MultiplierGroup, slant: Option<Slant>) -> (String, f64) {
          line(length: 100%, stroke: {pen}mm), \
          box(width: {root:.3}mm, height: {bottom:.3}mm, align(left + top, {{ \
          place(curve(stroke: {pen}mm{steps})); place(dx: {sign}mm, dy: {top}mm, {}) }}))))",
-        plain(SMALL_TEXT, &multiplier),
+        multiplier,
         plain(SMALL_TEXT, &over),
         plain(SMALL_TEXT, &under),
     );
@@ -1192,6 +1234,7 @@ fn table(
         let (v, h) = (shift(*center), row_height(l));
         // 倍率ごとに1行使い、通り名は最初の行、小計は最後の行にそろえる
         let last = l.groups.len().saturating_sub(1);
+        let mut top = v - (h - PADDING) / 2.0;
         for (i, g) in l.groups.iter().enumerate() {
             let label = if i == 0 { plain(TEXT, &l.label) } else { String::from("[]") };
             let sum = if i == last {
@@ -1199,8 +1242,10 @@ fn table(
             } else {
                 String::from("[]")
             };
-            let line = v + (i as f64 - last as f64 / 2.0) * step(l);
-            c.row(f, line, step(l), [("left", label), ("left", formula(g, l.slant).0), ("right", sum)])?;
+            let step = step(l, g);
+            let line = top + step / 2.0;
+            top += step;
+            c.row(f, line, step, [("left", label), ("left", formula(g, l.slant).0), ("right", sum)])?;
         }
         let (line, under) = (origin(l), v + h / 2.0);
         let points = [
@@ -1300,6 +1345,16 @@ mod tests {
         let (body, width) = formula(&slanted.groups[0], slant);
         assert!(body.contains("\"91.0²\"") && body.contains("\"91.0² + 45.5²\""), "{body}");
         assert!(width > typeset::width(SMALL_TEXT, false, "4.50 × 91.0² + 45.5²"));
+        // 倍率の式の分数も、同じように横線で組む。分数のない行は低いままにする
+        let mut mixed = line("Y1", 2.5, 91.0);
+        let placed = |f: &str| MultiplierGroup { formula: Some(f.into()), ..mixed.groups[0].clone() };
+        let (single, sum) = (placed("0.3/0.91"), placed("(2.50 + 0.3/0.91)"));
+        let (body, _) = formula(&single, None);
+        assert!(["\"0.3\"", "\"0.91\"", "\"× 91.0\""].iter().all(|x| body.contains(x)), "{body}");
+        let (body, _) = formula(&sum, slant);
+        assert!(["\"(2.50 +\"", "\") ×\"", "²\""].iter().all(|x| body.contains(x)), "{body}");
+        mixed.groups.push(single);
+        assert_near(&[row_height(&mixed)], &[3.1 + 6.2 + 1.3]);
         assert_eq!([22.75, 91.0, 30.333].map(centimeters), ["22.75", "91.0", "30.33"]);
     }
 

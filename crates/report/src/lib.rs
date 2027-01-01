@@ -932,7 +932,7 @@ mod tests {
         let s = body(&f);
         assert!(s.contains("0.3÷柱間長さ") && !s.contains("配置による"));
         // 集計には数値を入れた式を書き、同じ式の壁は長さをまとめる
-        assert!(s.contains("0.3/0.91 × 182.0") && !s.contains("0.32"));
+        assert!(s.contains("\"× 182.0\"") && s.contains("\"0.91\"") && !s.contains("0.32"));
         let (_, warnings) = typeset::typeset(s).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
     }
