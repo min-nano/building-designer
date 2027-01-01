@@ -36,7 +36,7 @@ aggregation = "actual"    # actual は実荷重(面と床の実際の面積か�
 
 # 長方形と仮定するときの重さ kN/m²。床と積載も、建物全体で1つずつ書く
 [loads.rectangle]
-roof_area_ratio = 1.3      # 床面積に対する屋根面の面積の比(勾配と軒の出による)
+roof_area_ratio = 1.3      # 床面積に対する屋根面の面積の比。代わりに eaves = 455(軒の出 mm)と roof_slope = "4/10"(勾配)の組でも書ける
 opening_ratio = 0.09       # 外壁の面積に対する開口の比
 roof = 0.74                # G1 屋根。屋根面あたり、小屋組と天井を含む
 solar = 0.0                # D2 太陽光発電設備等。屋根面あたり

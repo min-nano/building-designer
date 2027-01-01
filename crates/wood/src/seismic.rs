@@ -6,22 +6,23 @@
 use crate::floor_area::{FloorArea, meters};
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
 use bd_model::envelope::{Enclosure, FaceRole, FloorUse};
-use bd_model::seismic::{ActualLoads, Aggregation, INNER_WALL_HEIGHT, LiveLoad, RectangleWeights, Weights};
+use bd_model::seismic::{
+    ActualLoads, Aggregation, INNER_WALL_HEIGHT, LiveLoad, RectangleWeights, RoofArea, Weights,
+};
 use bd_model::units::{KnPerM2, SquareMeter, WallCm};
 use bd_model::{Area, Building, Source, SurfaceLoads, area};
 use serde::Serialize;
 
 pub(crate) const TOOL: Source = Source {
-    title: "日本住宅・木材技術センター 表計算ツール(在来軸組工法用)ver1.2",
-    checked_on: "2026-12-25",
+    title: "日本住宅・木材技術センター 表計算ツール(多機能版)ver1.2.1",
+    checked_on: "2027-01-01",
     unverified: "",
 };
 
 /// 長方形と仮定するときの2辺 m
 const PLAN: [f64; 2] = [6.0, 16.5];
-/// 長方形と仮定するときの、土台と基礎の高さと、屋根部分の高さの半分 m。屋根の勾配によらない
+/// 長方形と仮定するときの、土台と基礎の高さ m
 const BASE_HEIGHT: f64 = 0.5;
-const HALF_ROOF_HEIGHT: f64 = 0.9;
 /// 長方形と仮定するときに、壁の重さを切り上げる単位 kN/m²
 const WALL_UNIT: f64 = 0.01;
 
@@ -172,6 +173,26 @@ pub(crate) struct FloorWeights {
     pub inner_walls: [f64; 2],
 }
 
+/// 床面積に対する屋根面の面積の比。軒の出と勾配から求めるときは、平面の長方形を軒の出だけ四方へ広げ、勾配で割り増す
+fn roof_area_ratio(roof: RoofArea, steps: &mut Vec<Step>) -> f64 {
+    let (eaves, slope) = match roof {
+        RoofArea::Ratio { roof_area_ratio } => return roof_area_ratio,
+        RoofArea::Shape { eaves, roof_slope } => (eaves.0 / 1000.0, roof_slope),
+    };
+    let [x, y] = PLAN;
+    let ratio = (x + 2.0 * eaves) * (y + 2.0 * eaves) / (x * y) * slope.hypot(1.0);
+    steps.push(step(
+        "roof-ratio",
+        "床面積に対する屋根面の面積の比",
+        &format!("({x}+2e)·({y}+2e)/({x}×{y})·√(1+s²)、e = 軒の出 [m]、s = 屋根の勾配"),
+        format!("({x}+2×{eaves})×({y}+2×{eaves})/({x}×{y})×√(1+{slope}²)"),
+        ratio,
+        format!("{ratio:.4}"),
+        TOOL,
+    ));
+    ratio
+}
+
 /// 屋根と壁の、床面積あたりの重さ。長方形と仮定するとき
 pub(crate) fn weights_per_floor_area(
     whole: &RectangleWeights,
@@ -179,12 +200,17 @@ pub(crate) fn weights_per_floor_area(
     steps: &mut Vec<Step>,
 ) -> FloorWeights {
     let l = whole;
-    let roof = (l.roof.0 + l.solar.0) * whole.roof_area_ratio + l.ceiling_insulation.0;
+    let ratio = roof_area_ratio(l.roof_area, steps);
+    let ratio_text = match l.roof_area {
+        RoofArea::Ratio { .. } => ratio.to_string(),
+        RoofArea::Shape { .. } => format!("{ratio:.4}"),
+    };
+    let roof = (l.roof.0 + l.solar.0) * ratio + l.ceiling_insulation.0;
     steps.push(step(
         "roof",
         "屋根の床面積あたりの重さ gr",
         "(屋根 G1 + 太陽光 D2)·屋根面の面積の比 + 天井断熱材 D1",
-        format!("({} + {})×{} + {}", l.roof.0, l.solar.0, whole.roof_area_ratio, l.ceiling_insulation.0),
+        format!("({} + {})×{ratio_text} + {}", l.roof.0, l.solar.0, l.ceiling_insulation.0),
         roof,
         format!("{} [kN/m²]", ceil_text(roof, 3)),
         TOOL,
@@ -502,14 +528,23 @@ pub(crate) fn has_void(s: &Storey) -> bool {
     s.void > 1e-4
 }
 
-/// 1階からの階ごとの必要壁量と、そこまでの段。`height` は建築物の高さ m で、長方形と仮定するときは階の部分だけの高さ
+/// 固有周期に使う高さ m
+#[derive(Debug, Clone, Copy)]
+enum Height {
+    /// 建築物の高さ
+    Whole(f64),
+    /// 長方形と仮定するとき。最下階の下の層から最上階の上の層までと、その上の最高の高さまで
+    Parts { storeys: f64, roof: f64 },
+}
+
+/// 1階からの階ごとの必要壁量と、そこまでの段
 fn calculate(
     weights: &Weights,
     areas: &[String],
     loads: &[SurfaceLoad],
     co: f64,
     storeys: &[Storey],
-    height: f64,
+    height: Height,
 ) -> (Vec<Step>, Vec<f64>) {
     let rectangle = matches!(weights, Weights::Rectangle(_));
     let mut steps = Vec::new();
@@ -537,14 +572,13 @@ fn calculate(
         }
     };
 
-    let (t, formula, substitution) = if rectangle {
-        (
-            0.03 * (BASE_HEIGHT + height + HALF_ROOF_HEIGHT),
-            "0.03·h、h = 土台と基礎 0.5 m + 最上階の上の層から最下階の下の層まで + 屋根部分の半分 0.9 m と仮定",
-            format!("0.03×({BASE_HEIGHT}+{height:.3}+{HALF_ROOF_HEIGHT})"),
-        )
-    } else {
-        (0.03 * height, "h·(0.02+0.01α) = 0.03·h", format!("0.03×{height}"))
+    let (t, formula, substitution) = match height {
+        Height::Parts { storeys, roof } => (
+            0.03 * (BASE_HEIGHT + storeys + roof / 2.0),
+            "0.03·h、h = 土台と基礎 0.5 m + 最下階の下の層から最上階の上の層まで + (最高の高さ − 最上階の上の層の高さ)/2",
+            format!("0.03×({BASE_HEIGHT}+{storeys:.3}+{roof:.3}/2)"),
+        ),
+        Height::Whole(height) => (0.03 * height, "h·(0.02+0.01α) = 0.03·h", format!("0.03×{height}")),
     };
     steps.push(step(
         "period",
@@ -651,8 +685,11 @@ pub(crate) fn sizes(b: &Building) -> Vec<Storey> {
 pub(crate) fn required(b: &Building, areas: &[FloorArea], loads: &[SurfaceLoad]) -> (Vec<Step>, Vec<WallCm>) {
     let storeys = sizes(b);
     let height = match b.loads.aggregation {
-        Aggregation::Actual => b.height.0,
-        Aggregation::Rectangle => b.stack_height().0 / 1000.0,
+        Aggregation::Actual => Height::Whole(b.height.0),
+        Aggregation::Rectangle => Height::Parts {
+            storeys: b.stack_height().0 / 1000.0,
+            roof: b.height.0 - b.stack_top().0 / 1000.0,
+        },
     };
     let (steps, required) = calculate(
         &b.loads.weights,
@@ -675,7 +712,13 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
         }
         Aggregation::Rectangle => {
             let [x, y] = PLAN;
-            format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールの方法で重さを集計しています。重さは建物全体で部位ごとに1つの値を使い、面ごとに選んだ固定荷重と積載は使っていません。外皮から使うのは床面積だけで、外壁、屋根、間仕切壁の面の面積と、建築物の高さの入力値は使っていません。屋根面の面積の比(roof_area_ratio)と開口の比(opening_ratio)が形に合う値かどうかは、設計者が確かめてください。固有周期に使う高さは、屋根の勾配によらず、屋根部分の高さの半分を {HALF_ROOF_HEIGHT} m と仮定しています。")
+            let roof = match &b.loads.weights {
+                Weights::Rectangle(RectangleWeights { roof_area: RoofArea::Shape { .. }, .. }) => {
+                    "屋根面の面積は、書かれた屋根の面でなく、軒の出(eaves)と勾配(roof_slope)の入力値から、長方形の平面の四方に同じ軒の出があるとして求めています。軒の出と勾配"
+                }
+                _ => "屋根面の面積の比(roof_area_ratio)",
+            };
+            format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールの方法で重さを集計しています。重さは建物全体で部位ごとに1つの値を使い、面ごとに選んだ固定荷重と積載は使っていません。外皮から使うのは床面積だけで、外壁、屋根、間仕切壁の面の面積は使っていません。{roof}と開口の比(opening_ratio)が形に合う値かどうかは、設計者が確かめてください。固有周期に使う高さは、建築物の高さの入力値から、最上階の上の層より上の高さの半分を除き、土台と基礎を {BASE_HEIGHT} m と仮定したものです。")
         }
     });
     let last = b.storeys.len() - 1;
@@ -783,7 +826,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    /// 実物の表計算ツール(ver1.2)に同じ値を入れて得た結果と比べる。作り方は docs/verification.md
+    /// 実物の表計算ツール(在来軸組工法用 ver1.2)に同じ値を入れて得た結果と比べる。作り方は docs/verification.md
     #[test]
     fn rectangle_matches_the_published_tool() {
         let mut count = 0;
@@ -799,7 +842,7 @@ mod tests {
                 outer_wall: kn(8),
                 wall_insulation: kn(9),
                 window: KnPerM2(0.4),
-                roof_area_ratio: 1.0,
+                roof_area: RoofArea::Ratio { roof_area_ratio: 1.0 },
                 inner_wall: KnPerM2(0.2),
                 floor: KnPerM2(0.61),
                 live: KnPerM2(0.6),
@@ -812,7 +855,8 @@ mod tests {
                 &[],
                 c[2],
                 &[storey(c[3], c[0]), storey(c[4], c[1])],
-                c[0] + c[1],
+                // このツールは、屋根部分の高さの半分を 0.9 m に固定している
+                Height::Parts { storeys: c[0] + c[1], roof: 1.8 },
             );
             let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
             // ツールの重さは1階の床面積あたり
@@ -825,7 +869,78 @@ mod tests {
         assert_eq!(count, 60);
     }
 
-    /// 平屋建て用の表計算ツール(ver1.2)に同じ値を入れて得た結果と比べる
+    /// 表計算ツール(多機能版 ver1.2.1)の行の、屋根・太陽光・天井断熱材・外壁・外壁断熱材の重さ N/m² と、軒の出 m、勾配 [寸]、積載 N/m²
+    fn with_roof_shape([eaves, pitch, live]: [f64; 3], parts: &[f64]) -> RectangleWeights {
+        let kn = |v: f64| KnPerM2(v / 1000.0);
+        RectangleWeights {
+            roof_area: RoofArea::Shape {
+                eaves: bd_model::units::Mm(eaves * 1000.0),
+                roof_slope: pitch / 10.0,
+            },
+            opening_ratio: 0.09,
+            roof: kn(parts[0]),
+            solar: kn(parts[1]),
+            ceiling_insulation: kn(parts[2]),
+            outer_wall: kn(parts[3]),
+            wall_insulation: kn(parts[4]),
+            window: KnPerM2(0.4),
+            inner_wall: KnPerM2(0.2),
+            floor: KnPerM2(0.61),
+            live: kn(live),
+            frame_live: None,
+        }
+    }
+
+    /// 軒の出、勾配、屋根部分の高さを入れる、多機能版と比べる
+    #[test]
+    fn a_roof_shape_matches_the_published_tool() {
+        let mut count = 0;
+        for line in include_str!("../tests/spreadsheet-roof.csv").lines().skip(1) {
+            let c: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+            let weights = Weights::Rectangle(with_roof_shape([c[6], c[7], c[13]], &c[8..13]));
+            let storey = |area, height| Storey { area, void: 0.0, height };
+            let storeys = [storey(c[4], c[0]), storey(c[5], c[1])];
+            let height = Height::Parts { storeys: c[0] + c[1], roof: c[2] };
+            let (steps, _) =
+                calculate(&weights, &[String::new(), String::new()], &[], c[3], &storeys, height);
+            let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
+            // ツールの重さは1階の床面積あたり
+            for (found, expected) in [
+                (value("roof-ratio"), c[14]),
+                (value("period"), 0.03 * c[15]),
+                (value("weight-1") / c[4], c[16]),
+                (value("weight-2") / c[4], c[17]),
+            ] {
+                assert!((found - expected).abs() < 1e-9, "{line}: {found} {expected}");
+            }
+            assert_eq!([value("lw-1"), value("lw-2")], [c[18], c[19]], "{line}");
+            count += 1;
+        }
+        assert_eq!(count, 60);
+    }
+
+    /// 多機能版の平屋建て用と比べる
+    #[test]
+    fn a_roof_shape_of_one_storey_matches_the_published_tool() {
+        let mut count = 0;
+        for line in include_str!("../tests/spreadsheet-roof-one-storey.csv").lines().skip(1) {
+            let c: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+            let weights = Weights::Rectangle(with_roof_shape([c[2], c[3], 600.0], &c[4..9]));
+            // 2階の大きさと高さは、平屋の値に影響しない
+            let storeys =
+                [(60.0, c[0]), (30.0, 2.7)].map(|(area, height)| Storey { area, void: 0.0, height });
+            let height = Height::Parts { storeys: c[0] + 2.7, roof: 1.0 };
+            let (steps, _) =
+                calculate(&weights, &[String::new(), String::new()], &[], c[1], &storeys, height);
+            let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
+            assert!((value("roof") + 0.5 * value("wall-1") - c[9]).abs() < 1e-9, "{line}");
+            assert_eq!(one_storey_rectangle(c[1], &steps).value, c[10], "{line}");
+            count += 1;
+        }
+        assert_eq!(count, 60);
+    }
+
+    /// 平屋建て用の表計算ツール(在来軸組工法用 ver1.2)に同じ値を入れて得た結果と比べる
     #[test]
     fn one_storey_matches_the_published_tool() {
         let mut count = 0;
@@ -840,7 +955,7 @@ mod tests {
                 outer_wall: kn(5),
                 wall_insulation: kn(6),
                 window: KnPerM2(0.4),
-                roof_area_ratio: 1.0,
+                roof_area: RoofArea::Ratio { roof_area_ratio: 1.0 },
                 inner_wall: KnPerM2(0.2),
                 floor: KnPerM2(0.61),
                 live: KnPerM2(0.6),
@@ -849,7 +964,8 @@ mod tests {
             // 2階の大きさは、平屋の値に影響しない
             let storey = |area, height| Storey { area, void: 0.0, height };
             let storeys = [storey(60.0, c[0]), storey(30.0, 2.7)];
-            let (steps, _) = calculate(&weights, &[String::new(), String::new()], &[], c[1], &storeys, 8.0);
+            let (steps, _) =
+                calculate(&weights, &[String::new(), String::new()], &[], c[1], &storeys, Height::Whole(8.0));
             let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
             assert!((value("roof") + 0.5 * value("wall-1") - c[7]).abs() < 1e-9, "{line}");
             assert_eq!(one_storey_rectangle(c[1], &steps).value, c[8], "{line}");

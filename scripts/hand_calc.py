@@ -57,20 +57,25 @@ def result(w1: float, w2: float, t: float) -> dict[str, float]:
     return {"Σw1 kN": w1, "Σw2 kN": w2, "A2": ai2, "1階 cm": CO * w1 / 0.0196, "2階 cm": ai2 * CO * w2 / 0.0196}
 
 
-def rectangle(a1: float, a2: float, h1: float = 2.8, h2: float = 2.7) -> dict[str, float]:
-    """長方形と仮定する集計。屋根と外壁は、床面積に床面積あたりの重さを掛ける。吹抜けの分は入らない"""
+def rectangle(
+    a1: float, a2: float, h1: float = 2.8, h2: float = 2.7, top: float = 7.2 - 6.022, slope: float = SLOPE
+) -> dict[str, float]:
+    """長方形と仮定する集計。屋根と外壁は、床面積に床面積あたりの重さを掛ける。吹抜けの分は入らない。
+
+    top は小屋の層から最高の高さまで m、slope は屋根面の面積の比
+    """
     def up(v: float) -> float:
         return ceil(v * 100 - 1e-9) / 100
     def face(height: float) -> float:
         r = 45 * height / 99
         return up(OUTER * r * (1 - OPENING)) + up(INSULATION * r * (1 - OPENING)) + up(WINDOW * r * OPENING)
     def roof(a: float) -> float:
-        return a * SLOPE * (ROOF + SOLAR) + a * CEILING
+        return a * slope * (ROOF + SOLAR) + a * CEILING
     wall1 = face(h1) * a1 + INNER * a1 * h1 / 2.8
     wall2 = face(h2) * a2 + INNER * a2 * h2 / 2.8
     w2 = roof(a2) + wall2 / 2
     w1 = roof(max(a1, a2)) + wall2 + a2 * (FLOOR + LIVE) + wall1 / 2
-    v = result(w1, w2, 0.03 * (0.5 + h1 + h2 + 0.9))
+    v = result(w1, w2, 0.03 * (0.5 + h1 + h2 + top / 2))
     for name, a in [("1階 cm", a1), ("2階 cm", a2)]:
         v[name] = ceil(v[name] / a) * a
     return v
@@ -109,6 +114,9 @@ print(
 print("見本の2階の半分を 300 mm 下げる", actual((S, S), (E * 2.8 - E / 2 * 0.3, E * 2.7 + E / 2 * 0.3), (0, S), (0, S)))
 print("見本の2階に 1.82×1.82 の吹抜け", actual((S, S - V), (E * 2.8, E * 2.7), (0, S), (0, S)))
 print("同じ吹抜け、長方形と仮定", rectangle(S, S - V))
+print("見本の平面、長方形と仮定", rectangle(S, S))
+EAVES = (6 + 0.91) * (16.5 + 0.91) / 99 * STEEP
+print("同じ平面で、軒の出 455 mm、4寸勾配", EAVES, rectangle(S, S, slope=EAVES))
 RING = E + 4 * 1.82
 print("見本の真ん中に、1階から空まで抜ける 1.82×1.82 の中庭", actual((S - V, S - V), (RING * 2.8, RING * 2.7), (0, S - V), (0, S - V)))
 W = S / 2

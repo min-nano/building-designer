@@ -9,7 +9,7 @@ mod typeset;
 
 pub use typeset::Error;
 
-use bd_model::seismic::{ActualLoads, Weights};
+use bd_model::seismic::{ActualLoads, RoofArea, Weights};
 use bd_model::units::KnPerM2;
 use bd_model::wall::Reduction;
 use bd_model::{Building, Direction, LineWidth, SectionShape, input_hash};
@@ -254,11 +254,15 @@ fn load_rows(loads: &Weights) -> Vec<(&'static str, String)> {
         Weights::Actual(_) => return vec![("重さの集計", "実荷重".into())],
         Weights::Rectangle(l) => l,
     };
-    let mut rows = vec![
-        ("重さの集計", "長方形と仮定".to_string()),
-        ("屋根面の面積の比", l.roof_area_ratio.to_string()),
-        ("開口の比", l.opening_ratio.to_string()),
-    ];
+    let mut rows = vec![("重さの集計", "長方形と仮定".to_string())];
+    match l.roof_area {
+        RoofArea::Ratio { roof_area_ratio } => rows.push(("屋根面の面積の比", roof_area_ratio.to_string())),
+        RoofArea::Shape { eaves, roof_slope } => {
+            rows.push(("軒の出", format!("{} [mm]", eaves.0)));
+            rows.push(("屋根の勾配", format!("{}/10", bd_wood::number(roof_slope * 10.0))));
+        }
+    }
+    rows.push(("開口の比", l.opening_ratio.to_string()));
     let weights = [
         ("屋根 G1(屋根面)", l.roof),
         ("太陽光発電設備等 D2(屋根面)", l.solar),
@@ -1184,7 +1188,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         *t = t.replace("\"actual\"", "\"rectangle\"").replace("paper = \"A4\"", "paper = \"A4横\"");
         check(
             &body(&f),
-            r##"[#"0.4120"], [#"1.293"], [*#"21"*],"##,
+            r##"[#"0.4120"], [#"1.285"], [*#"21"*],"##,
             r##"[#"1.0000"], [#"1.000"], [*#"39"*],"##,
             &common,
         );
