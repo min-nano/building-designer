@@ -3,8 +3,10 @@
 use crate::Place;
 use crate::doc::Table;
 use crate::parse::Names;
-use crate::units::KnPerM2;
+use crate::roof::{Auto, RoofShape, STEEPEST};
+use crate::units::{KnPerM2, Mm};
 use serde::Serialize;
+use std::ops::RangeInclusive;
 
 /// 面積あたりの重さから、階ごとの重さを集計する仕方
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -63,11 +65,21 @@ pub struct LiveLoad {
     pub frame: Option<KnPerM2>,
 }
 
+/// 長方形と仮定するときの、床面積に対する屋根面の面積の比の決め方
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum RoofArea {
+    /// 比を直接書く
+    Ratio { roof_area_ratio: f64 },
+    /// 軒の出(壁の芯から軒先まで)と、勾配(水平に対する高さの比)から、表計算ツールの式で求める
+    Shape { eaves: Mm, roof_slope: f64 },
+}
+
 /// 長方形と仮定するときの、部位の面積あたりの重さ。建物全体で1つずつ。記号は国土交通省の補足資料に合わせる
 #[derive(Debug, Clone, Serialize)]
 pub struct RectangleWeights {
-    /// 床面積に対する屋根面の面積の比。勾配と軒の出による
-    pub roof_area_ratio: f64,
+    #[serde(flatten)]
+    pub roof_area: RoofArea,
     /// 外壁の面積に対する開口の面積の比
     pub opening_ratio: f64,
     /// G1 屋根(屋根面)
@@ -170,9 +182,67 @@ impl ActualLoads {
     }
 }
 
+const RATIO: &str = "roof_area_ratio";
+const EAVES: &str = "eaves";
+const SLOPE: &str = "roof_slope";
+
+/// 軒の出として受け付ける範囲 mm
+const EAVES_RANGE: RangeInclusive<f64> = 0.0..=3000.0;
+
+impl RoofArea {
+    /// 書かれていない軒の出と勾配は、仮に 0 とし、面を読んでから [`Self::fill`] で埋める
+    fn read(t: &Table) -> Option<Self> {
+        if t.optional(RATIO).is_some() {
+            // どちらも読んだことにして、知らない項目とは知らせない
+            if [EAVES, SLOPE].map(|key| t.optional(key).is_some()).contains(&true) {
+                t.error_here("屋根面の面積の比は、roof_area_ratio か、軒の出 eaves と屋根の勾配 roof_slope の、どちらかで書いてください");
+                return None;
+            }
+            return t.number(RATIO, 1.0..=3.0).map(|roof_area_ratio| Self::Ratio { roof_area_ratio });
+        }
+        let given = |key: &str, range| if t.is_auto(key) { Some(0.0) } else { t.number(key, range) };
+        let (eaves, roof_slope) = (given(EAVES, EAVES_RANGE), given(SLOPE, 0.0..=STEEPEST));
+        // 寸の値をそのまま書いた間違い。1 は1寸勾配とも10寸勾配とも読めるので、受け付けない
+        if roof_slope.is_some_and(|v| v >= 1.0) {
+            t.error(
+                SLOPE,
+                "急すぎます。4寸勾配なら \"4/10\" か 0.4 のように、水平に対する高さの比で書いてください。10寸勾配以上の屋根は、\"auto\" として面の形から求めるか、roof_area_ratio に屋根面の面積の比を書いてください",
+            );
+            return None;
+        }
+        // 0 でない軒の出が 10 mm より短いことはなく、m で書いた間違い
+        if eaves.is_some_and(|v| v > 0.0 && v < 10.0) {
+            t.error(EAVES, "短すぎます。mm で書いてください");
+            return None;
+        }
+        Some(Self::Shape { eaves: Mm(eaves?), roof_slope: roof_slope? })
+    }
+
+    /// 書かれていない軒の出と勾配を、面の形から求めた値で埋める。どれを埋めたかと、決まらない項目とその理由を返す
+    pub(crate) fn fill(&mut self, found: &RoofShape, t: &Table) -> (Auto, Vec<(&'static str, String)>) {
+        let Self::Shape { eaves, roof_slope } = self else { return Default::default() };
+        let auto = Auto { eaves: t.is_auto(EAVES), slope: t.is_auto(SLOPE), ..Default::default() };
+        let mut undecided = Vec::new();
+        if auto.eaves {
+            match &found.eaves {
+                Some(f) if EAVES_RANGE.contains(&f.value) => *eaves = Mm(f.value),
+                Some(f) => undecided.push((EAVES, format!("屋根の面 {} の先が、外壁の線から {:.0} mm 出ているので、軒の出とみなせません。軒の出を mm で書いてください", f.face, f.value))),
+                None => undecided.push((EAVES, "屋根の面がないか、外皮が閉じていなくて外壁の線が決まらないので、軒の出を求められません。面を直すか、mm で書いてください".into())),
+            }
+        }
+        if auto.slope {
+            match &found.slope {
+                Some(f) => *roof_slope = f.value,
+                None => undecided.push((SLOPE, "屋根の面がないか、鉛直に近い屋根の面があるので、勾配を求められません。面を直すか、\"4/10\" のように書いてください".into())),
+            }
+        }
+        (auto, undecided)
+    }
+}
+
 impl RectangleWeights {
     fn read(t: &Table) -> Option<Self> {
-        let roof_area_ratio = t.number("roof_area_ratio", 1.0..=3.0);
+        let roof_area = RoofArea::read(t);
         let opening_ratio = t.number("opening_ratio", 0.0..=0.9);
         let v = |k: &str| t.weight(k);
         let (roof, solar, ceiling_insulation) = (v("roof"), v("solar"), v("ceiling_insulation"));
@@ -181,7 +251,7 @@ impl RectangleWeights {
         let frame_live = t.optional_weight("frame_live");
         t.finish();
         Some(Self {
-            roof_area_ratio: roof_area_ratio?,
+            roof_area: roof_area?,
             opening_ratio: opening_ratio?,
             roof: roof?,
             solar: solar?,

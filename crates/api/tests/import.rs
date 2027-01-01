@@ -37,7 +37,7 @@ fn cut(text: &str, header: &str) -> (String, String) {
 
 #[test]
 fn one_file_and_modules_give_the_same_result() {
-    let (one, modules) = (read("sample-2x2"), sample());
+    let (one, modules) = (read("sample-2x2"), read("sample-2x2-modules"));
     assert_eq!(one.len(), 1);
     assert_eq!(modules.len(), 6);
     assert_eq!(result(&one), result(&modules));
