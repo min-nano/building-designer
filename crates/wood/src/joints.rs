@@ -242,14 +242,11 @@ fn is_corner(region: &Region, p: Point) -> bool {
     count == 1 || inside == [true, false, false, true] || inside == [false, true, true, false]
 }
 
-/// 柱の上の横架材が、X方向かY方向に、柱の両側へ続くか。屋外の柱が出隅でないことを、これで決める。
+/// 上端が `head` の高さ mm にある柱の上の横架材が、X方向かY方向に、柱の両側へ続くか。屋外の柱が出隅でないことを、これで決める。
 /// 芯から [`PROBE`] より先まで延びるものを続くとみなし、直交する梁の面や木鼻までの短い延びは数えない。
 /// 天端の高さが違う梁は、つながっていないとみなす。柱の面で止めて書いた横架材は、つながっているとみなす
-fn is_passed(b: &Building, storey: usize, column: &Member) -> bool {
+fn is_passed(b: &Building, storey: usize, column: &Member, head: f64) -> bool {
     let [width, depth] = column.size();
-    // 上下に継いだ柱では、いちばん上の柱の上端
-    let here = b.storey_columns(storey).filter(|m| m.from.at.same(column.from.at, b.eps));
-    let head = here.map(|m| m.range()[1].0).fold(f64::NEG_INFINITY, f64::max);
     [(Direction::X, width), (Direction::Y, depth)].into_iter().any(|(direction, size)| {
         let (along, across) = split(direction, column.from.at);
         let half = size.0 / 2.0;
@@ -372,7 +369,14 @@ fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
             // 2階の張り出しを支える屋外の柱は、まわりに1階の屋内がないので、支える2階で決める。
             // それもなければ、上の横架材の続き方で決める
             let near = [&indoor, &above].into_iter().find(|r| around(r, m.from.at).contains(&true));
-            let is_corner = near.map_or_else(|| !is_passed(b, storey, m), |r| is_corner(r, m.from.at));
+            // 上下に継いだ柱は、いちばん上の柱の上端まで届く。1階では、2階の柱を除いて切れ目なく続く所まで
+            let head = || {
+                let here = b.storey_columns(storey).filter(|o| o.from.at.same(m.from.at, b.eps));
+                let top = here.map(|o| o.range()[1].0).fold(f64::NEG_INFINITY, f64::max);
+                if storey == 0 { risen(m.from.at).unwrap_or(top) } else { top }
+            };
+            let is_corner =
+                near.map_or_else(|| !is_passed(b, storey, m, head()), |r| is_corner(r, m.from.at));
             out.push(Post {
                 position: m.from.at,
                 at: [line_label(&b.grid_x, m.from.at.x, b.eps), line_label(&b.grid_y, m.from.at.y, b.eps)],
