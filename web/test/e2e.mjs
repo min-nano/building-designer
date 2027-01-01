@@ -729,7 +729,7 @@ try {
   assert.deepEqual(await keys(), ['walls.toml', '案A.toml']);
   for (const list of [
     Object.entries({ '案B.toml': main, ...modules }).map(([name, body]) => [name, Buffer.from(body)]),
-    [['a.zip', zip({ ...under('物件', { '案B.toml': main, ...modules }), '物件/old/project.toml': good, '物件/old/壊れた.toml': Uint8Array.of(0x95, 0x5c) })]],
+    [['a.zip', zip({ ...under('物件', { '案B.toml': main, ...modules }), '物件/old/project.toml': good })]],
     // 関係のないファイルが読めなくても、大きくても開く。project.toml という名前のモジュールは、物件のファイルと取り違えない
     [['a.zip', zip({ ...under('物件', { '案B.toml': main.replace('"roof.toml"', '"project.toml"'), ...modules, 'roof.toml': '', 'project.toml': modules['roof.toml'] }), 'x.toml': Uint8Array.of(0x95, 0x5c), 'big.toml': new Uint8Array(10_000_001) })]],
   ]) {
@@ -740,7 +740,6 @@ try {
     assert.equal(await page.evaluate(() => window.app.analysis().files[0]), '案A.toml');
   }
   // format のないまま保存すると、開き直せないことを知らせる
-  await page.click('#views button[data-to=input]');
   await page.fill('#text', good.replace('format = 1', ''));
   await saveInput();
   assert.match(await page.textContent('#toast'), /format = 1 がない/);
