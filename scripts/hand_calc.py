@@ -156,6 +156,12 @@ print("見本 2階 X方向", balance((R2, R2), (2 * PLY, 2 * PLY)))
 print("見本 2階 Y方向", balance((R2, R2), (2 * PLY, 2 * PLY)))
 print("右のたすき掛けの両面に面材を重ねる。上限 7", balance((R1, R1), (4 * PLY, PLY + 91 * 7)))
 print("同じ所で、上限をかけない和 9", balance((R1, R1), (4 * PLY, PLY + 91 * 9.0)))
+# 東の外の 0.91 m × 1.82 m のポーチを1階の床面積に入れる。端から 1/4 は 4.55 m の 1/4
+P = 0.91 * 1.82
+west, east = 4.55 / 4 * 3.64, (4.55 / 4 - 0.91) * 3.64 + P
+side = v["1階 cm"] / (S + P)
+print("見本にポーチの床。1階の床面積", S + P, "Y方向", balance((side * west, side * east), (4 * PLY, PLY + CROSS + PLY)))
+print("同じ建物、長方形と仮定。床面積に入れないとき", rectangle(S, S)["1階 cm"], "入れるとき", rectangle(S + P, S)["1階 cm"])
 # 下屋の建物から2階の床と壁を除き、2階の屋根、妻壁、天井を1階に載せた平屋。Σw と Afi は階全体の値
 v = actual(**{**LEAN_TO, "ceiling": (W, W)})
 roofs, gables = sum(LEAN_TO["roof"]), sum(LEAN_TO["gable"])

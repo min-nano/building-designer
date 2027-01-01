@@ -187,15 +187,18 @@ pub enum FloorRole {
     Floor,
     /// 屋外の床。屋上と、張り出すバルコニー。下が屋内の所は、外皮として屋内を囲む
     Outdoor,
+    /// 1階の床のうち、外壁と柱の芯で囲まれた屋外。壁量計算の床面積に入れる
+    Porch,
 }
 
 impl FloorRole {
-    pub const ALL: [Self; 2] = [Self::Floor, Self::Outdoor];
+    pub const ALL: [Self; 3] = [Self::Floor, Self::Outdoor, Self::Porch];
     /// 入力に書く名前
     pub fn label(self) -> &'static str {
         match self {
             Self::Floor => "床",
             Self::Outdoor => "屋外床",
+            Self::Porch => "ポーチ",
         }
     }
 }
@@ -206,7 +209,7 @@ impl Serialize for FloorRole {
     }
 }
 
-/// 床、小屋梁面、屋外床の面1枚
+/// 床、小屋梁面、屋外床、ポーチの面1枚
 #[derive(Debug, Clone, Serialize)]
 pub struct Floor {
     pub id: String,
@@ -215,7 +218,7 @@ pub struct Floor {
     pub height: Height,
     /// 床の外形(閉じる点は書かない)
     pub outline: Vec<Point>,
-    /// 屋外床の、横架材の天端から仕上げ面までの距離。床では None
+    /// 屋外床の、横架材の天端から仕上げ面までの距離。ほかでは None
     pub thickness: Option<Mm>,
     pub loads: SurfaceLoads,
 }
@@ -563,12 +566,17 @@ impl Building {
     pub fn indoor(&self, storey: usize) -> Region<'_> {
         self.covered(self.storeys[storey].lower_layer)
     }
-    /// 1枚の面のうち、床になる部分。階の部屋の外は小屋梁面(下屋か小屋)などで、床ではない。
+    /// 階の屋内と、ポーチの範囲
+    pub fn with_porches(&self, storey: usize) -> Region<'_> {
+        let porches = self.storey_floors(storey).filter(|f| f.role == FloorRole::Porch);
+        self.indoor(storey).joined(porches.map(|f| f.outline.as_slice()).collect())
+    }
+    /// 1枚の面のうち、床になる部分。ポーチは全体。階の部屋の外は小屋梁面(下屋か小屋)などで、床ではない。
     /// 外皮がなければ決められないので、面の全体
     pub fn floor_parts(&self, floor: &Floor) -> Vec<Vec<Point>> {
         let Some(layer) = self.layer_of(floor.height) else { return Vec::new() };
         let above = self.covered(layer);
-        if self.enclosure.is_none() {
+        if self.enclosure.is_none() || floor.role == FloorRole::Porch {
             return vec![floor.outline.clone()];
         }
         // 切り取らない面は、入力の角の順のままにする

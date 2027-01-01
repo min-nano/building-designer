@@ -512,7 +512,7 @@ fn mistakes_in_a_face_are_reported() {
     };
     assert!(
         error(r#"Z = { role = "窓", outline = [["X1", "Y1", "RFL"]] }"#)
-            .contains("床、屋外床、外壁、屋根、内壁、間仕切壁 のどれか")
+            .contains("床、屋外床、ポーチ、外壁、屋根、内壁、間仕切壁 のどれか")
     );
     assert!(error(r#"Z = { role = "屋根", outline = "X1" }"#).contains("位置を並べて"));
     assert!(error(r#"Z = { role = "屋根", outline = [["X1", "Y1"]] }"#).contains("のように書いてください"));

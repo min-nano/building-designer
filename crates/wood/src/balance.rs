@@ -81,18 +81,19 @@ pub struct Balance {
     pub ok: bool,
 }
 
-/// 側端部分の範囲。両端は、階の床の高さでの屋内の範囲の端
+/// 側端部分の範囲。両端は、階の床の高さでの屋内とポーチの範囲の端
 fn halves(b: &Building, storey: usize, direction: Direction) -> [Half; 2] {
     let by_x = direction == Direction::Y;
-    let corners = b.enclosure.iter().flat_map(|e| &e.storeys[storey].indoor).flatten();
-    let (low, high) = corners
+    let range = b.with_porches(storey);
+    let (low, high) = range
+        .corners()
         .map(|p| if by_x { p.x.0 } else { p.y.0 })
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
     let quarter = (high - low) / 4.0;
     [Half { by_x, at: Mm(low + quarter), upper: false }, Half { by_x, at: Mm(high - quarter), upper: true }]
 }
 
-/// 側端部分の呼び方。`ends` は屋内の範囲の両端。その端に一番近い通りの名前を借りる。両側で同じ通りになるときだけ、通りからのずれも書いて見分ける
+/// 側端部分の呼び方。`ends` は屋内とポーチの範囲の両端。その端に一番近い通りの名前を借りる。両側で同じ通りになるときだけ、通りからのずれも書いて見分ける
 fn side_names(grid: &[GridLine], ends: [f64; 2], eps: f64) -> [String; 2] {
     let away = |v: f64| move |g: &&GridLine| (g.position.0 - v).abs();
     let nearest = ends.map(|v| {
@@ -253,7 +254,7 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::Fl
         ""
     };
     let mut v = vec![format!(
-        "壁の配置(四分割法)の側端部分は、各階の床の高さでの屋内の範囲(吹抜けを含む)の両端から 1/4 の範囲です。必要壁量は地震力に対するもので、風圧力は見込みません。上に{upper}が少しでもかかる側端部分には、{upper}建ての{below}の値を使います。{lower}偏心率を計算して確かめる方法には対応していません。"
+        "壁の配置(四分割法)の側端部分は、各階の床の高さでの屋内の範囲(吹抜けとポーチを含む)の両端から 1/4 の範囲です。必要壁量は地震力に対するもので、風圧力は見込みません。上に{upper}が少しでもかかる側端部分には、{upper}建ての{below}の値を使います。{lower}偏心率を計算して確かめる方法には対応していません。"
     )];
     let mut on_line = Vec::new();
     for x in balances {

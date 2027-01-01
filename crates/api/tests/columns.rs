@@ -144,7 +144,9 @@ fn a_column_outside_the_floor_is_told() {
     let row = "C99 = { role = \"柱\", from = [\"X6\", \"Y2\", \"1F土台\"], to = [\"X6\", \"Y2\", \"2F梁\"], section = \"120x120\", material = \"すぎ無等級\" }\nD99 = { role = \"胴差\", from = [\"X5\", \"Y2\", \"2F梁\"], to = [\"X6\", \"Y2\", \"2F梁\"], alignment = \"top\", section = \"120x180\" }";
     let c = columns(&change(f, "\nC29 = ", &format!("\n{row}\nC29 = ")));
     assert!(!c.ok && c.undecided.len() == 1, "{:?}", c.undecided);
-    assert!(c.undecided[0].item == "members.C99" && c.undecided[0].message.contains("屋内の範囲の外"));
+    assert!(
+        c.undecided[0].item == "members.C99" && c.undecided[0].message.contains("屋内とポーチの範囲の外")
+    );
     near(find(&c, 1, "C10").load_area.unwrap().0, 1.547511875, 1e-6);
 }
 
@@ -339,8 +341,29 @@ fn the_rectangle_is_refused_when_the_upper_storey_is_larger() {
         assert!(t.contains(&outline("X5")));
         *t = t.replace(&outline("X5"), &outline("X6"));
     }
-    let c = columns(&common::enclosed(f));
-    assert!(c.undecided[0].message.contains("2階の床面積が1階より大きい"), "{:?}", c.undecided);
+    let mut f = common::enclosed(f);
+    let c = columns(&f);
+    let is_larger = "2階の床面積が1階より大きい";
+    assert!(c.undecided[0].message.contains(is_larger), "{:?}", c.undecided);
+    // 張り出しの反対の側に、それより広いポーチがあっても同じ
+    let at = |x: i32, y: &str, z| format!("{{ at = [\"X1\", \"{y}\", \"{z}\"], offset = [{x}, 0, 0] }}");
+    let post = |id: &str, y: &str| {
+        let [from, to] = ["1F土台", "2F梁"].map(|z| at(-1000, y, z));
+        format!(
+            "{id} = {{ role = \"柱\", from = {from}, to = {to}, section = \"120x120\", material = \"すぎ無等級\" }}"
+        )
+    };
+    let corners =
+        [(-1000, "Y1"), (0, "Y1"), (0, "Y5"), (-1000, "Y5")].map(|(x, y)| at(x, y, "1F土台")).join(", ");
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t.replace("[members]\n", &format!("[members]\n{}\n{}\n", post("Q1", "Y1"), post("Q2", "Y5")));
+    *t = t.replacen(
+        "\nF1 = ",
+        &format!("\nPF = {{ role = \"ポーチ\", dead_load = \"合板24\", outline = [{corners}] }}\nF1 = "),
+        1,
+    );
+    let c = columns(&f);
+    assert!(c.undecided[0].message.contains(is_larger), "{:?}", c.undecided);
 }
 
 #[test]

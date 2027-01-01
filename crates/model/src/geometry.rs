@@ -108,6 +108,9 @@ impl Region<'_> {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+    pub fn corners(&self) -> impl Iterator<Item = Point> + '_ {
+        self.0.iter().copied().flatten().copied()
+    }
     pub fn contains_point(&self, x: f64, y: f64) -> bool {
         self.0.iter().any(|p| inside(x, y, p))
     }

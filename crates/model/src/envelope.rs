@@ -507,14 +507,16 @@ pub struct FaceSpace {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct StoreySpace {
     pub name: String,
-    /// 床面積
+    /// 床面積。ポーチを含む
     pub floor: SquareMeter,
+    /// `floor` のうち、ポーチの面積
+    pub porch: SquareMeter,
     /// 吹抜けの面積
     pub void: SquareMeter,
     /// 階の床の高さでの屋内の範囲(床と吹抜け)を覆う多角形
     #[serde(skip)]
     pub indoor: Vec<Vec<Point>>,
-    /// `indoor` のうち、床のある範囲を分けた長方形
+    /// `indoor` のうち床のある範囲と、ポーチを分けた長方形
     #[serde(skip)]
     pub floor_parts: Vec<Rectangle>,
     /// 屋内の範囲の縁が、X方向にもY方向にも平行でない所があるか。あれば `indoor` は正しくない
@@ -939,6 +941,7 @@ impl Model {
             b.storeys.iter().map(|s| StoreySpace { name: s.name.clone(), ..Default::default() }).collect();
         // 階の床の高さで屋内になる升
         let mut indoor: Vec<Vec<usize>> = vec![Vec::new(); b.storeys.len()];
+        let mut porches = indoor.clone();
         for (i, space) in self.spaces.iter().enumerate() {
             let Some(f) = self.floor_of(space.below) else { continue };
             let cell = &self.cells[space.cell];
@@ -957,6 +960,13 @@ impl Model {
                 storeys[s].floor.0 += area;
                 indoor[s].push(space.cell);
             }
+            if b.floors[f].role == FloorRole::Porch && outside[i].is_some() {
+                for s in (0..b.storeys.len()).filter(|&s| Some(b.storeys[s].lower_layer) == layers[f]) {
+                    storeys[s].floor.0 += area;
+                    storeys[s].porch.0 += area;
+                    porches[s].push(space.cell);
+                }
+            }
             let part = &mut floors[f];
             let is_indoor = matches!(is, FloorUse::Floor | FloorUse::UnderAttic);
             // 真下に、同じ屋外に面する床があるか。あいだに下屋の屋根などがあれば、その床では知らせない
@@ -969,7 +979,8 @@ impl Model {
                 part.open_below.0 += area;
             }
             add(&mut part.parts, is, area);
-            if outside[i].is_some() && part.opening.is_none() {
+            // ポーチは開いているのが正しいので、すき間として知らせない
+            if outside[i].is_some() && part.opening.is_none() && b.floors[f].role != FloorRole::Porch {
                 let on = &b.floors[f].outline;
                 part.opening = self.entrance(&outside, i, |cell| {
                     let [x, y] = self.cells[cell].center();
@@ -981,7 +992,8 @@ impl Model {
         let under: Vec<_> = b.storeys.iter().map(|s| b.under(s.lower_layer)).collect();
         for (s, storey) in b.storeys.iter().enumerate() {
             let faces = b.layer_region(storey.lower_layer);
-            storeys[s].floor_parts = self.merged(&indoor[s]).0.rectangles();
+            let counted: Vec<usize> = indoor[s].iter().chain(&porches[s]).copied().collect();
+            storeys[s].floor_parts = self.merged(&counted).0.rectangles();
             let at_level =
                 |i: &usize| rooms[s][*i] && self.spaces[*i].below == Some(level(storey.lower_layer));
             for i in (0..self.spaces.len()).filter(at_level) {
@@ -999,7 +1011,9 @@ impl Model {
                     under[s].contains_point(x, y)
                 };
                 let above_floor = |i: &usize| {
-                    let floor = self.floor_of(self.spaces[*i].below).and_then(|f| layers[f]);
+                    let floor = self.floor_of(self.spaces[*i].below);
+                    let floor =
+                        floor.filter(|&f| b.floors[f].role != FloorRole::Porch).and_then(|f| layers[f]);
                     floor == Some(storey.lower_layer) && covered(self.spaces[*i].cell)
                 };
                 storeys[s].leak = (0..self.spaces.len())

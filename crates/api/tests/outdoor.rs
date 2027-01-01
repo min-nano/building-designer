@@ -223,3 +223,152 @@ fn beams_may_be_off_the_centre_but_not_cross_the_wall() {
     let s = stops(&f);
     assert!(s.len() == 1 && s[0].0 == "walls.ZX" && s[0].1.contains("横切って"), "{s:?}");
 }
+
+/// 柱 PA、PB、PC と外壁の芯で囲まれた、0.91 m × 1.82 m のポーチの床
+const FLOOR: &str = r#"PF = { role = "ポーチ", dead_load = "合板24", outline = [["X5", "Y1", "1F土台"], { at = ["X5", "Y1", "1F土台"], offset = [910, 0, 0] }, { at = ["X5", "Y3", "1F土台"], offset = [910, 0, 0] }, ["X5", "Y3", "1F土台"]] }"#;
+
+/// ポーチの床 `floor` を、ポーチの骨組みに足す
+fn with_floor(floor: &str) -> Files {
+    let mut f = porch("", "");
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t.replacen("\nF1 = ", &format!("\n{floor}\nF1 = "), 1);
+    assert!(t.contains(floor));
+    f
+}
+
+/// 長方形と仮定する集計に替える
+fn as_rectangle(mut f: Files) -> Files {
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
+    f
+}
+
+/// 1階の床面積に入り、四分割法の端はポーチの端になる。存在壁量は変わらない。期待値は scripts/hand_calc.py による
+#[test]
+fn a_porch_is_part_of_the_first_floor() {
+    let (before, after) = (ok(&porch("", "")), ok(&with_floor(FLOOR)));
+    near(before.floor_areas[0].area.0, 13.2496);
+    near(after.floor_areas[0].area.0, 14.9058);
+    near(after.floor_areas[1].area.0, 13.2496);
+    for (a, b) in before.judgements.iter().zip(&after.judgements) {
+        // 実荷重では、地盤が受けるポーチの床の重さを入れないので、階の必要壁量は変わらない
+        near(a.required.0, b.required.0);
+        near(a.existing.0, b.existing.0);
+    }
+    let x = after.balances.iter().find(|x| x.storey == 1 && x.direction == Y).unwrap();
+    near(x.sides[0].area.0, 4.1405);
+    near(x.sides[1].area.0, 2.4843);
+    near(x.sides[0].required.0, 227.057613);
+    near(x.sides[1].required.0, 136.234568);
+    assert!(after.assumptions.iter().any(|a| a.starts_with("ポーチ PF の 1.66 m² を")));
+    let left = |w: &WallQuantity| w.assumptions.iter().any(|a| a.contains("のそばの屋外は、床面積に入れて"));
+    assert!(left(&before) && !left(&after));
+    // 屋外の判定は変わらない
+    for (a, b) in before.joints.columns[0].iter().zip(&after.joints.columns[0]) {
+        assert_eq!((a.is_corner, a.n), (b.is_corner, b.n));
+    }
+}
+
+/// 長方形と仮定する集計では、床面積にも、床面積あたりの重さにも入り、必要壁量が増える
+#[test]
+fn a_porch_adds_to_the_rectangle() {
+    let required = |f: Files| {
+        let w = ok(&as_rectangle(f));
+        // 風圧力に対する値と比べる前の、地震力に対する値
+        w.balances[0].sides[0].per_area * w.floor_areas[0].area.0
+    };
+    near(required(porch("", "")), 516.7344);
+    near(required(with_floor(FLOOR)), 551.5146000000001);
+}
+
+/// 角に柱がない所、屋内、1階でない層には書けない
+#[test]
+fn a_porch_is_held_by_columns() {
+    let s = stops(&with_floor(&FLOOR.replace("910", "1000")));
+    assert!(s.len() == 2 && s.iter().all(|s| s.0 == "surfaces.PF" && s.1.contains("X5+1000")), "{s:?}");
+    // 2枚に分けても、つながっていれば、間の角に柱は要らない
+    let half = |y: &str, other: &str| {
+        let at = |y: &str, x: u32| {
+            let off = if y == "Y2" { 300 } else { 0 };
+            format!("{{ at = [\"X5\", \"{y}\", \"1F土台\"], offset = [{x}, {off}, 0] }}")
+        };
+        let corners = [at(y, 0), at(y, 910), at(other, 910), at(other, 0)].join(", ");
+        format!("P{y} = {{ role = \"ポーチ\", dead_load = \"合板24\", outline = [{corners}] }}")
+    };
+    let w = ok(&with_floor(&format!("{}\n{}", half("Y1", "Y2"), half("Y2", "Y3"))));
+    near(w.floor_areas[0].area.0, 14.9058);
+    assert_eq!(stops(&with_floor(&half("Y1", "Y2"))).len(), 1);
+
+    let mut f = sample();
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t.replace("F1 = { role = \"床\"", "F1 = { role = \"ポーチ\"");
+    assert!(!stops(&f).is_empty());
+    let s = stops(&with_floor(&FLOOR.replace("1F土台", "2F梁")));
+    assert!(s.iter().any(|s| s.0 == "surfaces.PF" && s.1.contains("1階の床の層にだけ")), "{s:?}");
+    // 柱があっても、屋外を床とは書けない
+    let s = stops(&with_floor(&FLOOR.replace("ポーチ", "床")));
+    assert!(s.iter().any(|s| s.0 == "surfaces.PF" && s.1.contains("role をポーチに")), "{s:?}");
+}
+
+/// 柱が負担する床面積は、ポーチも合わせて割り振る
+#[test]
+fn a_porch_is_shared_among_columns() {
+    let mut f = with_floor(FLOOR);
+    for t in f.values_mut() {
+        for id in ["PA", "PB", "PC"] {
+            *t = t.replace(
+                &format!("{id} = {{ role = \"柱\", "),
+                &format!("{id} = {{ role = \"柱\", material = \"すぎ無等級\", "),
+            );
+        }
+    }
+    let w = ok(&f);
+    let c = w.columns.unwrap();
+    assert!(c.undecided.is_empty(), "{:?}", c.undecided);
+    let areas = c.load_areas.unwrap();
+    near(areas[0].cells.iter().map(|c| c.area.0).sum::<f64>(), 14.9058);
+    let post = areas[0].cells.iter().find(|c| (c.position.x.0, c.position.y.0) == (4550.0, 910.0)).unwrap();
+    // 芯から 455 mm までと、上下の柱との中間まで
+    near(post.area.0, 0.455 * 0.91);
+    let wall = areas[0].cells.iter().find(|c| (c.position.x.0, c.position.y.0) == (3640.0, 910.0)).unwrap();
+    assert!(post.is_outer && wall.is_outer);
+}
+
+/// 建物を囲むポーチは、本当の角にだけ柱が要る。角の柱が階の高さの中央を通らなければ、柱と数えない
+#[test]
+fn only_real_corners_need_a_full_post() {
+    let around = |height: u32| {
+        let at = |x: i32, y: i32, z: u32| {
+            format!("{{ at = [\"X1\", \"Y1\", \"1F土台\"], offset = [{x}, {y}, {z}] }}")
+        };
+        let post = |id: &str, x, y| {
+            let (from, to) = (at(x, y, 0), at(x, y, height));
+            format!("{id} = {{ role = \"柱\", from = {from}, to = {to}, section = \"120x120\" }}")
+        };
+        let face = |id: &str, [x0, x1]: [i32; 2], [y0, y1]: [i32; 2]| {
+            let corners = [at(x0, y0, 0), at(x1, y0, 0), at(x1, y1, 0), at(x0, y1, 0)].join(", ");
+            format!("{id} = {{ role = \"ポーチ\", dead_load = \"合板24\", outline = [{corners}] }}")
+        };
+        let (low, high) = (-910, 4550);
+        let posts =
+            [post("Q1", low, low), post("Q2", high, low), post("Q3", high, high), post("Q4", low, high)];
+        let faces = [
+            face("V1", [low, high], [low, 0]),
+            face("V2", [low, high], [3640, high]),
+            face("V3", [low, 0], [0, 3640]),
+            face("V4", [3640, high], [0, 3640]),
+        ];
+        let mut f = sample();
+        let t = f.get_mut("floor-1.toml").unwrap();
+        *t = t.replace("[members]\n", &format!("[members]\n{}\n", posts.join("\n")));
+        *t = t.replacen("\nF1 = ", &format!("\n{}\nF1 = ", faces.join("\n")), 1);
+        f
+    };
+    let a = analyze(&around(2800));
+    assert!(a.diagnostics.is_empty() && a.stops.is_empty(), "{:?} {:?}", a.diagnostics, a.stops);
+    near(a.wall_quantity.unwrap().floor_areas[0].area.0, 5.46 * 5.46);
+    // 開いているのが正しいので、すき間として知らせない
+    assert!(a.building.unwrap().enclosure.unwrap().floors.iter().all(|f| f.opening.is_none()));
+    let s = analyze(&around(300)).stops;
+    assert!(s.len() == 4 && s.iter().all(|s| s.message.contains("1階の柱がなく")), "{s:?}");
+}
