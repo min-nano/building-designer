@@ -6,7 +6,7 @@ name = "見本 段々の3階建て"
 
 standard_shear_coefficient = 0.2   # 標準せん断力係数 Co。指定された軟弱地盤の区域では 0.3
 wind_wall_quantity_per_area = 50   # 見付面積に乗じる値 cm/m²。強風の指定区域では規則の値
-height = 9.0               # 建築物の高さ m
+height = 9.0               # 建築物の高さ m。"auto" と書けば、面の仕上げ面のいちばん高い所とする
 
 # 計算書の用紙と、図の縮尺
 [report]

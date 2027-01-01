@@ -19,7 +19,7 @@ pub use floor_area::{FloorArea, meters};
 pub use foundation::{FoundationCheck, FoundationItem, FoundationSection};
 pub use joints::{Check, ColumnJoint, Connection, End, Joints, METHODS, Method, Side, Term, Undecided};
 pub use load_area::{LoadAreas, LoadCell};
-pub use seismic::{SurfaceLoad, number, storeys_name};
+pub use seismic::{SurfaceLoad, eaves_text, height_text, number, slope_text, storeys_name};
 pub use wind::{EXCLUDED_HEIGHT, ProjectedFace, Projection};
 
 use bd_model::envelope::{FloorSpace, FloorUse, SLIP, narrow_faces, shown};
@@ -367,13 +367,15 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         let message = "3階建てです。長方形と仮定する集計は2階建てだけに対応しています。aggregation を actual にしてください";
         return Err(vec![stop("loads".into(), message.into())]);
     }
-    if count == 3 && b.height.0 > STIFFNESS_CHECK_HEIGHT {
+    // 形から求めた高さの端数は、超えたとみなさない
+    if count == 3 && b.height.0 > STIFFNESS_CHECK_HEIGHT + bd_model::round_off([STIFFNESS_CHECK_HEIGHT]) {
         let message = format!(
-            "高さが {} m の3階建てです。高さが {STIFFNESS_CHECK_HEIGHT} m を超える3階建てに要る、各階の壁量充足率比の確認(昭56建告1100号 第五)には、まだ対応していません",
-            b.height.0
+            "高さが {} の3階建てです。高さが {STIFFNESS_CHECK_HEIGHT} m を超える3階建てに要る、各階の壁量充足率比の確認(昭56建告1100号 第五)には、まだ対応していません",
+            height_text(b.height.0)
         );
         return Err(vec![stop("height".into(), message)]);
     }
+    stops.extend(b.undecided.iter().map(|(item, message)| stop(item.clone(), message.clone())));
     stops.extend(check_floors(b).into_iter().map(|(item, message)| stop(item, message)));
     // 段差の境界では、低い床から高い床までのように、階高と言えない高さの壁も、層と層の間になる
     for w in (0..count).flat_map(|i| b.storey_walls(i)) {

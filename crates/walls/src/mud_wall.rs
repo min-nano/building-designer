@@ -187,13 +187,13 @@ fn coefficient(wall: f64, has_waist: bool, column: f64, length: f64) -> Result<f
 
 impl WallElement for PartialWall {
     fn name(&self) -> String {
-        let Mud { coating, thickness, multiplier } = self.mud;
+        let Mud { coating, thickness, .. } = self.mud;
         let (kind, waist) = match self.waist {
             Some(height) => ("垂れ壁と腰壁", format!("、腰壁の高さ{height}")),
             None => ("垂れ壁", String::new()),
         };
         format!(
-            "土塗りの{kind} 塗り厚{thickness}mm({}。全面なら倍率 {multiplier:.1}、垂れ壁の横架材の中心間{}{waist}、横架材と柱はほぞ差し込み栓打ち)",
+            "土塗りの{kind} 塗り厚{thickness}mm({}、垂れ壁の横架材の中心間{}{waist}、横架材と柱はほぞ差し込み栓打ち)",
             coating.label(),
             self.hanging
         )

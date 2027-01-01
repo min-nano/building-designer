@@ -522,7 +522,12 @@ impl Building {
     pub fn stack_height(&self) -> Mm {
         let of = |layer: usize| self.layers[layer].beam_level.z.0;
         let bottom = self.storeys.iter().map(|s| of(s.lower_layer)).fold(f64::INFINITY, f64::min);
-        let top = self.storeys.iter().map(|s| of(s.upper_layer)).fold(f64::NEG_INFINITY, f64::max);
-        Mm(top - bottom)
+        Mm(self.stack_top().0 - bottom)
+    }
+
+    /// いちばん高い階の上の層の、代表の高さ。設計GLから
+    pub fn stack_top(&self) -> Mm {
+        let of = |s: &Storey| self.layers[s.upper_layer].beam_level.z.0;
+        Mm(self.storeys.iter().map(of).fold(f64::NEG_INFINITY, f64::max))
     }
 }
