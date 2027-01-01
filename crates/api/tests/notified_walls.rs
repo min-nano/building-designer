@@ -118,6 +118,13 @@ fn a_hanging_wall_depends_on_the_columns() {
     // 腰壁のある軸組は、柱の小径が 130 mm 以上でなければならない
     let e = between(&with_walls(&[WAIST], "120x120", &[("H", "X3", "")])).unwrap_err();
     assert!(e.contains("130 mm 以上"), "{e}");
+    // 下の横架材や腰壁に届く垂れ壁は、軸組に納まらない
+    for (spec, message) in [(HANGING, "下の横架材に届きます"), (WAIST, "間が開いていません")]
+    {
+        let tall = spec.replace("hanging_height = 800", "hanging_height = 5000");
+        let e = between(&with_walls(&[&tall], "150x150", &[("H", "X3", "")])).unwrap_err();
+        assert!(e.contains(message), "{e}");
+    }
 }
 
 #[test]

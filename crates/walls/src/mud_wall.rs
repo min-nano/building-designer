@@ -206,10 +206,19 @@ impl WallElement for PartialWall {
         if at.bays.len() != 1 {
             return Err("垂れ壁のある軸組は、柱と柱の間ごとに分けて書いてください".into());
         }
-        if let [hanging, waist] = self.ranges(at)[..]
-            && waist[1] > hanging[0]
-        {
-            return Err("垂れ壁と腰壁が重なります。hanging_height と waist_height を確かめてください".into());
+        // 垂れ壁の下は、下の横架材か腰壁の上端まで開いていなければならない
+        let (hanging, floor) = match self.ranges(at)[..] {
+            [hanging, waist] => (hanging, waist[1]),
+            [hanging] => (hanging, at.clear[0]),
+            _ => return Err("垂れ壁の高さが決まりません".into()),
+        };
+        if hanging[0] <= floor {
+            return Err(if self.waist.is_some() {
+                "垂れ壁と腰壁の間が開いていません。hanging_height と waist_height を確かめてください"
+            } else {
+                "垂れ壁が下の横架材に届きます。hanging_height を確かめてください"
+            }
+            .into());
         }
         let k = coefficient(self.mud.multiplier, self.waist.is_some(), at.least_column, at.length)?;
         let span = at.length / 1_000.0;
@@ -305,7 +314,7 @@ mod tests {
         let placed = wall(900.0, Some(800.0)).placed(&at).unwrap();
         assert!((placed.value - 0.8 / 1.82).abs() < 1e-12);
         assert_eq!(placed.formula.as_deref(), Some("0.8 ÷ 1.82"));
-        assert!(wall(1_950.0, Some(800.0)).placed(&at).unwrap_err().contains("重なります"));
+        assert!(wall(1_950.0, Some(800.0)).placed(&at).unwrap_err().contains("開いていません"));
         assert!(wall(1_950.0, None).placed(&at).is_ok());
         let split = Placement { bays: vec![[52.5, 857.5], [962.5, 1_767.5]], ..at };
         assert!(wall(900.0, None).placed(&split).is_err());
