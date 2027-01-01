@@ -4,7 +4,7 @@ use bd_model::wall::{
     Brace, BraceClass, Clause, Layer, Paper, Placement, Reduction, Role, Shape, Solid, SpecInput,
     WallElement, WallType,
 };
-use bd_model::{BraceFoot, LATER_AMENDMENT, LineWidth, Source, round_off};
+use bd_model::{BraceFoot, LineWidth, Source, round_off};
 use std::sync::Arc;
 
 pub const TIMBER: WallType = WallType { key: "timber-brace", read: read_timber };
@@ -14,15 +14,12 @@ pub const STEEL_ROD: WallType = WallType { key: "steel-rod-brace", read: read_ro
 const REDUCTION_HEIGHT: f64 = 3_200.0;
 
 const REDUCTION: Source =
-    Source {
-        title: "昭56建告1100号 別表第一 備考", checked_on: "2026-12-22", unverified: LATER_AMENDMENT
-    };
+    Source { title: "昭56建告1100号 別表第一 備考", checked_on: "2027-01-01", unverified: "" };
 
-const TABLE: Source = Source {
-    title: "昭56建告1100号 別表第一(二)項〜(六)項",
-    checked_on: "2026-12-23",
-    unverified: LATER_AMENDMENT,
-};
+const TABLE: Source =
+    Source {
+        title: "昭56建告1100号 別表第一(二)項〜(六)項", checked_on: "2027-01-01", unverified: ""
+    };
 
 /// 木材の筋かいの厚さ(以上)、片側・たすき掛けの倍率、N値計算での区分。幅はどれも 9 cm 以上。大きい順
 const ROWS: [(f64, f64, f64, BraceClass); 4] = [

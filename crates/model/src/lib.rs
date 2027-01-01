@@ -33,7 +33,7 @@ pub use geometry::{Area, Half, Point, Rectangle, Region, area, on_segment};
 pub use line::LineWidth;
 pub use parse::parse;
 pub use section::{Section, SectionShape};
-pub use source::{LATER_AMENDMENT, Source};
+pub use source::Source;
 pub use storey::STOREY_HEIGHTS;
 
 use serde::ser::SerializeStruct;

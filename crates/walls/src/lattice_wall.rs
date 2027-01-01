@@ -1,8 +1,8 @@
 //! 木材を相欠きで縦横に組んだ格子壁(面格子壁)
 
 use crate::infill;
+use bd_model::Source;
 use bd_model::wall::{Clause, Layer, Paper, Placement, Shape, Solid, SpecInput, WallElement, WallType};
-use bd_model::{LATER_AMENDMENT, Source};
 use std::sync::Arc;
 
 pub const TYPE: WallType = WallType { key: "lattice-wall", read };
@@ -55,9 +55,7 @@ impl WallElement for LatticeWall {
     }
     fn source(&self) -> Source {
         Source {
-            title: "昭56建告1100号 第一第十号、別表第八",
-            checked_on: "2027-01-01",
-            unverified: LATER_AMENDMENT,
+            title: "昭56建告1100号 第一第十号、別表第八", checked_on: "2027-01-01", unverified: ""
         }
     }
     fn layer(&self) -> Layer {

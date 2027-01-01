@@ -3,7 +3,7 @@
 
 use crate::infill::clear_bays;
 use bd_model::wall::{Clause, Layer, Paper, Placement, Role, Shape, Solid, SpecInput, WallElement, WallType};
-use bd_model::{LATER_AMENDMENT, LineWidth, Source};
+use bd_model::{LineWidth, Source};
 use std::sync::Arc;
 
 pub const PLYWOOD: WallType = WallType { key: "plywood", read: |t| read(t, Material::Plywood) };
@@ -372,7 +372,7 @@ impl WallElement for Board {
         Some(self.row.multiplier)
     }
     fn source(&self) -> Source {
-        Source { title: self.row.title, checked_on: "2027-01-01", unverified: LATER_AMENDMENT }
+        Source { title: self.row.title, checked_on: "2027-01-01", unverified: "" }
     }
     fn layer(&self) -> Layer {
         Layer::Face

@@ -1,7 +1,7 @@
 //! 木ずり(これに類するものを含む)の片面。両面に打つ壁は、両側に1つずつ配置する
 
+use bd_model::Source;
 use bd_model::wall::{Clause, Layer, Paper, Placement, Role, Shape, Solid, SpecInput, WallElement, WallType};
-use bd_model::{LATER_AMENDMENT, Source};
 use std::sync::Arc;
 
 pub const TYPE: WallType = WallType { key: "wood-lath", read };
@@ -24,9 +24,7 @@ impl WallElement for WoodLath {
     }
     fn source(&self) -> Source {
         Source {
-            title: "昭56建告1100号 別表第一(一)項、(二)項",
-            checked_on: "2027-01-01",
-            unverified: LATER_AMENDMENT,
+            title: "昭56建告1100号 別表第一(一)項、(二)項", checked_on: "2027-01-01", unverified: ""
         }
     }
     fn layer(&self) -> Layer {

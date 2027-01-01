@@ -4,7 +4,7 @@ use crate::infill;
 use bd_model::wall::{
     Clause, Layer, Paper, Placed, Placement, Shape, Solid, SpecInput, WallElement, WallType,
 };
-use bd_model::{LATER_AMENDMENT, Source, round_off};
+use bd_model::{Source, round_off};
 use std::sync::Arc;
 
 pub const TYPE: WallType = WallType { key: "drop-in-boards", read };
@@ -184,7 +184,7 @@ impl WallElement for DropInBoards {
         Ok(Placed { value: self.row.multiplier, formula: None })
     }
     fn source(&self) -> Source {
-        Source { title: self.row.title, checked_on: "2027-01-01", unverified: LATER_AMENDMENT }
+        Source { title: self.row.title, checked_on: "2027-01-01", unverified: "" }
     }
     fn layer(&self) -> Layer {
         Layer::Frame

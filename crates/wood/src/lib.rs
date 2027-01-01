@@ -28,8 +28,8 @@ use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::{Clause, Reduction};
 use bd_model::{
-    Area, Building, Direction, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole, Point,
-    STOREY_HEIGHTS, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
+    Area, Building, Direction, FloorRole, GridLine, Member, MemberRole, Point, STOREY_HEIGHTS, SectionShape,
+    Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
 };
 use serde::Serialize;
 
@@ -43,9 +43,7 @@ const KN_PER_WALL_CM: f64 = 0.0196;
 const MAX_MULTIPLIER: f64 = 7.0;
 
 pub const LW: Source =
-    Source {
-        title: "昭56建告1100号 第三第一号", checked_on: "2026-12-22", unverified: LATER_AMENDMENT
-    };
+    Source { title: "昭56建告1100号 第三第一号", checked_on: "2027-01-01", unverified: "" };
 const WEIGHT: Source = Source {
     title: "国土交通省 必要な壁量等の基準に関する補足資料(令和6年7月8日)",
     checked_on: "2026-12-22",
@@ -57,22 +55,20 @@ const PERIOD: Source =
         title: "昭55建告1793号 第二(木造のため α=1)", checked_on: "2026-12-22", unverified: ""
     };
 const WIND: Source =
-    Source {
-        title: "昭56建告1100号 第三第二号", checked_on: "2026-12-22", unverified: LATER_AMENDMENT
-    };
+    Source { title: "昭56建告1100号 第三第二号", checked_on: "2027-01-01", unverified: "" };
 /// 面の形から求めた見付面積。告示には、どの面で測るかまでは書かれていない
 pub const PROJECTED: Source = Source {
-    unverified: "令和6年告示第447号までの条文で確認。令和7年告示第976号による改正の内容は未確認。また、見付面積を仕上げ面で測ることと、面の厚みの取り方は、告示に記載が見つからず、独自の解釈",
+    unverified: "見付面積を仕上げ面で測ることと、面の厚みの取り方は、告示に記載が見つからず、独自の解釈",
     ..WIND
 };
 /// 存在壁量の求め方の根拠
 pub const EXISTING: Source =
-    Source { title: "昭56建告1100号 第二", checked_on: "2026-12-22", unverified: LATER_AMENDMENT };
+    Source { title: "昭56建告1100号 第二", checked_on: "2027-01-01", unverified: "" };
 /// 要素を重ねたときの倍率の足し方と上限の根拠
 pub const COMBINATION: Source = Source {
     title: "昭56建告1100号 第一第十三号〜第十五号(別表第十一〜第十三)、第二第十三号",
-    checked_on: "2026-12-23",
-    unverified: LATER_AMENDMENT,
+    checked_on: "2027-01-01",
+    unverified: "",
 };
 /// 計算の1段
 #[derive(Debug, Clone, Serialize)]
@@ -340,6 +336,9 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
     overlaps.chain(narrow).chain(strays).chain(close).chain(trims).collect()
 }
 
+/// 3階建てで、各階の壁量充足率比を確かめなければならなくなる高さ(これを超えるとき)m。昭56建告1100号 第五
+const STIFFNESS_CHECK_HEIGHT: f64 = 13.0;
+
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let mut stops = Vec::new();
     let stop = |item: String, message: String| {
@@ -367,6 +366,13 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     if count == 3 && b.loads.aggregation == Aggregation::Rectangle {
         let message = "3階建てです。長方形と仮定する集計は2階建てだけに対応しています。aggregation を actual にしてください";
         return Err(vec![stop("loads".into(), message.into())]);
+    }
+    if count == 3 && b.height.0 > STIFFNESS_CHECK_HEIGHT {
+        let message = format!(
+            "高さが {} m の3階建てです。高さが {STIFFNESS_CHECK_HEIGHT} m を超える3階建てに要る、各階の壁量充足率比の確認(昭56建告1100号 第五)には、まだ対応していません",
+            b.height.0
+        );
+        return Err(vec![stop("height".into(), message)]);
     }
     stops.extend(check_floors(b).into_iter().map(|(item, message)| stop(item, message)));
     // 段差の境界では、低い床から高い床までのように、階高と言えない高さの壁も、層と層の間になる

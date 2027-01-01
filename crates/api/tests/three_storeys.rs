@@ -54,6 +54,16 @@ fn sample_matches_hand_calculation() {
     near(required(3), 275.176113);
 }
 
+/// 高さが 13 m を超えると、壁量充足率比も確かめなければならない(昭56建告1100号 第五)
+#[test]
+fn taller_than_13_m_stops() {
+    let at = |height: &str| analyze(&edited("height = 9.0", &format!("height = {height}")));
+    assert!(at("13.0").wall_quantity.is_some());
+    let a = at("13.1");
+    assert!(a.wall_quantity.is_none());
+    assert!(a.stops[0].message.contains("壁量充足率比"), "{:?}", a.stops);
+}
+
 /// 東の端は、3階、2階まで、1階だけと、階ごとに上にかかる階が違う
 #[test]
 fn each_side_uses_the_storeys_above_it() {

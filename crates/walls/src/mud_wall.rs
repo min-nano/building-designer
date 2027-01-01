@@ -4,7 +4,7 @@ use crate::infill;
 use bd_model::wall::{
     Clause, Layer, Paper, Placed, Placement, Shape, Solid, SpecInput, WallElement, WallType,
 };
-use bd_model::{LATER_AMENDMENT, Source, round_off};
+use bd_model::{Source, round_off};
 use std::sync::Arc;
 
 pub const WALL: WallType = WallType {
@@ -19,7 +19,7 @@ pub const HANGING_AND_WAIST: WallType =
     WallType { key: "mud-hanging-and-waist-wall", read: |t| read_partial(t, true) };
 
 const fn source(title: &'static str) -> Source {
-    Source { title, checked_on: "2027-01-01", unverified: LATER_AMENDMENT }
+    Source { title, checked_on: "2027-01-01", unverified: "" }
 }
 
 /// 土塗壁の作り方
