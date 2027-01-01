@@ -199,12 +199,46 @@ fn export_leaves_no_file_when_the_input_is_wrong() {
     }
 }
 
+/// 物件のファイルの名前は自由で、ファイルでもフォルダでも指定できる。名前を変えても、入力のハッシュは変わらない
+#[test]
+fn the_project_file_can_have_any_name() {
+    let sample = json(&run(&["calc", "--json", SAMPLE]));
+    let text = std::fs::read_to_string(format!("{SAMPLE}/project.toml")).unwrap();
+    let dir = folder("any-name");
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let o = run(&["check", &path("")]);
+    assert!(o.code == 2 && o.err.contains("format = 1"), "{}", o.err);
+
+    std::fs::write(path("memo.toml"), "a = 1").unwrap();
+    std::fs::write(path("案A.toml"), &text).unwrap();
+    for input in [path("案A.toml"), path("")] {
+        let a = json(&run(&["calc", "--json", &input]));
+        assert_eq!(a["files"], serde_json::json!(["案A.toml"]));
+        assert_eq!(a["input_hash"], sample["input_hash"]);
+        assert_eq!(a["wall_quantity"], sample["wall_quantity"]);
+    }
+
+    // 読めないファイルがあれば、それが物件のファイルかもしれないので止まる
+    std::fs::write(path("sjis.toml"), [0x95, 0x5c]).unwrap();
+    let o = run(&["check", &path("")]);
+    assert!(o.code == 2 && o.err.contains("sjis.toml: "), "{}", o.err);
+    assert_eq!(run(&["check", &path("案A.toml")]).code, 0);
+    std::fs::remove_file(path("sjis.toml")).unwrap();
+
+    // 2つあれば、どちらかを黙って選ばない。project.toml があれば、それを読む
+    std::fs::write(path("案B.toml"), &text).unwrap();
+    let o = run(&["check", &path("")]);
+    assert!(o.code == 2 && o.err.contains("案A.toml、") && o.err.contains("案B.toml"), "{}", o.err);
+    assert_eq!(run(&["check", &path("案B.toml")]).code, 0);
+    std::fs::write(path("project.toml"), &text).unwrap();
+    assert_eq!(json(&run(&["calc", "--json", &path("")]))["files"], serde_json::json!(["project.toml"]));
+}
+
 #[test]
 fn tells_which_path_failed() {
-    let file = format!("{SAMPLE}/project.toml");
-    let o = run(&["check", &file]);
+    let o = run(&["check", &format!("{SAMPLE}/none.toml")]);
     assert_eq!(o.code, 2);
-    assert!(o.err.contains("フォルダではありません"), "{}", o.err);
+    assert!(o.err.contains("none.toml: "), "{}", o.err);
 
     // 読めないファイル(ここではフォルダ)は、ないファイルとは区別する
     let dir = folder("unreadable");

@@ -844,7 +844,7 @@ mod tests {
 
     fn sample() -> Files {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sample-2x2");
-        bd_model::load(|n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap()
+        bd_model::load(bd_model::ENTRY, |n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap()
     }
 
     fn body(files: &Files) -> String {
@@ -855,8 +855,9 @@ mod tests {
 
     #[test]
     fn prints_slanted_walls_and_floors() {
-        let mut f = Files::new();
-        f.insert("project.toml".into(), include_str!("../../../examples/sample-slanted/project.toml").into());
+        let mut f = sample();
+        let text = include_str!("../../../examples/sample-slanted/project.toml");
+        f.texts = [("project.toml".into(), text.into())].into();
         let t = body(&f);
         // 台形の床、cos²θ を掛けた式、向きごとのN値、根拠
         for part in [

@@ -7,7 +7,13 @@ fn files(json: &str) -> Result<Files, String> {
     serde_json::from_str(json).map_err(|e| e.to_string())
 }
 
-/// 入力(ファイル名 → 本文)を調べて計算する
+/// 物件のファイル(最初に読むファイル)か
+#[wasm_bindgen]
+pub fn is_entry(text: &str) -> bool {
+    bd_api::is_entry(text)
+}
+
+/// 入力(最初に読むファイルの名前と、ファイル名 → 本文)を調べて計算する
 #[wasm_bindgen]
 pub fn analyze(files_json: &str) -> Result<String, String> {
     serde_json::to_string(&bd_api::analyze(&files(files_json)?)).map_err(|e| e.to_string())
@@ -48,7 +54,7 @@ mod tests {
     const SAMPLE: &str = include_str!("../../../examples/sample-2x2/project.toml");
 
     fn input(text: &str) -> String {
-        serde_json::json!({ "project.toml": text }).to_string()
+        serde_json::json!({ "entry": "見本.toml", "texts": { "見本.toml": text } }).to_string()
     }
 
     fn json(s: &str) -> serde_json::Value {
@@ -57,6 +63,7 @@ mod tests {
 
     #[test]
     fn passes_values_as_json() {
+        assert!(is_entry(SAMPLE) && !is_entry("[walls]"));
         let a = json(&analyze(&input(SAMPLE)).unwrap());
         assert_eq!(a["wall_quantity"]["ok"], true);
         let edited = set_value(SAMPLE, r#"["members", "C9", "section"]"#, "\"120x180\"").unwrap();

@@ -3,7 +3,7 @@
 //! 誤りは最初の1件で止めず、読めるところまで読んですべて返す。知らないキーは誤りにする
 //! (書き間違いを黙って既定値で計算しないため)。既定値は置かない。
 
-use crate::doc::{Docs, Table};
+use crate::doc::{Docs, FORMAT_KEY, Table};
 use crate::envelope::{Face, FaceRole};
 use crate::geometry::{edges, on_segment};
 use crate::position::Frame;
@@ -175,6 +175,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     }
 
     let mut b = Building {
+        entry: docs.entry().to_string(),
         id,
         name,
         standard_shear_coefficient,
@@ -220,10 +221,10 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
 type Project = (String, String, f64, f64, Meter, seismic::Loads);
 
 fn read_project<'a>(t: &Table<'a>) -> (Option<Project>, seismic::LoadNames<'a>) {
-    if let Some(item) = t.required("format") {
+    if let Some(item) = t.required(FORMAT_KEY) {
         match item.as_integer() {
             Some(FORMAT) => {}
-            _ => t.error("format", format!("この版が読める形式は {FORMAT} です")),
+            _ => t.error(FORMAT_KEY, format!("この版が読める形式は {FORMAT} です")),
         }
     }
     let id = t.string("id").map(str::to_string);

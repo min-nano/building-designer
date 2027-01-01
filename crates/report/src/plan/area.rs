@@ -252,7 +252,9 @@ mod tests {
 
     fn sample() -> Building {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sample-2x2");
-        let files = bd_model::load(|n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap();
+        let files =
+            bd_model::load(bd_model::ENTRY, |n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some))
+                .unwrap();
         bd_model::parse(&files, bd_walls::TYPES).unwrap()
     }
 

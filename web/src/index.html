@@ -18,7 +18,8 @@
     <button id="ifc">IFC</button>
     <button id="pdf" class="main">計算書PDF</button>
   </div>
-  <input id="files" type="file" multiple accept=".toml,.zip" hidden>
+  <!-- accept は付けない。iOS は .toml という種類を知らず、付けると選べなくなる。違う種類のファイルは開くときに断る -->
+  <input id="files" type="file" multiple hidden>
 </header>
 <nav id="views" aria-label="表示の切り替え">
   <button data-to="input">入力</button><button data-to="model">3D</button><button data-to="result">結果</button>
