@@ -167,3 +167,28 @@ fn shapes_are_written_to_ifc() {
     let hanging = with_walls(&[WAIST], "150x150", &[("H", "X3", "")]);
     assert_eq!(bars(&hanging, "P0").len(), 2);
 }
+
+#[test]
+fn walls_outside_the_tables_are_explained() {
+    for (spec, from, to, message) in [
+        (MUD, "both-sides", "three-sides", "\"plain\"(下地と塗り方の決まりなし)"),
+        (MUD, "thickness = 70", "thickness = 54", "55 mm 以上"),
+        (HANGING, "hanging_height = 800", "hanging_height = 749", "告示では 750 mm 以上"),
+        (WAIST, "waist_height = 800", "waist_height = 799", "告示では 800 mm 以上"),
+        (ROD, "diameter = 9", "diameter = 8", "径 9 mm 以上"),
+        (LATTICE, "pitch = 200", "pitch = 170", "この木材と間隔の格子壁はありません"),
+        (BOARDS, "wood-dowel", "nail", "\"wood-dowel\"(木のだぼ)"),
+        (BOARDS, "nailed-groove", "nail", "\"column-groove\"(柱の溝に入れる)"),
+        (BOARDS, "size = [27, 200]", "size = [26, 200]", "この落とし込み板の壁はありません"),
+    ] {
+        assert!(spec.contains(from), "{spec}");
+        let e = between(&with_walls(&[&spec.replace(from, to)], "120x120", &[])).unwrap_err();
+        assert!(e.contains(message), "{spec} {e}");
+    }
+    // 柱をまたぐ壁は、柱と柱の間ごとに分ける
+    for (spec, id) in [(BOARDS, "D"), (HANGING, "H")] {
+        let f = with_walls(&[spec], "120x120", &[(id, "X5", "")]);
+        let e = between(&f).unwrap_err();
+        assert!(e.contains("柱と柱の間ごとに分けて"), "{e}");
+    }
+}

@@ -123,6 +123,18 @@ try {
   assert.match(await page.textContent('#result table'), /1201\.2/); // 1092 + 91×(3.7−2.5)
   await shot(page, 'wall');
 
+  // 倍率が柱の間隔で決まる壁は、仕様の選択肢と表に「配置による」と書く。面材でない壁は、種類の名前で呼ぶ
+  const mud = 'coating = "both-sides", thickness = 70';
+  await page.fill('#text', start.replace('B = { type', `M = { type = "mud-wall", ${mud} }\nH = { type = "mud-hanging-wall", ${mud}, hanging_height = 800 }\nB = { type`)
+    .replace(/^(W1 = .*)spec = "A"(.*), side = "-Y"/m, '$1spec = "H"$2'));
+  await page.evaluate(() => window.app.viewer.onSelect(window.app.analysis().bars.find((b) => b.item === 'walls.W1')));
+  assert.equal(await page.textContent('#member h2'), '耐力壁(土塗壁) W1');
+  assert.match(await page.textContent('#member'), /倍率 0\.33/);
+  assert.match(await page.locator('#spec option[value=H]').textContent(), /倍率 配置による/);
+  assert.match(await page.locator('#result tr', { hasText: '土塗りの垂れ壁' }).first().textContent(), /配置による/);
+  await page.selectOption('#spec', 'M');
+  assert.match(await page.textContent('#member'), /倍率 1\.50/);
+
   // 壁量が足りていても、壁が片側に寄っていれば知らせる。倍率の和が 7 を超える所は、上限をかけない値でも確かめる
   const extra = ['+X', '-X'].map((side, i) => `P${i} = { spec = "A", from = ["X5", "Y4"], to = ["X5", "Y5"], bottom = "1F土台", top = "2F梁", side = "${side}" }\n`);
   await page.fill('#text', start.replace(/^W2[12] .*\n/gm, '').replace('[walls]\n', `[walls]\n${extra.join('')}`));

@@ -207,12 +207,9 @@ impl WallElement for PartialWall {
             return Err("垂れ壁のある軸組は、柱と柱の間ごとに分けて書いてください".into());
         }
         // 垂れ壁の下は、下の横架材か腰壁の上端まで開いていなければならない
-        let (hanging, floor) = match self.ranges(at)[..] {
-            [hanging, waist] => (hanging, waist[1]),
-            [hanging] => (hanging, at.clear[0]),
-            _ => return Err("垂れ壁の高さが決まりません".into()),
-        };
-        if hanging[0] <= floor {
+        let ranges = self.ranges(at);
+        let floor = ranges.get(1).map_or(at.clear[0], |waist| waist[1]);
+        if ranges.first().is_some_and(|hanging| hanging[0] <= floor) {
             return Err(if self.waist.is_some() {
                 "垂れ壁と腰壁の間が開いていません。hanging_height と waist_height を確かめてください"
             } else {

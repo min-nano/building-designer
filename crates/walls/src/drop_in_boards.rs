@@ -52,11 +52,7 @@ struct Row {
     multiplier: f64,
     /// 入力では確かめられない条件。計算書に必ず書く
     condition: &'static str,
-    source: Source,
-}
-
-const fn source(title: &'static str) -> Source {
-    Source { title, checked_on: "2027-01-01", unverified: LATER_AMENDMENT }
+    title: &'static str,
 }
 
 const ROWS: [Row; 3] = [
@@ -68,7 +64,7 @@ const ROWS: [Row; 3] = [
         span: [1_800.0, 2_300.0],
         multiplier: 0.6,
         condition: "1枚に3箇所以上、柱の溝に落とし込み",
-        source: source("昭56建告1100号 第一第十一号、別表第九(一)項"),
+        title: "昭56建告1100号 第一第十一号、別表第九(一)項",
     },
     Row {
         width: 200.0,
@@ -78,7 +74,7 @@ const ROWS: [Row; 3] = [
         span: [900.0, 2_300.0],
         multiplier: 2.5,
         condition: "900につき2箇所以上、柱と横架材の溝に入れCN75@150以下",
-        source: source("昭56建告1100号 第一第十一号、別表第九(二)項"),
+        title: "昭56建告1100号 第一第十一号、別表第九(二)項",
     },
     Row {
         width: 200.0,
@@ -88,7 +84,7 @@ const ROWS: [Row; 3] = [
         span: [900.0, 2_300.0],
         multiplier: 3.0,
         condition: "片面に900につき3箇所以上、柱と横架材の溝に入れCN75@150以下",
-        source: source("昭56建告1100号 第一第十一号、別表第九(三)項"),
+        title: "昭56建告1100号 第一第十一号、別表第九(三)項",
     },
 ];
 
@@ -188,7 +184,7 @@ impl WallElement for DropInBoards {
         Ok(Placed { value: self.row.multiplier, formula: None })
     }
     fn source(&self) -> Source {
-        self.row.source
+        Source { title: self.row.title, checked_on: "2027-01-01", unverified: LATER_AMENDMENT }
     }
     fn layer(&self) -> Layer {
         Layer::Frame

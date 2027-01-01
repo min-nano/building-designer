@@ -780,15 +780,11 @@ fn placed_multipliers(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
     if rows.is_empty() {
         return Ok(());
     }
-    writeln!(
-        s,
-        "次の壁の倍率は、両端の柱の小径と中心間距離から決まります。式は、告示の表の値を柱の中心間距離(m)で割ったものです。\n"
-    )?;
-    writeln!(
-        s,
-        "#table(columns: (auto, auto, 1fr, auto, auto), align: (center, center, left, right, right),"
-    )?;
-    writeln!(s, "table.header([階], [符号], [壁], [式], [倍率]),")?;
+    *s += "次の壁の倍率は、両端の柱の小径と中心間距離から決まります。式は、告示の表の値を柱の中心間距離(m)で割ったものです。
+
+#table(columns: (auto, auto, 1fr, auto, auto), align: (center, center, left, right, right),
+table.header([階], [符号], [壁], [式], [倍率]),
+";
     for (storey, row, formula, ids) in rows {
         writeln!(
             s,
@@ -902,6 +898,30 @@ mod tests {
         let (doc, warnings) = typeset::typeset(body(&sample())).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!((2..=18).contains(&doc.pages().len()));
+    }
+
+    #[test]
+    fn multipliers_that_depend_on_the_columns_are_shown_with_the_formula() {
+        assert!(!body(&sample()).contains("両端の柱の小径と中心間距離から決まります"));
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let hanging = "H = { type = \"mud-hanging-wall\", coating = \"both-sides\", thickness = 70, hanging_height = 800 }";
+        let rows = t.lines().map(|l| match l {
+            _ if l.starts_with("A = ") => format!("{l}\n{hanging}"),
+            _ if l.starts_with("W1 = ") || l.starts_with("W2 = ") => {
+                l.replace("spec = \"A\"", "spec = \"H\"").replace(", side = \"-Y\"", "")
+            }
+            _ => l.to_string(),
+        });
+        *t = rows.collect::<Vec<_>>().join("\n");
+        let s = body(&f);
+        assert!(s.contains("配置による"));
+        // 同じ式の壁は1行にまとめる。0.3 ÷ 0.91 = 0.3296…
+        let table = s.split_once("両端の柱の小径と中心間距離から決まります").unwrap().1;
+        assert!(words(table).starts_with("H W1、W2 0.3 ÷ 0.91"), "{}", &words(table)[..60]);
+        assert!(table.contains("[0.32]"));
+        let (_, warnings) = typeset::typeset(s).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]
