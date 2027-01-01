@@ -22,14 +22,14 @@ struct Args {
 enum Command {
     /// 入力の誤りを調べる
     Check {
-        /// 物件のファイル。フォルダなら、その中の project.toml か、format を書いた .toml
+        /// 物件のファイル。フォルダなら、その中の format を書いた .toml(いくつかあれば project.toml)
         input: PathBuf,
         #[arg(long)]
         json: bool,
     },
     /// 計算して判定を出す
     Calc {
-        /// 物件のファイル。フォルダなら、その中の project.toml か、format を書いた .toml
+        /// 物件のファイル。フォルダなら、その中の format を書いた .toml(いくつかあれば project.toml)
         input: PathBuf,
         /// 計算過程を含む結果を JSON で出す
         #[arg(long)]
@@ -38,7 +38,7 @@ enum Command {
     /// 計算書(pdf)や作図用データ(ifc)を書き出す
     Export {
         format: Format,
-        /// 物件のファイル。フォルダなら、その中の project.toml か、format を書いた .toml
+        /// 物件のファイル。フォルダなら、その中の format を書いた .toml(いくつかあれば project.toml)
         input: PathBuf,
         /// 書き出し先
         #[arg(short, long)]
@@ -172,12 +172,16 @@ fn run(command: Command) -> Result<ExitCode> {
 }
 
 fn read(input: &Path) -> Result<Files> {
-    let entry = if input.is_dir() { find_entry(input)? } else { input.to_path_buf() };
+    if input.is_dir() { read_from(&find_entry(input)?) } else { read_from(input) }
+}
+
+/// `entry` から順に、読み込むファイルをたどって読む
+fn read_from(entry: &Path) -> Result<Files> {
     let failed = |e: std::io::Error| format!("{}: {e}", entry.display());
     let name = entry.file_name().and_then(|n| n.to_str());
     let name = name.ok_or_else(|| format!("{} はファイルの名前として読めません", entry.display()))?;
     // 最初のファイルがないのは、入力の誤りではなく、指定の誤り
-    std::fs::metadata(&entry).map_err(failed)?;
+    std::fs::metadata(entry).map_err(failed)?;
     let dir = entry.parent().unwrap_or(Path::new(""));
     load(name, |name| {
         let path = dir.join(name);
@@ -190,10 +194,12 @@ fn read(input: &Path) -> Result<Files> {
     })
 }
 
-/// フォルダの中の、最初に読むファイル。`project.toml` がなければ、`format` を書いた .toml を探す
+/// フォルダの中の、最初に読むファイル。`format` を書いた .toml を探し、いくつかあれば `project.toml` を選ぶ
 fn find_entry(dir: &Path) -> Result<PathBuf> {
     let usual = dir.join(ENTRY);
-    if usual.exists() {
+    let has_usual = usual.exists();
+    // 読めない project.toml は、読むときに理由を知らせる
+    if has_usual && std::fs::read_to_string(&usual).map_or(true, |text| is_entry(&text)) {
         return Ok(usual);
     }
     let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
@@ -212,8 +218,19 @@ fn find_entry(dir: &Path) -> Result<PathBuf> {
         }
     }
     found.sort();
+    // 誤りのあるファイルは、読んだときにその誤りを知らせるので、ここでは止めない
+    let ignores_usual =
+        |one: &Path| read_from(one).map(|f| !f.contains_key(ENTRY) && analyze(&f).diagnostics.is_empty());
     match found.as_slice() {
+        // project.toml が読み込まれるモジュールでなければ、format の書き忘れかもしれないので、黙って別の物件を計算しない
+        [one] if has_usual && ignores_usual(one)? => Err(format!(
+            "{} の先頭に format = 1 がありません。別の物件のファイル {} を使うときは、それを直接指定してください",
+            usual.display(),
+            one.display()
+        )),
         [one] => Ok(one.clone()),
+        // format を書き忘れた project.toml も読み、誤りとして知らせる
+        [] if has_usual => Ok(usual),
         [] => Err(format!(
             "{} に物件のファイルがありません。先頭に format = 1 と書いた .toml を置いてください",
             dir.display()
