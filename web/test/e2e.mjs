@@ -644,6 +644,7 @@ try {
   await page.click('#problems p button');
   assert.equal(await page.textContent('#tabs [aria-selected=true]'), 'project');
 
+  assert.equal(await page.getAttribute('#files', 'accept'), null); // 付けると、iOS で .toml を選べない
   // 「開く」で選んだファイルは、拡張子が違っても捨てずに一覧に出す
   await page.setInputFiles('#files', [{ name: 'WALLS.TOML', mimeType: 'text/plain', buffer: Buffer.from('a = 1\n') }]);
   await page.waitForFunction(() => 'WALLS.TOML' in window.app.files());
@@ -721,6 +722,48 @@ try {
   await page.waitForFunction(() => Object.keys(window.app.files()).length === 7);
   assert.deepEqual(await page.evaluate(() => window.app.files()), inputs);
 
+  // 物件のファイルの名前は自由。format のあるファイルから読み、同じ名前で保存する
+  const { 'project.toml': main, ...modules } = raw;
+  await choose(['案A.toml', Buffer.from(good)]);
+  await page.waitForFunction(() => window.app.analysis().files[0] === '案A.toml');
+  assert.deepEqual(await keys(), ['案A.toml']);
+  assert.equal(await page.textContent('#result table'), before);
+  await page.selectOption('#scale', '1/100');
+  assert.match(await page.evaluate(() => window.app.files()['案A.toml']), /scale = "1\/100"/);
+  await page.click('#undo');
+  assert.deepEqual((await saveInput()).map(String), ['案A.toml', good]);
+  await collectCoverage(page);
+  await startCoverage(page);
+  await page.reload();
+  await page.waitForFunction(() => window.app?.analysis().files[0] === '案A.toml');
+  await choose(['walls.toml', Buffer.from('a = 1\n')]); // format がなければ、今の物件に加える
+  await page.waitForFunction(() => 'walls.toml' in window.app.files());
+  assert.deepEqual(await keys(), ['walls.toml', '案A.toml']);
+  for (const list of [
+    Object.entries({ '案B.toml': main, ...modules }).map(([name, body]) => [name, Buffer.from(body)]),
+    [['a.zip', zip({ ...under('物件', { '案B.toml': main, ...modules }), '物件/old/project.toml': good })]],
+    // 物件より深い所の、関係のないファイルは読めなくてもよい。project.toml という名前のモジュールは、物件のファイルと取り違えない
+    [['a.zip', zip({ ...under('物件', { '案B.toml': main.replace('"roof.toml"', '"project.toml"'), ...modules, 'roof.toml': '', 'project.toml': modules['roof.toml'] }), 'other/old/x.toml': Uint8Array.of(0x95, 0x5c) })]],
+  ]) {
+    await choose(...list);
+    await page.waitForFunction(() => window.app.analysis().files[0] === '案B.toml' && window.app.analysis().files.length === 6);
+    assert.equal(await page.textContent('#result table'), before);
+    await page.click('#undo'); // 取り消すと、前の物件のファイルから読む
+    assert.equal(await page.evaluate(() => window.app.analysis().files[0]), '案A.toml');
+  }
+  // 物件のファイルが同じフォルダにいくつかあれば、project.toml から読む
+  await choose(['a.zip', zip({ '案B.toml': good, 'project.toml': good })]);
+  await page.waitForFunction(() => window.app.analysis().files[0] === 'project.toml');
+  assert.deepEqual(await keys(), ['project.toml', '案B.toml']);
+  await page.click('#undo');
+  // format のないまま保存すると、開き直せないことを知らせる
+  await page.fill('#text', good.replace('format = 1', ''));
+  await saveInput();
+  assert.match(await page.textContent('#toast'), /format = 1 がない/);
+  await page.click('#undo');
+  await choose(archive);
+  await page.waitForFunction(() => Object.keys(window.app.files()).length === 7);
+
   // 開けない ZIP は理由を示し、今の入力を変えない
   /** 1つだけ入った ZIP の、目次の1か所を書き換える */
   const patched = (at, write) => {
@@ -732,7 +775,7 @@ try {
   stored[stored.indexOf('"sample') + 1] ^= 1; // 文字としては読めるまま、1ビットだけ変わった入力
   for (const [list, reason] of [
     [[['a.zip', Buffer.from('ZIP ではない')]], /ZIP として読めません/],
-    [[['a.zip', zip({ 'a/walls.toml': 'a = 1' })]], /project\.toml がありません/],
+    [[['a.zip', zip({ 'a/walls.toml': 'a = 1' })]], /物件のファイルがありません/],
     [[['a.zip', zip({ ...under('A', raw), ...under('B', raw) })]], /2つ以上あります/],
     [[['a.zip', zip({ ...raw, 'big.toml': new Uint8Array(10_000_001) })]], /大きすぎます/],
     [[['a.zip', stored]], /project\.toml を取り出せません/],
@@ -742,6 +785,11 @@ try {
     [[['a.zip', zip({ ...raw, 'a/b.toml': '', 'a\\b.toml': '' })]], /同じ名前のファイル a\/b\.toml/],
     [[['a.zip', zip({ 'project.toml': Uint8Array.of(0x95, 0x5c) })]], /project\.toml は UTF-8/],
     [[['project.toml', Buffer.from([0x95, 0x5c])]], /project\.toml は UTF-8/],
+    [[['A.toml', Buffer.from(good)], ['B.toml', Buffer.from(good)]], /A\.toml、B\.toml.*1つだけ/],
+    [[['a.zip', zip({ 'A.toml': good, 'B.toml': good })]], /2つ以上あります.*A\.toml、B\.toml/],
+    // 読めないファイルが物件のファイルかもしれないときは、深い所の別の物件を開かない
+    [[['a.zip', zip({ '案A.toml': Uint8Array.of(0x95, 0x5c), 'old/project.toml': good })]], /案A\.toml は UTF-8/],
+    [[['a.zip', zip({ '案A.toml': new Uint8Array(10_000_001), 'old/案A.toml': good })]], /大きすぎます/],
     [[['memo.txt', Buffer.from('')]], /memo\.txt は \.toml でも/],
     [[['a.zip', zip(raw)], ['b.toml', Buffer.from('')]], /1つだけ/],
   ]) {
@@ -852,6 +900,12 @@ try {
   await broken.page.unroute('**/report-worker.js');
   await Promise.all([broken.page.waitForEvent('download', { timeout: 60_000 }), broken.page.click('#pdf')]);
   await collectCoverage(broken.page);
+
+  // 以前の版が残した書きかけ(ファイル名 → 本文だけ)も開く
+  const old = await open({}, `localStorage.setItem('building-designer/draft', ${JSON.stringify(JSON.stringify({ 'project.toml': `${good}# 以前` }))})`);
+  assert.match(await old.page.evaluate(() => window.app.files()['project.toml']), /# 以前/);
+  assert.match(await old.page.textContent('#result h2'), /足りています/);
+  await collectCoverage(old.page);
 
   // 3Dも書きかけの保存も使えない環境でも、理由を示して計算は続ける
   const flat = await open({}, () => {

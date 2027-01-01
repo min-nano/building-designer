@@ -1,10 +1,9 @@
-import { decodeBody, pack, unpack } from './archive';
+import { decodeBody, ENTRY, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Balance, Bar, ColumnMethod, Columns, Connection, Files, FoundationCheck, FoundationType, Joints, Place, Section, Step } from './types';
+import type { Aggregation, Analysis, Balance, Bar, ColumnMethod, Columns, Connection, Files, FoundationCheck, FoundationType, Input, Joints, Place, Section, Step } from './types';
 import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const ENTRY = 'project.toml';
 // 線材は、入力の role の名前で呼ぶ
 const KIND = { panel: '耐力壁(面材)', brace: '耐力壁(筋かい)', device: '耐力壁(部品)', slab: '床' };
 const DRAFT = 'building-designer/draft';
@@ -18,10 +17,12 @@ function el(tag: string, props: Record<string, unknown> = {}, ...children: (Node
 }
 
 let files: Files = {};
-let current = ENTRY;
+/** 最初に読むファイル。名前は自由 */
+let entry = ENTRY;
+let current = entry;
 let analysis: Analysis;
 let selected: Bar | null = null;
-let undo: { files: Files; at: number }[] = [];
+let undo: { files: Files; entry: string; at: number }[] = [];
 let viewer: Viewer | null = null;
 
 let toastTimer = 0;
@@ -33,18 +34,21 @@ function toast(message: string, hold = false) {
 }
 
 /** 入力を差し替えて計算し直す。続けて打った文字は1回分の取り消しにまとめる。 */
-function change(next: Files, typing = false) {
+function change(next: Files, typing = false, nextEntry = entry) {
   const now = Date.now(), last = undo[undo.length - 1];
-  if (!typing || !last || now - last.at > 1200) undo.push({ files, at: now });
+  if (!typing || !last || now - last.at > 1200) undo.push({ files, entry, at: now });
   else last.at = now;
   if (undo.length > 200) undo.shift();
   files = next;
+  entry = nextEntry;
   recalc();
 }
 
+const input = (): Input => ({ entry, texts: files });
+
 function recalc() {
-  analysis = engine.analyze(files);
-  try { localStorage.setItem(DRAFT, JSON.stringify(files)); } catch { /* 保存できない環境でも使える */ }
+  analysis = engine.analyze(input());
+  try { localStorage.setItem(DRAFT, JSON.stringify(input())); } catch { /* 保存できない環境でも使える */ }
   $<HTMLButtonElement>('undo').disabled = !undo.length;
   const ok = analysis.building !== null;
   if (ok) { $('name').textContent = analysis.building!.name; viewer?.show(analysis); trimLayers(); }
@@ -55,10 +59,10 @@ function recalc() {
 
 // ---- 入力 ----
 /** 計算に使うファイルを読み込みの順に並べ、使っていないファイルを後ろに置く */
-const fileNames = () => [...new Set([ENTRY, ...analysis.files, ...Object.keys(files)])];
+const fileNames = () => [...new Set([entry, ...analysis.files, ...Object.keys(files)])];
 
 function drawTabs() {
-  if (!fileNames().includes(current)) current = ENTRY;
+  if (!fileNames().includes(current)) current = entry;
   const bad = new Set([...analysis.diagnostics, ...analysis.stops].map((d) => d.file));
   $('tabs').replaceChildren(...fileNames().map((name) => {
     const b = el('button', { textContent: name.replace('.toml', ''), className: bad.has(name) ? 'bad' : analysis.files.includes(name) ? '' : 'unused', onclick: () => openFile(name) });
@@ -97,9 +101,9 @@ function drawProblems() {
   ];
   const nodes: Node[] = rows.length ? [el('ul', {}, ...rows.map((r) =>
     el('li', {}, el('button', { onclick: () => goto(r.file, r.line) }, el('b', {}, `${r.mark}${r.file} ${r.line}行目`), r.message))))] : [];
-  if (current !== ENTRY && !analysis.files.includes(current)) {
+  if (current !== entry && !analysis.files.includes(current)) {
     const name = current;
-    nodes.unshift(el('p', {}, `このファイルは計算に使っていません。使うには、読み込む表に import = "${name}" と書きます。`,
+    nodes.unshift(el('p', {}, `このファイルは計算に使っていません。使うには、読み込む表に import = "${name}" と書きます。別の物件として開くには、このファイルの先頭に format = 1 が必要です。`,
       el('button', { onclick: () => { const { [name]: _, ...rest } = files; change(rest); } }, '一覧から外す')));
   }
   $('problems').replaceChildren(...nodes);
@@ -219,8 +223,8 @@ function reportSetup(): HTMLElement {
       if (place) {
         change({ ...files, [place.file]: engine.setValue(files[place.file]!, [...place.path, key], value) });
       } else {
-        const next = { ...now, [key]: select.value }, body = files[ENTRY]!;
-        change({ ...files, [ENTRY]: `${body}${body.endsWith('\n') ? '' : '\n'}\n# 計算書の用紙と、図の縮尺\n[report]\npaper = "${next.paper}"\nscale = "${next.scale}"\n` });
+        const next = { ...now, [key]: select.value }, body = files[entry]!;
+        change({ ...files, [entry]: `${body}${body.endsWith('\n') ? '' : '\n'}\n# 計算書の用紙と、図の縮尺\n[report]\npaper = "${next.paper}"\nscale = "${next.scale}"\n` });
       }
       document.getElementById(key)?.focus();
     };
@@ -248,8 +252,8 @@ function foundationSetup(): HTMLElement {
       if (id === 'foundation') set(places[0], JSON.stringify(type.value));
       else set(places[1], String(capacity.valueAsNumber));
     } else {
-      const body = files[ENTRY]!;
-      change({ ...files, [ENTRY]: `${body}${body.endsWith('\n') ? '' : '\n'}\n# 基礎の種類と、地盤の長期に生ずる力に対する許容応力度(地耐力) kN/m²\n[foundation]\ntype = "${type.value}"\nlong_term_bearing_capacity = ${capacity.valueAsNumber}\n` });
+      const body = files[entry]!;
+      change({ ...files, [entry]: `${body}${body.endsWith('\n') ? '' : '\n'}\n# 基礎の種類と、地盤の長期に生ずる力に対する許容応力度(地耐力) kN/m²\n[foundation]\ntype = "${type.value}"\nlong_term_bearing_capacity = ${capacity.valueAsNumber}\n` });
     }
     document.getElementById(id)?.focus();
   };
@@ -452,22 +456,23 @@ async function save(data: BlobPart, type: string, name: string) {
   toast(`${name} を書き出しました`);
 }
 
-// 入力に誤りがあっても保存できる。ファイルが1つなら、そのまま開き直せる名前で、分かれていれば ZIP にまとめる
+// 入力に誤りがあっても保存できる。ファイルが1つなら、開いたときの名前で、分かれていれば ZIP にまとめる
 $('save').onclick = async () => {
-  const only = Object.keys(files).length === 1 ? files[ENTRY] : undefined;
+  const only = Object.keys(files).length === 1 ? files[entry] : undefined;
   try {
-    if (only !== undefined) await save(only, 'application/toml', ENTRY);
+    if (only !== undefined) await save(only, 'application/toml', entry);
     else await save(pack(files), 'application/zip', named('zip'));
+    if (entry !== ENTRY && !engine.isEntry(files[entry]!)) toast(`書き出しましたが、${entry} の先頭に format = 1 がないので、このままでは物件のファイルとして開き直せません`);
   } catch (e) { toast(`保存できませんでした: ${(e as Error).message}`); }
 };
 $('ifc').onclick = async () => {
-  try { await save(engine.ifc(files), 'application/x-step', named('ifc')); } catch (e) { toast(`IFCを書き出せませんでした: ${e}`); }
+  try { await save(engine.ifc(input()), 'application/x-step', named('ifc')); } catch (e) { toast(`IFCを書き出せませんでした: ${e}`); }
 };
 $('pdf').onclick = async () => {
   const b = $<HTMLButtonElement>('pdf');
   b.disabled = true;
   toast('計算書を作っています。初回はフォントを読むため時間がかかります', true);
-  try { await save(await engine.pdf(files), 'application/pdf', named('pdf')); } catch (e) { toast(`計算書を作れませんでした: ${(e as Error).message}`); }
+  try { await save(await engine.pdf(input()), 'application/pdf', named('pdf')); } catch (e) { toast(`計算書を作れませんでした: ${(e as Error).message}`); }
   b.disabled = !analysis.wall_quantity;
 };
 
@@ -480,42 +485,53 @@ $('views').onclick = (e) => { const to = (e.target as HTMLElement).dataset.to; i
 $('angles').onclick = (e) => { const a = (e.target as HTMLElement).dataset.angle; if (a) viewer?.view(a as 'all'); };
 text.oninput = () => change({ ...files, [current]: text.value }, true);
 text.onscroll = () => { $('lines').scrollTop = text.scrollTop; };
-$('undo').onclick = () => { const u = undo.pop(); if (u) { files = u.files; recalc(); } };
+$('undo').onclick = () => { const u = undo.pop(); if (u) { ({ files, entry } = u); recalc(); } };
 $('open').onclick = () => $('files').click();
-/** 選んだファイルを読む。ZIP は、ほかと混ぜずに1つだけ選ぶ */
-async function read(list: File[]): Promise<Files> {
+/** 直接選んだ .toml から、物件のファイルを見分ける */
+function pick(opened: [string, string][]) {
+  const names = opened.filter(([, body]) => engine.isEntry(body)).map(([name]) => name);
+  // format を書き忘れた project.toml も開き、誤りとして知らせる
+  const usual = names.includes(ENTRY) || (!names.length && opened.some(([name]) => name === ENTRY));
+  if (!usual && names.length > 1) throw new Error(`物件のファイルが2つ以上あります(${names.join('、')})。1つだけを選んでください`);
+  return { entry: usual ? ENTRY : names[0], opened };
+}
+
+/** 選んだファイルを読む。ZIP は、ほかと混ぜずに1つだけ選ぶ。物件のファイルがなければ、entry は undefined */
+async function read(list: File[]): Promise<{ texts: Files; entry: string | undefined }> {
   const zip = list.find((f) => /\.zip$/i.test(f.name));
   if (zip && list.length > 1) throw new Error('ZIP は1つだけを選んでください');
   const strange = list.find((f) => !/\.(toml|zip)$/i.test(f.name));
   if (strange) throw new Error(`${strange.name} は .toml でも .zip でもありません`);
-  const opened = zip
-    ? unpack(new Uint8Array(await zip.arrayBuffer()), ENTRY)
-    : await Promise.all(list.map(async (f): Promise<[string, string]> => [f.name, decodeBody(f.name, await f.arrayBuffer())]));
+  const { entry, opened } = zip
+    ? unpack(new Uint8Array(await zip.arrayBuffer()), engine.isEntry)
+    : pick(await Promise.all(list.map(async (f): Promise<[string, string]> => [f.name, decodeBody(f.name, await f.arrayBuffer())])));
   // macOS では濁点などが分かれた名前になることがある。その形で import に書かれていなければ、ふつうに打つ文字の形にそろえる。
-  // project.toml を含むときは今の物件と入れ替わるので、今の物件の書き方は見ない
-  const texts = [...opened.map(([, body]) => body), ...(opened.some(([name]) => name === ENTRY) ? [] : Object.values(files))];
+  // 物件のファイルを含むときは今の物件と入れ替わるので、今の物件の書き方は見ない
+  const texts = [...opened.map(([, body]) => body), ...(entry === undefined ? Object.values(files) : [])];
   const next: Files = {};
+  const keyOf = (name: string) => (texts.some((t) => t.includes(name)) ? name : name.normalize('NFC'));
   for (const [name, body] of opened) {
-    const key = texts.some((t) => t.includes(name)) ? name : name.normalize('NFC');
+    const key = keyOf(name);
     if (key in next) throw new Error(`同じ名前のファイル ${key} が2つあります`);
     next[key] = body;
   }
-  return next;
+  return { texts: next, entry: entry === undefined ? undefined : keyOf(entry) };
 }
 
 $<HTMLInputElement>('files').onchange = async (e) => {
   const input = e.target as HTMLInputElement, list = [...(input.files ?? [])];
   if (!list.length) return;
-  let next: Files;
+  let next: Awaited<ReturnType<typeof read>>;
   try {
     next = await read(list);
   } catch (e) {
     toast(`開けませんでした: ${(e as Error).message}`);
     return;
   } finally { input.value = ''; }
-  // project.toml を含まないときは、今の物件に加えるモジュールとして扱う
-  change(ENTRY in next ? next : { ...files, ...next });
-  openFile(ENTRY in next ? ENTRY : Object.keys(next)[0]!);
+  // 物件のファイルを含まないときは、今の物件に加えるモジュールとして扱う
+  if (next.entry === undefined) change({ ...files, ...next.texts });
+  else change(next.texts, false, next.entry);
+  openFile(next.entry ?? Object.keys(next.texts)[0]!);
 };
 
 function layers() {
@@ -543,16 +559,19 @@ function trimLayers() {
   document.querySelector('#layers .back')?.toggleAttribute('hidden', !analysis.panels.some((p) => p.has_sides));
 }
 
-function draft(): Files | null {
+function draft(): Input | null {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(DRAFT) ?? 'null');
-    return v && typeof v === 'object' && Object.values(v).every((t) => typeof t === 'string') ? (v as Files) : null;
+    const v = JSON.parse(localStorage.getItem(DRAFT) ?? 'null');
+    // 以前の版は、project.toml から読むファイルの中身だけを残していた
+    const kept: Input = typeof v.entry === 'string' ? v : { entry: ENTRY, texts: v };
+    return kept.texts && typeof kept.texts === 'object' && Object.values(kept.texts).every((t) => typeof t === 'string') ? kept : null;
   } catch { return null; }
 }
 
 async function start() {
   const [sample] = await Promise.all([fetch('sample.json').then((r) => r.json() as Promise<Files>), engine.load()]);
-  files = draft() ?? sample;
+  ({ entry, texts: files } = draft() ?? { entry: ENTRY, texts: sample });
+  current = entry;
   try {
     viewer = new Viewer($<HTMLCanvasElement>('canvas'), $('labels'));
     viewer.onSelect = (bar) => { selected = bar; drawMember(); };

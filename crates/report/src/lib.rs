@@ -876,7 +876,7 @@ mod tests {
 
     fn sample() -> Files {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sample-2x2");
-        bd_model::load(|n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap()
+        bd_model::load(bd_model::ENTRY, |n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap()
     }
 
     fn body(files: &Files) -> String {

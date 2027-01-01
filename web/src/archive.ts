@@ -82,8 +82,11 @@ function extract(data: Uint8Array<ArrayBuffer>, e: Entry): Uint8Array<ArrayBuffe
   return body;
 }
 
-/** ZIP の中の .toml を、`entry` のあるフォルダから見た位置を名前にして読む。[名前, 本文] の並び */
-export function unpack(data: Uint8Array<ArrayBuffer>, entry: string): [string, string][] {
+/** 物件のファイルの、決まった名前。ほかの名前も使えるが、物件のファイルがいくつかあればこの名前を優先する */
+export const ENTRY = 'project.toml';
+
+/** ZIP の中の .toml を、物件のファイルのあるフォルダから見た位置を名前にして読む。`isEntry` は本文から物件のファイルかを見分ける */
+export function unpack(data: Uint8Array<ArrayBuffer>, isEntry: (text: string) => boolean): { entry: string; opened: [string, string][] } {
   let all: Entry[];
   try {
     all = entries(data);
@@ -93,19 +96,7 @@ export function unpack(data: Uint8Array<ArrayBuffer>, entry: string): [string, s
   // macOS が加える __MACOSX/ と ._ のファイル、フォルダの外を指す名前を除く
   const found = all.filter(({ path }) => /\.toml$/i.test(path.at(-1) ?? '')
     && !path.some((s) => ['', '..', '__MACOSX'].includes(s)) && !path.at(-1)!.startsWith('._'));
-  // フォルダごと圧縮すると、中身は1段下に入る。いちばん浅い所の entry を物件とする
-  const roots = found.map(({ path }) => path).filter((path) => path.at(-1) === entry);
-  const depth = Math.min(...roots.map((path) => path.length));
-  const [root, other] = roots.filter((path) => path.length === depth);
-  if (!root) throw new Error(`ZIP の中に ${entry} がありません`);
-  if (other) throw new Error(`ZIP の中に ${entry} が2つ以上あります(${root.join('/')}、${other.join('/')})。物件ごとに分けてください`);
-  const base = root.slice(0, -1);
-  const used = found.filter(({ path }) => base.every((s, i) => s === path[i]));
-  if (used.reduce((sum, e) => sum + e.size, 0) > MAX_BYTES) {
-    throw new Error(`ZIP の中の入力ファイルが大きすぎます(合計 ${MAX_BYTES / 1_000_000} MB まで)`);
-  }
-  return used.map((e) => {
-    const name = e.path.slice(base.length).join('/');
+  const read = (e: Entry, name: string) => {
     if (e.encrypted) throw new Error('パスワードの付いた ZIP は開けません');
     let body: Uint8Array<ArrayBuffer>;
     try {
@@ -113,8 +104,42 @@ export function unpack(data: Uint8Array<ArrayBuffer>, entry: string): [string, s
     } catch {
       throw new Error(`ZIP の中の ${name} を取り出せません。壊れているか、対応していない形式です`);
     }
-    return [name, decodeBody(name, body)];
-  });
+    return decodeBody(name, body);
+  };
+  const tooLarge = () => new Error(`ZIP の中の入力ファイルが大きすぎます(合計 ${MAX_BYTES / 1_000_000} MB まで)`);
+  // 読めないファイルは理由を残す。それが物件のファイルかもしれないので、黙って別の物件を開かない
+  let budget = MAX_BYTES, failure: unknown;
+  const probe = (e: Entry) => {
+    try {
+      if (e.size > budget) throw tooLarge();
+      budget -= e.size;
+      return isEntry(read(e, e.path.join('/')));
+    } catch (error) { failure ??= error; return false; }
+  };
+  // フォルダごと圧縮すると、中身は1段下に入る。いちばん浅い所の、物件のファイルを選ぶ
+  const isUsual = (e: Entry) => e.path.at(-1) === ENTRY, folder = (e: Entry) => e.path.slice(0, -1).join('/');
+  let roots: Entry[] = [];
+  for (const depth of [...new Set(found.map((e) => e.path.length))].sort((a, b) => a - b)) {
+    const here = found.filter((e) => e.path.length === depth), marked = here.filter(probe);
+    if (failure && !marked.some(isUsual)) throw failure;
+    roots = marked.filter((e) => isUsual(e) || !marked.some((o) => isUsual(o) && folder(o) === folder(e)));
+    // format を書き忘れた project.toml も開き、誤りとして知らせる
+    if (!roots.length) roots = here.filter(isUsual);
+    if (roots.length) break;
+  }
+  const [root, other] = roots;
+  if (!root) throw new Error('ZIP の中に物件のファイルがありません。先頭に format = 1 と書いた .toml を入れてください');
+  if (other) throw new Error(`ZIP の中に物件のファイルが2つ以上あります(${root.path.join('/')}、${other.path.join('/')})。物件ごとに分けてください`);
+  const base = root.path.slice(0, -1);
+  const used = found.filter(({ path }) => base.every((s, i) => s === path[i]));
+  if (used.reduce((sum, e) => sum + e.size, 0) > MAX_BYTES) throw tooLarge();
+  return {
+    entry: root.path.at(-1)!,
+    opened: used.map((e) => {
+      const name = e.path.slice(base.length).join('/');
+      return [name, read(e, name)];
+    }),
+  };
 }
 
 export const pack = (files: Files) =>

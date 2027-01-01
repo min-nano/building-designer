@@ -728,7 +728,9 @@ mod tests {
     /// 見本の建物
     fn sample() -> (Building, WallQuantity) {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sample-2x2");
-        let files = bd_model::load(|n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap();
+        let files =
+            bd_model::load(bd_model::ENTRY, |n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some))
+                .unwrap();
         let b = bd_model::parse(&files, bd_walls::TYPES).unwrap();
         let w = bd_wood::wall_quantity(&b).unwrap();
         (b, w)
