@@ -729,17 +729,14 @@ fn reach(b: &Building, paper: &Paper, storey: usize, segment: &Segment, toward: 
         .fold(0.0, f64::max)
 }
 
-/// 倍率 × 長さの欄の文字。斜めの壁では、cos²θ も掛ける
+/// 倍率 × 長さの欄の文字。斜めの壁では cos²θ を、(集計する方向の長さ/壁の長さ)² で掛ける。中の長さは mm
 fn formula(g: &MultiplierGroup, slant: Option<Slant>) -> String {
-    let share = slant.map_or(String::new(), |s| format!(" × {}", floor_text(s.share, 4)));
+    let share = slant.map_or(String::new(), |s| {
+        let length = g.length_cm * 10.0;
+        let [part, length] = [length * s.share.sqrt(), length].map(|v| (v * 10.0).round() / 10.0);
+        format!(" × ({part}/{length})²")
+    });
     format!("{} × {}{share}", floor_text(g.multiplier, 2), floor_text(g.length_cm, 1))
-}
-
-/// 集計表の見出し。斜めの壁があれば、掛ける値を書き足す
-fn heads(groups: &[Group]) -> [&'static str; 3] {
-    let is_slanted = groups.iter().flat_map(|g| &g.lines).any(|l| l.slant.is_some());
-    let [name, length, quantity] = HEADS;
-    [name, if is_slanted { "倍率 × 長さ [cm] (斜めは × cos²θ)" } else { length }, quantity]
 }
 
 /// 図の上で、横より縦に近い向きか
@@ -803,7 +800,7 @@ fn heading_width(groups: &[Group]) -> f64 {
 fn fields(groups: &[Group]) -> [f64; 3] {
     let small = |t: &str| typeset::width(SMALL_TEXT, false, t);
     let strong = |t: &str| typeset::width(TEXT, true, t);
-    let [mut name, mut length, mut quantity] = heads(groups).map(|t| typeset::width(SMALL_TEXT, true, t));
+    let [mut name, mut length, mut quantity] = HEADS.map(|t| typeset::width(SMALL_TEXT, true, t));
     for l in groups.iter().flat_map(|g| &g.lines) {
         name = name.max(typeset::width(TEXT, false, &l.label));
         length = l.groups.iter().map(|g| small(&formula(g, l.slant))).fold(length, f64::max);
@@ -1145,7 +1142,7 @@ fn table(
     if stack.lines.is_empty() {
         return Ok(());
     }
-    let [name, length, quantity] = self::heads(groups).map(|t| format!("strong({})", plain(SMALL_TEXT, t)));
+    let [name, length, quantity] = HEADS.map(|t| format!("strong({})", plain(SMALL_TEXT, t)));
     let heads = [("left", name), ("left", length), ("right", quantity)];
     for v in &stack.heads {
         c.row(f, shift(*v), HEADER, heads.clone())?;

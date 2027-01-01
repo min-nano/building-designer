@@ -861,13 +861,15 @@ mod tests {
         // 台形の床、cos²θ を掛けた式、向きごとのN値、根拠
         for part in [
             "(5.460 + 7.280) × 0.910 ÷ 2",
-            "4.50 × 101.7 × 0.8000",
-            "4.50 × 101.7 × 0.2000",
+            "4.50 × 101.7 × (910/1017.4)²",
+            "4.50 × 101.7 × (455/1017.4)²",
+            "Y1+227.5",
             "斜め26.6°",
             "建築基準整備促進事業",
         ] {
             assert!(t.contains(part), "{part}");
         }
+        assert!(!t.contains("斜めは") && !t.contains("Y1〜Y1+455"));
         assert!(!body(&sample()).contains("斜め26.6°"));
         assert!(pdf(&f).unwrap().starts_with(b"%PDF"));
     }

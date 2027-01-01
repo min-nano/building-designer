@@ -237,3 +237,22 @@ fn tells_when_only_slanted_walls_resist() {
     near(existing(&w, 1, X), 366.267935);
     assert!(w.assumptions.iter().any(|a| a.contains("1階X方向(斜めの壁だけ)")), "{:?}", w.assumptions);
 }
+
+/// 斜めの壁は1枚ずつ、中央の位置と角度で集計する。同じ線の上に離れて並んでいても、1つにまとめない
+#[test]
+fn slanted_walls_are_listed_by_their_centers() {
+    let wall = r#"[walls]
+W11 = { spec = "A", from = { at = ["X4", "Y1"], offset = [910, 455] }, to = ["X5", "Y2"], bottom = "1F土台", top = "2F梁", side = "-Y" }
+"#;
+    let w = calc(&with("[walls]\n", wall));
+    let labels = |direction| {
+        let lines = w.lines[0].iter().filter(move |l| l.direction == direction);
+        lines.filter(|l| l.slant.is_some()).map(|l| l.label.as_str()).collect::<Vec<_>>()
+    };
+    assert_eq!((labels(X), labels(Y)), (vec!["Y1+227.5", "Y1+682.5"], vec!["X4+455", "X4+1365"]));
+    // 側端部分では、入る所だけの中央。壁の上の半分 Y4095〜5460 の中央は 4777.5
+    let wall = "[walls]\nW11 = { spec = \"A\", from = [\"X3\", \"Y3\"], to = [\"X4\", \"Y4\"], bottom = \"1F土台\", top = \"2F梁\", side = \"-X\" }\n";
+    let w = calc(&with("[walls]\n", wall));
+    let side = &w.balances.iter().find(|b| b.storey == 1 && b.direction == X).unwrap().sides[1];
+    assert_eq!(side.lines.iter().find(|l| l.slant.is_some()).unwrap().label, "Y3+2047.5");
+}

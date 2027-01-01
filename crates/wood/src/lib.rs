@@ -805,63 +805,70 @@ pub fn direction_name(bearing: Bearing) -> String {
     }
 }
 
-/// 区間を通りごとに集計する。`segments` は位置の順。斜めの壁は、X方向と Y方向のそれぞれに、1本ずつ入れる
+/// 区間を通りごとに集計する。`segments` は位置の順。斜めの壁は区間ごとに分け、X方向と Y方向のそれぞれに1本ずつ、
+/// 区間の中央の位置で入れる
 fn wall_lines(b: &Building, segments: &[Segment]) -> Vec<WallLine> {
-    let mut lines: Vec<(WallLine, [&Segment; 2])> = Vec::new();
+    let mut lines: Vec<WallLine> = Vec::new();
     for s in segments {
         for direction in [Direction::X, Direction::Y] {
             let share = s.bearing.share(direction);
             if share == 0.0 {
                 continue;
             }
-            let same = |(l, [first, _]): &(WallLine, [&Segment; 2])| {
-                l.direction == direction
-                    && first.bearing.is_parallel(s.bearing)
-                    && (first.position.0 - s.position.0).abs() <= if share < 1.0 { b.gap() } else { b.eps }
+            let quantity = s.quantity_in(direction).0;
+            let group =
+                MultiplierGroup { multiplier: s.multiplier, length_cm: (s.span[1] - s.span[0]) / 10.0 };
+            if share < 1.0 {
+                let (grid, [from, to]) = match direction {
+                    Direction::X => (&b.grid_y, s.points.map(|p| p.y)),
+                    Direction::Y => (&b.grid_x, s.points.map(|p| p.x)),
+                };
+                let position = Mm((from.0 + to.0) / 2.0);
+                lines.push(WallLine {
+                    direction,
+                    label: center_label(grid, position, b.eps),
+                    position,
+                    slant: Some(Slant { angle: s.bearing.cos(direction.into()).acos().to_degrees(), share }),
+                    groups: vec![group],
+                    quantity: WallCm(quantity),
+                });
+                continue;
+            }
+            let same = |l: &&mut WallLine| {
+                l.direction == direction && l.slant.is_none() && (l.position.0 - s.position.0).abs() <= b.eps
             };
-            let i = lines.iter().position(same).unwrap_or_else(|| {
-                let slant = (share < 1.0)
-                    .then(|| Slant { angle: s.bearing.cos(direction.into()).acos().to_degrees(), share });
-                let line = WallLine {
+            let Some(line) = lines.iter_mut().find(same) else {
+                lines.push(WallLine {
                     direction,
                     label: s.line.clone(),
                     position: s.position,
-                    slant,
-                    groups: Vec::new(),
-                    quantity: WallCm(0.0),
-                };
-                lines.push((line, [s, s]));
-                lines.len() - 1
-            });
-            let (line, ends) = &mut lines[i];
-            ends[1] = s;
-            line.quantity = WallCm(line.quantity.0 + s.quantity_in(direction).0);
-            let length_cm = (s.span[1] - s.span[0]) / 10.0;
+                    slant: None,
+                    groups: vec![group],
+                    quantity: WallCm(quantity),
+                });
+                continue;
+            };
+            line.quantity = WallCm(line.quantity.0 + quantity);
             match line.groups.iter_mut().find(|g| (g.multiplier - s.multiplier).abs() < TOLERANCE) {
-                Some(g) => g.length_cm += length_cm,
-                None => line.groups.push(MultiplierGroup { multiplier: s.multiplier, length_cm }),
+                Some(g) => g.length_cm += group.length_cm,
+                None => line.groups.push(group),
             }
         }
     }
-    let finished = |(mut line, [first, last]): (WallLine, [&Segment; 2])| {
-        if line.slant.is_some() {
-            let (grid, at): (_, fn(&Point) -> Mm) = match line.direction {
-                Direction::X => (&b.grid_y, |p| p.y),
-                Direction::Y => (&b.grid_x, |p| p.x),
-            };
-            let mut ends = [at(&first.points[0]), at(&last.points[1])];
-            ends.sort_by(|a, b| a.0.total_cmp(&b.0));
-            line.position = Mm((ends[0].0 + ends[1].0) / 2.0);
-            line.label = ends.map(|v| line_label(grid, v, b.eps)).join("〜");
-        }
-        line
-    };
-    let mut lines: Vec<WallLine> = lines.into_iter().map(finished).collect();
     lines.sort_by(|a, b| a.position.0.total_cmp(&b.position.0));
     for l in &mut lines {
         l.groups.sort_by(|a, b| b.multiplier.total_cmp(&a.multiplier));
     }
     lines
+}
+
+/// 斜めの壁の中央の位置を通りの名前で表す。割り切れない位置にもなるので、ずれは 0.1 mm まで書く
+fn center_label(grid: &[GridLine], position: Mm, eps: f64) -> String {
+    let before = grid.iter().rfind(|g| g.position.0 <= position.0 + eps).or(grid.first());
+    before.map_or(String::new(), |line| {
+        let offset = ((position.0 - line.position.0) * 10.0).round() / 10.0;
+        if offset == 0.0 { line.label.clone() } else { format!("{}{offset:+}", line.label) }
+    })
 }
 
 /// 平面の位置を、X通りとY通りの名前で表す
