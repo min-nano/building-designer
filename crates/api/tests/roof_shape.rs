@@ -154,40 +154,36 @@ fn add_porch(f: &mut Files, corners: &[(i32, i32, i32)]) {
     replace(f, "surfaces.toml", "[surfaces]\n", &rows);
 }
 
-/// 柱が支える屋根では、柱の芯から先だけが軒の出になる
-#[test]
-fn posts_shorten_the_eaves() {
-    let mut f = sample();
-    add_porch(&mut f, &[(0, -1500, 2200), (1820, -1500, 2200), (1820, 0, 2500), (0, 0, 2500)]);
+/// 1階の柱を、南の外壁から 1 m 外に立てる
+fn add_posts(f: &mut Files) {
     let posts = ["X1", "X3"].map(|x| {
         let end = |level: &str| format!("{{ at = [\"{x}\", \"Y1\", \"{level}\"], offset = [0, -1000, 0] }}");
-        format!(
-            "POST{x} = {{ role = \"柱\", from = {}, to = {}, section = \"120x120\", material = \"すぎ無等級\" }}\n",
-            end("1F土台"),
-            end("2F梁")
-        )
+        let (from, to) = (end("1F土台"), end("2F梁"));
+        format!("POST{x} = {{ role = \"柱\", from = {from}, to = {to}, section = \"120x120\", material = \"すぎ無等級\" }}\n")
     });
-    replace(&mut f, "floor-1.toml", "[members]\n", &format!("[members]\n{}", posts.concat()));
-    let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
-    let eaves = b.roof_shape.eaves.unwrap();
-    near(eaves.value, 500.0);
-    assert_eq!(eaves.face, "PORCH");
+    replace(f, "floor-1.toml", "[members]\n", &format!("[members]\n{}", posts.concat()));
 }
 
-/// 屋内にかからない屋根。付いている階の外壁から測り、どの外壁にも付かなければ、いちばん近い外壁か柱から測る
+/// 屋内にかからない屋根は、軒先の高さで決めた階の外壁か柱の芯から測る。高さは1階の床から
 #[test]
-fn a_roof_beside_the_rooms_is_measured_from_the_wall() {
-    // 2階の床の層(2800)より高く、重さは2階の上の層に入る
-    for (near_side, far_side, expected) in [(0, -900, 900.0), (-300, -1100, 1100.0)] {
+fn a_roof_beside_the_rooms_is_measured_from_its_storey() {
+    for (low, high, has_posts, expected) in [
+        (2200, 2500, false, 1500.0),
+        (2200, 2500, true, 500.0),
+        // 2階の床より少し高くても、1階のポーチの屋根
+        (3000, 3270, true, 500.0),
+        // 2階の庇。1階の柱は支えない
+        (4800, 5000, true, 1500.0),
+    ] {
         let mut f = sample();
-        add_porch(
-            &mut f,
-            &[(0, far_side, 3000), (1820, far_side, 3000), (1820, near_side, 3270), (0, near_side, 3270)],
-        );
+        add_porch(&mut f, &[(0, -1500, low), (1820, -1500, low), (1820, 0, high), (0, 0, high)]);
+        if has_posts {
+            add_posts(&mut f);
+        }
         let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
         let eaves = b.roof_shape.eaves.unwrap();
         near(eaves.value, expected);
-        assert_eq!(eaves.face, "PORCH");
+        assert_eq!(eaves.face, "PORCH", "{low}");
     }
 }
 
