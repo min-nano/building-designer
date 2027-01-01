@@ -81,6 +81,9 @@ const VERDICT_GAP: f64 = 1.5;
 /// 集計表の1行の高さと、行の上下の余白
 const LINE: f64 = 3.1;
 const PADDING: f64 = 1.3;
+/// 分数を組む行の高さ mm と、分数の線から上下の文字までの空き、2乗の数字が文字の上に出る高さ、線が文字より左右に出る長さ
+const FRACTION: f64 = 5.6;
+const BAR: [f64; 3] = [0.5, 0.35, 0.3];
 /// 見出しの行の高さ
 const HEADER: f64 = LINE + PADDING;
 /// 通りと通りの間の空き(約0.7行分)。平面の長さに収まらなくても狭めず、はみ出させる
@@ -190,7 +193,12 @@ fn fit(b: &Building, w: &WallQuantity, content: &Content, scale: u32) -> f64 {
 }
 
 fn row_height(l: &WallLine) -> f64 {
-    l.groups.len() as f64 * LINE + PADDING
+    l.groups.len() as f64 * step(l) + PADDING
+}
+
+/// 倍率ごとの1行の高さ mm。斜めの壁の行には分数を組む
+fn step(l: &WallLine) -> f64 {
+    if l.slant.is_some() { FRACTION } else { LINE }
 }
 
 /// 集計表の中身。側端部分のように分けて合計するときは、組を並べる
@@ -729,14 +737,26 @@ fn reach(b: &Building, paper: &Paper, storey: usize, segment: &Segment, toward: 
         .fold(0.0, f64::max)
 }
 
-/// 倍率 × 長さの欄の文字。斜めの壁では cos²θ を、(集計する方向の長さ/壁の長さ)² で掛ける。中の長さは mm
-fn formula(g: &MultiplierGroup, slant: Option<Slant>) -> String {
-    let share = slant.map_or(String::new(), |s| {
-        let length = g.length_cm * 10.0;
-        let [part, length] = [length * s.share.sqrt(), length].map(|v| (v * 10.0).round() / 10.0);
-        format!(" × ({part}/{length})²")
-    });
-    format!("{} × {}{share}", floor_text(g.multiplier, 2), floor_text(g.length_cm, 1))
+/// 倍率 × 長さの欄の中身と、その幅 mm。斜めの壁では cos²θ を、図の寸法で確かめられるように、
+/// 集計する方向の長さ p と直交する方向の長さ q の分数 p²/(p² + q²) で掛ける。分数の中の長さは mm
+fn formula(g: &MultiplierGroup, slant: Option<Slant>) -> (String, f64) {
+    let width = |t: &str| typeset::width(SMALL_TEXT, false, t);
+    let product = format!("{} × {}", floor_text(g.multiplier, 2), floor_text(g.length_cm, 1));
+    let Some(Slant { share, .. }) = slant else { return (plain(SMALL_TEXT, &product), width(&product)) };
+    let [p, q] = [share, 1.0 - share].map(|v| length_text(g.length_cm * 10.0 * v.sqrt()));
+    let (product, over, under) = (format!("{product} × "), format!("{p}²"), format!("{p}² + {q}²"));
+    let [gap, rise, overhang] = BAR;
+    let squared = |t: &str| format!("pad(top: {rise}mm, {})", plain(SMALL_TEXT, t));
+    let (lead, bar) = (width(&product) + SLACK, width(&under) + SLACK + 2.0 * overhang);
+    let body = format!(
+        "grid(columns: ({lead:.3}mm, {bar:.3}mm), align: (left + horizon, center + horizon), {}, \
+         grid(columns: 100%, row-gutter: {gap}mm, align: center, {}, line(length: 100%, stroke: {}mm), {}))",
+        plain(SMALL_TEXT, &product),
+        squared(&over),
+        LineWidth::ExtraFine.mm(),
+        squared(&under),
+    );
+    (body, lead + bar)
 }
 
 /// 図の上で、横より縦に近い向きか
@@ -798,12 +818,11 @@ fn heading_width(groups: &[Group]) -> f64 {
 
 /// 集計表の3つの欄の幅 mm。左右の余白を含む
 fn fields(groups: &[Group]) -> [f64; 3] {
-    let small = |t: &str| typeset::width(SMALL_TEXT, false, t);
     let strong = |t: &str| typeset::width(TEXT, true, t);
     let [mut name, mut length, mut quantity] = HEADS.map(|t| typeset::width(SMALL_TEXT, true, t));
     for l in groups.iter().flat_map(|g| &g.lines) {
         name = name.max(typeset::width(TEXT, false, &l.label));
-        length = l.groups.iter().map(|g| small(&formula(g, l.slant))).fold(length, f64::max);
+        length = l.groups.iter().map(|g| formula(g, l.slant).1).fold(length, f64::max);
         quantity = quantity.max(strong(&floor_text(l.quantity.0, 1)));
     }
     // 合計欄の値は壁量の欄、見出しは壁量の欄より前に収める。表のほうが狭ければ、真ん中の欄を広げる
@@ -1158,13 +1177,8 @@ fn table(
             } else {
                 String::from("[]")
             };
-            let line = v + (i as f64 - last as f64 / 2.0) * LINE;
-            c.row(
-                f,
-                line,
-                LINE,
-                [("left", label), ("left", plain(SMALL_TEXT, &formula(g, l.slant))), ("right", sum)],
-            )?;
+            let line = v + (i as f64 - last as f64 / 2.0) * step(l);
+            c.row(f, line, step(l), [("left", label), ("left", formula(g, l.slant).0), ("right", sum)])?;
         }
         let (line, under) = (origin(l), v + h / 2.0);
         let points = [
@@ -1252,6 +1266,19 @@ mod tests {
             assert_near(&[s.start, s.end], &[centers[0] - 2.2 - HEADER, end]);
         }
         assert!(stack(20.0, &[group(vec![], 0)], &|v| v).lines.is_empty());
+    }
+
+    /// 分数を組む行は、ほかの行より高くする
+    #[test]
+    fn rows_with_fractions_are_taller() {
+        let plain = line("Y1", 2.5, 91.0);
+        let slant = Some(Slant { angle: 26.565, share: 0.8 });
+        let slanted = WallLine { slant, ..line("Y1+227.5", 4.5, 91_f64.hypot(45.5)) };
+        assert_near(&[row_height(&plain), row_height(&slanted)], &[4.4, 6.9]);
+        let (_, product) = formula(&plain.groups[0], None);
+        let (body, width) = formula(&slanted.groups[0], slant);
+        assert!(body.contains("\"910²\"") && body.contains("\"910² + 455²\""), "{body}");
+        assert!(width > product + typeset::width(SMALL_TEXT, false, "910² + 455²"));
     }
 
     /// 側端部分ごとの集計は、見出しと合計欄も含めて、それぞれの側端部分の中央に置く
