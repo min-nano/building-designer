@@ -8,8 +8,7 @@ use crate::parse::Places;
 use crate::position::Frame;
 use crate::units::{Mm, SquareMeter};
 use crate::{
-    Building, Direction, End, Floor, FloorLayer, Height, Member, Point, Region, Storey, Wall, WindArea,
-    round_off,
+    Building, End, Floor, FloorLayer, Height, Member, Point, Region, Storey, Wall, WindArea, round_off,
 };
 
 /// 横架材の天端どうしの距離(階高)として受け付ける範囲 mm
@@ -291,22 +290,22 @@ impl Building {
         if !layers.iter().any(|&l| self.is_stepped(l)) {
             return Some(true);
         }
-        let ([start, end], line) = wall.span();
-        let along_x = wall.direction == Direction::X;
         let floors = self.layers_under(lower).chain(layers).flat_map(|l| self.layer_floors(l));
-        let corners = floors.flat_map(|f| &f.outline);
-        let mut cuts: Vec<f64> = corners.map(|p| if along_x { p.x.0 } else { p.y.0 }).collect();
-        cuts.retain(|v| start < *v && *v < end);
-        cuts.extend([start, end]);
-        cuts.sort_by(f64::total_cmp);
+        let floors: Region = floors.map(|f| f.outline.as_slice()).collect();
+        let ([start, _], line) = wall.span();
+        let ends = if wall.bearing.split(wall.from)[0] == start {
+            [wall.from, wall.to]
+        } else {
+            [wall.to, wall.from]
+        };
         let above = self.covered(lower);
         let mut known = true;
-        for (a, b) in cuts.iter().zip(cuts.iter().skip(1)).filter(|(a, b)| *b - *a > self.eps) {
-            let middle = (a + b) / 2.0;
+        for [a, b] in floors.cuts(ends[0], ends[1], self.eps) {
+            let middle = start + (a + b) / 2.0;
             // 線の両側をわずかに外れた点で調べる
             let sides = [-2.0, 2.0].map(|v| {
-                let side = line + v * self.eps;
-                if along_x { [middle, side] } else { [side, middle] }
+                let p = wall.bearing.point([middle, line + v * self.eps]);
+                [p.x.0, p.y.0]
             });
             let mut bottom = self.ends_at(lower, wall.bottom, sides);
             // 下屋の小屋梁面は、同じ層にあっても床ではない

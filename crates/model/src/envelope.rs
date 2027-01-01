@@ -13,7 +13,7 @@
 use crate::geometry::{edges, inside};
 use crate::shape::{Vec3, cross, length, sub};
 use crate::units::{Mm, SquareMeter};
-use crate::{Area, Building, End, Floor, FloorRole, Point, Rectangle, SurfaceLoads, area};
+use crate::{Area, Building, End, Floor, FloorRole, Point, SurfaceLoads, Trapezoid, area};
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::f64::consts::SQRT_2;
@@ -514,11 +514,9 @@ pub struct StoreySpace {
     /// 階の床の高さでの屋内の範囲(床と吹抜け)を覆う多角形
     #[serde(skip)]
     pub indoor: Vec<Vec<Point>>,
-    /// `indoor` のうち、床のある範囲を分けた長方形
+    /// `indoor` のうち、床のある範囲を分けた長方形・台形・三角形
     #[serde(skip)]
-    pub floor_parts: Vec<Rectangle>,
-    /// 屋内の範囲の縁が、X方向にもY方向にも平行でない所があるか。あれば `indoor` は正しくない
-    pub has_slanted_edge: bool,
+    pub floor_parts: Vec<Trapezoid>,
     /// 階の部屋を囲む外壁の面積
     pub wall: SquareMeter,
     /// 階の上の層より高い所や、小屋裏を囲む外壁(妻壁など)の面積。上の階の下にある下屋の分は、下の階に入る
@@ -981,7 +979,7 @@ impl Model {
         let under: Vec<_> = b.storeys.iter().map(|s| b.under(s.lower_layer)).collect();
         for (s, storey) in b.storeys.iter().enumerate() {
             let faces = b.layer_region(storey.lower_layer);
-            storeys[s].floor_parts = self.merged(&indoor[s]).0.rectangles();
+            storeys[s].floor_parts = self.merged(&indoor[s]).pieces();
             let at_level =
                 |i: &usize| rooms[s][*i] && self.spaces[*i].below == Some(level(storey.lower_layer));
             for i in (0..self.spaces.len()).filter(at_level) {
@@ -1007,9 +1005,7 @@ impl Model {
                     .filter(|&i| outside[i].is_some())
                     .find_map(|i| self.entrance(&outside, i, covered));
             }
-            let (merged, is_slanted) = self.merged(&indoor[s]);
-            storeys[s].has_slanted_edge = is_slanted;
-            storeys[s].indoor = merged.outlines();
+            storeys[s].indoor = self.merged(&indoor[s]).outlines();
         }
         let owners = self.owners(b, &rooms, &outside, &layers);
         let none = vec![SquareMeter(0.0); b.storeys.len()];
@@ -1154,8 +1150,8 @@ impl Model {
         out
     }
 
-    /// 升を合わせた範囲を、軸に平行な線だけで区切り直す。斜めの縁で区切り直せない所があれば、後の値が true
-    fn merged(&self, inside: &[usize]) -> (Area, bool) {
+    /// 升を合わせた範囲。縁がどこも軸に平行なら軸に平行な線だけで区切り直し、斜めの縁があれば縁の線分から作る
+    fn merged(&self, inside: &[usize]) -> Area {
         let cuts = |k: usize| {
             let on = self.lines.iter().filter(|l| l.n[1 - k].abs() <= self.near.turn);
             let mut v: Vec<f64> = on.map(|l| l.d / l.n[k] + 0.0).collect();
@@ -1183,8 +1179,23 @@ impl Model {
         // 斜めの縁があれば、区画と違う側にある升ができる
         let is_slanted = (self.cells.iter().zip(&is_inside))
             .any(|(cell, is_inside)| tile(cell).is_some_and(|t| is_filled(&t)) != *is_inside);
-        let filled = tiles.keys().copied().filter(is_filled).collect();
-        (Area::tiles(xs, ys, filled), is_slanted)
+        if !is_slanted {
+            let filled = tiles.keys().copied().filter(is_filled).collect();
+            return Area::tiles(xs, ys, filled);
+        }
+        // 線の交点として求めた座標の端数を、軸に平行な線の位置に戻す
+        let snap = |cuts: &[f64], v: f64| {
+            let i = cuts.partition_point(|c| *c < v - self.near.gap);
+            cuts.get(i).copied().filter(|c| (c - v).abs() <= self.near.gap).unwrap_or(v)
+        };
+        let mut edges = Vec::new();
+        for (line, sides) in self.lines.iter().zip(self.sides()) {
+            let on_edge = sides.iter().filter(|([a, c], _)| is_inside[*a] != is_inside[*c]);
+            edges.extend(on_edge.map(|(_, span)| {
+                span.map(|s| line.point(s)).map(|[x, y]| Point::new(snap(&xs, x), snap(&ys, y)))
+            }));
+        }
+        Area::within(&edges, self.near.gap)
     }
 
     /// 空間に接する外皮の重さが入る階。屋外なら None

@@ -47,7 +47,7 @@ fn sample_matches_hand_calculation() {
         assert_eq!(x.checks.len(), 1);
         is(&x.checks[0], sufficiency, ratio);
     }
-    let names = |d| balance(&w, 1, d).sides.each_ref().map(|s| (s.name.clone(), s.lines[0].0.clone()));
+    let names = |d| balance(&w, 1, d).sides.each_ref().map(|s| (s.name.clone(), s.lines[0].label.clone()));
     assert_eq!(names(Direction::X), [("Y1側".into(), "Y1".into()), ("Y5側".into(), "Y5".into())]);
     assert_eq!(names(Direction::Y), [("X1側".into(), "X1".into()), ("X5側".into(), "X5".into())]);
 }

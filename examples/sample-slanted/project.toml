@@ -1,0 +1,199 @@
+# 平面で斜めの外壁と耐力壁のある見本。実在の建物ではなく、荷重も見本の値です。
+format = 1
+id = "sample-slanted"      # IFCの番号の元。物件ごとに変え、途中で変えない
+name = "見本 斜めの壁"
+
+standard_shear_coefficient = 0.2   # 標準せん断力係数 Co。指定された軟弱地盤の区域では 0.3
+wind_wall_quantity_per_area = 50   # 見付面積に乗じる値 cm/m²。強風の指定区域では規則の値
+height = 6.2               # 建築物の高さ m
+
+# 計算書の用紙と、図の縮尺
+[report]
+paper = "A4"               # A4、A4横、A3、A3横
+scale = "auto"             # "1/100" のように選べる。auto は用紙に収まる縮尺
+
+# 基礎。type は べた基礎 か 布基礎。告示の仕様に合う寸法と鉄筋、断面図を計算書に示す。表ごと省けば、基礎は確かめない
+[foundation]
+type = "べた基礎"
+long_term_bearing_capacity = 30   # 地盤の長期に生ずる力に対する許容応力度(地耐力) kN/m²。地盤調査などで決める
+
+# 重さ。集計の仕方ごとに表を分けて書き、aggregation で切り替える。使わない方の表は省ける
+[loads]
+aggregation = "actual"    # actual は実荷重(面と床の実際の面積から)、rectangle は長方形と仮定(表計算ツールの方法)
+
+# 実荷重で使う重さ kN/m²。名前を付けて並べ、surfaces の面ごとに dead_load と live_load で選ぶ。actual だけで使う。
+# どちらも面の面積(勾配なりの実面積)に掛ける。間仕切壁は、両面の仕上げと下地を合わせた値を書く
+[loads.actual.dead]        # 固定荷重。1階の床も含めて、すべての面で選ぶ
+"屋根" = 0.50              # 小屋組と天井を含む
+"天井断熱" = 0.10
+"外壁" = 0.67              # 断熱材を含む。開口を除かず、面の全体に掛ける
+"間仕切壁" = 0.30
+"合板24" = 0.61            # 床の自重
+
+[loads.actual.live]        # 積載。2階の床で必ず選ぶ
+"居室" = { seismic = 0.60, frame = 1.30 }  # seismic は地震用、frame は架構用(大ばり、柱、基礎の計算に使う値)。frame は柱の小径の検討に使う
+
+# 長方形と仮定するときの重さ kN/m²。床と積載も、建物全体で1つずつ書く
+[loads.rectangle]
+roof_area_ratio = 1.3      # 床面積に対する屋根面の面積の比(勾配と軒の出による)
+opening_ratio = 0.09       # 外壁の面積に対する開口の比
+roof = 0.74                # G1 屋根。屋根面あたり、小屋組と天井を含む
+solar = 0.0                # D2 太陽光発電設備等。屋根面あたり
+ceiling_insulation = 0.10  # D1 天井断熱材。床面積あたり
+outer_wall = 0.60          # G2 外壁。壁面あたり
+wall_insulation = 0.07     # D3 外壁断熱材。壁面あたり
+window = 0.40              # D4 窓。開口面あたり
+inner_wall = 0.20          # G3 内壁。床面積あたり、階高 2.8 m のときの値
+floor = 0.61               # G4 床の自重。床面積あたり
+live = 0.60                # P1 積載(地震用)。床面積あたり
+frame_live = 1.30          # P2 架構用の積載。床面積あたり。柱の小径の検討に使う
+
+# 柱の小径の検討(施行令第43条、平12建告1349号)。表ごと省くと、柱の小径は計算しない
+[column_size]
+method = "buckling"        # formula は告示の算定式、buckling は座屈の理論式(表計算ツールの方法)
+load_area = "nearest"      # 柱が負担する床面積。いちばん近い柱に割り振る。5.0 のように書けば、どの柱も 5 m² と仮定する。buckling だけで使う
+
+# 木材。柱の material で選ぶ。buckling だけで使う
+[materials]
+"すぎ無等級" = { compressive_strength = 17.7 }  # 繊維方向の圧縮の基準強度 Fc N/mm²。樹種と等級に合わせる
+
+# 通り芯の位置 mm
+[grid]
+x = { X1 = 0, X2 = 1820, X3 = 3640, X4 = 5460, X5 = 7280 }
+y = { Y1 = 0, Y2 = 910, Y3 = 2730, Y4 = 5460 }
+
+# 柱と横架材の断面。名前を付けて並べ、members から section で選ぶ。shape は形で、circle(丸太)なら diameter に直径を書く。
+# width と depth は、鉛直な部材では X方向とY方向、ほかでは幅とせい。単位は mm
+[sections]
+120x120 = { shape = "rectangle", width = 120, depth = 120 }
+120x180 = { shape = "rectangle", width = 120, depth = 180 }
+120x210 = { shape = "rectangle", width = 120, depth = 210 }
+120x240 = { shape = "rectangle", width = 120, depth = 240 }
+120x270 = { shape = "rectangle", width = 120, depth = 270 }
+
+# 壁の仕様。面材1面、筋かい1組ごとに分け、walls で重ねて配置する。A、B、… は図に書く符号
+[wall_specs]
+A = { type = "plywood", mount = "outset", thickness = 9, nail = "N50", spacing = [150, 150] }  # outset は大壁、inset は真壁。間隔は外周、その他
+B = { type = "timber-brace", arrangement = "single", size = [45, 90] }
+C = { type = "timber-brace", arrangement = "crossed", size = [45, 90] }  # 木材の筋かい。single は片側、crossed はたすき掛け
+
+# 高さの基準に名前を付ける。階とは別に、必要なだけ決めてよい。
+# height は設計GLから。base と offset は、ほかのレベルからのずれで、基準を変えると一緒に動く。単位は mm
+[levels]
+1FL = { height = 550 }                    # 1階の床の仕上げ面
+"1F土台" = { base = "1FL", offset = -28 }   # 土台の天端
+2FL = { height = 3350 }
+"2F梁" = { base = "2FL", offset = -28 }     # 2階の床梁の天端
+RFL = { height = 6022 }                   # 小屋の横架材(軒桁、小屋梁)の天端
+
+# 層。一体の床や小屋。beam_level は横架材の天端の代表の高さで、{ level = …, offset = … } でずらせる。段差があれば、ほかの天端を other_beam_levels に並べる。floor_level は床の基準の高さ
+[layers]
+"1F床" = { beam_level = "1F土台", floor_level = "1FL" }
+"2F床" = { beam_level = "2F梁", floor_level = "2FL" }
+"小屋" = { beam_level = "RFL" }
+
+# 階。下の層と上の層の間。低い順に書く。
+# wind_area は見付面積。auto は外側の面の形から求める。{ x = 17.6, y = 17.6 } のように m² で入力もできる
+[storeys]
+1F = { lower_layer = "1F床", upper_layer = "2F床", wind_area = "auto" }
+2F = { lower_layer = "2F床", upper_layer = "小屋", wind_area = "auto" }
+
+# 南東の角を、X4・Y1 と X5・Y2 を結ぶ斜めの外壁で落としている。X方向 1820 mm に対して Y方向 910 mm の傾き
+[members]
+# 1階の柱
+C1 = { role = "柱", from = ["X1", "Y1", "1F土台"], to = ["X1", "Y1", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C2 = { role = "柱", from = ["X2", "Y1", "1F土台"], to = ["X2", "Y1", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C3 = { role = "柱", from = ["X3", "Y1", "1F土台"], to = ["X3", "Y1", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C4 = { role = "柱", from = ["X4", "Y1", "1F土台"], to = ["X4", "Y1", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C5 = { role = "柱", from = { at = ["X4", "Y1", "1F土台"], offset = [910, 455, 0] }, to = { at = ["X4", "Y1", "2F梁"], offset = [910, 455, 0] }, section = "120x120", material = "すぎ無等級" }  # 斜めの壁の途中
+C6 = { role = "柱", from = ["X5", "Y2", "1F土台"], to = ["X5", "Y2", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C7 = { role = "柱", from = ["X5", "Y3", "1F土台"], to = ["X5", "Y3", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C8 = { role = "柱", from = ["X5", "Y4", "1F土台"], to = ["X5", "Y4", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C9 = { role = "柱", from = ["X4", "Y4", "1F土台"], to = ["X4", "Y4", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C10 = { role = "柱", from = ["X3", "Y4", "1F土台"], to = ["X3", "Y4", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C11 = { role = "柱", from = ["X2", "Y4", "1F土台"], to = ["X2", "Y4", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C12 = { role = "柱", from = ["X1", "Y4", "1F土台"], to = ["X1", "Y4", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C13 = { role = "柱", from = ["X1", "Y3", "1F土台"], to = ["X1", "Y3", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C14 = { role = "柱", from = ["X1", "Y2", "1F土台"], to = ["X1", "Y2", "2F梁"], section = "120x120", material = "すぎ無等級" }
+C15 = { role = "柱", from = ["X3", "Y3", "1F土台"], to = ["X3", "Y3", "2F梁"], section = "120x120", material = "すぎ無等級" }
+# 2階の柱
+C21 = { role = "柱", from = ["X1", "Y1", "2F梁"], to = ["X1", "Y1", "RFL"], section = "120x120", material = "すぎ無等級" }
+C22 = { role = "柱", from = ["X2", "Y1", "2F梁"], to = ["X2", "Y1", "RFL"], section = "120x120", material = "すぎ無等級" }
+C23 = { role = "柱", from = ["X3", "Y1", "2F梁"], to = ["X3", "Y1", "RFL"], section = "120x120", material = "すぎ無等級" }
+C24 = { role = "柱", from = ["X4", "Y1", "2F梁"], to = ["X4", "Y1", "RFL"], section = "120x120", material = "すぎ無等級" }
+C25 = { role = "柱", from = { at = ["X4", "Y1", "2F梁"], offset = [910, 455, 0] }, to = { at = ["X4", "Y1", "RFL"], offset = [910, 455, 0] }, section = "120x120", material = "すぎ無等級" }  # 斜めの壁の途中
+C26 = { role = "柱", from = ["X5", "Y2", "2F梁"], to = ["X5", "Y2", "RFL"], section = "120x120", material = "すぎ無等級" }
+C27 = { role = "柱", from = ["X5", "Y3", "2F梁"], to = ["X5", "Y3", "RFL"], section = "120x120", material = "すぎ無等級" }
+C28 = { role = "柱", from = ["X5", "Y4", "2F梁"], to = ["X5", "Y4", "RFL"], section = "120x120", material = "すぎ無等級" }
+C29 = { role = "柱", from = ["X4", "Y4", "2F梁"], to = ["X4", "Y4", "RFL"], section = "120x120", material = "すぎ無等級" }
+C30 = { role = "柱", from = ["X3", "Y4", "2F梁"], to = ["X3", "Y4", "RFL"], section = "120x120", material = "すぎ無等級" }
+C31 = { role = "柱", from = ["X2", "Y4", "2F梁"], to = ["X2", "Y4", "RFL"], section = "120x120", material = "すぎ無等級" }
+C32 = { role = "柱", from = ["X1", "Y4", "2F梁"], to = ["X1", "Y4", "RFL"], section = "120x120", material = "すぎ無等級" }
+C33 = { role = "柱", from = ["X1", "Y3", "2F梁"], to = ["X1", "Y3", "RFL"], section = "120x120", material = "すぎ無等級" }
+C34 = { role = "柱", from = ["X1", "Y2", "2F梁"], to = ["X1", "Y2", "RFL"], section = "120x120", material = "すぎ無等級" }
+C35 = { role = "柱", from = ["X3", "Y3", "2F梁"], to = ["X3", "Y3", "RFL"], section = "120x120", material = "すぎ無等級" }
+# 1F土台 の横架材
+D1 = { role = "土台", from = { at = ["X1", "Y1", "1F土台"], offset = [-60, 0, 0] }, to = ["X4", "Y1", "1F土台"], alignment = "top", section = "120x120" }
+D2 = { role = "土台", from = { at = ["X4", "Y1", "1F土台"], offset = [-120, -60, 0] }, to = { at = ["X5", "Y2", "1F土台"], offset = [60, 30, 0] }, alignment = "top", section = "120x120" }
+D3 = { role = "土台", from = ["X5", "Y2", "1F土台"], to = ["X5", "Y4", "1F土台"], alignment = "top", section = "120x120" }
+D4 = { role = "土台", from = { at = ["X1", "Y4", "1F土台"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y4", "1F土台"], offset = [60, 0, 0] }, alignment = "top", section = "120x120" }
+D5 = { role = "土台", from = ["X1", "Y1", "1F土台"], to = ["X1", "Y4", "1F土台"], alignment = "top", section = "120x120" }
+D6 = { role = "土台", from = ["X3", "Y1", "1F土台"], to = ["X3", "Y4", "1F土台"], alignment = "top", section = "120x120" }
+D7 = { role = "土台", from = ["X1", "Y3", "1F土台"], to = ["X3", "Y3", "1F土台"], alignment = "top", section = "120x120" }
+D8 = { role = "土台", from = ["X3", "Y3", "1F土台"], to = ["X5", "Y3", "1F土台"], alignment = "top", section = "120x120" }
+# 2F梁 の横架材
+G1 = { role = "胴差", from = { at = ["X1", "Y1", "2F梁"], offset = [-60, 0, 0] }, to = ["X4", "Y1", "2F梁"], alignment = "top", section = "120x240" }
+G2 = { role = "胴差", from = { at = ["X4", "Y1", "2F梁"], offset = [-120, -60, 0] }, to = { at = ["X5", "Y2", "2F梁"], offset = [60, 30, 0] }, alignment = "top", section = "120x240" }
+G3 = { role = "胴差", from = ["X5", "Y2", "2F梁"], to = ["X5", "Y4", "2F梁"], alignment = "top", section = "120x240" }
+G4 = { role = "胴差", from = { at = ["X1", "Y4", "2F梁"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y4", "2F梁"], offset = [60, 0, 0] }, alignment = "top", section = "120x240" }
+G5 = { role = "胴差", from = ["X1", "Y1", "2F梁"], to = ["X1", "Y4", "2F梁"], alignment = "top", section = "120x240" }
+G6 = { role = "床大梁", from = ["X3", "Y1", "2F梁"], to = ["X3", "Y4", "2F梁"], alignment = "top", section = "120x240" }
+G7 = { role = "床大梁", from = ["X1", "Y3", "2F梁"], to = ["X3", "Y3", "2F梁"], alignment = "top", section = "120x240" }
+G8 = { role = "床大梁", from = ["X3", "Y3", "2F梁"], to = ["X5", "Y3", "2F梁"], alignment = "top", section = "120x240" }
+# RFL の横架材
+R1 = { role = "軒桁", from = { at = ["X1", "Y1", "RFL"], offset = [-60, 0, 0] }, to = ["X4", "Y1", "RFL"], alignment = "top", section = "120x180" }
+R2 = { role = "軒桁", from = { at = ["X4", "Y1", "RFL"], offset = [-120, -60, 0] }, to = { at = ["X5", "Y2", "RFL"], offset = [60, 30, 0] }, alignment = "top", section = "120x180" }
+R3 = { role = "小屋梁", from = ["X5", "Y2", "RFL"], to = ["X5", "Y4", "RFL"], alignment = "top", section = "120x180" }
+R4 = { role = "軒桁", from = { at = ["X1", "Y4", "RFL"], offset = [-60, 0, 0] }, to = { at = ["X5", "Y4", "RFL"], offset = [60, 0, 0] }, alignment = "top", section = "120x180" }
+R5 = { role = "小屋梁", from = ["X1", "Y1", "RFL"], to = ["X1", "Y4", "RFL"], alignment = "top", section = "120x180" }
+R6 = { role = "小屋梁", from = ["X3", "Y1", "RFL"], to = ["X3", "Y4", "RFL"], alignment = "top", section = "120x210" }
+R7 = { role = "小屋梁", from = ["X1", "Y3", "RFL"], to = ["X3", "Y3", "RFL"], alignment = "top", section = "120x210" }
+R8 = { role = "小屋梁", from = ["X3", "Y3", "RFL"], to = ["X5", "Y3", "RFL"], alignment = "top", section = "120x210" }
+
+# 耐力壁。斜めの壁も、両端の位置で書く。面材を張る側は、X か Y のどちらの軸の向きで書いてもよい
+[walls]
+W1 = { spec = "A", from = ["X1", "Y1"], to = ["X2", "Y1"], bottom = "1F土台", top = "2F梁", side = "-Y" }
+W2 = { spec = "A", from = ["X3", "Y1"], to = ["X4", "Y1"], bottom = "1F土台", top = "2F梁", side = "-Y" }
+W3 = { spec = "A", from = ["X4", "Y1"], to = { at = ["X4", "Y1"], offset = [910, 455] }, bottom = "1F土台", top = "2F梁", side = "-Y" }  # 斜めの壁
+W4 = { spec = "A", from = ["X5", "Y3"], to = ["X5", "Y4"], bottom = "1F土台", top = "2F梁", side = "+X" }
+W5 = { spec = "A", from = ["X4", "Y4"], to = ["X5", "Y4"], bottom = "1F土台", top = "2F梁", side = "+Y" }
+W6 = { spec = "A", from = ["X1", "Y4"], to = ["X2", "Y4"], bottom = "1F土台", top = "2F梁", side = "+Y" }
+W7 = { spec = "A", from = ["X1", "Y3"], to = ["X1", "Y4"], bottom = "1F土台", top = "2F梁", side = "-X" }
+W8 = { spec = "A", from = ["X1", "Y1"], to = ["X1", "Y2"], bottom = "1F土台", top = "2F梁", side = "-X" }
+W9 = { spec = "A", from = ["X5", "Y2"], to = ["X5", "Y3"], bottom = "1F土台", top = "2F梁", side = "+X" }
+W10 = { spec = "B", from = ["X4", "Y1"], to = { at = ["X4", "Y1"], offset = [910, 455] }, bottom = "1F土台", top = "2F梁", foot = "to" }  # 同じ所の筋かい
+W21 = { spec = "A", from = ["X1", "Y1"], to = ["X2", "Y1"], bottom = "2F梁", top = "RFL", side = "-Y" }
+W22 = { spec = "A", from = ["X3", "Y1"], to = ["X4", "Y1"], bottom = "2F梁", top = "RFL", side = "-Y" }
+W23 = { spec = "A", from = ["X4", "Y1"], to = { at = ["X4", "Y1"], offset = [910, 455] }, bottom = "2F梁", top = "RFL", side = "-Y" }  # 斜めの壁
+W24 = { spec = "A", from = ["X5", "Y3"], to = ["X5", "Y4"], bottom = "2F梁", top = "RFL", side = "+X" }
+W25 = { spec = "A", from = ["X4", "Y4"], to = ["X5", "Y4"], bottom = "2F梁", top = "RFL", side = "+Y" }
+W26 = { spec = "A", from = ["X1", "Y4"], to = ["X2", "Y4"], bottom = "2F梁", top = "RFL", side = "+Y" }
+W27 = { spec = "A", from = ["X1", "Y3"], to = ["X1", "Y4"], bottom = "2F梁", top = "RFL", side = "-X" }
+W28 = { spec = "A", from = ["X1", "Y1"], to = ["X1", "Y2"], bottom = "2F梁", top = "RFL", side = "-X" }
+
+# 面。床も外壁も、斜めの辺をそのまま書く
+[surfaces]
+F1 = { role = "床", dead_load = "合板24", outline = [["X1", "Y1", "1F土台"], ["X4", "Y1", "1F土台"], ["X5", "Y2", "1F土台"], ["X5", "Y4", "1F土台"], ["X1", "Y4", "1F土台"]] }
+F2 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X4", "Y1", "2F梁"], ["X5", "Y2", "2F梁"], ["X5", "Y4", "2F梁"], ["X1", "Y4", "2F梁"]] }
+RF = { role = "床", dead_load = "天井断熱", outline = [["X1", "Y1", "RFL"], ["X4", "Y1", "RFL"], ["X5", "Y2", "RFL"], ["X5", "Y4", "RFL"], ["X1", "Y4", "RFL"]] }  # 小屋梁面
+A1 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X1", "Y1", "1F土台"], ["X4", "Y1", "1F土台"], ["X4", "Y1", "2F梁"], ["X1", "Y1", "2F梁"]] }
+A2 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X4", "Y1", "1F土台"], ["X5", "Y2", "1F土台"], ["X5", "Y2", "2F梁"], ["X4", "Y1", "2F梁"]] }
+A3 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X5", "Y2", "1F土台"], ["X5", "Y4", "1F土台"], ["X5", "Y4", "2F梁"], ["X5", "Y2", "2F梁"]] }
+A4 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X5", "Y4", "1F土台"], ["X1", "Y4", "1F土台"], ["X1", "Y4", "2F梁"], ["X5", "Y4", "2F梁"]] }
+A5 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X1", "Y4", "1F土台"], ["X1", "Y1", "1F土台"], ["X1", "Y1", "2F梁"], ["X1", "Y4", "2F梁"]] }
+B1 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X1", "Y1", "2F梁"], ["X4", "Y1", "2F梁"], ["X4", "Y1", "RFL"], ["X1", "Y1", "RFL"]] }
+B2 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X4", "Y1", "2F梁"], ["X5", "Y2", "2F梁"], ["X5", "Y2", "RFL"], ["X4", "Y1", "RFL"]] }
+B3 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X5", "Y2", "2F梁"], ["X5", "Y4", "2F梁"], ["X5", "Y4", "RFL"], ["X5", "Y2", "RFL"]] }
+B4 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X5", "Y4", "2F梁"], ["X1", "Y4", "2F梁"], ["X1", "Y4", "RFL"], ["X5", "Y4", "RFL"]] }
+B5 = { role = "外壁", dead_load = "外壁", thickness = 103, outline = [["X1", "Y4", "2F梁"], ["X1", "Y1", "2F梁"], ["X1", "Y1", "RFL"], ["X1", "Y4", "RFL"]] }
+R1 = { role = "屋根", dead_load = "屋根", thickness = 130, outline = [["X1", "Y1", "RFL"], ["X4", "Y1", "RFL"], ["X5", "Y2", "RFL"], ["X5", "Y4", "RFL"], ["X1", "Y4", "RFL"]] }  # 陸屋根

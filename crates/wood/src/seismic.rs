@@ -3,7 +3,7 @@
 //! 集計の仕方は2つ。実荷重を拾うときは、面ごとに選んだ固定荷重と積載に面の面積を掛け、途中の値を丸めない。
 //! 長方形と仮定するときは、床面積だけを使い、表計算ツールと同じ段で切り上げる。
 
-use crate::floor_area::{FloorArea, meters};
+use crate::floor_area::{FloorArea, part_formula};
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
 use bd_model::envelope::{Enclosure, FaceRole, FloorUse};
 use bd_model::seismic::{ActualLoads, Aggregation, INNER_WALL_HEIGHT, LiveLoad, RectangleWeights, Weights};
@@ -625,14 +625,9 @@ fn calculate(
     (steps, required)
 }
 
-/// 床面積を長方形に分けて求める式
+/// 床面積を長方形・台形・三角形に分けて求める式
 fn area_text(a: &FloorArea) -> String {
-    let mut parts: Vec<String> = (a.parts.iter())
-        .map(|r| {
-            let [x, y] = r.size().map(meters);
-            format!("{x}×{y}")
-        })
-        .collect();
+    let mut parts: Vec<String> = a.parts.iter().map(part_formula).collect();
     if a.has_rest() {
         parts.push(format!("({:.4})", a.rest.0));
     }
@@ -869,7 +864,7 @@ mod tests {
         let point = bd_model::Point::new;
         let area = FloorArea {
             area: SquareMeter(1.8323),
-            parts: vec![bd_model::Rectangle { low: point(0.0, 0.0), high: point(1000.0, 1820.25) }],
+            parts: vec![bd_model::Rectangle { low: point(0.0, 0.0), high: point(1000.0, 1820.25) }.into()],
             rest: SquareMeter(0.0121),
             boundary: Vec::new(),
             voids: Vec::new(),

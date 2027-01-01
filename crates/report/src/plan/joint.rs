@@ -326,17 +326,12 @@ impl<'a> Items<'a> {
         let (left, top) = corner;
         let at = |p: Point| (left + (p.x.0 - x0) * k, top + (y1 - p.y.0) * k);
         // 壁の記号は、存在壁量の図と同じ側に描く
-        let side = |direction: Direction, (x, y): At| {
-            let (v, start, length) =
-                if direction == Direction::Y { (x, left, *width) } else { (y, top, *height) };
-            let (low, edge) = (v < start + length / 2.0, v < start + 0.1 || v > start + length - 0.1);
-            if low == edge { -1.0 } else { 1.0 }
-        };
         let walls: Vec<(&Wall, [At; 2], f64)> = b
             .storey_walls(storey)
             .map(|wall| {
                 let ends = [at(wall.from), at(wall.to)];
-                (wall, ends, side(wall.direction, ends[0]))
+                let side = label_side(wall.bearing, anchor(wall.bearing, ends), corner, [*width, *height]);
+                (wall, ends, side)
             })
             .collect();
         let posts: Vec<Rect> = b
@@ -387,7 +382,9 @@ impl<'a> Items<'a> {
             Request {
                 size: [long, LABEL],
                 middle: m.middle,
-                up: false,
+                long,
+                along: (1.0, 0.0),
+                normal: (0.0, 1.0),
                 span: 2.0 * long + self.widest + ROOM,
                 // 平面の上と下の端では外側、ほかでは柱の上に書く
                 away: if m.middle.1 > plan.0[3] - 0.1 { 1.0 } else { -1.0 },

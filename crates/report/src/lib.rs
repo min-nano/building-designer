@@ -433,7 +433,7 @@ fn side_areas(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
     for i in 0..b.storeys.len() {
         let [figure, table] = plan::side_area_plan(b, w, i, scale);
         let note = if i == 0 {
-            "壁の配置(四分割法)の検討に使う面積です。黒い一点鎖線が屋内の範囲の端から 1/4 の線で、緑色がX方向の壁を、青色がY方向の壁を確かめる側端部分です。隅では重なります。同じ色の線は、面積を求める長方形の境です。端に一番近い通りの名前で「X1側」のように呼びます。\n\n"
+            "壁の配置(四分割法)の検討に使う面積です。黒い一点鎖線が屋内の範囲の端から 1/4 の線で、緑色がX方向の壁を、青色がY方向の壁を確かめる側端部分です。隅では重なります。同じ色の線は、面積を求めるときに分けた形の境です。端に一番近い通りの名前で「X1側」のように呼びます。\n\n"
         } else {
             ""
         };
@@ -461,7 +461,7 @@ fn required_table(s: &mut String, w: &WallQuantity) {
         }
     };
     let source = format!("{}(階全体)、第四(側端部分)", bd_wood::LW.title);
-    let rows = [("Af", "符号の長方形の面積の合計。階全体では Afi"), ("Lwi", usual), ("必要壁量", "Lwi·Af")];
+    let rows = [("Af", "符号の所の面積の合計。階全体では Afi"), ("Lwi", usual), ("必要壁量", "Lwi·Af")];
     formula_table(s, &rows.map(|(name, formula)| [math(name), math(formula), source.clone()]));
 }
 
@@ -738,6 +738,10 @@ fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt
     if w.sources.contains(&bd_wood::COMBINATION) {
         notes.push(format!("重ねたときの倍率: {}", bd_wood::COMBINATION.title));
     }
+    if w.sources.contains(&bd_wood::SLANTED) {
+        notes.push(format!("斜めの壁に掛ける cos²θ: {}", bd_wood::SLANTED.title));
+        notes.push(format!("斜めの壁: {}", bd_wood::SLANTED.unverified));
+    }
     let used = w.specs.iter().map(|x| (x.source, x.symbol.as_str()));
     notes.extend(
         unverified(used).into_iter().map(|(note, symbols)| format!("{}: {note}", symbols.join("、"))),
@@ -847,6 +851,25 @@ mod tests {
         let b = bd_model::parse(files, bd_walls::TYPES).unwrap();
         let w = bd_wood::wall_quantity(&b).unwrap();
         source(&b, &w, plan::scale(&b, &w).unwrap(), Meta { input_hash: "0123456789abcdef0123" })
+    }
+
+    #[test]
+    fn prints_slanted_walls_and_floors() {
+        let mut f = Files::new();
+        f.insert("project.toml".into(), include_str!("../../../examples/sample-slanted/project.toml").into());
+        let t = body(&f);
+        // 台形の床、cos²θ を掛けた式、向きごとのN値、根拠
+        for part in [
+            "(5.460 + 7.280) × 0.910 ÷ 2",
+            "4.50 × 101.7 × 0.8000",
+            "4.50 × 101.7 × 0.2000",
+            "斜め26.6°",
+            "建築基準整備促進事業",
+        ] {
+            assert!(t.contains(part), "{part}");
+        }
+        assert!(!body(&sample()).contains("斜め26.6°"));
+        assert!(pdf(&f).unwrap().starts_with(b"%PDF"));
     }
 
     /// 表で見える文字を、書いた順に空白でつなぐ。色と、位置をそろえるための見えない文字は除く

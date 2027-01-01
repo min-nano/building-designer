@@ -2,11 +2,12 @@
 //!
 //! 倍率は、存在壁量で使う上限(7)をかける前の、実際の和を使う。上限をかけると引抜き力を小さく見積もる。
 
-use crate::{Stop, TOLERANCE, WallRow, is_round, line_label};
+use crate::{Stop, TOLERANCE, WallRow, direction_name, is_round, line_label};
 use bd_model::shape::placement;
 use bd_model::wall::{Brace, BraceClass};
 use bd_model::{
-    Alignment, BraceFoot, Building, Direction, Member, MemberRole, Point, Region, Source, Wall, on_segment,
+    Alignment, Area, Bearing, BraceFoot, Building, Direction, Member, MemberRole, Point, Region, Source,
+    Wall, on_segment,
 };
 use serde::Serialize;
 use std::fmt::Write;
@@ -38,6 +39,9 @@ const STANDARD_HEIGHT: f64 = 2_700.0;
 /// 出隅かどうか、上に2階があるか、外壁に面するかを調べる点の、柱の芯からの距離 mm(X方向とY方向)。
 /// 外皮の面を柱の芯からずらして書いても、同じ結果になるように離す。半間より狭い
 const PROBE: f64 = 300.0;
+
+/// 出隅とみなす外壁の角の、内側の角度の上限。度。斜めの外壁があるときに使う。作図のずれで、まっすぐな壁を角とみなさない幅を除く
+const CORNER: f64 = 177.0;
 
 /// N値 1 に当たる引張力 kN(1.96 kN/m × 2.7 m)
 const KN_PER_N: f64 = 1.96 * 2.7;
@@ -106,8 +110,9 @@ pub enum End {
 /// 柱の片側に取り付く耐力壁
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Side {
-    /// 倍率の和。上限をかけず、階高による低減はかけた値
+    /// 倍率の和。上限をかけず、階高による低減はかけた値。検討する向きに対して斜めの壁は、なす角の余弦を掛けた値
     pub multiplier: f64,
+    /// 検討する向きに平行な筋かい
     pub brace: Option<(BraceClass, End)>,
     pub walls: Vec<String>,
 }
@@ -141,7 +146,9 @@ impl Term {
 /// 1方向のN値
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Check {
-    pub direction: Direction,
+    /// 検討する向き。柱に付く耐力壁の向きごとに求める
+    #[serde(rename = "direction")]
+    pub bearing: Bearing,
     pub term: Term,
     /// 受ける2階の柱の項(A2)。2本以上あれば、すべてを足す
     pub upper: Vec<Term>,
@@ -229,17 +236,34 @@ impl Post<'_> {
     }
 }
 
-/// 柱のまわりの4か所(左下、右下、左上、右上)が範囲に入るか
-pub(crate) fn around(region: &Region, p: Point) -> [bool; 4] {
-    [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
-        .map(|(x, y)| region.contains_point(p.x.0 + x * PROBE, p.y.0 + y * PROBE))
+/// 柱のまわりが範囲に入るかを調べる位置。左下、右下、左上、右上の4か所で、斜めの縁が近くにあれば、まわりを1周する72か所
+pub(crate) fn probes(regions: &[&Region], p: Point) -> Vec<Point> {
+    let to = |x: f64, y: f64| Point::new(p.x.0 + x * PROBE, p.y.0 + y * PROBE);
+    if regions.iter().any(|r| r.is_slanted_near(p, PROBE * std::f64::consts::SQRT_2)) {
+        let turn = |i: i32| (f64::from(i) * 5.0 + 2.5).to_radians();
+        return (0..72).map(turn).map(|t| to(t.cos(), t.sin())).collect();
+    }
+    [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(x, y)| to(x, y)).to_vec()
 }
 
-/// 1か所だけが屋内か、角どうしが触れるように向かい合う2か所だけが屋内なら出隅
+/// [`probes`] の位置が範囲に入るか
+pub(crate) fn around(region: &Region, p: Point) -> Vec<bool> {
+    probes(&[region], p).into_iter().map(|q| region.contains_point(q.x.0, q.y.0)).collect()
+}
+
+/// 1か所だけが屋内か、角どうしが触れるように向かい合う2か所だけが屋内なら出隅。
+/// 斜めの縁が近くにあれば、近くの外壁の角がどれも外へ突き出しているなら出隅
 fn is_corner(region: &Region, p: Point) -> bool {
-    let inside = around(region, p);
-    let count = inside.iter().filter(|v| **v).count();
-    count == 1 || inside == [true, false, false, true] || inside == [false, true, true, false]
+    if let [a, b, c, d] = around(region, p)[..] {
+        let inside = [a, b, c, d];
+        let count = inside.iter().filter(|v| **v).count();
+        return count == 1 || inside == [true, false, false, true] || inside == [false, true, true, false];
+    }
+    let near = |q: &Point| (q.x.0 - p.x.0).abs() < PROBE && (q.y.0 - p.y.0).abs() < PROBE;
+    let corners = Area::of([region], |[inside]| inside).corners();
+    let mut here =
+        corners.iter().filter(|(q, angle)| near(q) && (angle - 180.0).abs() > 180.0 - CORNER).peekable();
+    here.peek().is_some() && here.all(|(_, angle)| *angle < 180.0)
 }
 
 /// 層の横架材と、その天端の高さ mm
@@ -371,36 +395,72 @@ fn hold_down(has_storey_above: bool, is_corner: bool) -> f64 {
 }
 
 /// 壁に沿う位置と、直交する位置
-fn split(direction: Direction, p: Point) -> (f64, f64) {
-    match direction {
-        Direction::X => (p.x.0, p.y.0),
-        Direction::Y => (p.y.0, p.x.0),
-    }
+fn split(bearing: Bearing, p: Point) -> (f64, f64) {
+    let [along, across] = bearing.split(p);
+    (along, across)
 }
 
-fn term(b: &Building, walls: &[(&Wall, &WallRow)], post: &Post, direction: Direction) -> Term {
-    let (along, across) = split(direction, post.position);
+/// 線の上にあるとみなす離れ。斜めの線の向きは座標から求めるので、外皮の交点と同じだけ端数が増える
+fn near(b: &Building, bearing: Bearing) -> f64 {
+    if bearing.axis().is_some() { b.eps } else { b.gap() }
+}
+
+/// 壁が、線の上の位置 `p` のどちら側に付くか。壁に沿う座標の小さい側と大きい側
+fn beside(b: &Building, w: &Wall, p: Point) -> [bool; 2] {
+    let (along, across) = split(w.bearing, p);
+    let ([start, end], line) = w.span();
+    if (line - across).abs() > near(b, w.bearing) {
+        return [false; 2];
+    }
+    // 途中の柱では、同じ壁が両側に付く
+    [start < along - b.eps && along < end + b.eps, start < along + b.eps && along < end - b.eps]
+}
+
+/// 柱に付く壁の向き。X、Y、斜めの順
+fn bearings(b: &Building, walls: &[(&Wall, &WallRow)], post: &Post) -> Vec<Bearing> {
+    let mut out: Vec<Bearing> = vec![Direction::X.into(), Direction::Y.into()];
+    let here = walls.iter().filter(|(w, _)| beside(b, w, post.position).contains(&true));
+    for (w, _) in here.clone() {
+        if !out.iter().any(|o| o.is_parallel(w.bearing)) {
+            out.push(w.bearing);
+        }
+    }
+    out.retain(|o| here.clone().any(|(w, _)| w.bearing.is_parallel(*o)));
+    out
+}
+
+/// `bearing` の向きに力を受けるときの項。斜めに付く壁の引抜き力は、なす角の余弦を掛けて加える
+fn term(b: &Building, walls: &[(&Wall, &WallRow)], post: &Post, bearing: Bearing) -> Term {
     let mut sides = [Side::default(), Side::default()];
     let mut height: Option<f64> = None;
-    for (w, row) in walls.iter().filter(|(w, _)| w.direction == direction) {
-        let ([start, end], line) = w.span();
-        if (line - across).abs() > b.eps {
+    let mut slanted = 0.0;
+    for (w, row) in walls {
+        let share = bearing.cos(w.bearing);
+        let mut is_beside = beside(b, w, post.position);
+        if share == 0.0 || is_beside == [false; 2] {
             continue;
         }
-        // 途中の柱では、同じ壁が両側に付く
-        let is_beside =
-            [start < along - b.eps && along < end + b.eps, start < along + b.eps && along < end - b.eps];
+        let ([ax, ay], [bx, by]) = (bearing.vector(), w.bearing.vector());
+        if ax * bx + ay * by < 0.0 {
+            is_beside.reverse();
+        }
+        let brace = b.wall_spec(&w.spec).and_then(|s| s.element.brace());
+        let brace = brace.map(|x| (x.class, brace_end(x, w, post.position, b.eps)));
         for (side, _) in sides.iter_mut().zip(is_beside).filter(|(_, is)| *is) {
-            side.multiplier += row.multiplier;
+            side.multiplier += row.multiplier * share;
             side.walls.push(w.id.clone());
-            let brace = b.wall_spec(&w.spec).and_then(|s| s.element.brace());
-            side.brace = brace.map(|x| (x.class, brace_end(x, w, post.position, b.eps))).or(side.brace);
+            if share == 1.0 {
+                side.brace = brace.or(side.brace);
+            } else {
+                // 補正値の表は、一直線に並ぶ筋かいのもの。斜めに付く筋かいは、押さえに働く負の値を見込まない
+                slanted += correction(brace, None).max(0.0) * share;
+            }
             // 段差のある所で両側の高さが違えば、高い方による
             let h = placement(b, w).storey_height;
             height = Some(height.map_or(h, |v| v.max(h)));
         }
     }
-    let correction = correction(sides[0].brace, sides[1].brace);
+    let correction = correction(sides[0].brace, sides[1].brace) + slanted;
     // 負の値で押さえの効果を増やさない
     let a = ((sides[0].multiplier - sides[1].multiplier).abs() + correction).max(0.0);
     let height_ratio = height.filter(|h| *h > TALL + b.eps).map_or(1.0, |h| h / STANDARD_HEIGHT);
@@ -461,15 +521,15 @@ fn correction(left: Option<(BraceClass, End)>, right: Option<(BraceClass, End)>)
     }
 }
 
-/// 2階の柱 `upper` を載せる、`direction` の向きの梁をたどって最初に着く、両側の1階の柱の番号。
+/// 2階の柱 `upper` を載せる、`bearing` の向きの梁をたどって最初に着く、両側の1階の柱の番号。
 /// 天端の高さが違う梁は、つながっていないとみなす
-fn supports(b: &Building, posts: &[Post], upper: &Post, direction: Direction) -> [Option<usize>; 2] {
-    let (along, across) = split(direction, upper.position);
-    let eps = b.eps;
+fn supports(b: &Building, posts: &[Post], upper: &Post, bearing: Bearing) -> [Option<usize>; 2] {
+    let (along, across) = split(bearing, upper.position);
+    let eps = near(b, bearing);
     // 梁の両端の位置と、下端と天端の高さ
     let on_line: Vec<([f64; 2], [f64; 2])> = beams(b, b.storeys[0].upper_layer)
         .filter_map(|(m, top)| {
-            let ((a, p), (b, q)) = (split(direction, m.from.at), split(direction, m.to.at));
+            let ((a, p), (b, q)) = (split(bearing, m.from.at), split(bearing, m.to.at));
             let is_on = (p - across).abs() <= eps && (q - across).abs() <= eps;
             is_on.then_some(([a.min(b), a.max(b)], [top - m.size()[1].0, top]))
         })
@@ -497,13 +557,28 @@ fn supports(b: &Building, posts: &[Post], upper: &Post, direction: Direction) ->
     }
     // たどる梁の下端まで届く柱だけが、梁を支える
     let on_line = posts.iter().enumerate().filter_map(|(i, p)| {
-        let (s, t) = split(direction, p.position);
+        let (s, t) = split(bearing, p.position);
         let mut here = level.iter().filter(|([a, b], _)| *a < s + eps && *b > s - eps);
-        let is_under = (t - across).abs() <= b.eps
+        let is_under = (t - across).abs() <= eps
             && here.any(|(_, [bottom, _])| p.risen.is_some_and(|top| top > bottom - b.eps));
         is_under.then_some((i, s))
     });
     nearest(on_line.filter(|(_, s)| reach[0] - b.eps < *s && *s < reach[1] + b.eps), along)
+}
+
+/// 位置 `p` を通る、2階の床の高さの梁の向き。X方向と Y方向は、梁がなくても入れる
+fn bearings_of_beams(b: &Building, p: Point) -> Vec<Bearing> {
+    let mut out: Vec<Bearing> = [Direction::X, Direction::Y].map(Bearing::from).into();
+    for (m, _) in beams(b, b.storeys[0].upper_layer) {
+        let (from, to) = (m.from.at, m.to.at);
+        if on_segment(p, from, to, b.eps)
+            && let Some(bearing) = Bearing::between(from, to, b.eps)
+            && !out.iter().any(|o| o.is_parallel(bearing))
+        {
+            out.push(bearing);
+        }
+    }
+    out
 }
 
 /// 線の上の位置 `along` の両側で、それぞれ一番近い柱の番号
@@ -519,13 +594,13 @@ fn suspects(
     b: &Building,
     posts: &[Post],
     upper: &Post,
-    direction: Direction,
+    bearing: Bearing,
 ) -> (Option<usize>, [Option<usize>; 2]) {
-    let (along, across) = split(direction, upper.position);
+    let (along, across) = split(bearing, upper.position);
     let on_line = posts.iter().enumerate().filter_map(|(i, p)| {
-        let (s, t) = split(direction, p.position);
+        let (s, t) = split(bearing, p.position);
         let is_full = p.risen.is_some_and(|top| reaches(b, b.storeys[0].upper_layer, p.position, top));
-        ((t - across).abs() <= b.eps && is_full).then_some((i, s))
+        ((t - across).abs() <= near(b, bearing) && is_full).then_some((i, s))
     });
     let on_line: Vec<(usize, f64)> = on_line.collect();
     let under = on_line.iter().find(|(_, s)| (s - along).abs() <= b.eps).map(|(i, _)| *i);
@@ -549,8 +624,6 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>]) -> Joints {
     }
     let walls = [0, 1].map(|i| b.storey_walls(i).zip(&rows[i]).collect::<Vec<_>>());
     let posts = [0, 1].map(|i| posts(b, i));
-    const BOTH: [Direction; 2] = [Direction::X, Direction::Y];
-    let has_wall = |t: &Term| t.height.is_some();
     let mut undecided = Vec::new();
     let mut stop = |member: &str, message: String| {
         let item = format!("members.{member}");
@@ -562,40 +635,39 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>]) -> Joints {
     let mut upper: Vec<Option<ColumnJoint>> = Vec::new();
     for p in &posts[1] {
         let l = hold_down(false, p.is_corner);
-        let checks = BOTH.map(|d| (d, term(b, &walls[1], p, d))).into_iter().filter(|(_, t)| has_wall(t));
-        let checks = checks.map(|(direction, term)| {
+        let checks = bearings(b, &walls[1], p).into_iter().map(|bearing| {
+            let term = term(b, &walls[1], p, bearing);
             let n = term.value() - l;
-            Check { direction, term, upper: Vec::new(), l, n }
+            Check { bearing, term, upper: Vec::new(), l, n }
         });
         upper.push(joint(p, false, checks.collect()));
     }
 
     // 1階の柱ごとの、引抜き力を受ける2階の柱(方向と番号)
-    let mut loads: Vec<Vec<(Direction, usize)>> = vec![Vec::new(); posts[0].len()];
+    let mut loads: Vec<Vec<(Bearing, usize)>> = vec![Vec::new(); posts[0].len()];
     // 引抜き力の一部しかたどれず、接合部を決められない1階の柱
     let mut is_blocked = vec![false; posts[0].len()];
     for (u, (post, joint)) in posts[1].iter().zip(&upper).enumerate() {
         let Some(joint) = joint else { continue };
         if let Some(i) = posts[0].iter().position(|p| carries(b, p, post)) {
-            loads[i].extend(joint.checks.iter().map(|c| (c.direction, u)));
+            loads[i].extend(joint.checks.iter().map(|c| (c.bearing, u)));
             continue;
         }
         for c in joint.checks.iter().filter(|c| c.term.a > TOLERANCE) {
-            let found = supports(b, &posts[0], post, c.direction);
+            let found = supports(b, &posts[0], post, c.bearing);
             if let [Some(before), Some(after)] = found {
-                loads[before].push((c.direction, u));
-                loads[after].push((c.direction, u));
+                loads[before].push((c.bearing, u));
+                loads[after].push((c.bearing, u));
             } else {
                 // たどれない側でも、受けるかもしれない柱の結果は出さない
-                let (under, suspects) = suspects(b, &posts[0], post, c.direction);
+                let (under, suspects) = suspects(b, &posts[0], post, c.bearing);
                 let mut to = String::new();
                 let along = found.into_iter().zip(suspects).filter_map(|(found, near)| found.or(near));
-                // 直交する梁に載っていれば、その両側の柱も受けうる
-                let other = if c.direction == Direction::X { Direction::Y } else { Direction::X };
-                let mut near: Vec<usize> = along
-                    .chain(under)
-                    .chain(supports(b, &posts[0], post, other).into_iter().flatten())
-                    .collect();
+                // ほかの向きの梁に載っていれば、その両側の柱も受けうる
+                let others = bearings_of_beams(b, post.position);
+                let others = others.into_iter().filter(|o| !o.is_parallel(c.bearing));
+                let across = others.flat_map(|o| supports(b, &posts[0], post, o)).flatten();
+                let mut near: Vec<usize> = along.chain(under).chain(across).collect();
                 near.sort_unstable();
                 for i in near {
                     is_blocked[i] = true;
@@ -611,12 +683,9 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>]) -> Joints {
                 stop(
                     &post.members[0].id,
                     format!(
-                        "2階の柱 {} の真下に1階の柱がなく、{}の耐力壁に沿う同じ高さの梁をたどっても、両側の1階の柱に届きません。{to}、別に検討してください",
+                        "2階の柱 {} の真下に1階の柱がなく、{}方向の耐力壁に沿う同じ高さの梁をたどっても、両側の1階の柱に届きません。{to}、別に検討してください",
                         post.name(),
-                        match c.direction {
-                            Direction::X => "X方向",
-                            Direction::Y => "Y方向",
-                        }
+                        direction_name(c.bearing)
                     ),
                 );
             }
@@ -650,18 +719,29 @@ pub(crate) fn joints(b: &Building, rows: &[Vec<WallRow>]) -> Joints {
             continue;
         }
         let l = hold_down(has_storey_above, p.is_corner);
-        let check = |direction| {
-            let term = term(b, &walls[0], p, direction);
-            let from = loads.iter().filter(|(d, _)| *d == direction).filter_map(|(_, u)| upper[*u].as_ref());
-            let terms = from.flat_map(|j| &j.checks).filter(|c| c.direction == direction).map(|c| &c.term);
-            let upper: Vec<Term> = terms.cloned().collect();
-            if !has_wall(&term) && upper.is_empty() {
-                return None;
+        let mut directions = bearings(b, &walls[0], p);
+        for (load, _) in loads {
+            if !directions.iter().any(|d| d.is_parallel(*load)) {
+                directions.push(*load);
             }
+        }
+        // X、Y、斜めの順
+        directions.sort_by_key(|d| d.axis().map_or(2, |d| usize::from(d == Direction::Y)));
+        let check = |bearing: Bearing| {
+            let term = term(b, &walls[0], p, bearing);
+            // 2階の柱に斜めの壁が付くときは、この向きに働く分で求め直す
+            let mut from: Vec<usize> = Vec::new();
+            for (_, u) in loads.iter().filter(|(d, _)| d.cos(bearing) > 0.0) {
+                if !from.contains(u) {
+                    from.push(*u);
+                }
+            }
+            let upper: Vec<Term> =
+                from.iter().map(|u| self::term(b, &walls[1], &posts[1][*u], bearing)).collect();
             let n = term.value() + upper.iter().map(Term::value).sum::<f64>() - l;
-            Some(Check { direction, term, upper, l, n })
+            Check { bearing, term, upper, l, n }
         };
-        let checks = BOTH.into_iter().filter_map(check).collect();
+        let checks = directions.into_iter().map(check).collect();
         let mut found = joint(p, has_storey_above, checks);
         if let Some(found) = &mut found {
             // 1階の柱は、受ける2階の柱と同じかそれより強い接合部にする
@@ -747,6 +827,16 @@ fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>
         v.push(format!(
             "柱 {} は、断面が円です。接合方法は四角い柱のときと同じように選んでいます。丸い柱に、柱頭・柱脚の金物を留め付けられるかは確かめていません。",
             round.join("、")
+        ));
+    }
+    // 平行でない壁が1つの柱に付くか、斜めの壁が付く柱
+    let slanted = columns.iter().flatten().filter(|c| c.checks.iter().any(|x| x.bearing.axis().is_none()));
+    let mut slanted: Vec<String> = slanted.map(|c| named(&c.columns, &c.at)).collect();
+    slanted.dedup();
+    if !slanted.is_empty() {
+        v.push(format!(
+            "斜めの耐力壁が付く柱 {} は、付く壁の向きごとにN値を求め、いちばん大きい値を使っています。検討する向きに対して斜めの壁の倍率と筋かいの補正値(正のものだけ)には、なす角の余弦を掛けて加えています。また、外壁が斜めに折れる所の柱は、内側の角度が 180° より小さければ出隅とみなしています。国の資料に記載は見つからず、独自の解釈です。",
+            slanted.join("、")
         ));
     }
     let is_offset = |id: &String| {
@@ -873,5 +963,41 @@ mod tests {
         ] {
             assert_eq!(is_corner(&region, at), corner, "{at:?}");
         }
+    }
+
+    #[test]
+    fn a_bent_wall_has_corners() {
+        // 右上の角を 45° に落とした平面。柱は外皮の 100 mm 内側
+        let outline = [(0., 0.), (6000., 0.), (6000., 4000.), (4000., 6000.), (0., 6000.)]
+            .map(|(x, y): (f64, f64)| Point::new(x, y));
+        let region = Region::from_iter([outline.as_slice()]);
+        for (at, corner) in [
+            ((5900., 3950.), true),
+            ((3950., 5900.), true),
+            // 斜めの壁の途中と、離れた角
+            ((4900., 4900.), false),
+            ((100., 5900.), true),
+            ((3000., 5900.), false),
+        ] {
+            assert_eq!(is_corner(&region, Point::new(at.0, at.1)), corner, "{at:?}");
+        }
+        // 内側へ折れる角
+        let bent = [(0., 0.), (6000., 0.), (6000., 6000.), (3000., 3000.), (0., 3000.)]
+            .map(|(x, y): (f64, f64)| Point::new(x, y));
+        let region = Region::from_iter([bent.as_slice()]);
+        assert!(!is_corner(&region, Point::new(3000., 2900.)));
+        assert!(is_corner(&region, Point::new(5900., 5750.)));
+        // 角どうしが触れるように向かい合う2つの部分。それぞれの角は 90° と 63.4°
+        let square = [(0., 0.), (3000., 0.), (3000., 3000.), (0., 3000.)];
+        let other = [(3000., 3000.), (6000., 3000.), (6000., 6000.), (4500., 6000.)];
+        let parts = [square, other].map(|p| p.map(|(x, y): (f64, f64)| Point::new(x, y)));
+        let region = Region::from_iter(parts.iter().map(<[Point; 4]>::as_slice));
+        assert!(is_corner(&region, Point::new(3000., 3000.)));
+        let corners = Area::of([&region], |[inside]| inside).corners();
+        let touching = corners.iter().filter(|(p, _)| (p.x.0, p.y.0) == (3000., 3000.));
+        let mut angles: Vec<f64> = touching.map(|(_, angle)| *angle).collect();
+        angles.sort_by(f64::total_cmp);
+        assert!((angles[0] - 2f64.atan().to_degrees()).abs() < 1e-9 && (angles[1] - 90.0).abs() < 1e-9);
+        assert_eq!((angles.len(), corners.len()), (2, 8));
     }
 }
