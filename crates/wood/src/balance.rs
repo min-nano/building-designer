@@ -1,7 +1,7 @@
 //! 壁の配置の検討(四分割法)。階と方向ごとに、両端 1/4 の側端部分の壁量充足率と壁率比を求める。
 
 use crate::seismic::as_lower;
-use crate::{MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label};
+use crate::{FloorArea, MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label};
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::{Area, Building, Direction, GridLine, Half, Point, Rectangle, Region, Source};
 use serde::Serialize;
@@ -29,7 +29,7 @@ pub struct BalanceSide {
     /// 計算機の端数とみなす差 mm。[`Building::gap`]
     #[serde(skip)]
     gap: f64,
-    /// 床のある範囲を分けた長方形。平面図で上から、左から
+    /// 床のある範囲を分けた長方形。平面図で上から、左から。床面積に吹抜けを含めるときは、吹抜けの範囲も入る
     pub parts: Vec<Rectangle>,
     pub area: SquareMeter,
     /// 建物より低いので、何階建ての必要壁量を使うか。建物全体と同じ階数なら None
@@ -161,12 +161,12 @@ pub(crate) fn balances(
     whole: &[Step],
     segments: &[Vec<Segment>],
     lines: &[Vec<WallLine>],
+    areas: &[FloorArea],
 ) -> (Vec<Balance>, Vec<Step>) {
     let mut out = Vec::new();
     let count = b.storeys.len();
     for storey in 0..count {
-        let parts = b.enclosure.iter().flat_map(|e| &e.storeys[storey].floor_parts);
-        let corners: Vec<[Point; 4]> = parts.map(Rectangle::corners).collect();
+        let corners: Vec<[Point; 4]> = areas[storey].parts.iter().map(Rectangle::corners).collect();
         let floor: Region = corners.iter().map(<[Point; 4]>::as_slice).collect();
         let per_area = |s: &&Step| s.id == format!("lw-{}", storey + 1);
         let per_area = whole.iter().find(per_area).map_or(0.0, |s| s.value);
@@ -243,7 +243,7 @@ pub(crate) fn balances(
 }
 
 /// 検討の前提
-pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::FloorArea]) -> Vec<String> {
+pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[FloorArea]) -> Vec<String> {
     // 3階建てでは、2階までの側端部分と、1階だけの側端部分がある
     let is_three = b.storeys.len() > 2;
     let (upper, below) = if is_three { ("3階", "その階") } else { ("2階", "1階") };

@@ -69,7 +69,7 @@ fn draw(
         c.fill(&corners(r), side_floor(x.direction))?;
     }
     plane.guides(&mut c, b, &labels)?;
-    voids(&mut c, area, plane)?;
+    voids(&mut c, area, plane, &labels)?;
     for (d, [p, q]) in divisions(w, storey) {
         c.line(plane.at(p), plane.at(q), Pen(LineWidth::Medium, side_ink(d), Dash::Solid))?;
     }

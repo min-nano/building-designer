@@ -476,7 +476,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         }
     }
     let lines: Vec<Vec<WallLine>> = segments.iter().map(|s| wall_lines(s, b.eps)).collect();
-    let (balances, balance_steps) = balance::balances(b, &steps, &segments, &lines);
+    let (balances, balance_steps) = balance::balances(b, &steps, &segments, &lines, &floor_areas);
     if balances.iter().any(|x| x.checks.len() > 1) {
         used.push(UNCAPPED);
     }
@@ -968,7 +968,7 @@ fn assumptions(
     );
     let mut v: Vec<String> = [
         &checked,
-        "屋内の範囲は、surfaces に書いた外壁、屋根、屋外床の面で囲まれた所です。床面積は、役割が床の面のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
+        &format!("屋内の範囲は、surfaces に書いた外壁、屋根、屋外床の面で囲まれた所です。床面積は、役割が床の面のうち、屋内の部分の面積の合計{}です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。", if floor_area::includes_voids(b) { "に、吹抜けがあればその面積を足したもの" } else { "" }),
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",
         "積雪荷重は、地震時の重さに含めていません。",

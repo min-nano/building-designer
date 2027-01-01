@@ -323,6 +323,8 @@ fn wrong_wall_specs() {
 fn wrong_loads() {
     for (from, to, line, message) in [
         (r#"aggregation = "actual""#, r#"aggregation = "outline""#, "aggregation", "rectangle"),
+        ("void_area = \"include\"", "void_area = \"tool\"", "void_area", "\"include\""),
+        ("void_area = \"include\"", "void_area = true", "void_area", "\"exclude\""),
         ("roof_area_ratio = 1.3", "roof_area_ratio = 0.9", "roof_area_ratio", "範囲外"),
         ("\nopening_ratio = 0.09", "\nopening_ratio = 9", "opening_ratio", "範囲外"),
         // N/m² で書いた間違い

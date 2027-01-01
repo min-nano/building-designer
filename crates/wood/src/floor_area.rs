@@ -1,5 +1,6 @@
 //! 床面積に入れた範囲。長方形に分けて、寸法と面積をたどれるようにする。
 
+use bd_model::seismic::{VoidArea, Weights};
 use bd_model::units::{Mm, SquareMeter};
 use bd_model::{Area, Building, Point, Rectangle, Region};
 use serde::Serialize;
@@ -7,9 +8,11 @@ use serde::Serialize;
 /// 階の床面積の算定範囲
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct FloorArea {
-    /// 計算に使う床面積
+    /// 計算に使う床面積。`counts_voids` なら、吹抜けを含む
     pub area: SquareMeter,
-    /// 範囲を分けた長方形。平面図で上から、左から
+    /// `voids` を床面積に含めているか。吹抜けがなければ false
+    pub counts_voids: bool,
+    /// 範囲を分けた長方形。平面図で上から、左から。`counts_voids` なら、床の後に `voids` が続く
     pub parts: Vec<Rectangle>,
     /// 床面積から長方形の面積の合計を引いた残り。面と面の細いすき間の分で、ふつうは 0
     pub rest: SquareMeter,
@@ -24,6 +27,11 @@ pub struct FloorArea {
 }
 
 impl FloorArea {
+    /// `parts` の `index` 番目が、床面積に含めた吹抜けか
+    pub fn is_void(&self, index: usize) -> bool {
+        self.counts_voids && index + self.voids.len() >= self.parts.len()
+    }
+
     /// 面積を小数第4位まで書くときに、残りを書く必要があるか
     pub fn has_rest(&self) -> bool {
         self.rest.0.abs() >= 5e-5
@@ -36,11 +44,16 @@ pub fn meters(v: Mm) -> String {
     format!("{:.digits$}", v.0 / 1000.0)
 }
 
+/// 吹抜けの面積を床面積に含める入力か。実荷重を拾うときは、含めない
+pub(crate) fn includes_voids(b: &Building) -> bool {
+    matches!(&b.loads.weights, Weights::Rectangle(l) if l.void_area == VoidArea::Include)
+}
+
 pub(crate) fn floor_areas(b: &Building) -> Vec<FloorArea> {
     let one = |storey: usize| {
         let found = b.enclosure.as_ref().map(|e| &e.storeys[storey]);
-        let parts = found.map(|s| s.floor_parts.clone()).unwrap_or_default();
-        let area = found.map(|s| s.floor).unwrap_or_default();
+        let mut parts = found.map(|s| s.floor_parts.clone()).unwrap_or_default();
+        let mut area = found.map(|s| s.floor).unwrap_or_default();
         let corners: Vec<[Point; 4]> = parts.iter().map(Rectangle::corners).collect();
         let floor: Region = corners.iter().map(<[Point; 4]>::as_slice).collect();
         let void = Area::of([&b.indoor(storey), &floor], |[inside, floor]| inside && !floor);
@@ -48,10 +61,18 @@ pub(crate) fn floor_areas(b: &Building) -> Vec<FloorArea> {
         let gap = b.gap();
         let is_wide = |r: &Rectangle| r.size().iter().all(|v| v.0 > gap);
         let voids = Some(void.rectangles()).filter(|v| v.iter().any(is_wide));
+        let mut boundary = Area::of([&floor], |[here]| here).boundary();
+        let counts_voids = voids.is_some() && includes_voids(b);
+        if let Some(voids) = voids.as_ref().filter(|_| counts_voids) {
+            area.0 += void.area().0;
+            parts.extend(voids);
+            boundary = Area::of([&b.indoor(storey), &floor], |[inside, floor]| inside || floor).boundary();
+        }
         FloorArea {
             area,
+            counts_voids,
             rest: SquareMeter(area.0 - parts.iter().map(|r| r.area().0).sum::<f64>()),
-            boundary: Area::of([&floor], |[here]| here).boundary(),
+            boundary,
             void_boundary: voids.as_ref().map(|_| void.boundary()).unwrap_or_default(),
             voids: voids.unwrap_or_default(),
             parts,

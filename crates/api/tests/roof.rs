@@ -50,6 +50,15 @@ fn rectangle(mut f: Files) -> Files {
     f
 }
 
+/// 長方形と仮定し、床面積に吹抜けを含めない
+fn without_voids(f: Files) -> Files {
+    let mut f = rectangle(f);
+    let t = f.get_mut("project.toml").unwrap();
+    assert!(t.contains(r#"void_area = "include""#));
+    *t = t.replace(r#"void_area = "include""#, r#"void_area = "exclude""#);
+    f
+}
+
 fn ok(f: &Files) -> WallQuantity {
     let a = analyze(f);
     assert!(a.diagnostics.is_empty() && a.stops.is_empty(), "{:?} {:?}", a.diagnostics, a.stops);
@@ -97,9 +106,9 @@ fn a_void_keeps_its_roof_and_outer_walls() {
             ],
         );
         assert!(w.assumptions.iter().any(|a| a.contains("(吹抜け)が 3.31 m²")), "{:?}", w.assumptions);
-        let w = ok(&rectangle(faces(&[WHOLE], second, &[WHOLE])));
-        // 床面積だけを使う表計算ツールと同じ式で、吹抜けの分の屋根と外壁は入らない
-        assert_eq!(interpreted(&w), ["weight-2", "weight-1"]);
+        let w = ok(&without_voids(faces(&[WHOLE], second, &[WHOLE])));
+        // 令第2条の床面積だけを使うので、吹抜けの分の屋根と外壁は入らない
+        assert!(interpreted(&w).is_empty());
         assert!(w.assumptions.iter().any(|a| a.contains("(吹抜け)が 3.31 m²") && a.contains("小さく出ます")));
         near(
             &w,
@@ -111,6 +120,47 @@ fn a_void_keeps_its_roof_and_outer_walls() {
             ],
         );
     }
+}
+
+/// 長方形と仮定する集計では、吹抜けを含む床面積を、重さの集計にも、掛ける面積にも、側端部分にも使う
+#[test]
+fn a_void_can_be_counted_in_the_floor_area() {
+    for (second, text) in [
+        (&[CORNER][..], "1.820×1.820 + 3.640×1.820 + 1.820×1.820(吹抜け)"),
+        (&RING, "3.640×0.910 + 0.910×1.820 + 0.910×1.820 + 3.640×0.910 + 1.820×1.820(吹抜け)"),
+    ] {
+        let f = rectangle(faces(&[WHOLE], second, &[WHOLE]));
+        let w = ok(&f);
+        near(
+            &w,
+            &[
+                ("area-1", 13.2496),
+                ("area-2", 13.2496),
+                ("weight-1", 50.2803392),
+                ("weight-2", 20.7148032),
+                ("seismic-1", 516.7344),
+                ("seismic-2", 278.2416),
+            ],
+        );
+        assert_eq!(w.steps.iter().find(|s| s.id == "area-2").unwrap().substitution, text);
+        assert_eq!(interpreted(&w), ["weight-2", "weight-1"]);
+        let noted = |text: &str| w.assumptions.iter().any(|a| a.contains(text));
+        assert!(noted("吹抜けを含めて") && !noted("小さく出ます"), "{:?}", w.assumptions);
+        // 側端部分は 0.91 m × 3.64 m。吹抜けの上でも分けない
+        for side in w.balances.iter().filter(|x| x.storey == 2).flat_map(|x| &x.sides) {
+            assert_eq!(side.parts.len(), 1, "{side:?}");
+            assert!((side.area.0 - 3.3124).abs() < 1e-9 && (side.required.0 - 69.5604).abs() < 1e-6);
+        }
+        // 書かなければ含める
+        let mut silent = f.clone();
+        let t = silent.get_mut("project.toml").unwrap();
+        *t = t.lines().filter(|l| !l.starts_with("void_area")).collect::<Vec<_>>().join("\n");
+        near(&ok(&silent), &[("seismic-1", 516.7344), ("seismic-2", 278.2416)]);
+    }
+    // 実荷重を拾うときは、選択によらず、床だけの面積にする
+    let w = ok(&faces(&[WHOLE], &[CORNER], &[WHOLE]));
+    near(&w, &[("area-2", 13.2496 - 3.3124)]);
+    assert!(!w.floor_areas[1].counts_voids);
 }
 
 #[test]
@@ -162,7 +212,7 @@ fn stops_where_faces_do_not_tell_what_a_place_is() {
 /// 長方形と仮定する集計は2階の張り出しを認めるが、その下は屋外なので、耐力壁を1階に数えない
 #[test]
 fn walls_under_an_overhang_are_not_counted() {
-    let mut f = rectangle(faces(&[WEST], &[WHOLE], &[WHOLE]));
+    let mut f = without_voids(faces(&[WEST], &[WHOLE], &[WHOLE]));
     let s = stops(&f);
     assert_eq!(
         s.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(),

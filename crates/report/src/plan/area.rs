@@ -116,7 +116,7 @@ fn draw(
         c.fill(&r.corners().map(|p| plane.at(p)), FLOOR)?;
     }
     plane.guides(&mut c, b, &labels)?;
-    voids(&mut c, area, plane)?;
+    voids(&mut c, area, plane, &labels)?;
     for r in &area.parts {
         c.polygon(&r.corners().map(|p| plane.at(p)), "none", DIVISION)?;
     }
@@ -129,17 +129,41 @@ fn draw(
     write!(c.s, "}})")
 }
 
-/// 床のない所の縁と対角線
-pub(super) fn voids(c: &mut Canvas, area: &FloorArea, plane: &Plane) -> Result {
+/// 床のない所の縁と対角線。対角線は、符号の所を空ける
+pub(super) fn voids(c: &mut Canvas, area: &FloorArea, plane: &Plane, labels: &[Label]) -> Result {
     for [p, q] in &area.void_boundary {
         c.line(plane.at(*p), plane.at(*q), VOID)?;
     }
     for r in &area.voids {
         let corners = r.corners().map(|p| plane.at(p));
-        c.line(corners[0], corners[2], VOID)?;
-        c.line(corners[1], corners[3], VOID)?;
+        for (p, q) in [(corners[0], corners[2]), (corners[1], corners[3])] {
+            for (p, q) in around_labels(p, q, labels) {
+                c.line(p, q, VOID)?;
+            }
+        }
     }
     Ok(())
+}
+
+/// 線分から、符号の四角の中を通る部分を除いた残り
+fn around_labels(p: At, q: At, labels: &[Label]) -> Vec<(At, At)> {
+    let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+    let mut left = vec![(0.0, 1.0)];
+    for (center, size, _) in labels {
+        // 線分の長さを 1 として、四角に入る所と出る所。入らなければ、入る所の方が大きくなる
+        let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
+        for (from, step, middle, width) in [(p.0, dx, center.0, size[0]), (p.1, dy, center.1, size[1])] {
+            let ends = [-0.5, 0.5].map(|side| (middle + side * width - from) / step);
+            enter = enter.max(ends[0].min(ends[1]));
+            leave = leave.min(ends[0].max(ends[1]));
+        }
+        if enter < leave {
+            let cut = |(a, b): (f64, f64)| [(a, b.min(enter)), (a.max(leave), b)];
+            left = left.into_iter().flat_map(cut).filter(|(a, b)| a < b).collect();
+        }
+    }
+    let at = |t: f64| (p.0 + dx * t, p.1 + dy * t);
+    left.into_iter().map(|(a, b)| (at(a), at(b))).collect()
 }
 
 /// 長方形の中央に置く符号。入らなければ下限の大きさ `least` まで縮め、それでも入らないときははみ出させる
@@ -155,7 +179,8 @@ pub(super) fn label(plane: &Plane, r: &Rectangle, t: &str, least: f64) -> Label 
 fn rows(area: &FloorArea, first: usize) -> Vec<[String; 3]> {
     let part = |(i, r): (usize, &Rectangle)| {
         let [x, y] = r.size().map(meters);
-        [mark(first + i), format!("{x} × {y}"), format!("{:.4}", r.area().0)]
+        let of = if area.is_void(i) { "(吹抜け)" } else { "" };
+        [mark(first + i), format!("{x} × {y}{of}"), format!("{:.4}", r.area().0)]
     };
     let mut rows: Vec<[String; 3]> = area.parts.iter().enumerate().map(part).collect();
     if area.has_rest() {
@@ -211,6 +236,7 @@ mod tests {
     fn area(parts: Vec<Rectangle>, rest: f64) -> FloorArea {
         FloorArea {
             area: SquareMeter(parts.iter().map(|r| r.area().0).sum::<f64>() + rest),
+            counts_voids: false,
             parts,
             rest: SquareMeter(rest),
             boundary: Vec::new(),
@@ -229,6 +255,16 @@ mod tests {
         let [(first, a), (second, c)] = [0, 1].map(|i| plane(&b, &areas.each_ref().map(ends), i, 100));
         assert!(first.dims_x.end() < second.dims_x.end() && first.dims_y.end() < second.dims_y.end());
         assert_eq!((first.corner, first.origin, a), (second.corner, second.origin, c));
+    }
+
+    #[test]
+    fn diagonals_leave_room_for_marks() {
+        let label = |x: f64| ((x, x), [2.0, 4.0], String::new());
+        let (p, q) = ((0.0, 0.0), (10.0, 10.0));
+        assert_eq!(around_labels(p, q, &[label(20.0)]), [(p, q)]);
+        let found = around_labels(p, q, &[label(5.0)]);
+        assert_eq!(found, [(p, (4.0, 4.0)), ((6.0, 6.0), q)]);
+        assert_eq!(around_labels(p, q, &[label(5.0), label(8.0)]).len(), 3);
     }
 
     #[test]

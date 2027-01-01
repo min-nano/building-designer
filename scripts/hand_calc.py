@@ -58,7 +58,7 @@ def result(w1: float, w2: float, t: float) -> dict[str, float]:
 
 
 def rectangle(a1: float, a2: float, h1: float = 2.8, h2: float = 2.7) -> dict[str, float]:
-    """長方形と仮定する集計。屋根と外壁は、床面積に床面積あたりの重さを掛ける。吹抜けの分は入らない"""
+    """長方形と仮定する集計。屋根と外壁は、床面積に床面積あたりの重さを掛ける"""
     def up(v: float) -> float:
         return ceil(v * 100 - 1e-9) / 100
     def face(height: float) -> float:
@@ -108,7 +108,9 @@ print(
 )
 print("見本の2階の半分を 300 mm 下げる", actual((S, S), (E * 2.8 - E / 2 * 0.3, E * 2.7 + E / 2 * 0.3), (0, S), (0, S)))
 print("見本の2階に 1.82×1.82 の吹抜け", actual((S, S - V), (E * 2.8, E * 2.7), (0, S), (0, S)))
-print("同じ吹抜け、長方形と仮定", rectangle(S, S - V))
+print("同じ吹抜け、長方形と仮定し、床面積に含めない", rectangle(S, S - V))
+v = rectangle(S, S)
+print("同じ吹抜け、長方形と仮定し、床面積に含める", v, "側端部分", v["2階 cm"] / S * 0.91 * 3.64)
 RING = E + 4 * 1.82
 print("見本の真ん中に、1階から空まで抜ける 1.82×1.82 の中庭", actual((S - V, S - V), (RING * 2.8, RING * 2.7), (0, S - V), (0, S - V)))
 W = S / 2

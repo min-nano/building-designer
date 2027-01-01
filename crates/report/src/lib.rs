@@ -9,7 +9,7 @@ mod typeset;
 
 pub use typeset::Error;
 
-use bd_model::seismic::{ActualLoads, Weights};
+use bd_model::seismic::{ActualLoads, VoidArea, Weights};
 use bd_model::units::KnPerM2;
 use bd_model::wall::Reduction;
 use bd_model::{Building, Direction, LineWidth, SectionShape, input_hash};
@@ -198,10 +198,16 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
 
     // 各階の床面積の図を、なるべく同じページに並べる
     writeln!(s, "\n#pagebreak(weak: true)\n= 必要壁量\n")?;
-    s.push_str(
+    let void = if w.floor_areas.iter().any(|a| a.counts_voids) {
+        "入力で選んだとおり、床面積に含めています"
+    } else {
+        "床面積に入れていません"
+    };
+    write!(
+        s,
         "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁、屋根、屋外床)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
-         太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は屋内で床のない所で、床面積に入れていません。\n\n",
-    );
+         太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は屋内で床のない所(吹抜け)で、{void}。\n\n",
+    )?;
     for i in 0..b.storeys.len() {
         if let Some(x) = w.steps.iter().find(|x| x.id == format!("area-{}", i + 1)) {
             floor_area(s, b, w, i, scale, x)?;
@@ -256,6 +262,14 @@ fn load_rows(loads: &Weights) -> Vec<(&'static str, String)> {
     };
     let mut rows = vec![
         ("重さの集計", "長方形と仮定".to_string()),
+        (
+            "吹抜けの面積",
+            match l.void_area {
+                VoidArea::Include => "床面積に含める",
+                VoidArea::Exclude => "床面積に含めない",
+            }
+            .into(),
+        ),
         ("屋根面の面積の比", l.roof_area_ratio.to_string()),
         ("開口の比", l.opening_ratio.to_string()),
     ];
@@ -432,11 +446,14 @@ fn placement_section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32)
 fn side_areas(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
     for i in 0..b.storeys.len() {
         let [figure, table] = plan::side_area_plan(b, w, i, scale);
-        let note = if i == 0 {
-            "壁の配置(四分割法)の検討に使う面積です。黒い一点鎖線が屋内の範囲の端から 1/4 の線で、緑色がX方向の壁を、青色がY方向の壁を確かめる側端部分です。隅では重なります。同じ色の線は、面積を求める長方形の境です。端に一番近い通りの名前で「X1側」のように呼びます。\n\n"
+        let mut note = if i == 0 {
+            "壁の配置(四分割法)の検討に使う面積です。黒い一点鎖線が屋内の範囲の端から 1/4 の線で、緑色がX方向の壁を、青色がY方向の壁を確かめる側端部分です。隅では重なります。同じ色の線は、面積を求める長方形の境です。端に一番近い通りの名前で「X1側」のように呼びます。\n\n".to_string()
         } else {
-            ""
+            String::new()
         };
+        if w.floor_areas[i].counts_voids {
+            note += "床面積には、対角線を引いた吹抜けを含めています。\n\n";
+        }
         s.push_str(&format!(
             "#block(breakable: false, width: 100%, below: 1.1em)[*{}階の側端部分の床面積* #h(2mm) S=1/{scale}({}) #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n\n{note}#v(1mm)\n{figure}]\n\n{table}\n",
             i + 1,
@@ -1154,6 +1171,26 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         assert!(s.contains("\"③\"") && s.contains("\"0.052 × 3.640\""));
         let (_, warnings) = typeset::typeset(s).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    /// 含めた吹抜けは、図の横の表で見分けられる。側端部分は、吹抜けの有無で分けない
+    #[test]
+    fn a_counted_void_is_named_in_the_table() {
+        let mut f = grooved(3);
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replacen("aggregation = \"actual\"", "aggregation = \"rectangle\"", 1);
+        let s = body(&f);
+        assert_eq!(s.matches("\"0.052 × 3.640(吹抜け)\"").count(), 2, "{s}");
+        assert!(s.contains("(吹抜け)で、入力で選んだとおり、床面積に含めています"));
+        assert!(s.contains("対角線を引いた吹抜けを含めています") && s.contains("床面積に含める"));
+        // 階全体と、X1側。溝がないときと同じ大きさになる
+        assert!(s.contains("\"13.2496\"") && s.contains("\"0.910 × 3.640\""));
+        let (_, warnings) = typeset::typeset(s).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("void_area = \"include\"", "void_area = \"exclude\"");
+        let s = body(&f);
+        assert!(!s.contains("(吹抜け)\"") && s.contains("床面積に含めない"));
     }
 
     /// 階ごとの計算は、階を行にした表に並べ、式は1度だけ書く
