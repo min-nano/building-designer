@@ -136,6 +136,7 @@ fn clipped(s: &Segment, half: &Half, gap: f64) -> Option<Segment> {
         points: [if from > 0.0 { at(from) } else { a }, if to < 1.0 { at(to) } else { b }],
         span: [s.span[0] + length * from, s.span[0] + length * to],
         quantity: WallCm(s.quantity.0 * (to - from)),
+        counted: s.counted.map(|q| WallCm(q.0 * (to - from))),
         ..s.clone()
     })
 }

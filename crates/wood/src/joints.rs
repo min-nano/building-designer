@@ -40,8 +40,8 @@ const STANDARD_HEIGHT: f64 = 2_700.0;
 /// 外皮の面を柱の芯からずらして書いても、同じ結果になるように離す。半間より狭い
 const PROBE: f64 = 300.0;
 
-/// 出隅とみなす外壁の角の、内側の角度の上限。度。斜めの外壁があるときに使う。作図のずれで、まっすぐな壁を角とみなさない幅を除く
-const CORNER: f64 = 177.0;
+/// 斜めの外壁の近くで、角に数えない折れ。180° との差 度。作図のずれで、まっすぐな壁を角とみなさないための独自の値で、前提に印字する
+const STRAIGHT: f64 = 3.0;
 
 /// N値 1 に当たる引張力 kN(1.96 kN/m × 2.7 m)
 const KN_PER_N: f64 = 1.96 * 2.7;
@@ -221,6 +221,8 @@ struct Post<'a> {
     /// 1階の下から立つ柱がなければ None。2階の柱の下端が梁の中まで入っていても、1階の柱とはみなさない
     risen: Option<f64>,
     is_corner: bool,
+    /// 近くに斜めの外壁があり、出隅かを外壁の角の角度で決めたか
+    is_by_angle: bool,
 }
 
 impl Post<'_> {
@@ -261,8 +263,7 @@ fn is_corner(region: &Region, p: Point) -> bool {
     }
     let near = |q: &Point| (q.x.0 - p.x.0).abs() < PROBE && (q.y.0 - p.y.0).abs() < PROBE;
     let corners = Area::of([region], |[inside]| inside).corners();
-    let mut here =
-        corners.iter().filter(|(q, angle)| near(q) && (angle - 180.0).abs() > 180.0 - CORNER).peekable();
+    let mut here = corners.iter().filter(|(q, angle)| near(q) && (angle - 180.0).abs() > STRAIGHT).peekable();
     here.peek().is_some() && here.all(|(_, angle)| *angle < 180.0)
 }
 
@@ -356,14 +357,15 @@ fn posts(b: &Building, storey: usize) -> Vec<Post<'_>> {
         let i = out.iter().position(|p| p.position.same(m.from.at, b.eps)).unwrap_or_else(|| {
             // 2階の張り出しを支える屋外の柱は、まわりに1階の屋内がないので、支える2階で決める
             let is_outdoor = !around(&indoor, m.from.at).contains(&true);
-            let is_corner = is_corner(if is_outdoor { &above } else { &indoor }, m.from.at);
+            let region = if is_outdoor { &above } else { &indoor };
             out.push(Post {
                 position: m.from.at,
                 at: [line_label(&b.grid_x, m.from.at.x, b.eps), line_label(&b.grid_y, m.from.at.y, b.eps)],
                 members: Vec::new(),
                 is_through: false,
                 risen: risen(m.from.at),
-                is_corner,
+                is_corner: is_corner(region, m.from.at),
+                is_by_angle: around(region, m.from.at).len() != 4,
             });
             out.len() - 1
         });
@@ -835,8 +837,17 @@ fn assumptions(b: &Building, columns: &[Vec<ColumnJoint>; 2], posts: &[Vec<Post>
     slanted.dedup();
     if !slanted.is_empty() {
         v.push(format!(
-            "斜めの耐力壁が付く柱 {} は、付く壁の向きごとにN値を求め、いちばん大きい値を使っています。検討する向きに対して斜めの壁の倍率と筋かいの補正値(正のものだけ)には、なす角の余弦を掛けて加えています。また、外壁が斜めに折れる所の柱は、内側の角度が 180° より小さければ出隅とみなしています。国の資料に記載は見つからず、独自の解釈です。",
+            "斜めの耐力壁が付く柱 {} は、付く壁の向きごとにN値を求め、いちばん大きい値を使っています。検討する向きに対して斜めの壁の倍率と筋かいの補正値(正のものだけ)には、なす角の余弦を掛けて加えています。国の資料に記載は見つからず、独自の解釈です。",
             slanted.join("、")
+        ));
+    }
+    let by_angle = posts.iter().flatten().filter(|p| p.is_by_angle && p.members.iter().any(is_joined));
+    let mut by_angle: Vec<String> = by_angle.map(Post::name).collect();
+    by_angle.dedup();
+    if !by_angle.is_empty() {
+        v.push(format!(
+            "柱 {} は、近くに斜めの外壁があるので、まわりの4か所でなく、外壁の角の角度で出隅かを決めています。柱の芯から X方向と Y方向に {PROBE} mm 以内にある角が、どれも内側の角度が 180° より小さければ出隅です。180° との差が {STRAIGHT}° 以下の角は、作図のずれとみなして数えません。国の資料に記載は見つからず、独自の解釈です。",
+            by_angle.join("、")
         ));
     }
     let is_offset = |id: &String| {
@@ -980,6 +991,13 @@ mod tests {
             ((3000., 5900.), false),
         ] {
             assert_eq!(is_corner(&region, Point::new(at.0, at.1)), corner, "{at:?}");
+        }
+        // 180° との差が 3° 以下の折れは、角に数えない。100 mm と 200 mm 下がる辺は、約 1.9° と約 3.8° 傾く
+        for (fall, corner) in [(100., false), (200., true)] {
+            let outline = [(0., 0.), (6000., 0.), (6000., 6000. - fall), (3000., 6000.), (0., 6000.)]
+                .map(|(x, y): (f64, f64)| Point::new(x, y));
+            let region = Region::from_iter([outline.as_slice()]);
+            assert_eq!(is_corner(&region, Point::new(3000., 5900.)), corner, "{fall}");
         }
         // 内側へ折れる角
         let bent = [(0., 0.), (6000., 0.), (6000., 6000.), (3000., 3000.), (0., 3000.)]

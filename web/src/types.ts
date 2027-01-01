@@ -43,6 +43,8 @@ export interface WallRow {
 export interface Segment {
   direction: Bearing; line: string; ends: [string, string]; span: [number, number]; position: number;
   walls: string[]; symbols: string[]; sum: number; multiplier: number; combination: string | null; quantity: number;
+  /** X方向と Y方向に数える壁量 */
+  counted: [number, number];
 }
 export interface WallLine {
   direction: 'x' | 'y'; label: string; position: number; slant: { angle: number; share: number } | null;

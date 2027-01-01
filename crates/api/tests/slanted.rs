@@ -256,3 +256,17 @@ W11 = { spec = "A", from = { at = ["X4", "Y1"], offset = [910, 455] }, to = ["X5
     let side = &w.balances.iter().find(|b| b.storey == 1 && b.direction == X).unwrap().sides[1];
     assert_eq!(side.lines.iter().find(|l| l.slant.is_some()).unwrap().label, "Y3+2047.5");
 }
+
+/// 出隅を外壁の角度で決めたことは、斜めの耐力壁がなくても印字する
+#[test]
+fn tells_how_corners_of_a_slanted_outline_are_decided() {
+    let text = |f: &Files| calc(f).joints.assumptions.concat();
+    let by_angle = "近くに斜めの外壁があるので、まわりの4か所でなく、外壁の角の角度で出隅かを決めています";
+    let mut f = slanted();
+    assert!(text(&f).contains(by_angle) && text(&f).contains("180° との差が 3° 以下の角は"), "{}", text(&f));
+    let toml = f.get_mut("project.toml").unwrap();
+    let is_slanted = |l: &&str| ["W3 = ", "W10 = ", "W23 = "].iter().any(|w| l.starts_with(w));
+    *toml = toml.lines().filter(|l| !is_slanted(l)).collect::<Vec<_>>().join("\n");
+    assert!(text(&f).contains(by_angle) && !text(&f).contains("斜めの耐力壁が付く柱"), "{}", text(&f));
+    assert!(!text(&read("sample-2x2")).contains(by_angle));
+}

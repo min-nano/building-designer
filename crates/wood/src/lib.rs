@@ -151,12 +151,15 @@ pub struct Segment {
     pub combination: Option<String>,
     /// 壁に沿う向きの壁量
     pub quantity: WallCm,
+    /// X方向と Y方向に数える壁量。斜めの壁では、壁とのなす角を θ として cos²θ を掛ける
+    pub counted: [WallCm; 2],
 }
 
 impl Segment {
-    /// その方向に数える壁量。斜めの壁では、壁とのなす角を θ として cos²θ を掛ける
+    /// その方向に数える壁量
     pub fn quantity_in(&self, direction: Direction) -> WallCm {
-        WallCm(self.quantity.0 * self.bearing.share(direction))
+        let [x, y] = self.counted;
+        if direction == Direction::X { x } else { y }
     }
 }
 
@@ -733,6 +736,7 @@ fn find_segments(
             };
             let sum: f64 = here.iter().map(|(_, r)| r.multiplier).sum();
             let multiplier = max.map_or(sum, |max| sum.min(max));
+            let quantity = Mm(end - start).wall_quantity(multiplier);
             out.push(Segment {
                 bearing,
                 line: match bearing.axis() {
@@ -749,7 +753,8 @@ fn find_segments(
                 sum,
                 multiplier,
                 combination: combination.map(|c| c.id.clone()),
-                quantity: Mm(end - start).wall_quantity(multiplier),
+                quantity,
+                counted: [Direction::X, Direction::Y].map(|d| WallCm(quantity.0 * bearing.share(d))),
             });
         }
     }

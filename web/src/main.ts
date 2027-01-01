@@ -1,6 +1,6 @@
 import { decodeBody, ENTRY, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Balance, Bar, Bearing, ColumnMethod, Columns, Connection, Files, FoundationCheck, FoundationType, Input, Joints, Place, Section, Step } from './types';
+import type { Aggregation, Analysis, Balance, Bar, Bearing, ColumnMethod, Columns, Connection, Files, FoundationCheck, FoundationType, Input, Joints, Place, Section, Segment, Step } from './types';
 import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -370,11 +370,8 @@ function balanceRows(b: Balance): (string | Node)[][] {
 const bearingName = (b: Bearing) => typeof b === 'number' ? `斜め${b.toFixed(1)}°` : b.toUpperCase();
 
 /** 区間の壁量。斜めの壁は、X方向と Y方向に数える分を並べる */
-function segmentQuantity({ direction, quantity }: { direction: Bearing; quantity: number }): string {
-  if (typeof direction !== 'number') return down(quantity);
-  const cos = Math.cos(direction * Math.PI / 180) ** 2;
-  return `X ${down(quantity * cos)}、Y ${down(quantity * (1 - cos))}`;
-}
+const segmentQuantity = ({ direction, quantity, counted: [x, y] }: Segment) =>
+  typeof direction === 'number' ? `X ${down(x)}、Y ${down(y)}` : down(quantity);
 
 /** 柱頭と柱脚の接合部。式と途中の値は計算書に書く */
 function jointTables({ columns, undecided, unsupported }: Joints): Node[] {
