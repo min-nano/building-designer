@@ -724,7 +724,7 @@ fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt
     let tallest = samples.iter().map(|x| x.1).fold(0.0, f64::max);
     for (x, (shape, _)) in w.specs.iter().zip(samples) {
         let shape = format!("box(height: {tallest:.3}mm, align(horizon, {shape}))");
-        let multiplier = floor_text(x.multiplier, 2);
+        let multiplier = x.multiplier.map_or("配置による".into(), |v| floor_text(v, 2));
         writeln!(
             s,
             "[#{}], [#{shape}], [#{}], [{multiplier}], [#{}],",
@@ -764,8 +764,48 @@ fn unverified<'a>(
     out
 }
 
+/// 倍率を柱の間隔から求めた壁の、式と値。同じ階・仕様・式の壁をまとめる
+fn placed_multipliers(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
+    let mut rows: Vec<(usize, &WallRow, &str, Vec<&str>)> = Vec::new();
+    for (storey, walls) in w.walls.iter().enumerate().rev() {
+        for row in walls {
+            let Some(formula) = row.formula.as_deref() else { continue };
+            match rows.iter_mut().find(|(i, r, f, _)| *i == storey && r.symbol == row.symbol && *f == formula)
+            {
+                Some((.., ids)) => ids.push(&row.id),
+                None => rows.push((storey, row, formula, vec![&row.id])),
+            }
+        }
+    }
+    if rows.is_empty() {
+        return Ok(());
+    }
+    writeln!(
+        s,
+        "次の壁の倍率は、両端の柱の小径と中心間距離から決まります。式は、告示の表の値を柱の中心間距離(m)で割ったものです。\n"
+    )?;
+    writeln!(
+        s,
+        "#table(columns: (auto, auto, 1fr, auto, auto), align: (center, center, left, right, right),"
+    )?;
+    writeln!(s, "table.header([階], [符号], [壁], [式], [倍率]),")?;
+    for (storey, row, formula, ids) in rows {
+        writeln!(
+            s,
+            "[{}階], [*#{}*], [#{}], [#{}], [{}],",
+            storey + 1,
+            text(&row.symbol),
+            text(&ids.join("、")),
+            text(formula),
+            floor_text(row.multiplier, 2)
+        )?;
+    }
+    writeln!(s, ")\n")
+}
+
 /// 図の倍率が、仕様の倍率の和と違う所の説明
 fn corrections(s: &mut String, w: &WallQuantity) -> std::fmt::Result {
+    placed_multipliers(s, w)?;
     // 配置による低減。理由ごとに表を分け、同じ階・仕様・値の壁をまとめる
     let mut reduced: Vec<(usize, &WallRow, &Reduction, Vec<&str>)> = Vec::new();
     for (storey, row) in w.walls.iter().enumerate().flat_map(|(i, rows)| rows.iter().map(move |r| (i, r))) {

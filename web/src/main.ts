@@ -114,7 +114,7 @@ function drawMember() {
   if (!bar) { selected = null; return; }
   const id = bar.id;
   const row = bar.table === 'walls' ? analysis.wall_quantity?.walls.flat().find((w) => w.id === id) : undefined;
-  const parts: Node[] = [el('h2', {}, `${bar.kind in KIND ? KIND[bar.kind as keyof typeof KIND] : bar.name} ${id}`)];
+  const parts: Node[] = [el('h2', {}, `${bar.kind === 'panel' && bar.name ? `耐力壁(${bar.name})` : bar.kind in KIND ? KIND[bar.kind as keyof typeof KIND] : bar.name} ${id}`)];
   if (row) {
     const spec = analysis.wall_quantity?.specs.find((x) => x.symbol === row.symbol)?.spec ?? '';
     parts.push(el('p', {}, `${spec}(倍率 ${row.multiplier.toFixed(2)}、長さ ${Math.round(row.length_mm)} mm)`));
@@ -128,11 +128,11 @@ function drawMember() {
     const specs = analysis.building.wall_specs;
     const mine = specs.find((x) => x.id === now);
     const select = el('select', { id: 'spec' }, ...specs.filter((x) => x.layer === mine?.layer && x.needs_foot === mine.needs_foot).map((x) =>
-      el('option', { value: x.id, selected: x.id === now }, `${x.id} ${x.name}(倍率 ${x.multiplier})`))) as HTMLSelectElement;
+      el('option', { value: x.id, selected: x.id === now }, `${x.id} ${x.name}(倍率 ${x.multiplier ?? '配置による'})`))) as HTMLSelectElement;
     select.onchange = () => change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'spec'], JSON.stringify(select.value)) });
     parts.push(el('div', { className: 'size' }, el('label', {}, '仕様', select)));
   }
-  if (bar.section) {
+  if (bar.table === 'members' && bar.section) {
     const now = bar.section.id, names = bar.start[0] === bar.end[0] && bar.start[1] === bar.end[1] ? ['X', 'Y'] : ['幅', 'せい'];
     const text = (s: Section) => s.shape === 'circle' ? `直径 ${s.diameter}` : `${names[0]} ${s.width} × ${names[1]} ${s.depth}`;
     const select = el('select', { id: 'section' }, ...analysis.building.sections.map((s) =>
@@ -416,7 +416,7 @@ function drawResult() {
     ...w.steps.map((s) => stepDetails(s, `step-${s.id}`, open)),
     ...w.balance_steps.map((s) => stepDetails(s, `step-${s.id}`, open, `${s.as_storeys === 1 ? '平屋' : `${s.as_storeys}階`}建ての部分 `)),
     el('h3', {}, '存在壁量'),
-    table(['符号', '仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier.toFixed(2)])), el('br'),
+    table(['符号', '仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier?.toFixed(2) ?? '配置による'])), el('br'),
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
       r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),

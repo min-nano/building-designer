@@ -478,7 +478,7 @@ fn read_combination(id: &str, t: &Table, specs: &Specs) -> Option<WallCombinatio
     let mut special = false;
     for id in slots.iter().flatten() {
         match specs.get(id) {
-            Some(spec) => special |= spec.as_ref().is_none_or(|s| !s.element.combines_by_notification()),
+            Some(spec) => special |= spec.as_ref().is_none_or(|s| s.element.clause().is_none()),
             None => {
                 if !specs.incomplete {
                     t.error("specs", format!("仕様 \"{id}\" が wall_specs にありません"));
@@ -488,7 +488,7 @@ fn read_combination(id: &str, t: &Table, specs: &Specs) -> Option<WallCombinatio
         }
     }
     if !special {
-        t.error("specs", "告示の面材と筋かいだけの組み合わせは告示で決まっているので、書く必要はありません");
+        t.error("specs", "告示の壁と筋かいだけの組み合わせは告示で決まっているので、ここには書けません。告示の別表にある組み合わせなら、書かなくても重ねられます");
         return None;
     }
     Some(WallCombination { id: id.to_string(), specs: slots, max: max? })
@@ -656,6 +656,8 @@ fn check_walls(b: &Building, docs: &Docs) {
                 "下端から上端までの高さが、{left}、仕様 {} が納まりません。bottom と top の高さか、横架材の断面を確かめてください",
                 spec.id
             ));
+        } else if let Some(Err(message)) = b.wall_spec(&w.spec).map(|s| s.element.placed(&at)) {
+            error(format!("仕様 {} を使えません。{message}", w.spec));
         }
         let between = b.columns_between(range).any(|c| {
             on_segment(c.from.at, w.from, w.to, b.eps)

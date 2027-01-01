@@ -1,13 +1,14 @@
-//! 木材の筋かい1組。片側か、たすき掛け。鉄筋の筋かいは寸法も倍率も違うので、別の種類にする
+//! 筋かい1組。片側か、たすき掛け。木材と鉄筋は寸法も倍率も違うので、別の種類にする
 
 use bd_model::wall::{
-    Brace, BraceClass, Layer, Paper, Placement, Reduction, Role, Shape, Solid, SpecInput, WallElement,
-    WallType,
+    Brace, BraceClass, Clause, Layer, Paper, Placement, Reduction, Role, Shape, Solid, SpecInput,
+    WallElement, WallType,
 };
 use bd_model::{BraceFoot, LATER_AMENDMENT, LineWidth, Source, round_off};
 use std::sync::Arc;
 
-pub const TYPE: WallType = WallType { key: "timber-brace", read };
+pub const TIMBER: WallType = WallType { key: "timber-brace", read: read_timber };
+pub const STEEL_ROD: WallType = WallType { key: "steel-rod-brace", read: read_rod };
 
 /// 倍率を低減する階高 mm
 const REDUCTION_HEIGHT: f64 = 3_200.0;
@@ -43,25 +44,35 @@ enum Arrangement {
     Crossed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Section {
+    /// 木材の厚さ、幅 mm
+    Timber([f64; 2]),
+    /// 鉄筋の径 mm
+    Rod(f64),
+}
+
 #[derive(Debug)]
-struct TimberBrace {
+struct Bracing {
     multiplier: f64,
     class: BraceClass,
-    /// 厚さ、幅 mm
-    size: [f64; 2],
+    section: Section,
     arrangement: Arrangement,
 }
 
-fn read(t: &SpecInput) -> Option<Arc<dyn WallElement>> {
-    let arrangement = t.string("arrangement").and_then(|a| match a.as_str() {
+fn read_arrangement(t: &SpecInput) -> Option<Arrangement> {
+    t.string("arrangement").and_then(|a| match a.as_str() {
         "single" => Some(Arrangement::Single),
         "crossed" => Some(Arrangement::Crossed),
         _ => {
             t.error("arrangement", "\"single\"(片側)か \"crossed\"(たすき掛け)で書いてください");
             None
         }
-    });
-    let size = t.size("size", 5.0..=300.0);
+    })
+}
+
+fn read_timber(t: &SpecInput) -> Option<Arc<dyn WallElement>> {
+    let (arrangement, size) = (read_arrangement(t), t.size("size", 5.0..=300.0));
     let (arrangement, size) = (arrangement?, size?);
     let Some((multiplier, class)) = find(size, arrangement) else {
         t.error(
@@ -70,7 +81,26 @@ fn read(t: &SpecInput) -> Option<Arc<dyn WallElement>> {
         );
         return None;
     };
-    Some(Arc::new(TimberBrace { multiplier, class, size, arrangement }))
+    Some(Arc::new(Bracing { multiplier, class, section: Section::Timber(size), arrangement }))
+}
+
+/// 鉄筋の径(以上)mm
+const ROD: f64 = 9.0;
+
+fn read_rod(t: &SpecInput) -> Option<Arc<dyn WallElement>> {
+    let (arrangement, diameter) = (read_arrangement(t), t.number("diameter", 1.0..=100.0));
+    let (arrangement, diameter) = (arrangement?, diameter?);
+    if diameter < ROD {
+        t.error("diameter", "告示の鉄筋の筋かいは、径 9 mm 以上です");
+        return None;
+    }
+    // 告示では、径によらず、厚さ 15 mm の木材と同じ項にある。N値計算の補正の区分も同じ
+    let multiplier = match arrangement {
+        Arrangement::Single => 1.0,
+        Arrangement::Crossed => 2.0,
+    };
+    let (class, section) = (BraceClass::Timber15, Section::Rod(diameter));
+    Some(Arc::new(Bracing { multiplier, class, section, arrangement }))
 }
 
 /// 倍率と、N値計算での区分
@@ -83,7 +113,7 @@ fn find([thickness, width]: [f64; 2], arrangement: Arrangement) -> Option<(f64, 
     Some((multiplier, row.3))
 }
 
-impl TimberBrace {
+impl Bracing {
     fn crossed(&self) -> bool {
         self.arrangement == Arrangement::Crossed
     }
@@ -96,13 +126,16 @@ impl TimberBrace {
     }
 }
 
-impl WallElement for TimberBrace {
+impl WallElement for Bracing {
     fn name(&self) -> String {
-        let [thickness, width] = self.size;
-        format!("筋かい {thickness}×{width}{}", if self.crossed() { " たすき掛け" } else { "" })
+        let section = match self.section {
+            Section::Timber([thickness, width]) => format!("筋かい {thickness}×{width}"),
+            Section::Rod(diameter) => format!("鉄筋筋かい φ{diameter}"),
+        };
+        format!("{section}{}", if self.crossed() { " たすき掛け" } else { "" })
     }
-    fn multiplier(&self) -> f64 {
-        self.multiplier
+    fn multiplier(&self) -> Option<f64> {
+        Some(self.multiplier)
     }
     fn source(&self) -> Source {
         TABLE
@@ -125,8 +158,14 @@ impl WallElement for TimberBrace {
     fn brace(&self) -> Option<Brace> {
         Some(Brace { class: self.class, is_crossed: self.crossed() })
     }
-    fn combines_by_notification(&self) -> bool {
-        true
+    fn clause(&self) -> Option<Clause> {
+        // 落とし込み板などと併用できない筋かいを分ける
+        let is_heavy = match self.class {
+            BraceClass::Timber90 => true,
+            BraceClass::Timber45 => self.crossed(),
+            BraceClass::Timber30 | BraceClass::Timber15 => false,
+        };
+        Some(if is_heavy { Clause::HeavyBrace } else { Clause::Brace })
     }
     /// 柱の幅に収まる細い三角形。とがった先が下端の側を向く。たすき掛けは、先を合わせた2つにする
     fn symbol(&self, at: &Placement, paper: &Paper) -> Vec<Shape> {
@@ -151,16 +190,13 @@ impl WallElement for TimberBrace {
     }
     fn solids(&self, at: &Placement) -> Vec<Solid> {
         let ([s0, s1], [z0, z1]) = (at.inner, at.clear);
+        let (role, [thickness, depth]) = match self.section {
+            Section::Timber(size) => (Role::Brace, size),
+            Section::Rod(diameter) => (Role::Rod, [diameter; 2]),
+        };
         self.each(at, |foot_at_from| {
             let (low, high) = if foot_at_from { (s0, s1) } else { (s1, s0) };
-            Solid {
-                role: Role::Brace,
-                from: [low, z0],
-                to: [high, z1],
-                thickness: self.size[0],
-                depth: self.size[1],
-                offset: 0.0,
-            }
+            Solid { role, from: [low, z0], to: [high, z1], thickness, depth, offset: 0.0 }
         })
     }
 }
@@ -177,10 +213,10 @@ mod tests {
 
     #[test]
     fn reduction_starts_above_3200() {
-        let b = TimberBrace {
+        let b = Bracing {
             multiplier: 2.0,
             class: BraceClass::Timber45,
-            size: [45.0, 90.0],
+            section: Section::Timber([45.0, 90.0]),
             arrangement: Single,
         };
         let at = |length, storey_height| Placement { length, storey_height, ..Placement::sample() };
@@ -191,10 +227,10 @@ mod tests {
 
     #[test]
     fn the_triangle_stays_inside_the_columns() {
-        let brace = |arrangement| TimberBrace {
+        let brace = |arrangement| Bracing {
             multiplier: 2.0,
             class: BraceClass::Timber45,
-            size: [45.0, 90.0],
+            section: Section::Timber([45.0, 90.0]),
             arrangement,
         };
         for (scale, pen) in
@@ -221,8 +257,12 @@ mod tests {
     #[test]
     fn the_tip_points_to_the_foot() {
         let tips = |arrangement, foot| {
-            let b =
-                TimberBrace { multiplier: 2.0, class: BraceClass::Timber45, size: [45.0, 90.0], arrangement };
+            let b = Bracing {
+                multiplier: 2.0,
+                class: BraceClass::Timber45,
+                section: Section::Timber([45.0, 90.0]),
+                arrangement,
+            };
             let shapes = b.symbol(&Placement { foot, ..Placement::sample() }, &Paper::new(0.02, 1.0));
             let of = |s: &Shape| match s {
                 // 先が左右どちらを向くかと、先の位置
@@ -236,6 +276,21 @@ mod tests {
         assert!(!tips(Single, Some(BraceFoot::To))[0].0);
         // たすき掛けは、中央で先を合わせる
         assert_eq!(tips(Crossed, None), [(true, 0.5), (false, 0.5)]);
+    }
+
+    #[test]
+    fn some_braces_cannot_join_drop_in_boards() {
+        for (size, arrangement, expected) in [
+            ([30.0, 90.0], Crossed, Clause::Brace),
+            ([45.0, 90.0], Single, Clause::Brace),
+            ([45.0, 90.0], Crossed, Clause::HeavyBrace),
+            ([90.0, 90.0], Single, Clause::HeavyBrace),
+            ([90.0, 90.0], Crossed, Clause::HeavyBrace),
+        ] {
+            let (multiplier, class) = find(size, arrangement).unwrap();
+            let b = Bracing { multiplier, class, section: Section::Timber(size), arrangement };
+            assert_eq!(b.clause(), Some(expected), "{size:?} {arrangement:?}");
+        }
     }
 
     #[test]

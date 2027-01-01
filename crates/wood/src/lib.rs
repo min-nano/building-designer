@@ -5,6 +5,7 @@
 
 mod balance;
 mod columns;
+mod combination;
 mod floor_area;
 mod foundation;
 mod joints;
@@ -25,7 +26,7 @@ use bd_model::envelope::{FloorSpace, FloorUse, SLIP, narrow_faces, shown};
 use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
-use bd_model::wall::Reduction;
+use bd_model::wall::{Clause, Reduction};
 use bd_model::{
     Area, Building, Direction, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole, Point,
     STOREY_HEIGHTS, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
@@ -69,7 +70,7 @@ pub const EXISTING: Source =
     Source { title: "昭56建告1100号 第二", checked_on: "2026-12-22", unverified: LATER_AMENDMENT };
 /// 要素を重ねたときの倍率の足し方と上限の根拠
 pub const COMBINATION: Source = Source {
-    title: "昭56建告1100号 第一第十三号、第十四号(別表第十一、第十二)、第二第十三号",
+    title: "昭56建告1100号 第一第十三号〜第十五号(別表第十一〜第十三)、第二第十三号",
     checked_on: "2026-12-23",
     unverified: LATER_AMENDMENT,
 };
@@ -97,8 +98,8 @@ pub struct SpecRow {
     pub symbol: String,
     /// 仕様の名前
     pub spec: String,
-    /// 階高による低減の前の倍率
-    pub multiplier: f64,
+    /// 階高による低減の前の倍率。柱の間隔などで変わるなら None
+    pub multiplier: Option<f64>,
     pub source: Source,
 }
 
@@ -112,6 +113,8 @@ pub struct WallRow {
     pub length_mm: f64,
     /// 計算に使う倍率
     pub multiplier: f64,
+    /// 倍率を配置から求めたときの式。種類だけで決まるなら None
+    pub formula: Option<String>,
     /// 配置による低減。なければ None
     pub reduction: Option<Reduction>,
 }
@@ -616,7 +619,7 @@ fn find_segments(
 }
 
 fn by_notification(b: &Building, id: &str) -> bool {
-    b.wall_spec(id).is_some_and(|s| s.element.combines_by_notification())
+    b.wall_spec(id).is_some_and(|s| s.element.clause().is_some())
 }
 
 /// 重なりを許す根拠になる入力(告示の決まりによるなら None)と、倍率の和の上限(1つだけなら None)
@@ -624,16 +627,22 @@ fn limit<'a>(b: &'a Building, ids: &[String]) -> Result<(Option<&'a WallCombinat
     if ids.len() < 2 {
         return Ok((None, None));
     }
-    // 告示の面材と筋かいは、両面の面材と筋かい1組までが告示の別表第十一、第十二にある。
-    // それより多い重なりは、同じ面の面材か筋かいの重複として、入力の検査で誤りにしてある
-    if ids.iter().all(|id| by_notification(b, id)) {
-        return Ok((None, Some(MAX_MULTIPLIER)));
+    let name = ids.join(" + ");
+    // 同じ面の面材と、筋かいの重複は、入力の検査で誤りにしてある
+    let clauses: Option<Vec<Clause>> = ids.iter().map(|id| b.wall_spec(id)?.element.clause()).collect();
+    if let Some(clauses) = clauses {
+        return if combination::is_listed(&clauses) {
+            Ok((None, Some(MAX_MULTIPLIER)))
+        } else {
+            Err(format!(
+                "{name} は、告示の別表第十一〜第十三にない組み合わせなので、倍率を足せません。どちらかを壁から外してください"
+            ))
+        };
     }
     let mut found = b.wall_combinations.iter().filter(|c| matches(&c.specs, ids));
-    let name = ids.join(" + ");
     let Some(first) = found.next() else {
         return Err(format!(
-            "{name} は、告示の併用の決まりによらない仕様を含む重なりです。認めてよければ wall_combinations に書いてください"
+            "{name} は、告示にない仕様を含む重なりです。認めてよければ wall_combinations に書いてください"
         ));
     };
     if let Some(other) = found.find(|c| (c.max - first.max).abs() > TOLERANCE) {
@@ -646,7 +655,7 @@ fn limit<'a>(b: &'a Building, ids: &[String]) -> Result<(Option<&'a WallCombinat
 }
 
 /// `ids` の1つずつを、別々の枠に過不足なく入れられるか
-fn matches(slots: &[Vec<String>], ids: &[String]) -> bool {
+fn matches<T: Clone + PartialEq>(slots: &[Vec<T>], ids: &[T]) -> bool {
     let Some((id, rest)) = ids.split_first() else { return slots.is_empty() };
     slots.len() == ids.len()
         && slots.iter().enumerate().filter(|(_, slot)| slot.contains(id)).any(|(i, _)| {
@@ -721,13 +730,16 @@ fn judge(storey: usize, direction: Direction, seismic: WallCm, wind: WallCm, exi
 
 fn wall_row(b: &Building, w: &Wall) -> Option<WallRow> {
     let element = &b.wall_spec(&w.spec)?.element;
-    let reduction = element.reduction(&placement(b, w));
+    let at = placement(b, w);
+    let placed = element.placed(&at).ok()?;
+    let reduction = element.reduction(&at);
     Some(WallRow {
         id: w.id.clone(),
         symbol: w.spec.clone(),
         direction: w.direction,
         length_mm: w.length().0,
-        multiplier: element.multiplier() * reduction.as_ref().map_or(1.0, |r| r.factor),
+        multiplier: placed.value * reduction.as_ref().map_or(1.0, |r| r.factor),
+        formula: placed.formula,
         reduction,
     })
 }
@@ -1054,7 +1066,7 @@ fn assumptions(
         ));
     }
     let as_is: Vec<&str> =
-        specs.iter().filter(|s| !s.element.combines_by_notification()).map(|s| s.id.as_str()).collect();
+        specs.iter().filter(|s| s.element.clause().is_none()).map(|s| s.id.as_str()).collect();
     if !as_is.is_empty() {
         v.push(format!(
             "壁の仕様 {} には、告示の併用と階高による低減の決まりを当てはめていません。",

@@ -417,7 +417,7 @@ impl Serialize for WallSpec {
     }
 }
 
-/// 告示の併用の決まりによらない仕様を含む、重ねてよい組み合わせ
+/// 告示にない仕様を含む、重ねてよい組み合わせ
 #[derive(Debug, Clone, Serialize)]
 pub struct WallCombination {
     pub id: String,

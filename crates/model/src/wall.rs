@@ -48,8 +48,16 @@ pub trait WallElement: Debug + Send + Sync {
     /// 計算書に書く名前
     fn name(&self) -> String;
 
-    /// 倍率。配置による低減の前の値。入力には書かせず、寸法や留め方から種類が決める
-    fn multiplier(&self) -> f64;
+    /// 倍率。配置による低減の前の値。入力には書かせず、寸法や留め方から種類が決める。
+    /// 柱の間隔などで変わるなら None とし、[`WallElement::placed`] で返す
+    fn multiplier(&self) -> Option<f64>;
+
+    /// 配置した壁の倍率。配置による低減の前の値。柱の間隔や太さが種類の条件に合わなければ、その理由。
+    /// 条件や、配置で変わる倍率のある種類だけが書く
+    fn placed(&self, _at: &Placement) -> Result<Placed, String> {
+        let value = self.multiplier().ok_or("倍率が決まりません")?;
+        Ok(Placed { value, formula: None })
+    }
 
     /// 倍率の根拠
     fn source(&self) -> Source;
@@ -72,9 +80,14 @@ pub trait WallElement: Debug + Send + Sync {
         None
     }
 
-    /// 告示の併用の決まり(両面の面材と筋かい1組まで、和の上限 7)で重ねてよいか。
-    /// false なら、重ねるには入力の `wall_combinations` がいる
-    fn combines_by_notification(&self) -> bool {
+    /// 告示の併用の表(昭56建告1100号 別表第十一〜第十三)での区分。告示の壁や筋かいでなければ None で、
+    /// 重ねるには入力の `wall_combinations` がいる
+    fn clause(&self) -> Option<Clause> {
+        None
+    }
+
+    /// 取り付く柱の、壁の向きの小径の検討を省いてよい壁か(平12建告1349号 第一のただし書き)
+    fn restrains_columns(&self) -> bool {
         false
     }
 
@@ -87,6 +100,39 @@ pub trait WallElement: Debug + Send + Sync {
     fn solids(&self, _at: &Placement) -> Vec<Solid> {
         Vec::new()
     }
+}
+
+/// 配置した壁の倍率
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub value: f64,
+    /// 配置から求めたときの式(例 "0.5 ÷ 1.82")。計算書に書く
+    pub formula: Option<String>,
+}
+
+/// 告示の併用の表での、壁と筋かいの区分。表に並ぶ条項が同じものをまとめる
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clause {
+    /// 第一第二号、第三号。軸組の片面に、直接か胴縁を介して張る面材
+    Sheathing,
+    /// 第一第四号〜第六号。受材か貫に張る面材
+    BattenedSheathing,
+    /// 別表第一(一)項の木ずりの片面。両面にあれば(二)項になる
+    WoodLath,
+    /// 別表第一(一)項の土塗壁
+    PlainMudWall,
+    /// 第一第七号の土塗壁
+    MudWall,
+    /// 第一第十号の格子壁
+    Lattice,
+    /// 第一第十一号の落とし込み板の壁
+    DropInBoards,
+    /// 別表第一(二)項〜(六)項の筋かいのうち、次のほかのもの
+    Brace,
+    /// 9 cm 角の筋かいと、厚さ 4.5 cm 以上の筋かいのたすき掛け。落とし込み板などと併用できない
+    HeavyBrace,
+    /// 併用の表にないもの(第一第八号、第九号の垂れ壁など)
+    Alone,
 }
 
 /// 倍率に掛ける低減
@@ -184,6 +230,8 @@ pub struct Placement {
     pub clear: [f64; 2],
     /// 両端の柱の、壁に直交する方向の寸法の大きい方
     pub column_width: f64,
+    /// 両端の柱の小径の、小さい方
+    pub least_column: f64,
     /// 下端のある側。[`WallElement::needs_foot`] が true のときだけある
     pub foot: Option<BraceFoot>,
 }
@@ -199,6 +247,7 @@ impl Placement {
             bays: vec![[52.5, 857.5]],
             clear: [500.0, 3_120.0],
             column_width: 105.0,
+            least_column: 105.0,
             foot: Some(BraceFoot::From),
         }
     }
@@ -248,9 +297,14 @@ fn range(points: &[[f64; 2]], half: f64) -> [f64; 2] {
 /// 立体の役割。3D の色分けと、IFC の種類・名前を決める
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
+    /// 面材
     Panel,
+    /// 柱と横架材の間をふさぐ、面材でない壁。IFC に書く名前(例 "土塗壁")
+    Infill(&'static str),
     /// 両端を柱と横架材の面で切り落とす
     Brace,
+    /// 丸い棒の筋かい。柱と横架材の内側の角から角まで
+    Rod,
     /// そのほか。IFC に書く部品の名前(例 "ダンパー")
     Device(&'static str),
 }

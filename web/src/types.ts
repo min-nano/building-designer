@@ -12,7 +12,7 @@ export interface Bar {
   file: string; line: number; path: string[];
   table: 'members' | 'walls'; id: string; kind: Kind; name: string; storey: number;
   start: Vec3; end: Vec3; width: number; depth: number; up: Vec3;
-  /** 線材の断面。width と depth は、これを囲む長方形。壁の部品では null */
+  /** 線材と鉄筋の筋かいの断面。width と depth は、これを囲む長方形。壁のほかの部品では null */
   section: Section | null;
   /** start と end の端を斜めに切る面。断面の中心から side、up へ (x, y) 離れた所で、材が offset + slope・(x, y) だけ外へ延びる */
   cuts: [EndCut[], EndCut[]];
@@ -29,7 +29,7 @@ export interface Step {
   id: string; title: string; formula: string; substitution: string; value: number; result: string; source: Source;
 }
 /** 使った壁の仕様 */
-export interface WallSpec { symbol: string; spec: string; multiplier: number; source: Source }
+export interface WallSpec { symbol: string; spec: string; multiplier: number | null; source: Source }
 /** 役割と荷重が同じ面の集まり。weight は固定荷重と地震用の積載を合わせた kN/m² */
 export interface SurfaceLoad { role: string; dead: string[]; live: string | null; weight: number; ids: string[] }
 export interface WallRow {
@@ -114,7 +114,7 @@ export interface GridLine { label: string; position: number }
 export interface Building {
   name: string; grid_x: GridLine[]; grid_y: GridLine[];
   /** 入力した壁の仕様。壁の spec はこの id を指す */
-  wall_specs: { id: string; multiplier: number; name: string; type: string; layer: 'face' | 'brace' | 'frame'; needs_foot: boolean }[];
+  wall_specs: { id: string; multiplier: number | null; name: string; type: string; layer: 'face' | 'brace' | 'frame'; needs_foot: boolean }[];
   walls: { id: string; spec: string }[];
   sections: Section[];
   /** 床と小屋梁面、屋外床 */
