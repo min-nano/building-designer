@@ -462,7 +462,7 @@ $('save').onclick = async () => {
   try {
     if (only !== undefined) await save(only, 'application/toml', entry);
     else await save(pack(files), 'application/zip', named('zip'));
-    if (entry !== ENTRY && !engine.isEntry(files[entry] ?? '')) toast(`書き出しましたが、${entry} の先頭に format = 1 がないので、このままでは物件のファイルとして開き直せません`);
+    if (entry !== ENTRY && !engine.isEntry(files[entry]!)) toast(`書き出しましたが、${entry} の先頭に format = 1 がないので、このままでは物件のファイルとして開き直せません`);
   } catch (e) { toast(`保存できませんでした: ${(e as Error).message}`); }
 };
 $('ifc').onclick = async () => {

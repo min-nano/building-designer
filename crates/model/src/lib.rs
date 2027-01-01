@@ -68,13 +68,12 @@ pub struct Place {
 pub fn input_hash(files: &Files) -> String {
     let mut h = Sha256::new();
     for name in used_files(files) {
-        if let Some(text) = files.get(&name) {
-            let name = if name == files.entry { ENTRY } else { &name };
-            h.update((name.len() as u64).to_le_bytes());
-            h.update(name);
-            h.update((text.len() as u64).to_le_bytes());
-            h.update(text);
-        }
+        let text = &files[&name];
+        let name = if name == files.entry { ENTRY } else { &name };
+        h.update((name.len() as u64).to_le_bytes());
+        h.update(name);
+        h.update((text.len() as u64).to_le_bytes());
+        h.update(text);
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }

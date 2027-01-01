@@ -168,3 +168,18 @@ fn the_project_file_is_told_by_its_format() {
         assert!(!is_entry(text), "{text}");
     }
 }
+
+#[test]
+fn loads_each_file_once_from_the_given_entry() {
+    let disk = [
+        ("案A.toml", "a = { import = \"x.toml\" }\nb = { import = [\"x.toml\", \"none.toml\"] }"),
+        ("x.toml", ""),
+    ];
+    let mut read = Vec::new();
+    let f = bd_api::load("案A.toml", |name| {
+        read.push(name.to_string());
+        Ok::<_, ()>(disk.iter().find(|(n, _)| *n == name).map(|(_, t)| t.to_string()))
+    });
+    assert_eq!(f.unwrap(), files(&disk));
+    assert_eq!(read, ["案A.toml", "x.toml", "none.toml"]);
+}

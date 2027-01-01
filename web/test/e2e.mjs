@@ -739,6 +739,11 @@ try {
     await page.click('#undo'); // 取り消すと、前の物件のファイルから読む
     assert.equal(await page.evaluate(() => window.app.analysis().files[0]), '案A.toml');
   }
+  // 物件のファイルが同じフォルダにいくつかあれば、project.toml から読む
+  await choose(['a.zip', zip({ '案B.toml': good, 'project.toml': good })]);
+  await page.waitForFunction(() => window.app.analysis().files[0] === 'project.toml');
+  assert.deepEqual(await keys(), ['project.toml', '案B.toml']);
+  await page.click('#undo');
   // format のないまま保存すると、開き直せないことを知らせる
   await page.fill('#text', good.replace('format = 1', ''));
   await saveInput();
