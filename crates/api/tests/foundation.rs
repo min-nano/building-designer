@@ -32,6 +32,7 @@ fn a_mat_follows_the_notification() {
     assert_specs(
         &found,
         &[
+            ["全体", "長期許容接地圧", "20 kN/m²以上"],
             ["全体", "根入れの深さ", "120 mm以上、かつ凍結深度より深く"],
             ["立上り部分", "地上部分の高さ", "300 mm以上"],
             ["立上り部分", "厚さ", "120 mm以上"],
@@ -54,6 +55,7 @@ fn a_strip_follows_the_notification() {
     assert_specs(
         &found,
         &[
+            ["全体", "長期許容接地圧", "30 kN/m²以上"],
             ["全体", "根入れの深さ", "240 mm以上、かつ凍結深度より深く"],
             ["立上り部分", "地上部分の高さ", "300 mm以上"],
             ["立上り部分", "厚さ", "120 mm以上"],
@@ -96,7 +98,21 @@ fn a_deeper_frost_line_deepens_the_embedment() {
 #[test]
 fn a_kind_that_does_not_suit_the_ground_fails() {
     let (found, ok) = items("布基礎", "25");
-    assert!(!ok && found.len() == 1, "{found:?}");
+    assert!(!ok);
+    assert_eq!(found, [["全体", "基礎の種類", "布基礎"], ["全体", "長期許容接地圧", "30 kN/m²以上"]]);
+}
+
+#[test]
+fn the_ground_decides_the_allowed_kinds() {
+    for (capacity, required) in [
+        ("19", "地耐力 19 kN/m² では、基礎ぐい"),
+        ("20", "地耐力 20 kN/m² では、基礎ぐい、べた基礎のどちらか"),
+        ("30", "地耐力 30 kN/m² では、基礎ぐい、べた基礎、布基礎のどれか"),
+    ] {
+        let f = edited("project.toml", "capacity = 30 ", &format!("capacity = {capacity} "));
+        let items = analyze(&f).wall_quantity.unwrap().foundation.unwrap().items;
+        assert_eq!([items[0].required.as_str(), &items[1].required], [required, "20 kN/m²以上(べた基礎)"]);
+    }
 }
 
 #[test]

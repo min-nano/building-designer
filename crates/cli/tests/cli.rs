@@ -121,7 +121,7 @@ fn calc_tells_the_verdict_by_the_exit_code() {
     // 地耐力に合わない基礎だけでも NG とする
     let weak = edited("calc-weak-ground", |t| t.replace("capacity = 30 ", "capacity = 10 "));
     let o = run(&["calc", &weak]);
-    assert!(o.code == 1 && o.out.contains("地耐力 10 kN/m²  NG"), "{}", o.out);
+    assert!(o.code == 1 && o.out.contains("長期許容接地圧: 20 kN/m²以上  NG"), "{}", o.out);
     let without = edited("calc-no-foundation", |t| {
         t.replace("[foundation]\ntype = \"べた基礎\"\n", "")
             .replace("long_term_bearing", "# long_term_bearing")

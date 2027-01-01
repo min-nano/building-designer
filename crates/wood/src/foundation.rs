@@ -121,14 +121,25 @@ fn check(
     let strip = kind == FoundationKind::Strip;
     let least = if strip { 30.0 } else { 20.0 };
     let is_allowed = capacity.0 >= least;
-    let mut items = vec![FoundationItem {
+    // 地耐力の区分ごとに、告示が認める種類
+    let choices = match capacity.0 {
+        v if v >= 30.0 => "基礎ぐい、べた基礎、布基礎のどれか",
+        v if v >= 20.0 => "基礎ぐい、べた基礎のどちらか",
+        _ => "基礎ぐい",
+    };
+    let pressure = format!("{least} kN/m²以上");
+    let whole = |name, spec, required| FoundationItem {
         part: "全体",
-        name: "基礎の種類と地耐力",
-        spec: format!("{}、地耐力 {} kN/m²", kind.label(), capacity.0),
-        required: format!("{}は、地耐力 {least} kN/m² 以上", kind.label()),
+        name,
+        spec,
+        required,
         source: SELECTION,
         ok: is_allowed,
-    }];
+    };
+    let mut items = vec![
+        whole("基礎の種類", kind.label().into(), format!("地耐力 {} kN/m² では、{choices}", capacity.0)),
+        whole("長期許容接地圧", pressure.clone(), format!("{pressure}({})", kind.label())),
+    ];
     if !is_allowed {
         let other = if strip && capacity.0 >= 20.0 { "べた基礎か基礎ぐい" } else { "基礎ぐい" };
         let assumptions = vec![format!(
