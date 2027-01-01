@@ -1194,6 +1194,22 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         );
     }
 
+    /// 長方形と仮定する集計の入力値には、屋根面の面積の比を、書かれた決め方のまま載せる
+    #[test]
+    fn lists_how_the_roof_area_was_written() {
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("\"actual\"", "\"rectangle\"");
+        let s = body(&f);
+        assert!(s.contains("屋根面の面積の比") && !s.contains("\"455 [mm]\""));
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("roof_area_ratio = 1.3", "eaves = 455\nroof_slope = \"4/10\"");
+        let s = body(&f);
+        for x in ["軒の出", "455 [mm]", "屋根の勾配", "4/10"] {
+            assert!(s.contains(x), "{x}\n{s}");
+        }
+    }
+
     /// 長方形が多く、図の右に収まらない表は、図の下に置いて次のページへ続ける
     #[test]
     fn a_long_table_of_areas_goes_below_the_figure() {
