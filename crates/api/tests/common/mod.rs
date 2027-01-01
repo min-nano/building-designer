@@ -2,7 +2,7 @@ use bd_api::Files;
 
 pub fn read(example: &str) -> Files {
     let dir = format!("{}/../../examples/{example}", env!("CARGO_MANIFEST_DIR"));
-    bd_api::load(|n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap()
+    bd_api::load(bd_api::ENTRY, |n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap()
 }
 
 /// モジュールに分けた見本。書き換える場所をファイルで選べるので、ほとんどのテストがこちらを使う。
