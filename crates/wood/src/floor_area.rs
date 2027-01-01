@@ -77,3 +77,20 @@ pub(crate) fn floor_areas(b: &Building) -> Vec<FloorArea> {
     };
     (0..b.storeys.len()).map(one).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_triangle_has_its_own_formula() {
+        for y in [[0.0, 0.0, 1000.0], [1000.0, 1000.0, 0.0]] {
+            let p = [Point::new(0.0, y[0]), Point::new(2000.0, y[1]), Point::new(2000.0, y[2])];
+            let region: Region = [p.as_slice()].into_iter().collect();
+            let pieces = Area::of([&region], |[inside]| inside).pieces();
+            let formulas: Vec<String> = pieces.iter().map(part_formula).collect();
+            assert!(formulas == ["2.000×1.000÷2"] || formulas == ["1.000×2.000÷2"], "{formulas:?}");
+            assert!((pieces[0].area().0 - 1.0).abs() < 1e-9);
+        }
+    }
+}

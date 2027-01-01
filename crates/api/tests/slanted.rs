@@ -175,3 +175,65 @@ fn does_not_decide_columns_under_a_slanted_beam() {
     let found = w.joints.undecided.iter().find(|u| u.message.contains("X4+910 Y1+455")).unwrap();
     assert!(found.message.contains("X4 Y1") && found.message.contains("X5 Y2"), "{}", found.message);
 }
+
+/// 右下がりの壁と、Y方向の壁が、柱の同じ側(Yの小さい側)に付く。倍率は打ち消さずに足す
+#[test]
+fn walls_on_the_same_side_add_up() {
+    let w = calc(&with(
+        "[walls]\n",
+        r#"[walls]
+W11 = { spec = "A", from = ["X3", "Y3"], to = ["X4", "Y1"], bottom = "1F土台", top = "2F梁", side = "-X" }
+W12 = { spec = "A", from = ["X3", "Y1"], to = ["X3", "Y3"], bottom = "1F土台", top = "2F梁", side = "-X" }
+"#,
+    ));
+    let c = w.joints.columns[0].iter().find(|c| c.at.concat() == "X3Y3").unwrap();
+    // 壁と Y軸のなす角の余弦は 2.73/√(1.82² + 2.73²)。2.5 × (1 + 0.83205) × 0.5 − 1.6
+    let n = 2.5 * (1.0 + 2.73 / 1.82f64.hypot(2.73)) * 0.5 - 1.6;
+    near(c.checks.iter().find(|c| c.bearing.axis() == Some(Y)).unwrap().n, n);
+    // 画面に渡す向きは、X軸からの角度
+    let json = serde_json::to_value(&w.walls[0]).unwrap();
+    let wall = json.as_array().unwrap().iter().find(|r| r["id"] == "W11").unwrap();
+    near(wall["direction"].as_f64().unwrap(), -(2.73f64 / 1.82).atan().to_degrees());
+}
+
+/// 側端部分に、壁の始まりの側だけが入る
+#[test]
+fn counts_the_part_from_the_start_of_a_slanted_wall() {
+    let wall = "[walls]\nW11 = { spec = \"A\", from = [\"X2\", \"Y4\"], to = [\"X3\", \"Y3\"], bottom = \"1F土台\", top = \"2F梁\", side = \"-X\" }\n";
+    let w = calc(&with("[walls]\n", wall));
+    near(sides(&w, 1, X)[1], 1036.194295);
+    near(sides(&w, 1, Y)[0], 910.0);
+}
+
+/// 少しだけ傾いた壁は、まっすぐに直さず、斜めの壁として数えることを知らせる
+#[test]
+fn warns_about_a_wall_slightly_out_of_line() {
+    let mut f = slanted();
+    let text = f.get_mut("project.toml").unwrap();
+    *text = text.replace(r#"["X2", "Y1"]"#, r#"{ at = ["X2", "Y1"], offset = [0, 5] }"#);
+    for level in ["1F土台", "2F梁", "RFL"] {
+        *text = text.replace(
+            &format!(r#"["X2", "Y1", "{level}"]"#),
+            &format!(r#"{{ at = ["X2", "Y1", "{level}"], offset = [0, 5, 0] }}"#),
+        );
+    }
+    let found = warnings(&f);
+    for item in ["walls.W1", "walls.W21"] {
+        let is = |(i, m): &(String, String)| {
+            i == item && m.contains("5.0 mm だけずれて") && m.contains("斜めの耐力壁として")
+        };
+        assert!(found.iter().any(is), "{found:?}");
+    }
+}
+
+#[test]
+fn tells_when_only_slanted_walls_resist() {
+    let mut f = slanted();
+    let text = f.get_mut("project.toml").unwrap();
+    let drop = ["W1 = ", "W2 = ", "W5 = ", "W6 = "];
+    let rows: Vec<&str> = text.lines().filter(|l| !drop.iter().any(|d| l.starts_with(d))).collect();
+    *text = rows.join("\n");
+    let w = calc(&f);
+    near(existing(&w, 1, X), 366.267935);
+    assert!(w.assumptions.iter().any(|a| a.contains("1階X方向(斜めの壁だけ)")), "{:?}", w.assumptions);
+}

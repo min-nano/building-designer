@@ -140,4 +140,10 @@ mod tests {
         let flat = SectionShape::Rectangle { width: Mm(120.0), depth: Mm(90.0) };
         assert_eq!(bearing(0.0, 1.0).extent(flat), [90.0, 120.0]);
     }
+
+    #[test]
+    fn a_round_column_is_the_same_from_any_side() {
+        let round = SectionShape::Circle { diameter: Mm(150.0) };
+        assert_eq!(bearing(2.0, 1.0).extent(round), [150.0, 150.0]);
+    }
 }

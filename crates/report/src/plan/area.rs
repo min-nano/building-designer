@@ -328,4 +328,18 @@ mod tests {
         assert_eq!([0, 19, 20, 34, 35, 49, 50].map(mark), ["①", "⑳", "㉑", "㉟", "㊱", "㊿", "(51)"]);
         // 書体にない文字の幅は、ちょうど全角1文字分になる。丸囲みの数字は書体にあることを、PDF の警告で確かめる
     }
+
+    /// 長方形でない床のない所には、角と図心を結ぶ線を引く
+    #[test]
+    fn a_slanted_void_is_crossed_at_its_center() {
+        let p = [(0.0, 0.0), (910.0, 0.0), (910.0, 910.0)].map(|(x, y)| Point::new(x, y));
+        let region: bd_model::Region = [p.as_slice()].into_iter().collect();
+        let voids = bd_model::Area::of([&region], |[inside]| inside).pieces();
+        assert_eq!(voids.len(), 1);
+        let whole = || area(vec![rectangle(3640.0, 3640.0)], 0.0);
+        let lines = |a: FloorArea| {
+            area_plan(&sample(), &[a, whole()], 0, 100, ["床面積", "13.25"]).concat().matches("line(").count()
+        };
+        assert_eq!(lines(FloorArea { voids, ..whole() }) - lines(whole()), 4);
+    }
 }

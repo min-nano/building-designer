@@ -836,4 +836,12 @@ mod tests {
         assert!(beside((1000., 1000.), (2000., 3000.)));
         assert!(!beside((4500., 3000.), (3500., 5000.)) && !beside((4000., 1000.), (6000., 3000.)));
     }
+
+    #[test]
+    fn corners_of_a_rectangle_are_square() {
+        let p = [(0.0, 0.0), (2000.0, 0.0), (2000.0, 1000.0), (0.0, 1000.0)].map(|(x, y)| Point::new(x, y));
+        let region: Region = [p.as_slice()].into_iter().collect();
+        let corners = Area::of([&region], |[inside]| inside).corners();
+        assert!(corners.len() == 4 && corners.iter().all(|(_, angle)| (angle - 90.0).abs() < 1e-9));
+    }
 }
