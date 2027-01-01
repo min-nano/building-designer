@@ -281,6 +281,18 @@ mod tests {
         assert_eq!((first.corner, first.origin, a), (second.corner, second.origin, c));
     }
 
+    /// 床と通り芯の外の柱も図の範囲に入れ、集計の文字と重ねない
+    #[test]
+    fn the_plan_holds_columns_outside() {
+        let mut b = sample();
+        let before = plan_range(&b, 0);
+        let mut post = b.storey_columns(0).next().unwrap().clone();
+        (post.from.at, post.to.at) = (Point::new(4550.0, -910.0), Point::new(4550.0, -910.0));
+        b.members.push(post);
+        assert_eq!(before, [(0.0, 3640.0); 2]);
+        assert_eq!(plan_range(&b, 0), [(0.0, 4550.0), (-910.0, 3640.0)]);
+    }
+
     /// 符号は縮めない。入らない形では、平面の外へ引き出す
     #[test]
     fn marks_of_small_parts_are_led_out() {

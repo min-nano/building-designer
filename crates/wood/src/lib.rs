@@ -28,7 +28,7 @@ use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::wall::Reduction;
 use bd_model::{
     Area, Bearing, Building, Direction, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole, Point,
-    STOREY_HEIGHTS, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
+    STOREY_HEIGHTS, STRAIGHT, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
 };
 use serde::Serialize;
 
@@ -506,18 +506,31 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             ));
         }
     }
-    // 屋外の壁を数えると、床面積と重さから除いた所の壁で、必要壁量を満たすことになる
+    // 屋外の耐力壁も、柱と横架材に囲まれていれば数える。両端の柱は、入力を読むときに確かめている
     if stops.is_empty() {
         for i in 0..count {
-            let indoor = b.indoor(i);
-            for w in b.storey_walls(i).filter(|w| !indoor.is_beside(w.from, w.to, b.gap())) {
-                stops.push(stop(
-                    format!("walls.{}", w.id),
-                    format!(
-                        "{}階の屋内の範囲に接していない部分があるので、耐力壁として数えられるか決められません。外皮、床、小屋梁面の書き方を確かめてください",
+            let [lower, upper] = b.storeys[i].layers();
+            for w in outdoor_walls(b, i) {
+                let ends = [("下端", lower, w.bottom), ("上端", upper, w.top)];
+                let open = ends.into_iter().filter(|(_, layer, end)| !b.has_beam_along(w, *layer, end.z));
+                let open: Vec<&str> = open.map(|(name, ..)| name).collect();
+                if open.is_empty() && b.is_crossed(w, [lower, upper]) {
+                    let message = format!(
+                        "{}階の屋内の範囲に接していない部分があり、壁の途中の高さを、土台か梁が横切っています。1つの階の耐力壁として数えられるか決められません。壁の上下端を、囲む横架材に合わせてください",
                         i + 1
-                    ),
-                ));
+                    );
+                    stops.push(stop(format!("walls.{}", w.id), message));
+                }
+                if !open.is_empty() {
+                    stops.push(stop(
+                        format!("walls.{}", w.id),
+                        format!(
+                            "{}階の屋内の範囲に接していない部分があり、{}に、壁の端から端まで続く横架材がありません。屋外の耐力壁は、両端の柱と上下の横架材で囲んでください。屋内の壁なら、外皮、床、小屋梁面の書き方を確かめてください",
+                            i + 1,
+                            open.join("と")
+                        ),
+                    ));
+                }
             }
         }
     }
@@ -664,6 +677,12 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         assumptions,
         ok,
     })
+}
+
+/// 階の耐力壁のうち、屋内の範囲に接していない部分のあるもの
+fn outdoor_walls(b: &Building, storey: usize) -> impl Iterator<Item = &Wall> {
+    let (indoor, gap) = (b.indoor(storey), b.gap());
+    b.storey_walls(storey).filter(move |w| !indoor.is_beside(w.from, w.to, gap))
 }
 
 /// 1つの線の上にある壁を、要素の重なりが変わる位置で区切る。`rows` は `walls` と同じ並び。
@@ -958,7 +977,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     };
     // 計算機の端数の分は数えない
     let sliver = b.sliver().0;
-    for s in found.storeys.iter().filter(|s| s.floor.0 <= sliver) {
+    for s in found.storeys.iter().filter(|s| s.floor.0 - s.outdoor.0 <= sliver) {
         stops.push(match s.leak {
             Some(at) => {
                 // 外皮が1階の床まで囲んでいれば、床のない所から床下を通って屋外に出る
@@ -1019,12 +1038,20 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         let opening =
             f.opening.map(|at| format!("。{}で屋外とつながっています", place(at))).unwrap_or_default();
         let is_floor = floor.role == FloorRole::Floor;
-        if layer == Some(b.storeys[0].lower_layer) && !is_floor {
-            let message = "1階の床の層には、屋外床を書けません。ポーチなどの屋外の床は、壁量計算では使わないので、書かないでください";
-            stops.push((on(&f.id), message.into()));
+        let is_first = layer == Some(b.storeys[0].lower_layer);
+        let inside = SquareMeter(f.area(FloorUse::Floor).0 + f.area(FloorUse::UnderAttic).0);
+        if !is_floor && some(inside) {
+            let message = format!(
+                "屋外床なのに、上が屋内の所が {} あります。屋内の床か小屋梁面なら、role を床にしてください",
+                size(inside)
+            );
+            stops.push((on(&f.id), message));
+        }
+        // 1階の屋外床は地盤が受けるので、裏の軒天も、重さの集計も要らない
+        if is_first && !is_floor {
             continue;
         }
-        if layer == Some(b.storeys[0].lower_layer) {
+        if is_first {
             if let Some(area) = part(FloorUse::UnderAttic) {
                 let message = format!(
                     "外皮で囲まれているのに、上に2階の床も小屋梁面もなく、1階の部屋ともつながっていない所が {} あります。その上の小屋梁面(下屋は2階の床の層、2階の屋根の下は小屋の層のレベル)を、役割を床として surfaces に書いてください",
@@ -1036,7 +1063,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             let outdoor = SquareMeter(f.area(FloorUse::Terrace).0 + f.area(FloorUse::Outdoor).0);
             if some(outdoor) {
                 let message = format!(
-                    "外皮で囲まれていない所が {} あります。屋内なら、外壁か屋根の書き忘れです。ポーチなどの屋外なら、1階の床から除いてください{opening}",
+                    "外皮で囲まれていない所が {} あります。屋内なら、外壁か屋根の書き忘れです。屋外なら、1階の床から除きます。ポーチやデッキなどは、別の面に分けて、role を屋外床にしてください{opening}",
                     size(outdoor)
                 );
                 stops.push((on(&f.id), message));
@@ -1073,16 +1100,9 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             }
             continue;
         }
-        let indoor = SquareMeter(f.area(FloorUse::Floor).0 + f.area(FloorUse::UnderAttic).0);
-        if some(indoor) {
-            let message = format!(
-                "屋外床なのに、上が屋内の所が {} あります。屋内の床か小屋梁面なら、role を床にしてください",
-                size(indoor)
-            );
-            stops.push((on(&f.id), message));
-        }
-        if !actual {
-            let message = "屋外床(屋上とバルコニー)の重さは、長方形と仮定する集計では、まだ計算できません";
+        // 床面積に入れる屋外床の重さは、屋内の床と同じように、床面積あたりの値で入る
+        if !actual && !(0..b.storeys.len()).any(|s| b.counted_outdoor(s).any(|c| c.id == f.id)) {
+            let message = "床面積に入れない屋外床(屋上や、外壁と柱の芯で囲まれていないバルコニーなど)の重さは、長方形と仮定する集計では、まだ計算できません";
             stops.push((on(&f.id), message.into()));
         }
     }
@@ -1095,6 +1115,9 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     }
     stops
 }
+
+/// 屋外床を床面積に入れる根拠
+const OUTDOOR_BASIS: &str = "国の木造軸組構法の確認申請・審査マニュアル(2024年11月、86頁)は、建築基準法上の床面積にポーチの面積が見込まれていないことへの配慮が望まれるとし、ポーチを加える床面積を参考に挙げています。義務ではありません。和泉市の解説資料(2025年12月、26頁)は、表計算ツールに入れる床面積を、ポーチやバルコニーでも、外壁か、それに代わる柱の中心線で囲まれた面積としています。四分割法の両端もこの屋外床の端とするのは、独自の解釈です。";
 
 /// 実荷重を拾うときに、1階の床より上の面 `f` の積載を決められない理由。`live` は積載を選んでいるか。
 /// 部屋の床と小屋梁面にまたがる面は、使われ方で区切って集計する
@@ -1154,7 +1177,7 @@ fn assumptions(
     );
     let mut v: Vec<String> = [
         &checked,
-        "屋内の範囲は、surfaces に書いた外壁、屋根、屋外床の面で囲まれた所です。床面積は、役割が床の面のうち、屋内の部分の面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
+        "屋内の範囲は、surfaces に書いた外壁、屋根、屋外床の面で囲まれた所です。床面積は、役割が床の面のうち屋内の部分と、屋根か上の階の下の屋外床のうち外壁と柱の芯で囲まれた面の、面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",
         "積雪荷重は、地震時の重さに含めていません。",
@@ -1179,7 +1202,7 @@ fn assumptions(
         v.insert(
             0,
             format!(
-                "壁 {} は、上下端がその場所の床から上の階の床(小屋)までにそろっていない(階の途中で終わるか、階をまたぐ)ため、存在壁量に算入せず、図にも描いていません。",
+                "壁 {} は、階の途中で終わるか、階をまたぐか、上下端がその場所の床の高さにも横架材にもそろっていないため、存在壁量に算入せず、図にも描いていません。",
                 uncounted.join("、")
             ),
         );
@@ -1193,6 +1216,71 @@ fn assumptions(
             "壁 {} は、段差のある層の、床のない所にあります。上下端がその場所の横架材に届いているかは確かめていません。",
             unknown.join("、")
         ));
+    }
+    let outdoor: Vec<&str> =
+        (0..b.storeys.len()).flat_map(|i| outdoor_walls(b, i)).map(|w| w.id.as_str()).collect();
+    if !outdoor.is_empty() {
+        v.push(format!(
+            "壁 {} は、屋内の範囲に接していない部分があります。両端の柱と上下の横架材で囲まれているので、屋内の壁と同じように、存在壁量と四分割法に入れています。",
+            outdoor.join("、")
+        ));
+    }
+    let apart = |i: usize| {
+        let (counted, gap) = (b.with_outdoor(i), b.gap());
+        outdoor_walls(b, i).filter(move |w| !counted.is_beside(w.from, w.to, gap)).map(|w| w.id.as_str())
+    };
+    let apart: Vec<&str> = (0..b.storeys.len()).flat_map(apart).collect();
+    if !apart.is_empty() {
+        v.push(format!(
+            "壁 {} のそばの屋外は、床面積に入れていません。屋根の下で、外壁と柱の芯で囲まれた所なら、役割を屋外床として surfaces に書くと、床面積に入ります。",
+            apart.join("、")
+        ));
+    }
+    for (i, found) in b.enclosure.iter().flat_map(|e| &e.storeys).enumerate() {
+        let n = i + 1;
+        let ids: Vec<&str> = b.counted_outdoor(i).map(|f| f.id.as_str()).collect();
+        if !ids.is_empty() {
+            v.push(format!(
+                "{n}階の屋外床 {} の {:.2} m² を、屋根か上の階の下で外壁と柱の芯に囲まれた範囲として、{n}階の床面積に入れています。壁量計算のための床面積で、確認申請書に書く建築基準法上の床面積(ポーチや吹きさらしのバルコニーは原則として算入しない)とは違うことがあります。{OUTDOOR_BASIS}外形の縁の {STRAIGHT}° 以下の折れは、作図のずれとみなして角に数えず、柱があるかを確かめていません(独自の値です)。",
+                ids.join("、"),
+                found.outdoor.0
+            ));
+        }
+        for (floor, at) in &found.open_floors {
+            let id = &b.floors[*floor].id;
+            let Some(at) = *at else {
+                v.push(format!(
+                    "{n}階の屋外床 {id} は、上に屋根も上の階もない所があるので、床面積に入れていません。一部が屋根の下にあるなら、その範囲を別の面に分けてください。"
+                ));
+                continue;
+            };
+            let place = position_name(b, at).join(" ");
+            // 柱の断面の中で芯から外れた角は、書き誤りかもしれない
+            let is_near = |c: &&Member| {
+                let [x, y] = c.section.shape.bounds().map(|d| d.0 / 2.0);
+                !c.from.at.same(at, b.gap())
+                    && (c.from.at.x.0 - at.x.0).abs() <= x
+                    && (c.from.at.y.0 - at.y.0).abs() <= y
+            };
+            if let Some(c) = b.storey_columns(i).find(is_near) {
+                v.insert(0, format!(
+                    "{n}階の屋外床 {id} は、角 {place} が柱 {} の芯({})からずれているので、床面積に入れていません。柱の芯までの範囲なら、角を柱の芯に合わせてください。",
+                    c.id,
+                    position_name(b, c.from.at).join(" ")
+                ));
+                continue;
+            }
+            // 斜めの外壁の途中の位置は、丸めて書くとずれやすい
+            if b.indoor(i).is_slanted_near(at, SLIP) {
+                v.insert(0, format!(
+                    "{n}階の屋外床 {id} は、角 {place} が斜めの外壁の線からわずかにずれている({SLIP} mm 未満)ので、床面積に入れていません。外壁に接する角なら、位置の桁を増やして、外壁の線に合わせてください。"
+                ));
+                continue;
+            }
+            v.push(format!(
+                "{n}階の屋外床 {id} は、角 {place} に{n}階の柱がなく、屋内の範囲にも接していないので、床面積に入れていません。一部が外壁と柱の芯で囲まれているなら、その範囲を別の面に分けると、床面積に入ります。"
+            ));
+        }
     }
     let ids = |role, inclined: bool| {
         let of = b.members.iter().filter(|m| m.role == role && (!inclined || !m.is_vertical()));

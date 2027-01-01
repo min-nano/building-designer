@@ -942,11 +942,11 @@ impl Plane {
     }
 }
 
-/// 通り芯と床がすべて入る範囲。X方向とY方向の、小さい方と大きい方
+/// 通り芯、床、柱、耐力壁がすべて入る範囲。柱と耐力壁は、床の外(屋外)にもある。X方向とY方向の、小さい方と大きい方
 fn plan_range(b: &Building, storey: usize) -> [(f64, f64); 2] {
     let corners = || b.storey_floors(storey).flat_map(|f| &f.outline);
     let range = |grid: &[bd_model::GridLine], of: fn(&Point) -> f64| {
-        let all = grid.iter().map(|g| g.position.0).chain(corners().map(of));
+        let all = grid.iter().map(|g| g.position.0).chain(corners().map(of)).chain(held(b, storey, of));
         all.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)))
     };
     [range(&b.grid_x, |p| p.x.0), range(&b.grid_y, |p| p.y.0)]

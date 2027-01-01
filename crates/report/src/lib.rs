@@ -200,7 +200,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     // 各階の床面積の図を、なるべく同じページに並べる
     writeln!(s, "\n#pagebreak(weak: true)\n= 必要壁量\n")?;
     s.push_str(
-        "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁、屋根、屋外床)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
+        "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁、屋根、屋外床)で囲まれた屋内の部分と、屋根か上の階の下の屋外床のうち外壁と柱の芯で囲まれた面で、壁の芯など、入力した面の位置で測ります。\
          太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は屋内で床のない所で、床面積に入れていません。\n\n",
     );
     for i in 0..b.storeys.len() {
@@ -421,7 +421,7 @@ fn balances(s: &mut String, all: &[Balance]) {
 fn placement_section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
     s.push_str("#pagebreak(weak: true)\n= 壁の配置(四分割法)\n\n");
     s.push_str(
-        "黒い一点鎖線が屋内の範囲の端から 1/4 の線、緑色がX方向の壁を確かめる側端部分、青色がY方向の壁を確かめる側端部分の床で、隅では重なります。側端部分は、端に一番近い通りの名前で「X1側」のように呼びます。\
+        "黒い一点鎖線が屋内の範囲(床面積に入れた屋外床を含む)の端から 1/4 の線、緑色がX方向の壁を確かめる側端部分、青色がY方向の壁を確かめる側端部分の床で、隅では重なります。側端部分は、端に一番近い通りの名前で「X1側」のように呼びます。\
          赤い形が側端部分の存在壁量に入れた耐力壁で、灰色の壁は入れていません。側端部分ごとの集計は、その側端部分の並びに置きます。必要壁量は「必要壁量」の節で求めた値です。\
          寸法の単位は [mm] です。\n\n",
     );
@@ -443,7 +443,7 @@ fn side_areas(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
     for i in 0..b.storeys.len() {
         let [figure, table] = plan::side_area_plan(b, w, i, scale);
         let note = if i == 0 {
-            "壁の配置(四分割法)の検討に使う面積です。黒い一点鎖線が屋内の範囲の端から 1/4 の線で、緑色がX方向の壁を、青色がY方向の壁を確かめる側端部分です。隅では重なります。同じ色の線は、面積を求めるときに分けた形の境です。端に一番近い通りの名前で「X1側」のように呼びます。\n\n"
+            "壁の配置(四分割法)の検討に使う面積です。黒い一点鎖線が屋内の範囲(床面積に入れた屋外床を含む)の端から 1/4 の線で、緑色がX方向の壁を、青色がY方向の壁を確かめる側端部分です。隅では重なります。同じ色の線は、面積を求めるときに分けた形の境です。端に一番近い通りの名前で「X1側」のように呼びます。\n\n"
         } else {
             ""
         };
@@ -1608,7 +1608,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         let first = part.lines().find(|l| l.starts_with("[1階], ")).unwrap();
         assert_eq!(words(first), "13.25 14.81 30.38 64.54 1.0000 1.000 49.6998");
         // 2つの部分で同じ値になる、除く床の重さは1度だけ書く
-        assert_eq!(table.matches("3階の部屋の床の面積").count(), 1);
+        assert_eq!(table.matches("3階の部屋の床と、床面積に入れた屋外床の面積").count(), 1);
         assert!(s.contains("接合部は計算していません") && !s.contains("= 柱頭・柱脚の接合部"));
         let (doc, warnings) = typeset::typeset(s).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");

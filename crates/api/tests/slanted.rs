@@ -288,3 +288,30 @@ fn names_a_column_through_both_storeys_once() {
         assert_eq!(text.matches("C4(X4 Y1)").count(), 1, "{text}");
     }
 }
+
+/// 屋外床の角が斜めの外壁の線からわずかにずれていれば、床面積に入れず、前提の最初に知らせる
+#[test]
+fn outdoor_floors_just_off_a_slanted_wall_are_told() {
+    let at = |x: i32, y: i32, level: &str| {
+        format!("{{ at = [\"X4\", \"Y1\", \"{level}\"], offset = [{x}, {y}, 0] }}")
+    };
+    let cover = [(0, 0), (0, -900), (1820, -900), (1820, 910)];
+    let outline = |corners: &[(i32, i32)], level: &str| {
+        corners.iter().map(|&(x, y)| at(x, y, level)).collect::<Vec<_>>().join(", ")
+    };
+    let back: Vec<(i32, i32)> = cover.iter().rev().copied().collect();
+    let with_floor = |y: i32| {
+        with(
+            "[surfaces]\n",
+            &format!(
+                "[surfaces]\nKR = {{ role = \"屋根\", dead_load = \"屋根\", thickness = 0, outline = [{}] }}\nKS = {{ role = \"外壁\", dead_load = \"外壁\", thickness = 0, outline = [{}] }}\nPF = {{ role = \"屋外床\", dead_load = \"合板24\", thickness = 0, outline = [{}] }}\n",
+                outline(&cover, "2F梁"),
+                outline(&back, "2F梁"),
+                outline(&[(456, y), (0, 0), (456, -500)], "1F土台"),
+            ),
+        )
+    };
+    let told = |y: i32| calc(&with_floor(y)).assumptions[0].contains("斜めの外壁の線からわずかにずれている");
+    // 線の上の点は 228。線の上にあれば、柱のない角 (456, -500) だけを知らせる
+    assert!(told(226) && !told(228));
+}

@@ -5,7 +5,7 @@
 
 use crate::floor_area::{FloorArea, part_formula};
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
-use bd_model::envelope::{Enclosure, FaceRole, FloorUse};
+use bd_model::envelope::{Enclosure, FaceRole, FloorSpace, FloorUse};
 use bd_model::roof::Found;
 use bd_model::seismic::{
     ActualLoads, Aggregation, INNER_WALL_HEIGHT, LiveLoad, RectangleWeights, RoofArea, Weights,
@@ -451,14 +451,14 @@ pub(crate) fn as_lower(b: &Building, storeys: usize, whole: &[Step]) -> (Vec<f64
     let (mut formula, mut substitution) = (format!("Wt{storeys}"), format!("{top:.3}"));
     for n in storeys + 1..=b.storeys.len() {
         let layer = b.storeys[n - 2].upper_layer;
-        // 下屋の小屋梁面と屋外床は、上の階がなくても残る
+        // 下屋の小屋梁面と、床面積に入れない屋外床は、上の階がなくても残る
+        let is_counted = |id: &str| b.counted_outdoor(n - 1).any(|f| f.id == id);
         let floors: Vec<(f64, f64)> = (b.floors.iter().zip(&found.floors))
             .filter(|(f, _)| b.layer_of(f.height) == Some(layer))
             .map(|(f, s)| {
-                (
-                    weight(loads, &f.loads, |l| Some(l.seismic)).unwrap_or_default().0,
-                    s.area(FloorUse::Floor).0,
-                )
+                let outdoor = s.area(FloorUse::Terrace).0 + s.area(FloorUse::Outdoor).0;
+                let area = s.area(FloorUse::Floor).0 + if is_counted(&f.id) { outdoor } else { 0.0 };
+                (weight(loads, &f.loads, |l| Some(l.seismic)).unwrap_or_default().0, area)
             })
             .filter(|(_, a)| *a > 0.0)
             .collect();
@@ -466,7 +466,15 @@ pub(crate) fn as_lower(b: &Building, storeys: usize, whole: &[Step]) -> (Vec<f64
         let text = if text.is_empty() { "0".into() } else { text.join(" + ") };
         let floor = floors.iter().map(|(w, a)| w * a).sum();
         let title = format!("{n}階の床の重さ Wf{n}");
-        add("floor", n, &title, &format!("Σ g·({n}階の部屋の床の面積)"), text, floor, kn(floor));
+        add(
+            "floor",
+            n,
+            &title,
+            &format!("Σ g·({n}階の部屋の床と、床面積に入れた屋外床の面積)"),
+            text,
+            floor,
+            kn(floor),
+        );
         let above = value(&format!("top-{n}"));
         top += above - floor;
         formula += &format!(" − Wf{n} + Wt{n}");
@@ -840,27 +848,55 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
         };
         v.push(format!("{n}階の床の層の面 {ids} のうち、{n}階の部屋とつながっていない {area:.2} m² は、下屋の小屋梁面とみなしています。{weight}"));
     }
-    // 長方形と仮定するときは、先に止めてある
+    // 長方形と仮定するときは、床面積に入れる屋外床だけが残る
+    let is_actual = b.loads.aggregation == Aggregation::Actual;
+    let counted: Vec<&str> =
+        (0..b.storeys.len()).flat_map(|s| b.counted_outdoor(s)).map(|f| f.id.as_str()).collect();
     for (n, layer) in (1..).zip(b.storeys.iter().map(|s| s.upper_layer)) {
-        for (of, name) in [(FloorUse::Terrace, "屋上"), (FloorUse::Outdoor, "張り出したバルコニー")]
-        {
-            if let Some((ids, area)) = parts(layer, of) {
-                let bare: Vec<&str> = (found.floors.iter().zip(&b.floors))
-                    .filter(|(s, f)| {
-                        b.layer_of(f.height) == Some(layer) && s.area(of).0 > 1e-4 && f.loads.live.is_none()
-                    })
-                    .map(|(_, f)| f.id.as_str())
-                    .collect();
-                let live = if bare.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "面 {} には積載が書かれていないので、固定荷重だけを見込んでいます。",
-                        bare.join("、")
-                    )
-                };
-                v.insert(0, format!("屋外床 {ids} の {area:.2} m² は、{name}とみなしています。床面積には入れず、面に選んだ荷重を {n}階の上の層の重さに加えています。{live}支える部材は確かめていません。図の床の範囲と IFC の床には入れていません。"));
+        for (of, name) in [
+            (Some(FloorUse::Terrace), "屋上とみなしています。床面積には入れず"),
+            (Some(FloorUse::Outdoor), "張り出したバルコニーとみなしています。床面積には入れず"),
+            (None, "床面積に入れ"),
+        ] {
+            let area = |s: &FloorSpace| match of {
+                Some(of) => s.area(of).0,
+                None => s.area(FloorUse::Terrace).0 + s.area(FloorUse::Outdoor).0,
+            };
+            let here: Vec<_> = (found.floors.iter().zip(&b.floors))
+                .filter(|(s, f)| {
+                    b.layer_of(f.height) == Some(layer)
+                        && area(s) > 1e-4
+                        && counted.contains(&f.id.as_str()) == of.is_none()
+                })
+                .collect();
+            if here.is_empty() {
+                continue;
             }
+            let join = |ids: Vec<&str>| ids.join("、");
+            let ids = join(here.iter().map(|(_, f)| f.id.as_str()).collect());
+            let total: f64 = here.iter().map(|(s, _)| area(s)).sum();
+            let bare: Vec<&str> =
+                here.iter().filter(|(_, f)| f.loads.live.is_none()).map(|(_, f)| f.id.as_str()).collect();
+            let weight = if is_actual {
+                format!("面に選んだ荷重を {n}階の上の層の重さに加えています。")
+            } else {
+                "床と積載の重さは、屋内の床と同じ値で見込んでいます。".into()
+            };
+            let live = if bare.is_empty() || !is_actual {
+                String::new()
+            } else {
+                format!("面 {} には積載が書かれていないので、固定荷重だけを見込んでいます。", join(bare))
+            };
+            let figure = if of.is_some() {
+                "図の床の範囲と IFC の床には入れていません。"
+            } else {
+                ""
+            };
+            let text = format!(
+                "屋外床 {ids} の {total:.2} m² は、{name}、{weight}{live}支える部材は確かめていません。{figure}"
+            );
+            // 床面積に入れない屋外床は、屋根や外壁の書き忘れかもしれないので、先に書く
+            if of.is_some() { v.insert(0, text) } else { v.push(text) }
         }
     }
     for (n, s) in (1..).zip(sizes(b)).skip(1).filter(|(_, s)| has_void(s)) {

@@ -143,6 +143,11 @@ HALF = dict(floor=(S, W), roof=(0, 3.64 * sqrt(1.82**2 + 0.5**2)), ceiling=(0, W
 TERRACE = (W * (1.10 + 0.60), 0)
 print("同じ平面の下屋を、固定荷重 1.10、積載 0.60 の屋上にする", actual(**HALF, wall=(E * 2.8, 10.92 * 2.7), extra=TERRACE))
 print("同じ所の1階をなくし、2階の外のバルコニーにする", actual(**{**HALF, "floor": (W, W)}, wall=(10.92 * 2.8, 10.92 * 2.7), extra=TERRACE))
+# 2階の東の半分が、屋根の下で柱に囲まれた屋外床。陸屋根が全体を覆い、天井は西だけ。床の固定荷重 1.10、積載 0.60
+INNER_BALCONY = actual(
+    floor=(S, S), wall=(E * 2.8, 10.92 * 2.7), roof=(0, S), ceiling=(0, W), floor2=W * (FLOOR + LIVE), extra=TERRACE)
+print("2階の東の半分をインナーバルコニーにする", INNER_BALCONY, "側端部分", INNER_BALCONY["2階 cm"] / 4)
+print("同じ建物、長方形と仮定", rectangle(S, S))
 SIDE = 4.55 * 2.275 * STEEP  # 見本の屋根の片面
 print("見本の屋根の片面に、固定荷重 0.15 を重ねる", actual(**SAMPLE, extra=(0, SIDE * 0.15)))
 print("見本の屋根の片面に、積載 0.60 をかける", actual(**SAMPLE, extra=(0, SIDE * 0.60)))
@@ -167,6 +172,12 @@ print("見本 2階 X方向", balance((R2, R2), (2 * PLY, 2 * PLY)))
 print("見本 2階 Y方向", balance((R2, R2), (2 * PLY, 2 * PLY)))
 print("右のたすき掛けの両面に面材を重ねる。上限 7", balance((R1, R1), (4 * PLY, PLY + 91 * 7)))
 print("同じ所で、上限をかけない和 9", balance((R1, R1), (4 * PLY, PLY + 91 * 9.0)))
+# 東の外の 0.91 m × 1.82 m のポーチを1階の床面積に入れる。端から 1/4 は 4.55 m の 1/4
+P = 0.91 * 1.82
+west, east = 4.55 / 4 * 3.64, (4.55 / 4 - 0.91) * 3.64 + P
+side = v["1階 cm"] / (S + P)
+print("見本にポーチの床。1階の床面積", S + P, "Y方向", balance((side * west, side * east), (4 * PLY, PLY + CROSS + PLY)))
+print("同じ建物、長方形と仮定。床面積に入れないとき", rectangle(S, S)["1階 cm"], "入れるとき", rectangle(S + P, S)["1階 cm"])
 # 下屋の建物から2階の床と壁を除き、2階の屋根、妻壁、天井を1階に載せた平屋。Σw と Afi は階全体の値
 v = actual(**{**LEAN_TO, "ceiling": (W, W)})
 roofs, gables = sum(LEAN_TO["roof"]), sum(LEAN_TO["gable"])
@@ -174,6 +185,8 @@ flat = roofs * (ROOF + SOLAR) + shell(gables) + S * CEILING + shell(E * 2.8) / 2
 one = CO * flat / 0.0196 / S * Q
 print("下屋の建物を平屋とみなす。重さ kN", flat, "1 m² あたり", one / Q)
 print("下屋の建物 1階 Y方向", balance((v["1階 cm"] / S * Q, one), (4 * PLY, PLY + CROSS)))
+flat = S * (ROOF + SOLAR) + W * CEILING + shell(E * 2.8) / 2
+print("2階の東の半分がインナーバルコニーで、1階の東に 1.82 m のポーチ。平屋とみなす重さ kN", flat, "1 m² あたり", CO * flat / 0.0196 / (S + W))
 w1 = rectangle(S, W)["1階 cm"] / S
 wall1 = 45 * 2.8 / 99
 wall1 = sum(ceil(p * 100 - 1e-9) / 100 for p in (OUTER * wall1 * 0.91, INSULATION * wall1 * 0.91, WINDOW * wall1 * 0.09)) + INNER
@@ -306,6 +319,10 @@ show("見本の1階の階高を 3.4 m にする", {
     "X2Y5 X": tension(1.6, (2.5 + 2.0 * ALPHA - 0.5, 0.5, 3.4), UPPER),
     "X5Y5 Y": tension(1.0, (4.0 * ALPHA, 0.8, 3.4), UPPER_CORNER),
     "X2Y1 X": tension(1.6, (2.5, 0.5, 3.4), UPPER),
+})
+show("見本の東の外に、面材の壁を2枚付けたポーチ", {
+    "隅(出隅)": tension(0.4, (2.5, 0.8, 2.8)),
+    "梁が両側へ続く柱": tension(0.6, (2.5, 0.5, 2.8)),
 })
 show("見本の X3〜X5 を平屋にする。2階の東の壁は X3 に移る", {
     "X5Y1(下屋の出隅)": tension(0.4, (2.5, 0.8, 2.8)),

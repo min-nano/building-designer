@@ -109,6 +109,9 @@ impl Region<'_> {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+    pub fn corners(&self) -> impl Iterator<Item = Point> + '_ {
+        self.0.iter().copied().flatten().copied()
+    }
     pub fn contains_point(&self, x: f64, y: f64) -> bool {
         self.0.iter().any(|p| inside(x, y, p))
     }
@@ -122,10 +125,6 @@ impl Region<'_> {
             dx.abs() > eps && dy.abs() > eps && (px - t * dx).hypot(py - t * dy) < within
         };
         self.0.iter().flat_map(|p| edges(p)).any(is_near)
-    }
-    /// 面積の合計。多角形どうしは重ならないものとする
-    pub fn area(&self) -> SquareMeter {
-        SquareMeter(self.0.iter().map(|p| area(p).0).sum())
     }
     /// `inner` がこの範囲からはみ出さないか
     pub fn contains(&self, inner: &Region) -> bool {
