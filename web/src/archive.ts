@@ -106,31 +106,33 @@ export function unpack(data: Uint8Array<ArrayBuffer>, isEntry: (text: string) =>
     }
     return decodeBody(name, body);
   };
-  // 物件に関係のないファイルが読めなくても、ほかを探す。見つからなかったときだけ理由を示す
+  const tooLarge = () => new Error(`ZIP の中の入力ファイルが大きすぎます(合計 ${MAX_BYTES / 1_000_000} MB まで)`);
+  // 読めないファイルは理由を残す。それが物件のファイルかもしれないので、黙って別の物件を開かない
   let budget = MAX_BYTES, failure: unknown;
   const probe = (e: Entry) => {
-    if (e.size > budget) return false;
-    budget -= e.size;
-    try { return isEntry(read(e, e.path.join('/'))); } catch (error) { failure ??= error; return false; }
+    try {
+      if (e.size > budget) throw tooLarge();
+      budget -= e.size;
+      return isEntry(read(e, e.path.join('/')));
+    } catch (error) { failure ??= error; return false; }
   };
   // フォルダごと圧縮すると、中身は1段下に入る。いちばん浅い所の、物件のファイルを選ぶ
   const isUsual = (e: Entry) => e.path.at(-1) === ENTRY, folder = (e: Entry) => e.path.slice(0, -1).join('/');
   let roots: Entry[] = [];
   for (const depth of [...new Set(found.map((e) => e.path.length))].sort((a, b) => a - b)) {
     const here = found.filter((e) => e.path.length === depth), marked = here.filter(probe);
+    if (failure && !marked.some(isUsual)) throw failure;
     roots = marked.filter((e) => isUsual(e) || !marked.some((o) => isUsual(o) && folder(o) === folder(e)));
     // format を書き忘れた project.toml も開き、誤りとして知らせる
     if (!roots.length) roots = here.filter(isUsual);
     if (roots.length) break;
   }
   const [root, other] = roots;
-  if (!root) throw failure ?? new Error('ZIP の中に物件のファイルがありません。先頭に format = 1 と書いた .toml を入れてください');
+  if (!root) throw new Error('ZIP の中に物件のファイルがありません。先頭に format = 1 と書いた .toml を入れてください');
   if (other) throw new Error(`ZIP の中に物件のファイルが2つ以上あります(${root.path.join('/')}、${other.path.join('/')})。物件ごとに分けてください`);
   const base = root.path.slice(0, -1);
   const used = found.filter(({ path }) => base.every((s, i) => s === path[i]));
-  if (used.reduce((sum, e) => sum + e.size, 0) > MAX_BYTES) {
-    throw new Error(`ZIP の中の入力ファイルが大きすぎます(合計 ${MAX_BYTES / 1_000_000} MB まで)`);
-  }
+  if (used.reduce((sum, e) => sum + e.size, 0) > MAX_BYTES) throw tooLarge();
   return {
     entry: root.path.at(-1)!,
     opened: used.map((e) => {

@@ -210,7 +210,6 @@ fn the_project_file_can_have_any_name() {
     assert!(o.code == 2 && o.err.contains("format = 1"), "{}", o.err);
 
     std::fs::write(path("memo.toml"), "a = 1").unwrap();
-    std::fs::write(path("sjis.toml"), [0x95, 0x5c]).unwrap();
     std::fs::write(path("案A.toml"), &text).unwrap();
     for input in [path("案A.toml"), path("")] {
         let a = json(&run(&["calc", "--json", &input]));
@@ -218,6 +217,13 @@ fn the_project_file_can_have_any_name() {
         assert_eq!(a["input_hash"], sample["input_hash"]);
         assert_eq!(a["wall_quantity"], sample["wall_quantity"]);
     }
+
+    // 読めないファイルがあれば、それが物件のファイルかもしれないので止まる
+    std::fs::write(path("sjis.toml"), [0x95, 0x5c]).unwrap();
+    let o = run(&["check", &path("")]);
+    assert!(o.code == 2 && o.err.contains("sjis.toml: "), "{}", o.err);
+    assert_eq!(run(&["check", &path("案A.toml")]).code, 0);
+    std::fs::remove_file(path("sjis.toml")).unwrap();
 
     // 2つあれば、どちらかを黙って選ばない。project.toml があれば、それを読む
     std::fs::write(path("案B.toml"), &text).unwrap();

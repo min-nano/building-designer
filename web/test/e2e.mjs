@@ -730,8 +730,8 @@ try {
   for (const list of [
     Object.entries({ '案B.toml': main, ...modules }).map(([name, body]) => [name, Buffer.from(body)]),
     [['a.zip', zip({ ...under('物件', { '案B.toml': main, ...modules }), '物件/old/project.toml': good })]],
-    // 関係のないファイルが読めなくても、大きくても開く。project.toml という名前のモジュールは、物件のファイルと取り違えない
-    [['a.zip', zip({ ...under('物件', { '案B.toml': main.replace('"roof.toml"', '"project.toml"'), ...modules, 'roof.toml': '', 'project.toml': modules['roof.toml'] }), 'x.toml': Uint8Array.of(0x95, 0x5c), 'big.toml': new Uint8Array(10_000_001) })]],
+    // 物件より深い所の、関係のないファイルは読めなくてもよい。project.toml という名前のモジュールは、物件のファイルと取り違えない
+    [['a.zip', zip({ ...under('物件', { '案B.toml': main.replace('"roof.toml"', '"project.toml"'), ...modules, 'roof.toml': '', 'project.toml': modules['roof.toml'] }), 'other/old/x.toml': Uint8Array.of(0x95, 0x5c) })]],
   ]) {
     await choose(...list);
     await page.waitForFunction(() => window.app.analysis().files[0] === '案B.toml' && window.app.analysis().files.length === 6);
@@ -775,6 +775,9 @@ try {
     [[['project.toml', Buffer.from([0x95, 0x5c])]], /project\.toml は UTF-8/],
     [[['A.toml', Buffer.from(good)], ['B.toml', Buffer.from(good)]], /A\.toml、B\.toml.*1つだけ/],
     [[['a.zip', zip({ 'A.toml': good, 'B.toml': good })]], /2つ以上あります.*A\.toml、B\.toml/],
+    // 読めないファイルが物件のファイルかもしれないときは、深い所の別の物件を開かない
+    [[['a.zip', zip({ '案A.toml': Uint8Array.of(0x95, 0x5c), 'old/project.toml': good })]], /案A\.toml は UTF-8/],
+    [[['a.zip', zip({ '案A.toml': new Uint8Array(10_000_001), 'old/案A.toml': good })]], /大きすぎます/],
     [[['memo.txt', Buffer.from('')]], /memo\.txt は \.toml でも/],
     [[['a.zip', zip(raw)], ['b.toml', Buffer.from('')]], /1つだけ/],
   ]) {

@@ -200,9 +200,14 @@ fn find_entry(dir: &Path) -> Result<PathBuf> {
     let mut found = Vec::new();
     for item in std::fs::read_dir(dir).map_err(failed)? {
         let path = item.map_err(failed)?.path();
-        // 関係のないファイルが読めなくても、ほかの物件のファイルを探せるようにする
         let is_toml = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("toml"));
-        if is_toml && std::fs::read_to_string(&path).is_ok_and(|text| is_entry(&text)) {
+        if !is_toml || !path.is_file() {
+            continue;
+        }
+        // 読めないファイルが物件のファイルかもしれないので、黙って別の物件を計算しない
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("{}: {e}。物件のファイルを直接指定してください", path.display()))?;
+        if is_entry(&text) {
             found.push(path);
         }
     }
