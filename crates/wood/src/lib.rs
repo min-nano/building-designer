@@ -26,12 +26,13 @@ use bd_model::envelope::{FloorSpace, FloorUse, SLIP, narrow_faces, shown};
 use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
-use bd_model::wall::{Clause, Reduction};
+use bd_model::wall::{Clause, Formula, Reduction};
 use bd_model::{
     Area, Building, Direction, FloorRole, GridLine, Member, MemberRole, Point, STOREY_HEIGHTS, SectionShape,
     Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
 };
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 /// 判定と切り上げで使う、計算機の丸めに対する許容の割合
 const TOLERANCE: f64 = 1e-9;
@@ -96,6 +97,8 @@ pub struct SpecRow {
     pub spec: String,
     /// 階高による低減の前の倍率。柱の間隔などで変わるなら None
     pub multiplier: Option<f64>,
+    /// 倍率が None のとき、配置した壁の倍率の式(重複なし)。柱の太さなどで式が変わると、2つ以上になる
+    pub formulas: Vec<String>,
     pub source: Source,
 }
 
@@ -110,7 +113,7 @@ pub struct WallRow {
     /// 計算に使う倍率
     pub multiplier: f64,
     /// 倍率を配置から求めたときの式。種類だけで決まるなら None
-    pub formula: Option<String>,
+    pub formula: Option<Formula>,
     /// 配置による低減。なければ None
     pub reduction: Option<Reduction>,
 }
@@ -512,6 +515,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let specs = specs
         .into_iter()
         .map(|s| SpecRow {
+            formulas: general_formulas(&walls, &s.id),
             symbol: s.id.clone(),
             spec: s.element.name(),
             multiplier: s.element.multiplier(),
@@ -734,6 +738,13 @@ fn judge(storey: usize, direction: Direction, seismic: WallCm, wind: WallCm, exi
         sufficiency_text: sufficiency.map_or("—".into(), |r| floor_text(r, 2)),
         ok: sufficiency.is_some_and(|r| r >= 1.0 - TOLERANCE),
     }
+}
+
+/// その仕様の壁の、言葉の式。重複を除く
+fn general_formulas(walls: &[Vec<WallRow>], spec: &str) -> Vec<String> {
+    let rows = walls.iter().flatten().filter(|w| w.symbol == spec);
+    let found: BTreeSet<&str> = rows.filter_map(|w| Some(&*w.formula.as_ref()?.general)).collect();
+    found.into_iter().map(String::from).collect()
 }
 
 fn wall_row(b: &Building, w: &Wall) -> Option<WallRow> {

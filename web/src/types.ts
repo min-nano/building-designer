@@ -31,7 +31,7 @@ export interface Step {
   id: string; title: string; formula: string; substitution: string; value: number; result: string; source: Source;
 }
 /** 使った壁の仕様 */
-export interface WallSpec { symbol: string; spec: string; multiplier: number | null; source: Source }
+export interface WallSpec { symbol: string; spec: string; multiplier: number | null; /** multiplier が null のときの、言葉の式 */ formulas: string[]; source: Source }
 /** 役割と荷重が同じ面の集まり。weight は固定荷重と地震用の積載を合わせた kN/m² */
 export interface SurfaceLoad { role: string; dead: string[]; live: string | null; weight: number; ids: string[] }
 export interface WallRow {

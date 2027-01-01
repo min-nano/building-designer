@@ -106,8 +106,17 @@ pub trait WallElement: Debug + Send + Sync {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placed {
     pub value: f64,
-    /// 配置から求めたときの式(例 "0.5 ÷ 1.82")。計算書に書く
-    pub formula: Option<String>,
+    /// 配置から求めたときの式。種類だけで決まるなら None
+    pub formula: Option<Formula>,
+}
+
+/// 倍率を配置から求めた式。計算書に書く
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Formula {
+    /// 仕様の倍率の欄に書く、言葉の式(例 "0.3÷柱間長さ")
+    pub general: String,
+    /// 配置した壁の数値を入れた式(例 "0.3 ÷ 1.82")
+    pub substitution: String,
 }
 
 /// 告示の併用の表での、壁と筋かいの区分。表に並ぶ条項が同じものをまとめる

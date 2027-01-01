@@ -2,7 +2,7 @@
 
 use crate::infill;
 use bd_model::wall::{
-    Clause, Layer, Paper, Placed, Placement, Shape, Solid, SpecInput, WallElement, WallType,
+    Clause, Formula, Layer, Paper, Placed, Placement, Shape, Solid, SpecInput, WallElement, WallType,
 };
 use bd_model::{Source, round_off};
 use std::sync::Arc;
@@ -219,7 +219,9 @@ impl WallElement for PartialWall {
         }
         let k = coefficient(self.mud.multiplier, self.waist.is_some(), at.least_column, at.length)?;
         let span = at.length / 1_000.0;
-        Ok(Placed { value: k / span, formula: Some(format!("{k} ÷ {span}")) })
+        let formula =
+            Formula { general: format!("{k}÷柱間長さ"), substitution: format!("{k} ÷ {span}") };
+        Ok(Placed { value: k / span, formula: Some(formula) })
     }
     fn source(&self) -> Source {
         if self.waist.is_some() {
@@ -310,7 +312,8 @@ mod tests {
         assert_eq!([range(&solids[0]), range(&solids[1])], [[2_310.0, 3_120.0], [500.0, 1_300.0]]);
         let placed = wall(900.0, Some(800.0)).placed(&at).unwrap();
         assert!((placed.value - 0.8 / 1.82).abs() < 1e-12);
-        assert_eq!(placed.formula.as_deref(), Some("0.8 ÷ 1.82"));
+        let formula = placed.formula.unwrap();
+        assert_eq!((&*formula.general, &*formula.substitution), ("0.8÷柱間長さ", "0.8 ÷ 1.82"));
         assert!(wall(1_950.0, Some(800.0)).placed(&at).unwrap_err().contains("開いていません"));
         assert!(wall(1_950.0, None).placed(&at).is_ok());
         let split = Placement { bays: vec![[52.5, 857.5], [962.5, 1_767.5]], ..at };
