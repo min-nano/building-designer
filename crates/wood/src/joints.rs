@@ -247,25 +247,36 @@ fn is_corner(region: &Region, p: Point) -> bool {
 /// 天端の高さが違う梁は、つながっていないとみなす。柱の面で止めて書いた横架材は、つながっているとみなす
 fn is_passed(b: &Building, storey: usize, column: &Member) -> bool {
     let [width, depth] = column.size();
-    let head = column.range()[1].0;
+    // 上下に継いだ柱では、いちばん上の柱の上端
+    let here = b.storey_columns(storey).filter(|m| m.from.at.same(column.from.at, b.eps));
+    let head = here.map(|m| m.range()[1].0).fold(f64::NEG_INFINITY, f64::max);
     [(Direction::X, width), (Direction::Y, depth)].into_iter().any(|(direction, size)| {
         let (along, across) = split(direction, column.from.at);
-        let half = size.0 / 2.0 + b.eps;
+        let half = size.0 / 2.0;
         // 両端の位置と天端の高さ
-        let here = beams(b, b.storeys[storey].upper_layer).filter_map(|(m, top)| {
+        let on_line = beams(b, b.storeys[storey].upper_layer).filter_map(|(m, top)| {
             let ((s, p), (t, q)) = (split(direction, m.from.at), split(direction, m.to.at));
             let is_on = (p - across).abs() <= b.eps && (q - across).abs() <= b.eps;
             let is_reached = top - m.size()[1].0 < head + b.eps;
-            (is_on && is_reached).then_some((s.min(t), s.max(t), top))
+            (is_on && is_reached).then_some(([s.min(t), s.max(t)], top))
         });
-        let here: Vec<(f64, f64, f64)> = here.collect();
-        let before = here.iter().filter(|(low, high, _)| *low < along - PROBE && *high > along - half);
-        let mut before = before.map(|(.., top)| top);
-        before.any(|top| {
-            let is_after = |(low, high, other): &(f64, f64, f64)| {
-                *low < along + half && *high > along + PROBE && (other - top).abs() <= b.eps
-            };
-            here.iter().any(is_after)
+        let mut on_line: Vec<([f64; 2], f64)> = on_line.collect();
+        on_line.sort_by(|p, q| p.0[0].total_cmp(&q.0[0]));
+        on_line.iter().any(|(_, top)| {
+            // 柱の幅から始めて、接する梁(継いだ梁)をつなぐ
+            let level = || on_line.iter().filter(|(_, other)| (other - top).abs() <= b.eps).map(|(x, _)| x);
+            let start = [along - half, along + half];
+            let high =
+                level().fold(
+                    start[1],
+                    |r, [p, q]| if *p < r + b.eps && *q > start[0] - b.eps { r.max(*q) } else { r },
+                );
+            let mut back: Vec<&[f64; 2]> = level().collect();
+            back.sort_by(|p, q| q[1].total_cmp(&p[1]));
+            let low = back.iter().fold(start[0], |r, [p, q]| {
+                if *q > r - b.eps && *p < start[1] + b.eps { r.min(*p) } else { r }
+            });
+            low < along - PROBE && high > along + PROBE
         })
     })
 }

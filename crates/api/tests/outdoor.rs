@@ -125,6 +125,32 @@ fn stubs_and_stepped_beams_leave_a_corner() {
     assert!(corner(&split("2F段差"), "X5+910Y2"));
 }
 
+/// 柱の近くで継いだ梁も、上下に継いだ柱の上の梁も、柱の両側へ続くとみなす
+#[test]
+fn joined_beams_and_columns_do_not_make_a_corner() {
+    let is_corner = |f: &Files| {
+        let w = ok(f);
+        w.joints.columns[0].iter().find(|c| c.at.concat() == "X5+910Y2").unwrap().is_corner
+    };
+    let row = |id: &str| *PORCH.iter().find(|l| l.starts_with(id)).unwrap();
+    let beam = row("BY");
+    for off in [-150, 150] {
+        let joint = format!("{{ at = [\"X5\", \"Y2\", \"2F梁\"], offset = [0, {off}, 0] }}");
+        let first = beam.replace(r#"to = ["X5", "Y3", "2F梁"]"#, &format!("to = {joint}"));
+        let second = beam
+            .replace("BY =", "BW =")
+            .replace(r#"from = ["X5", "Y1", "2F梁"]"#, &format!("from = {joint}"));
+        assert!(!is_corner(&porch(beam, &format!("{first}\n{second}"))), "{off}");
+    }
+    let post = row("PB");
+    let joint = r#"{ at = ["X5", "Y2", "1F土台"], offset = [0, 0, 900] }"#;
+    let lower = post.replace(r#"to = ["X5", "Y2", "2F梁"]"#, &format!("to = {joint}"));
+    let upper =
+        post.replace("PB =", "PD =").replace(r#"from = ["X5", "Y2", "1F土台"]"#, &format!("from = {joint}"));
+    assert!(!is_corner(&porch(post, &format!("{lower}\n{upper}"))));
+    assert!(!is_corner(&porch(post, &format!("{upper}\n{lower}"))));
+}
+
 /// 上下のどちらかに横架材がなければ止まる
 #[test]
 fn walls_outside_without_beams_are_stopped() {
