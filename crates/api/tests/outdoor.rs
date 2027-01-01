@@ -225,15 +225,32 @@ fn beams_may_be_off_the_centre_but_not_cross_the_wall() {
 }
 
 /// 柱 PA、PB、PC と外壁の芯で囲まれた、0.91 m × 1.82 m のポーチの床
-const FLOOR: &str = r#"PF = { role = "ポーチ", dead_load = "合板24", outline = [["X5", "Y1", "1F土台"], { at = ["X5", "Y1", "1F土台"], offset = [910, 0, 0] }, { at = ["X5", "Y3", "1F土台"], offset = [910, 0, 0] }, ["X5", "Y3", "1F土台"]] }"#;
+const FLOOR: &str = r#"PF = { role = "屋外床", thickness = 0, dead_load = "合板24", outline = [["X5", "Y1", "1F土台"], { at = ["X5", "Y1", "1F土台"], offset = [910, 0, 0] }, { at = ["X5", "Y3", "1F土台"], offset = [910, 0, 0] }, ["X5", "Y3", "1F土台"]] }"#;
 
-/// ポーチの床 `floor` を、ポーチの骨組みに足す
-fn with_floor(floor: &str) -> Files {
-    let mut f = porch("", "");
+/// 2階の梁の高さの、重さも厚みもない屋根と軒天。X1 の通りからの位置 mm
+fn roof(id: &str, [x0, x1]: [i32; 2], [y0, y1]: [i32; 2]) -> String {
+    let at = |x: i32, y: i32| format!("{{ at = [\"X1\", \"Y1\", \"2F梁\"], offset = [{x}, {y}, 0] }}");
+    let face = |id: String, role: &str, corners: [String; 4]| {
+        let corners = corners.join(", ");
+        format!(
+            "{id} = {{ role = \"{role}\", thickness = 0, dead_load = \"軒天\", outline = [{corners}] }}\n"
+        )
+    };
+    face(format!("{id}R"), "屋根", [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)])
+        + &face(format!("{id}S"), "外壁", [at(x0, y0), at(x0, y1), at(x1, y1), at(x1, y0)])
+}
+
+/// 1階の面を足す
+fn with_surfaces(mut f: Files, rows: &str) -> Files {
     let t = f.get_mut("floor-1.toml").unwrap();
-    *t = t.replacen("\nF1 = ", &format!("\n{floor}\nF1 = "), 1);
-    assert!(t.contains(floor));
+    *t = t.replacen("\nF1 = ", &format!("\n{rows}\nF1 = "), 1);
+    assert!(t.contains(rows));
     f
+}
+
+/// ポーチの床 `floor` と、それを覆う屋根を、ポーチの骨組みに足す
+fn with_floor(floor: &str) -> Files {
+    with_surfaces(porch("", ""), &format!("{}{floor}", roof("K", [3640, 5200], [0, 1820])))
 }
 
 /// 長方形と仮定する集計に替える
@@ -260,7 +277,7 @@ fn a_porch_is_part_of_the_first_floor() {
     near(x.sides[1].area.0, 2.4843);
     near(x.sides[0].required.0, 227.057613);
     near(x.sides[1].required.0, 136.234568);
-    assert!(after.assumptions.iter().any(|a| a.starts_with("ポーチ PF の 1.66 m² を")));
+    assert!(after.assumptions.iter().any(|a| a.starts_with("1階の屋外床 PF の 1.66 m² を")));
     let left = |w: &WallQuantity| w.assumptions.iter().any(|a| a.contains("のそばの屋外は、床面積に入れて"));
     assert!(left(&before) && !left(&after));
     // 屋外の判定は変わらない
@@ -281,33 +298,79 @@ fn a_porch_adds_to_the_rectangle() {
     near(required(with_floor(FLOOR)), 551.5146000000001);
 }
 
-/// 角に柱がない所、屋内、1階でない層には書けない
+/// 前提に「床面積に入れていない」と書かれた屋外床の角
+fn open_corners(w: &WallQuantity) -> Vec<&String> {
+    w.assumptions.iter().filter(|a| a.starts_with("1階の屋外床") && a.contains("1階の柱がなく")).collect()
+}
+
+/// 角に柱がなければ、止まらずに、床面積に入れない。続けて書いた面は、囲まれたものだけを入れる
 #[test]
-fn a_porch_is_held_by_columns() {
-    let s = stops(&with_floor(&FLOOR.replace("910", "1000")));
-    assert!(s.len() == 2 && s.iter().all(|s| s.0 == "surfaces.PF" && s.1.contains("X5+1000")), "{s:?}");
+fn only_floors_within_columns_are_counted() {
+    for f in [porch("", ""), as_rectangle(porch("", ""))] {
+        let cover = roof("K", [3640, 5200], [0, 1820]);
+        let f = with_surfaces(f, &cover);
+        let with = with_surfaces(f.clone(), &FLOOR.replace("910", "1000"));
+        let (before, after) = (ok(&f), ok(&with));
+        near(after.floor_areas[0].area.0, 13.2496);
+        for (a, b) in before.judgements.iter().zip(&after.judgements) {
+            assert_eq!((a.required.0, a.existing.0), (b.required.0, b.existing.0));
+        }
+        let told = open_corners(&after);
+        assert!(told.len() == 1 && told[0].contains("X5+1000"), "{told:?}");
+    }
     // 2枚に分けても、つながっていれば、間の角に柱は要らない
-    let half = |y: &str, other: &str| {
-        let at = |y: &str, x: u32| {
-            let off = if y == "Y2" { 300 } else { 0 };
+    let strip = |id: &str, [x0, x1]: [u32; 2], [(y0, a), (y1, b)]: [(&str, u32); 2]| {
+        let at = |x: u32, y: &str, off: u32| {
             format!("{{ at = [\"X5\", \"{y}\", \"1F土台\"], offset = [{x}, {off}, 0] }}")
         };
-        let corners = [at(y, 0), at(y, 910), at(other, 910), at(other, 0)].join(", ");
-        format!("P{y} = {{ role = \"ポーチ\", dead_load = \"合板24\", outline = [{corners}] }}")
+        let corners = [at(x0, y0, a), at(x1, y0, a), at(x1, y1, b), at(x0, y1, b)].join(", ");
+        format!(
+            "{id} = {{ role = \"屋外床\", thickness = 0, dead_load = \"合板24\", outline = [{corners}] }}"
+        )
     };
-    let w = ok(&with_floor(&format!("{}\n{}", half("Y1", "Y2"), half("Y2", "Y3"))));
-    near(w.floor_areas[0].area.0, 14.9058);
-    assert_eq!(stops(&with_floor(&half("Y1", "Y2"))).len(), 1);
+    let low = strip("V1", [0, 910], [("Y1", 0), ("Y2", 300)]);
+    let high = strip("V2", [0, 910], [("Y2", 300), ("Y3", 0)]);
+    near(ok(&with_floor(&format!("{low}\n{high}"))).floor_areas[0].area.0, 14.9058);
+    let w = ok(&with_floor(&low));
+    near(w.floor_areas[0].area.0, 13.2496);
+    assert_eq!(open_corners(&w).len(), 1);
+    // 柱の外へ持ち出した部分を別の面に分ければ、柱の芯までが入る。角を共有する面は巻き込まない
+    for from in [("Y1", 0), ("Y2", 300)] {
+        let out = strip("V3", [910, 1500], [from, ("Y3", 0)]);
+        let w = ok(&with_floor(&format!("{out}\n{low}\n{high}")));
+        near(w.floor_areas[0].area.0, 14.9058);
+        assert!(open_corners(&w).len() == 1 && open_corners(&w)[0].contains("V3"));
+    }
+    // 柱の芯からわずかにずれた角は、書き誤りかもしれないので、前提の最初に書く
+    let w = ok(&with_floor(&FLOOR.replace("910", "900")));
+    near(w.floor_areas[0].area.0, 13.2496);
+    assert!(
+        w.assumptions[0].contains("角 X5+900 Y1 が柱 PA の芯(X5+910 Y1)からずれている"),
+        "{}",
+        w.assumptions[0]
+    );
+}
 
+/// 上に屋根も上の階もない所があれば、柱で囲まれていても床面積に入れない
+#[test]
+fn uncovered_decks_are_not_counted() {
+    for cover in [String::new(), roof("K", [3640, 4550], [0, 1000])] {
+        let w = ok(&with_surfaces(porch("", ""), &format!("{cover}{FLOOR}")));
+        near(w.floor_areas[0].area.0, 13.2496);
+        assert!(w.assumptions.iter().any(|a| a.starts_with("1階の屋外床 PF は、上に屋根も")));
+    }
+}
+
+/// 屋内と屋外を取り違えると止まる
+#[test]
+fn outdoor_floors_are_not_rooms() {
     let mut f = sample();
     let t = f.get_mut("floor-1.toml").unwrap();
-    *t = t.replace("F1 = { role = \"床\"", "F1 = { role = \"ポーチ\"");
+    *t = t.replace("F1 = { role = \"床\"", "F1 = { role = \"屋外床\", thickness = 0");
     assert!(!stops(&f).is_empty());
-    let s = stops(&with_floor(&FLOOR.replace("1F土台", "2F梁")));
-    assert!(s.iter().any(|s| s.0 == "surfaces.PF" && s.1.contains("1階の床の層にだけ")), "{s:?}");
     // 柱があっても、屋外を床とは書けない
-    let s = stops(&with_floor(&FLOOR.replace("ポーチ", "床")));
-    assert!(s.iter().any(|s| s.0 == "surfaces.PF" && s.1.contains("role をポーチに")), "{s:?}");
+    let s = stops(&with_floor(&FLOOR.replace("屋外床\", thickness = 0", "床\"")));
+    assert!(s.iter().any(|s| s.0 == "surfaces.PF" && s.1.contains("role を屋外床に")), "{s:?}");
 }
 
 /// 柱が負担する床面積は、ポーチも合わせて割り振る
@@ -347,7 +410,9 @@ fn only_real_corners_need_a_full_post() {
         };
         let face = |id: &str, [x0, x1]: [i32; 2], [y0, y1]: [i32; 2]| {
             let corners = [at(x0, y0, 0), at(x1, y0, 0), at(x1, y1, 0), at(x0, y1, 0)].join(", ");
-            format!("{id} = {{ role = \"ポーチ\", dead_load = \"合板24\", outline = [{corners}] }}")
+            format!(
+                "{id} = {{ role = \"屋外床\", thickness = 0, dead_load = \"合板24\", outline = [{corners}] }}"
+            )
         };
         let (low, high) = (-910, 4550);
         let posts =
@@ -361,14 +426,20 @@ fn only_real_corners_need_a_full_post() {
         let mut f = sample();
         let t = f.get_mut("floor-1.toml").unwrap();
         *t = t.replace("[members]\n", &format!("[members]\n{}\n", posts.join("\n")));
-        *t = t.replacen("\nF1 = ", &format!("\n{}\nF1 = ", faces.join("\n")), 1);
-        f
+        let roofs = [
+            roof("K1", [low, high], [low, 0]),
+            roof("K2", [low, high], [3640, high]),
+            roof("K3", [low, 0], [0, 3640]),
+            roof("K4", [3640, high], [0, 3640]),
+        ];
+        with_surfaces(f, &format!("{}{}", roofs.concat(), faces.join("\n")))
     };
     let a = analyze(&around(2800));
     assert!(a.diagnostics.is_empty() && a.stops.is_empty(), "{:?} {:?}", a.diagnostics, a.stops);
     near(a.wall_quantity.unwrap().floor_areas[0].area.0, 5.46 * 5.46);
     // 開いているのが正しいので、すき間として知らせない
     assert!(a.building.unwrap().enclosure.unwrap().floors.iter().all(|f| f.opening.is_none()));
-    let s = analyze(&around(300)).stops;
-    assert!(s.len() == 4 && s.iter().all(|s| s.message.contains("1階の柱がなく")), "{s:?}");
+    let w = ok(&around(300));
+    near(w.floor_areas[0].area.0, 13.2496);
+    assert_eq!(open_corners(&w).len(), 4);
 }

@@ -185,20 +185,17 @@ pub struct Storey {
 pub enum FloorRole {
     /// 屋内の床か小屋梁面。どちらかは、書かずに外皮と層から決める
     Floor,
-    /// 屋外の床。屋上と、張り出すバルコニー。下が屋内の所は、外皮として屋内を囲む
+    /// 屋外の床。屋上、張り出すバルコニーと、1階のポーチやデッキなど。下が屋内の所は、外皮として屋内を囲む
     Outdoor,
-    /// 1階の床のうち、外壁と柱の芯で囲まれた屋外。壁量計算の床面積に入れる
-    Porch,
 }
 
 impl FloorRole {
-    pub const ALL: [Self; 3] = [Self::Floor, Self::Outdoor, Self::Porch];
+    pub const ALL: [Self; 2] = [Self::Floor, Self::Outdoor];
     /// 入力に書く名前
     pub fn label(self) -> &'static str {
         match self {
             Self::Floor => "床",
             Self::Outdoor => "屋外床",
-            Self::Porch => "ポーチ",
         }
     }
 }
@@ -209,7 +206,7 @@ impl Serialize for FloorRole {
     }
 }
 
-/// 床、小屋梁面、屋外床、ポーチの面1枚
+/// 床、小屋梁面、屋外床の面1枚
 #[derive(Debug, Clone, Serialize)]
 pub struct Floor {
     pub id: String,
@@ -566,17 +563,22 @@ impl Building {
     pub fn indoor(&self, storey: usize) -> Region<'_> {
         self.covered(self.storeys[storey].lower_layer)
     }
-    /// 階の屋内と、ポーチの範囲
-    pub fn with_porches(&self, storey: usize) -> Region<'_> {
-        let porches = self.storey_floors(storey).filter(|f| f.role == FloorRole::Porch);
-        self.indoor(storey).joined(porches.map(|f| f.outline.as_slice()).collect())
+    /// 階の屋内と、床面積に入れる屋外床の範囲
+    pub fn with_outdoor(&self, storey: usize) -> Region<'_> {
+        self.indoor(storey).joined(self.counted_outdoor(storey).map(|f| f.outline.as_slice()).collect())
     }
-    /// 1枚の面のうち、床になる部分。ポーチは全体。階の部屋の外は小屋梁面(下屋か小屋)などで、床ではない。
+    /// 階の床面積に入れる屋外床。外皮がなければない
+    pub fn counted_outdoor(&self, storey: usize) -> impl Iterator<Item = &Floor> {
+        let found = self.enclosure.iter().flat_map(move |e| &e.storeys[storey].outdoor_floors);
+        found.map(|&i| &self.floors[i])
+    }
+    /// 1枚の面のうち、床になる部分。床面積に入れる屋外床は全体。階の部屋の外は小屋梁面(下屋か小屋)などで、床ではない。
     /// 外皮がなければ決められないので、面の全体
     pub fn floor_parts(&self, floor: &Floor) -> Vec<Vec<Point>> {
         let Some(layer) = self.layer_of(floor.height) else { return Vec::new() };
         let above = self.covered(layer);
-        if self.enclosure.is_none() || floor.role == FloorRole::Porch {
+        let is_counted = self.counted_outdoor(0).any(|f| f.id == floor.id);
+        if self.enclosure.is_none() || is_counted {
             return vec![floor.outline.clone()];
         }
         // 切り取らない面は、入力の角の順のままにする

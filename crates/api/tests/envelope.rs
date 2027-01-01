@@ -288,11 +288,11 @@ fn a_terrace_and_a_missing_roof_look_alike() {
         stops.iter().any(|s| s.item == "surfaces.LF" && s.message.contains("上が屋内の所が 6.63 m²")),
         "{stops:?}"
     );
-    // 1階の床の層には書けない
+    // 1階でも同じ
     let t = f.get_mut("floor-1.toml").unwrap();
     *t = t.replace("F1 = { role = \"床\", ", "F1 = { role = \"屋外床\", thickness = 0, ");
     let stops = analyze(&f).stops;
-    assert!(stops.iter().any(|s| s.item == "surfaces.F1" && s.message.contains("屋外床を書けません")));
+    assert!(stops.iter().any(|s| s.item == "surfaces.F1" && s.message.contains("上が屋内の所が")));
 }
 
 /// 面 LF を屋外床にする。`live` は積載の項目
@@ -512,7 +512,7 @@ fn mistakes_in_a_face_are_reported() {
     };
     assert!(
         error(r#"Z = { role = "窓", outline = [["X1", "Y1", "RFL"]] }"#)
-            .contains("床、屋外床、ポーチ、外壁、屋根、内壁、間仕切壁 のどれか")
+            .contains("床、屋外床、外壁、屋根、内壁、間仕切壁 のどれか")
     );
     assert!(error(r#"Z = { role = "屋根", outline = "X1" }"#).contains("位置を並べて"));
     assert!(error(r#"Z = { role = "屋根", outline = [["X1", "Y1"]] }"#).contains("のように書いてください"));

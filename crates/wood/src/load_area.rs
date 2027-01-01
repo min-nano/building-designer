@@ -36,12 +36,12 @@ pub struct LoadAreas {
 }
 
 impl LoadAreas {
-    /// 階の屋内(1階では、ポーチと2階が張り出した所も)を、`columns` の位置に割り振る。
+    /// 階の屋内(1階では、床面積に入れる屋外床と2階が張り出した所も)を、`columns` の位置に割り振る。
     /// 範囲の外にある柱には割り振らず、結果にも入れない
     pub(crate) fn of(b: &Building, storey: usize, columns: impl Iterator<Item = Point>) -> Self {
-        let above: Vec<Region> = (storey..2).map(|i| b.with_porches(i)).collect();
+        let above: Vec<Region> = (storey..2).map(|i| b.with_outdoor(i)).collect();
         let empty = Region::default();
-        // ポーチに面する外壁の下の柱も、外周の柱とする
+        // 屋外床に面する外壁の下の柱も、外周の柱とする
         let inside = b.indoor(storey);
         let [here, upper] = [above.first(), above.get(1)].map(|r| r.unwrap_or(&empty));
         let area = Area::of([here, upper], |[a, b]| a || b);
