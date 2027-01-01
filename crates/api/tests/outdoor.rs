@@ -142,6 +142,8 @@ fn joined_beams_and_columns_do_not_make_a_corner() {
             .replace(r#"from = ["X5", "Y1", "2F梁"]"#, &format!("from = {joint}"));
         assert!(!is_corner(&porch(beam, &format!("{first}\n{second}"))), "{off}");
     }
+    // 柱の外の面にそろえて、芯をずらした梁
+    assert!(!is_corner(&porch(beam, &beam.replace("offset = [910, 0, 0]", "offset = [917.5, 0, 0]"))));
     let post = row("PB");
     let joint = r#"{ at = ["X5", "Y2", "1F土台"], offset = [0, 0, 900] }"#;
     let lower = post.replace(r#"to = ["X5", "Y2", "2F梁"]"#, &format!("to = {joint}"));

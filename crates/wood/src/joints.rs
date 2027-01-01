@@ -251,7 +251,7 @@ fn is_passed(b: &Building, storey: usize, column: &Member, head: f64) -> bool {
         // 両端の位置と天端の高さ
         let on_line = b.layer_beams(b.storeys[storey].upper_layer).filter_map(|(m, top)| {
             let ((s, p), (t, q)) = (split(direction, m.from.at), split(direction, m.to.at));
-            let is_on = (p - across).abs() <= b.eps && (q - across).abs() <= b.eps;
+            let is_on = (p - q).abs() <= b.eps && (p - across).abs() < m.size()[0].0 / 2.0;
             let is_reached = top - m.size()[1].0 < head + b.eps;
             (is_on && is_reached).then_some(([s.min(t), s.max(t)], top))
         });
