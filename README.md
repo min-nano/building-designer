@@ -28,7 +28,7 @@ cargo run --release -p bd-cli -- export pdf examples/sample-2x2 -o keisansho.pdf
 cargo run --release -p bd-cli -- export ifc examples/sample-2x2 -o model.ifc
 ```
 
-`check` と `calc` は `--json` を付けると結果を JSON で出します。終了コードは、0 が成功、1 が計算はできたが NG、2 が入力の誤りか対応範囲外です。
+物件は、入力のファイル(名前は自由)か、それを置いたフォルダで指定します。`check` と `calc` は `--json` を付けると結果を JSON で出します。終了コードは、0 が成功、1 が計算はできたが NG、2 が入力の誤りか対応範囲外です。
 
 ブラウザの画面は次で開けます。Node.js(22 以降)と、[wasm-bindgen](https://github.com/wasm-bindgen/wasm-bindgen/releases) のコマンド(版は `Cargo.toml` と同じもの)が必要です。
 

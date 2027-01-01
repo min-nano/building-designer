@@ -1,8 +1,8 @@
-//! コマンドライン。物件のフォルダを受け取り、検査・計算・書き出しをする。
+//! コマンドライン。物件のファイルかフォルダを受け取り、検査・計算・書き出しをする。
 //!
 //! 終了コード: 0 = 成功(計算は OK)、1 = 計算はできたが NG、2 = 入力の誤り・対応範囲外・読み書きの失敗
 
-use bd_api::{Analysis, Files, Stop, Timestamp, analyze, load};
+use bd_api::{Analysis, ENTRY, Files, Stop, Timestamp, analyze, is_entry, load};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -22,15 +22,15 @@ struct Args {
 enum Command {
     /// 入力の誤りを調べる
     Check {
-        /// 物件のフォルダ
-        dir: PathBuf,
+        /// 物件のファイル。フォルダなら、その中の project.toml か、format を書いた .toml
+        input: PathBuf,
         #[arg(long)]
         json: bool,
     },
     /// 計算して判定を出す
     Calc {
-        /// 物件のフォルダ
-        dir: PathBuf,
+        /// 物件のファイル。フォルダなら、その中の project.toml か、format を書いた .toml
+        input: PathBuf,
         /// 計算過程を含む結果を JSON で出す
         #[arg(long)]
         json: bool,
@@ -38,8 +38,8 @@ enum Command {
     /// 計算書(pdf)や作図用データ(ifc)を書き出す
     Export {
         format: Format,
-        /// 物件のフォルダ
-        dir: PathBuf,
+        /// 物件のファイル。フォルダなら、その中の project.toml か、format を書いた .toml
+        input: PathBuf,
         /// 書き出し先
         #[arg(short, long)]
         output: PathBuf,
@@ -66,8 +66,8 @@ fn main() -> ExitCode {
 
 fn run(command: Command) -> Result<ExitCode> {
     match command {
-        Command::Check { dir, json } => {
-            let a = analyze(&read(&dir)?);
+        Command::Check { input, json } => {
+            let a = analyze(&read(&input)?);
             if json {
                 let [stops, warnings] = [&a.stops, &a.warnings];
                 let found =
@@ -88,8 +88,8 @@ fn run(command: Command) -> Result<ExitCode> {
             }
             Ok(if a.wall_quantity.is_some() { ExitCode::SUCCESS } else { ExitCode::from(2) })
         }
-        Command::Calc { dir, json } => {
-            let a = analyze(&read(&dir)?);
+        Command::Calc { input, json } => {
+            let a = analyze(&read(&input)?);
             if json {
                 print_json(&a)?;
             }
@@ -152,8 +152,8 @@ fn run(command: Command) -> Result<ExitCode> {
             let ok = w.ok && w.columns.as_ref().is_none_or(|c| c.ok);
             Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }
-        Command::Export { format, dir, output } => {
-            let files = read(&dir)?;
+        Command::Export { format, input, output } => {
+            let files = read(&input)?;
             let bytes = match format {
                 Format::Pdf => bd_report::pdf(&files).map_err(|e| e.to_string())?,
                 Format::Ifc => {
@@ -171,11 +171,15 @@ fn run(command: Command) -> Result<ExitCode> {
     }
 }
 
-fn read(dir: &Path) -> Result<Files> {
-    if !dir.is_dir() {
-        return Err(format!("{} はフォルダではありません", dir.display()));
-    }
-    load(|name| {
+fn read(input: &Path) -> Result<Files> {
+    let entry = if input.is_dir() { find_entry(input)? } else { input.to_path_buf() };
+    let failed = |e: std::io::Error| format!("{}: {e}", entry.display());
+    let name = entry.file_name().and_then(|n| n.to_str());
+    let name = name.ok_or_else(|| format!("{} はファイルの名前として読めません", entry.display()))?;
+    // 最初のファイルがないのは、入力の誤りではなく、指定の誤り
+    std::fs::metadata(&entry).map_err(failed)?;
+    let dir = entry.parent().unwrap_or(Path::new(""));
+    load(name, |name| {
         let path = dir.join(name);
         match std::fs::read_to_string(&path) {
             Ok(text) => Ok(Some(text)),
@@ -184,6 +188,41 @@ fn read(dir: &Path) -> Result<Files> {
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
     })
+}
+
+/// フォルダの中の、最初に読むファイル。`project.toml` がなければ、`format` を書いた .toml を探す
+fn find_entry(dir: &Path) -> Result<PathBuf> {
+    let usual = dir.join(ENTRY);
+    if usual.exists() {
+        return Ok(usual);
+    }
+    let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
+    let mut found = Vec::new();
+    for item in std::fs::read_dir(dir).map_err(failed)? {
+        let path = item.map_err(failed)?.path();
+        let is_toml = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("toml"));
+        if !is_toml || !path.is_file() {
+            continue;
+        }
+        // 読めないファイルが物件のファイルかもしれないので、黙って別の物件を計算しない
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("{}: {e}。物件のファイルを直接指定してください", path.display()))?;
+        if is_entry(&text) {
+            found.push(path);
+        }
+    }
+    found.sort();
+    match found.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err(format!(
+            "{} に物件のファイルがありません。先頭に format = 1 と書いた .toml を置いてください",
+            dir.display()
+        )),
+        _ => {
+            let names: Vec<_> = found.iter().map(|p| p.display().to_string()).collect();
+            Err(format!("物件のファイルが2つ以上あります。どれか1つを指定してください: {}", names.join("、")))
+        }
+    }
 }
 
 fn problems(a: &Analysis) -> String {

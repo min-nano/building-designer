@@ -3,15 +3,17 @@
 //! どの表にも `import = "ファイル名"`(複数なら配列)を書ける。読み込んだファイルの中身は、
 //! その表に直接書いたのと同じに扱う。同じ項目が2か所にあれば誤りにし、どちらかを黙って優先しない。
 
-use crate::{Diagnostic, Files, Place};
+use crate::{Diagnostic, Place};
+use serde::Deserialize;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::ops::Range;
+use std::ops::{Deref, DerefMut, Range};
 use toml_edit::{Document, Item, TableLike, Value};
 
-/// 最初に読むファイル
+/// 物件のファイルの、決まった名前。ほかの名前も使えるが、同じフォルダにこの名前があれば優先する
 pub const ENTRY: &str = "project.toml";
 const IMPORT: &str = "import";
+pub(crate) const FORMAT_KEY: &str = "format";
 
 /// 読み込みの回数の上限。互いに何度も読み込む入力で終わらなくなるのを防ぐ。
 const MAX_IMPORTS: usize = 1_000;
@@ -29,8 +31,47 @@ impl Doc<'_> {
     }
 }
 
-/// `project.toml` からたどれるファイル
+/// 物件1件の入力ファイル(ファイル名 → 本文)と、最初に読むファイルの名前
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Files {
+    /// 最初に読むファイル。ほかのファイルの名前は、このファイルのあるフォルダから見た位置で書く
+    pub entry: String,
+    pub texts: BTreeMap<String, String>,
+}
+
+impl Deref for Files {
+    type Target = BTreeMap<String, String>;
+    fn deref(&self) -> &Self::Target {
+        &self.texts
+    }
+}
+
+impl DerefMut for Files {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.texts
+    }
+}
+
+/// 最初に並べたものを、最初に読むファイルとする
+impl<const N: usize> From<[(String, String); N]> for Files {
+    fn from(list: [(String, String); N]) -> Self {
+        Self { entry: list.first().map_or_else(String::new, |(name, _)| name.clone()), texts: list.into() }
+    }
+}
+
+/// 物件のファイル(最初に読むファイル)か。いちばん外側に `format` を書いたファイルを、そう見なす。
+/// 書きかけで TOML として読めないときは、最初の見出しより前の行から探す
+pub fn is_entry(text: &str) -> bool {
+    match Document::parse(text) {
+        Ok(d) => d.as_table().contains_key(FORMAT_KEY),
+        Err(_) => (text.lines().map(str::trim_start).take_while(|l| !l.starts_with('[')))
+            .any(|l| l.split_once('=').is_some_and(|(key, _)| key.trim_end() == FORMAT_KEY)),
+    }
+}
+
+/// 最初のファイルからたどれるファイル
 pub(crate) struct Docs<'a> {
+    entry: &'a str,
     /// たどった順
     order: Vec<&'a str>,
     docs: BTreeMap<&'a str, Doc<'a>>,
@@ -45,7 +86,7 @@ fn check_name(name: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "\"{name}\" は、project.toml のあるフォルダから見た .toml ファイルの名前で書いてください"
+            "\"{name}\" は、最初に読むファイルのあるフォルダから見た .toml ファイルの名前で書いてください"
         ))
     }
 }
@@ -68,11 +109,11 @@ fn collect_imports<'t>(table: &'t dyn TableLike, out: &mut Vec<&'t str>) {
     }
 }
 
-/// `project.toml` から順に、読み込みをたどって集める。`read` はファイルがなければ None を返す。
-pub fn load<E>(mut read: impl FnMut(&str) -> Result<Option<String>, E>) -> Result<Files, E> {
-    let mut files = Files::new();
+/// `entry` から順に、読み込みをたどって集める。`read` はファイルがなければ None を返す。
+pub fn load<E>(entry: &str, mut read: impl FnMut(&str) -> Result<Option<String>, E>) -> Result<Files, E> {
+    let mut files = Files { entry: entry.to_string(), texts: BTreeMap::new() };
     let mut tried = BTreeSet::new();
-    let mut queue = VecDeque::from([ENTRY.to_string()]);
+    let mut queue = VecDeque::from([entry.to_string()]);
     while let Some(name) = queue.pop_front() {
         if !tried.insert(name.clone()) {
             continue;
@@ -88,7 +129,7 @@ pub fn load<E>(mut read: impl FnMut(&str) -> Result<Option<String>, E>) -> Resul
     Ok(files)
 }
 
-/// 計算に使うファイルの名前。`project.toml` から読み込みをたどった順
+/// 計算に使うファイルの名前。最初のファイルから読み込みをたどった順
 pub fn used_files(files: &Files) -> Vec<String> {
     Docs::read(files).order.iter().map(|s| s.to_string()).collect()
 }
@@ -105,12 +146,13 @@ fn has_bare_formula(line: &str) -> bool {
 impl<'a> Docs<'a> {
     pub fn read(files: &'a Files) -> Self {
         let mut out = Docs {
+            entry: &files.entry,
             order: Vec::new(),
             docs: BTreeMap::new(),
             errors: RefCell::default(),
             imports: Cell::new(0),
         };
-        let mut queue = VecDeque::from([ENTRY.to_string()]);
+        let mut queue = VecDeque::from([files.entry.clone()]);
         while let Some(name) = queue.pop_front() {
             // ないファイルは、読み込みを書いた行の誤りとして Table が知らせる
             let Some((file, text)) = files.get_key_value(&name) else { continue };
@@ -141,7 +183,7 @@ impl<'a> Docs<'a> {
             out.docs.insert(file, doc);
         }
         if out.docs.is_empty() {
-            out.error(ENTRY, 1, "ファイルがありません。このファイルから順に読み込みます");
+            out.error(&files.entry, 1, "ファイルがありません。このファイルから順に読み込みます");
         }
         out
     }
@@ -162,8 +204,12 @@ impl<'a> Docs<'a> {
         errors
     }
 
+    pub fn entry(&self) -> &'a str {
+        self.entry
+    }
+
     pub fn root(&'a self) -> Option<Table<'a>> {
-        let doc = self.docs.get(ENTRY)?;
+        let doc = self.docs.get(self.entry)?;
         let table = doc.parsed.as_ref()?.as_table();
         let part = Part { doc, table, path: Vec::new(), line: 1, chain: vec![doc.file] };
         Some(Table::new(self, String::new(), vec![part]))

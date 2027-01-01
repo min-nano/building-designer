@@ -1,5 +1,7 @@
 // Rust の crates/api が返す JSON の型
 export type Files = Record<string, string>;
+/** 物件1件の入力。entry は最初に読むファイルの名前 */
+export interface Input { entry: string; texts: Files }
 export type Vec3 = [number, number, number];
 export type Kind = 'column' | 'beam' | 'diagonal' | 'panel' | 'brace' | 'device' | 'slab';
 
