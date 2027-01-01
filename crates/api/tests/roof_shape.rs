@@ -1,5 +1,7 @@
 //! 建築物の高さ、軒の出、屋根の勾配を、面の形から求める。
 
+#![allow(clippy::unwrap_used)]
+
 mod common;
 use bd_api::{Files, analyze};
 use bd_model::Building;
@@ -172,40 +174,65 @@ fn posts_shorten_the_eaves() {
     assert_eq!(eaves.face, "PORCH");
 }
 
-/// 面の形から決められないときは、仮の値で計算せず、入力を求める
+/// 屋内にかからないポーチの屋根は、高さが2階の梁より上でも、いちばん近い1階の外壁から測る
 #[test]
-fn values_that_cannot_be_found_are_asked_for() {
-    let message = |f: &Files| analyze(f).diagnostics.iter().map(|d| d.message.clone()).collect::<Vec<_>>();
+fn a_porch_roof_is_measured_from_the_nearest_wall() {
+    let mut f = sample();
+    // 1F の床から 3 m ほどの高さで、2階の床の層(2800)より上
+    add_porch(&mut f, &[(0, -900, 3000), (1820, -900, 3000), (1820, 0, 3270), (0, 0, 3270)]);
+    let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
+    let eaves = b.roof_shape.eaves.unwrap();
+    near(eaves.value, 900.0);
+    assert_eq!(eaves.face, "PORCH");
+}
+
+/// 面の形から決められないときは、仮の値で計算せず、項目を示して止める。建物の形は返す
+#[test]
+fn values_that_cannot_be_found_stop_the_calculation() {
+    let stopped = |f: &Files, item: &str, text: &str| {
+        let a = analyze(f);
+        assert!(a.diagnostics.is_empty() && a.building.is_some() && a.wall_quantity.is_none());
+        let found = a.stops.iter().find(|s| s.item == item && s.message.contains(text));
+        assert!(found.is_some_and(|s| s.file == "project.toml" && s.line > 1), "{:?}", a.stops);
+    };
     let mut far = sample();
     add_porch(&mut far, &[(0, -3100, 2000), (1820, -3100, 2000), (1820, 0, 2500), (0, 0, 2500)]);
-    let m = message(&far);
-    assert!(m.len() == 1 && m[0].contains("eaves") && m[0].contains("3100 mm"), "{m:?}");
-    // 鉛直な屋根の面
-    let mut upright = sample();
-    replace(
-        &mut upright,
-        "surfaces.toml",
-        "[surfaces]\n",
-        "[surfaces]\nV = { role = \"屋根\", dead_load = \"瓦屋根\", thickness = 10, outline = [[\"X1\", \"Y1\", \"1FL\"], [\"X2\", \"Y1\", \"1FL\"], [\"X2\", \"Y1\", \"2FL\"], [\"X1\", \"Y1\", \"2FL\"]] }\n",
-    );
-    let m = message(&upright);
-    assert!(m.len() == 1 && m[0].contains("roof_slope") && m[0].contains("鉛直"), "{m:?}");
-    // 面がない
+    stopped(&far, "loads.rectangle.eaves", "3100 mm");
+    let with = |row: &str| {
+        let mut f = sample();
+        replace(&mut f, "surfaces.toml", "[surfaces]\n", &format!("[surfaces]\nZ = {{ {row} }}\n"));
+        f
+    };
+    let upright = r#"role = "屋根", dead_load = "瓦屋根", thickness = 10, outline = [["X1", "Y1", "1FL"], ["X2", "Y1", "1FL"], ["X2", "Y1", "2FL"], ["X1", "Y1", "2FL"]]"#;
+    stopped(&with(upright), "loads.rectangle.roof_slope", "鉛直");
+    let at = |x: &str, z: i32| format!(r#"{{ at = ["{x}", "Y1", "RFL"], offset = [0, 0, {z}] }}"#);
+    let corners = [at("X1", 9000), at("X2", 9000), at("X2", 11000), at("X1", 11000)].join(", ");
+    let tall = format!(r#"role = "外壁", dead_load = "外壁", thickness = 10, outline = [{corners}]"#);
+    stopped(&with(&tall), "height", "17.022 は範囲外");
+    // 面を書く前
     let mut none = sample();
     let t = none.get_mut("surfaces.toml").unwrap();
-    let rows: Vec<&str> =
-        t.lines().filter(|l| !l.contains("role = \"屋根\"") && !l.contains("role = \"外壁\"")).collect();
-    *t = rows.join("\n");
-    let m = message(&none);
-    assert!(m.len() == 3 && m[0].contains("height"), "{m:?}");
-    // 求めた高さが、計算できる範囲を超える
-    let mut tall = sample();
-    replace(
-        &mut tall,
-        "surfaces.toml",
-        "[surfaces]\n",
-        "[surfaces]\nT = { role = \"外壁\", dead_load = \"外壁\", thickness = 10, outline = [{ at = [\"X1\", \"Y1\", \"RFL\"], offset = [0, 0, 9000] }, { at = [\"X2\", \"Y1\", \"RFL\"], offset = [0, 0, 9000] }, { at = [\"X2\", \"Y1\", \"RFL\"], offset = [0, 0, 11000] }, { at = [\"X1\", \"Y1\", \"RFL\"], offset = [0, 0, 11000] }] }\n",
-    );
-    let m = message(&tall);
-    assert!(m.len() == 1 && m[0].contains("17.022") && m[0].contains("範囲外"), "{m:?}");
+    let is_envelope = |l: &&str| l.contains("role = \"屋根\"") || l.contains("role = \"外壁\"");
+    *t = t.lines().filter(|l| !is_envelope(l)).collect::<Vec<_>>().join("\n");
+    for item in ["height", "loads.rectangle.eaves", "loads.rectangle.roof_slope"] {
+        stopped(&none, item, "面がない");
+    }
+    // 屋根だけを書く前。高さは、外壁の上端になる
+    let mut walls = read("sample-2x2-modules");
+    let t = walls.get_mut("surfaces.toml").unwrap();
+    *t = t.lines().filter(|l| !l.contains("role = \"屋根\"")).collect::<Vec<_>>().join("\n");
+    assert!(analyze(&walls).building.is_some());
+}
+
+/// m と mm の換算の端数で、層と同じ高さの陸屋根を、層より低いとしない
+#[test]
+fn a_flat_roof_at_the_layer_is_not_too_low() {
+    let mut f = read("sample-three-storeys");
+    replace(&mut f, "project.toml", "\nheight = 9.0", "\n");
+    replace(&mut f, "project.toml", "RFL = { height = 8822 }", "RFL = { height = 8149 }");
+    let roof = "R3 = { role = \"屋根\", dead_load = \"瓦屋根\", thickness = ";
+    replace(&mut f, "project.toml", &format!("{roof}100"), &format!("{roof}0"));
+    let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
+    assert!(b.height.0 * 1000.0 < 8149.0 && (b.height.0 - 8.149).abs() < 1e-9);
+    ok(&f);
 }

@@ -218,24 +218,25 @@ impl RoofArea {
         Some(Self::Shape { eaves: Mm(eaves?), roof_slope: roof_slope? })
     }
 
-    /// 書かれていない軒の出と勾配を、面の形から求めた値で埋める。どれを埋めたかを返す
-    pub(crate) fn fill(&mut self, found: &RoofShape, t: &Table) -> Auto {
-        let Self::Shape { eaves, roof_slope } = self else { return Auto::default() };
+    /// 書かれていない軒の出と勾配を、面の形から求めた値で埋める。どれを埋めたかと、決まらない項目とその理由を返す
+    pub(crate) fn fill(&mut self, found: &RoofShape, t: &Table) -> (Auto, Vec<(&'static str, String)>) {
+        let Self::Shape { eaves, roof_slope } = self else { return Default::default() };
         let auto = Auto { eaves: t.is_auto(EAVES), slope: t.is_auto(SLOPE), ..Default::default() };
+        let mut undecided = Vec::new();
         if auto.eaves {
             match &found.eaves {
                 Some(f) if EAVES_RANGE.contains(&f.value) => *eaves = Mm(f.value),
-                Some(f) => t.error(EAVES, format!("屋根の面 {} の先が、外壁の線から {:.0} mm 出ているので、軒の出とみなせません。軒の出を mm で書いてください", f.face, f.value)),
-                None => t.error(EAVES, "屋根の面がないので、軒の出を求められません。mm で書いてください"),
+                Some(f) => undecided.push((EAVES, format!("屋根の面 {} の先が、外壁の線から {:.0} mm 出ているので、軒の出とみなせません。軒の出を mm で書いてください", f.face, f.value))),
+                None => undecided.push((EAVES, "屋根の面がないので、軒の出を求められません。面を書くか、mm で書いてください".into())),
             }
         }
         if auto.slope {
             match &found.slope {
                 Some(f) => *roof_slope = f.value,
-                None => t.error(SLOPE, "屋根の面がないか、鉛直に近い屋根の面があるので、勾配を求められません。\"4/10\" のように書いてください"),
+                None => undecided.push((SLOPE, "屋根の面がないか、鉛直に近い屋根の面があるので、勾配を求められません。面を直すか、\"4/10\" のように書いてください".into())),
             }
         }
-        auto
+        (auto, undecided)
     }
 }
 

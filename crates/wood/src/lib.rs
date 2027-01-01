@@ -365,6 +365,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         let message = "3階建てです。長方形と仮定する集計は2階建てだけに対応しています。aggregation を actual にしてください";
         return Err(vec![stop("loads".into(), message.into())]);
     }
+    stops.extend(b.undecided.iter().map(|(item, message)| stop(item.clone(), message.clone())));
     stops.extend(check_floors(b).into_iter().map(|(item, message)| stop(item, message)));
     // 段差の境界では、低い床から高い床までのように、階高と言えない高さの壁も、層と層の間になる
     for w in (0..count).flat_map(|i| b.storey_walls(i)) {

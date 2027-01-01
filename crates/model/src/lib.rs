@@ -97,6 +97,9 @@ pub struct Building {
     pub roof_shape: roof::RoofShape,
     /// 計算に使う値を、入力でなく、面の形から求めたか
     pub auto: roof::Auto,
+    /// 面の形から求めるはずの値が決まらない項目(例 "loads.rectangle.eaves")と、その理由。あれば、壁量は計算できない
+    #[serde(skip)]
+    pub undecided: Vec<(String, String)>,
     pub loads: seismic::Loads,
     pub grid_x: Vec<GridLine>,
     pub grid_y: Vec<GridLine>,

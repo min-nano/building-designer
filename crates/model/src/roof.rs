@@ -5,7 +5,7 @@
 
 use crate::envelope::{Face, FaceRole, normal};
 use crate::finish::finished;
-use crate::{Area, Building, Point, Region};
+use crate::{Area, Building, Half, Point, Region, area};
 use serde::Serialize;
 
 /// 面の形から求めた値と、それを決めた面
@@ -70,16 +70,35 @@ fn slope(f: &Face) -> f64 {
 /// 屋根の面1枚の軒の出。`index` は [`Building::surfaces`] の番号
 fn eaves(b: &Building, index: usize, f: &Face) -> f64 {
     let tops = b.enclosure.iter().flat_map(|e| &e.faces[index].tops).enumerate();
+    let plan: Vec<Point> = f.outline.iter().map(|e| e.at).collect();
+    let covers = |i: &usize| covers(&plan, &b.indoor(*i), b.sliver().0);
     // 下屋の先にある2階の屋根を、1階の外壁から測らないように、屋根がかかる階だけを見る
-    let under: Vec<usize> = tops.filter(|(_, a)| a.0 > b.sliver().0).map(|(i, _)| i).collect();
+    let mut under: Vec<usize> = tops.filter(|(_, a)| a.0 > b.sliver().0).map(|(i, _)| i).collect();
+    if !under.iter().any(covers) {
+        // ポーチの屋根や庇。重さが入る階は高さだけで決まり、取り付く外壁の階とは限らないので、屋根の下にない階をすべて見る
+        under = (0..b.storeys.len()).filter(|i| !covers(i)).collect();
+    }
     let indoor = under.iter().map(|&i| b.indoor(i)).fold(Region::default(), Region::joined);
     let walls = Area::of([&indoor], |[here]| here).boundary();
     let posts = under.iter().flat_map(|&i| b.columns_on_plan(i)).map(|(p, _)| [p, p]);
     let supports: Vec<[Point; 2]> = walls.into_iter().chain(posts).collect();
-    let out = f.outline.iter().map(|e| e.at).filter(|p| !indoor.contains_point(p.x.0, p.y.0));
+    let out = plan.iter().copied().filter(|p| !indoor.contains_point(p.x.0, p.y.0));
     let nearest = |p: Point| supports.iter().map(|s| distance(p, *s)).fold(f64::INFINITY, f64::min);
-    // かかる階のない屋根は、裏も屋外に出ているので、外皮の検査で止まる
-    out.map(nearest).filter(|d| d.is_finite()).fold(0.0, f64::max)
+    out.map(nearest).fold(0.0, f64::max)
+}
+
+/// 平面に映した屋根が、範囲に重なるか
+fn covers(plan: &[Point], indoor: &Region, sliver: f64) -> bool {
+    Area::of([indoor], |[here]| here).rectangles().iter().any(|r| {
+        let side = |by_x, at, upper| Half { by_x, at, upper };
+        let sides = [
+            side(true, r.low.x, true),
+            side(true, r.high.x, false),
+            side(false, r.low.y, true),
+            side(false, r.high.y, false),
+        ];
+        area(&sides.iter().fold(plan.to_vec(), |p, s| s.clip(&p))).0 > sliver
+    })
 }
 
 /// 点から線分までの、線分に直角な向きと平行な向きの距離の大きい方。長さのない線分では、X方向とY方向

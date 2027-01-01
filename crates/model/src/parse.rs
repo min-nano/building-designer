@@ -172,8 +172,8 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, loads) = project?;
     let (layers, storeys) = (layers?, storeys?);
     let (grid_x, grid_y, levels) = frame.finish(&layers, &storeys)?;
-    if let Some(height) = height {
-        check_height(height, &layers, &levels, &root);
+    if let Some(reason) = height.and_then(|h| too_low(h.0 * 1000.0, &layers, &levels)) {
+        root.error("height", reason);
     }
 
     let mut b = Building {
@@ -185,6 +185,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         height: height.unwrap_or_default(),
         roof_shape: Default::default(),
         auto: roof::Auto { height: height.is_none(), ..Default::default() },
+        undecided: Vec::new(),
         loads,
         levels,
         layers,
@@ -224,47 +225,54 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     Some(b)
 }
 
-fn check_height(height: Meter, layers: &[FloorLayer], levels: &[Level], root: &Table) {
+/// 高さが、いちばん高い層より低ければ、その理由。`found` は、設計GLからの高さ mm
+fn too_low(found: f64, layers: &[FloorLayer], levels: &[Level]) -> Option<String> {
     let highest = |l: &FloorLayer| {
         let z = l.levels.iter().map(|&i| levels[i].z.0);
         z.fold(l.beam_level.z.0, f64::max)
     };
-    let top = layers.iter().max_by(|a, b| highest(a).total_cmp(&highest(b)));
-    if let Some(top) = top.filter(|l| height.0 * 1000.0 < highest(l)) {
-        root.error("height", format!("建築物の高さが、いちばん高い層 {} より低くなっています", top.name));
-    }
+    let top = layers.iter().max_by(|a, b| highest(a).total_cmp(&highest(b)))?;
+    // m と mm の換算で出る端数は、差とみなさない
+    let is_low = found < highest(top) - round_off([highest(top)]);
+    is_low.then(|| format!("建築物の高さが、いちばん高い層 {} より低くなっています", top.name))
 }
 
 impl Building {
-    /// 入力していない高さと屋根の形を、面の形から求めた値で埋める
+    /// 入力していない高さと屋根の形を、面の形から求めた値で埋める。決まらなくても、書きかけの建物を表示できるように、
+    /// 入力の誤りにはせず、壁量の計算を止める理由として残す
     fn fill(&mut self, root: &Table) {
+        const HEIGHT: &str = "height";
         if self.auto.height {
-            self.fill_height(root);
+            let found = self.roof_shape.height.as_ref();
+            self.height = Meter(found.map_or(0.0, |f| f.value));
+            let reason = match found {
+                None => Some(
+                    "外壁や屋根の面がないので、建築物の高さを求められません。面を書くか、数で書いてください"
+                        .into(),
+                ),
+                Some(f) if !HEIGHTS.contains(&f.value) => Some(format!(
+                    "面 {} の形から求めた建築物の高さ {:.3} は範囲外です({}〜{})",
+                    f.face,
+                    f.value,
+                    HEIGHTS.start(),
+                    HEIGHTS.end()
+                )),
+                Some(f) => too_low(f.value * 1000.0, &self.layers, &self.levels),
+            };
+            self.undecided.extend(reason.map(|r| (HEIGHT.to_string(), r)));
+            self.places.insert(HEIGHT.into(), root.place_of(HEIGHT));
         }
         let Weights::Rectangle(l) = &mut self.loads.weights else { return };
         let Some(t) = root.optional_table("loads").and_then(|t| t.optional_table("rectangle")) else {
             return;
         };
-        self.auto = roof::Auto { height: self.auto.height, ..l.roof_area.fill(&self.roof_shape, &t) };
-    }
-
-    fn fill_height(&mut self, root: &Table) {
-        let Some(found) = &self.roof_shape.height else {
-            let message = "外壁や屋根の面がないので、建築物の高さを求められません。数で書いてください";
-            return root.error("height", message);
-        };
-        self.height = Meter(found.value);
-        if !HEIGHTS.contains(&found.value) {
-            let message = format!(
-                "面 {} の形から求めた建築物の高さ {:.3} は範囲外です({}〜{})",
-                found.face,
-                found.value,
-                HEIGHTS.start(),
-                HEIGHTS.end()
-            );
-            root.error("height", message);
+        let (auto, reasons) = l.roof_area.fill(&self.roof_shape, &t);
+        self.auto = roof::Auto { height: self.auto.height, ..auto };
+        for (key, reason) in reasons {
+            let item = format!("loads.rectangle.{key}");
+            self.places.insert(item.clone(), t.place_of(key));
+            self.undecided.push((item, reason));
         }
-        check_height(self.height, &self.layers, &self.levels, root);
     }
 }
 
