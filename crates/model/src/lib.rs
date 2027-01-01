@@ -18,6 +18,7 @@ mod line;
 mod parse;
 mod position;
 pub mod report;
+pub mod roof;
 mod section;
 pub mod seismic;
 pub mod shape;
@@ -93,8 +94,15 @@ pub struct Building {
     pub standard_shear_coefficient: f64,
     /// 見付面積に乗じる値 cm/m²
     pub wind_wall_quantity_per_area: f64,
-    /// 建築物の高さ
+    /// 建築物の高さ。入力した値か、面の形から求めた値
     pub height: Meter,
+    /// 面の形から求めた、最高の高さ、軒の出、勾配
+    pub roof_shape: roof::RoofShape,
+    /// 計算に使う値を、入力でなく、面の形から求めたか
+    pub auto: roof::Auto,
+    /// 面の形から求めるはずの値が決まらない項目(例 "loads.rectangle.eaves")と、その理由。あれば、壁量は計算できない
+    #[serde(skip)]
+    pub undecided: Vec<(String, String)>,
     pub loads: seismic::Loads,
     pub grid_x: Vec<GridLine>,
     pub grid_y: Vec<GridLine>,

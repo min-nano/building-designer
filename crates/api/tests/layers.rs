@@ -158,7 +158,7 @@ fn the_representative_levels_set_the_storey_height() {
             near(&w, "wall-area-1", 45.0 * first / 99.0);
             near(&w, "wall-area-2", 45.0 * second / 99.0);
             // 固有周期は、代表の高さで測った全体の高さによる。途中の層の高さによらない
-            near(&w, "period", 0.03 * (0.5 + 5.5 + 0.9));
+            near(&w, "period", 0.03 * (0.5 + 5.5 + (7.2 - 6.022) / 2.0));
         }
     }
     assert!(!ok(&sample()).assumptions.iter().any(|a| a.contains("層の代表の高さ")));
@@ -171,7 +171,8 @@ fn the_representative_levels_set_the_storey_height() {
         r#"beam_level = { level = "RFL", offset = -200 }"#,
     );
     near(&ok(&f), "period", 0.03 * 7.2);
-    near(&ok(&rectangle(f)), "period", 0.03 * (0.5 + 5.3 + 0.9));
+    // 最高の高さは変わらないので、下げた分だけ屋根部分が高くなる
+    near(&ok(&rectangle(f)), "period", 0.03 * (0.5 + 5.3 + (7.2 - 5.822) / 2.0));
 }
 
 /// 桁の低い下屋などの、真上に床がなく上端の低い壁も、層に入れたレベルの間なら数える

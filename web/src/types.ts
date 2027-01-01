@@ -133,7 +133,7 @@ export interface Building {
   loads: {
     aggregation: Aggregation; /** 重さの表が書かれている集計の仕方 */ written: Aggregation[];
     /** 実荷重のときは、名前の付いた固定荷重と積載(地震用) kN/m² */
-    weights: { dead: { id: string; weight: number }[]; live: { id: string; seismic: number }[] } | { roof_area_ratio: number };
+    weights: { dead: { id: string; weight: number }[]; live: { id: string; seismic: number }[] } | { opening_ratio: number };
   };
   /** 外皮が書かれていなければ null */
   enclosure: Enclosure | null;

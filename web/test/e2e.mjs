@@ -129,7 +129,7 @@ try {
   assert.deepEqual(await page.locator('#result h2').allTextContents(), ['壁量は足りています', '壁の配置が偏っています(2階X方向)']);
   const rows = await balance();
   assert.deepEqual(rows.map((r) => r[0]).filter(Boolean), ['1階 X', '1階 Y', '1階 Y(倍率の上限なし)', '2階 X', '2階 Y']);
-  assert.deepEqual(rows.slice(6, 8).map((r) => r.slice(3)), [['455.0', '4.04', '0.00 < 0.5', 'NG'], ['0.0', '0.00', '', '']]);
+  assert.deepEqual(rows.slice(6, 8).map((r) => r.slice(3)), [['455.0', '4.06', '0.00 < 0.5', 'NG'], ['0.0', '0.00', '', '']]);
   await page.fill('#text', start);
 
   // 斜めの部材は、同じ形でも role で呼び名が変わる
@@ -593,7 +593,7 @@ try {
 
   // 同じ所に重ねて書いた面は、行を示して警告するだけで、計算と書き出しは止めない。数値は式でも書ける
   const asWritten = await page.inputValue('#text');
-  const doubled = asWritten.replace(/^A1 = (.*)$/m, '$&\nA9 = $1').replace(/^height = 7\.2/m, 'height = "36/5"');
+  const doubled = asWritten.replace(/^A1 = (.*)$/m, '$&\nA9 = $1').replace(/^height = "auto"/m, 'height = "36/5"');
   assert.ok(doubled.includes('A9 = ') && doubled.includes('"36/5"'));
   await page.fill('#text', doubled);
   await page.waitForFunction(() => /警告 project\.toml \d+行目/.test(document.getElementById('problems').textContent));
