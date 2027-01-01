@@ -63,11 +63,11 @@ pub struct LiveLoad {
     pub frame: Option<KnPerM2>,
 }
 
-/// 長方形と仮定するときに、吹抜けの面積を床面積に含めるか
+/// 長方形と仮定するときに、単位面積あたりの必要壁量に掛ける床面積へ、吹抜けの面積を含めるか
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VoidArea {
-    /// 含める。住宅性能表示制度の、見上げの面積の考え方
+    /// 含める。見上げの面積
     Include,
     /// 含めない。施行令第2条の床面積
     Exclude,
@@ -76,7 +76,7 @@ pub enum VoidArea {
 /// 長方形と仮定するときの、部位の面積あたりの重さ。建物全体で1つずつ。記号は国土交通省の補足資料に合わせる
 #[derive(Debug, Clone, Serialize)]
 pub struct RectangleWeights {
-    /// 吹抜けの面積の扱い。書かれていなければ含める
+    /// 掛ける床面積での、吹抜けの面積の扱い。重さの集計と単位面積あたりの必要壁量には、いつも含めない。書かれていなければ含める
     pub void_area: VoidArea,
     /// 床面積に対する屋根面の面積の比。勾配と軒の出による
     pub roof_area_ratio: f64,
@@ -219,7 +219,7 @@ fn void_area(t: &Table) -> Option<VoidArea> {
         Some("include") => Some(VoidArea::Include),
         Some("exclude") => Some(VoidArea::Exclude),
         _ => {
-            t.error(KEY, "\"include\"(吹抜けを床面積に含める)か \"exclude\"(含めない)で書いてください");
+            t.error(KEY, "\"include\"(掛ける床面積に吹抜けを含める)か \"exclude\"(含めない)で書いてください");
             None
         }
     }

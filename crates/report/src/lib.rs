@@ -199,7 +199,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     // 各階の床面積の図を、なるべく同じページに並べる
     writeln!(s, "\n#pagebreak(weak: true)\n= 必要壁量\n")?;
     let void = if w.floor_areas.iter().any(|a| a.counts_voids) {
-        "入力で選んだとおり、床面積に含めています"
+        "単位面積あたりの必要壁量は除いて求め、それに掛ける床面積には、入力で選んだとおり含めています"
     } else {
         "床面積に入れていません"
     };
@@ -263,10 +263,10 @@ fn load_rows(loads: &Weights) -> Vec<(&'static str, String)> {
     let mut rows = vec![
         ("重さの集計", "長方形と仮定".to_string()),
         (
-            "吹抜けの面積",
+            "掛ける床面積",
             match l.void_area {
-                VoidArea::Include => "床面積に含める",
-                VoidArea::Exclude => "床面積に含めない",
+                VoidArea::Include => "吹抜けを含む",
+                VoidArea::Exclude => "吹抜けを除く",
             }
             .into(),
         ),
@@ -467,7 +467,11 @@ fn side_areas(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
 fn required_table(s: &mut String, w: &WallQuantity) {
     s.push_str(&format!(
         "#block(breakable: false, sticky: true, width: 100%, above: 1.6em)[*地震力に対する必要壁量*\n\n#{}\n#set text(size: 8pt)\n{}]\n",
-        text("前の表の値に床面積を掛けます。側端部分の値は、壁の配置(四分割法)の検討に使います。符号は床面積の図の番号です。"),
+        text(if w.floor_areas.iter().any(|a| a.counts_voids) {
+            "前の表の値に、吹抜けを含む床面積を掛けます。側端部分の値は、壁の配置(四分割法)の検討に使います。符号は床面積の図の番号です。"
+        } else {
+            "前の表の値に床面積を掛けます。側端部分の値は、壁の配置(四分割法)の検討に使います。符号は床面積の図の番号です。"
+        }),
         plan::required(w)
     ));
     let usual = match (w.balance_steps.is_empty(), w.floor_areas.len()) {
@@ -478,8 +482,19 @@ fn required_table(s: &mut String, w: &WallQuantity) {
         }
     };
     let source = format!("{}(階全体)、第四(側端部分)", bd_wood::LW.title);
-    let rows = [("Af", "符号の長方形の面積の合計。階全体では Afi"), ("Lwi", usual), ("必要壁量", "Lwi·Af")];
-    formula_table(s, &rows.map(|(name, formula)| [math(name), math(formula), source.clone()]));
+    let void = w.steps.iter().find(|x| x.id.starts_with("multiplied-"));
+    let (area, quantity) = match void {
+        Some(_) => (["掛ける床面積", "符号の長方形の面積の合計。吹抜けを含む"], "Lwi·掛ける床面積"),
+        None => (["Af", "符号の長方形の面積の合計。階全体では Afi"], "Lwi·Af"),
+    };
+    let of_area = void.map_or(source.clone(), |x| format!("{}(階全体)", x.source.title));
+    let row = |name, formula, source| [math(name), math(formula), source];
+    let rows = [
+        row(area[0], area[1], of_area),
+        row("Lwi", usual, source.clone()),
+        row("必要壁量", quantity, source),
+    ];
+    formula_table(s, &rows);
 }
 
 /// 式の一覧。行は、記号、式、根拠。続く行の根拠が同じなら、欄をつなげて1度だけ書く
@@ -511,14 +526,25 @@ fn floor_area(
 ) -> std::fmt::Result {
     // 単位は表の見出しにあるので、合計の欄では省く
     let title = format!("{0}階床面積 Af{0}", storey + 1);
-    let total = [title.as_str(), x.result.trim_end_matches(" [m²]")];
-    let [figure, table] = plan::area_plan(b, &w.floor_areas, storey, scale, total);
+    let value = |x: &Step| split_unit(&x.result).0.to_string();
+    // 吹抜けを含めるときは、除いた床面積を小計にし、掛ける床面積を合計にする
+    let multiplied = w.steps.iter().find(|m| m.id == format!("multiplied-{}", storey + 1));
+    let floor = [title.clone(), value(x)];
+    let (subtotal, total) = match multiplied {
+        Some(m) => (Some(floor), [m.title.clone(), value(m)]),
+        None => (None, floor),
+    };
+    let source = match multiplied {
+        Some(m) => format!("{}、{}", x.source.title, m.source.title),
+        None => x.source.title.to_string(),
+    };
+    let [figure, table] = plan::area_plan(b, &w.floor_areas, storey, scale, subtotal, total);
     writeln!(
         s,
         "#block(breakable: false, width: 100%, below: 1.1em)[*#{}* #h(2mm) S=1/{scale}({}) #h(1fr) #text(size: 7.5pt, fill: sub)[#{}]\n#v(1mm)\n{figure}]\n\n{table}",
         math(&title),
         b.report.paper.name,
-        text(x.source.title)
+        text(&source)
     )
 }
 
@@ -588,7 +614,9 @@ fn storey_items<'a>(steps: impl IntoIterator<Item = &'a Step>) -> Vec<Vec<&'a St
 /// 行の数は決まっていて、どちらもA4横の1ページに収まるので、ページをまたがせない
 fn seismic_table(s: &mut String, w: &WallQuantity, steps: &[&Step]) -> std::fmt::Result {
     // 床面積を掛けた後は、次の表に書く
-    let items = storey_items(steps.iter().copied().filter(|x| !x.id.starts_with("seismic-")));
+    let items = storey_items(
+        steps.iter().copied().filter(|x| !["multiplied-", "seismic-"].iter().any(|id| x.id.starts_with(id))),
+    );
     let by_surfaces = steps.iter().any(|x| x.id.starts_with("top-"));
     let inputs = if by_surfaces { " g、Co と面の面積" } else { " G1、D1、Co など" };
     let mut note = format!(
@@ -1181,8 +1209,10 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         *t = t.replacen("aggregation = \"actual\"", "aggregation = \"rectangle\"", 1);
         let s = body(&f);
         assert_eq!(s.matches("\"0.052 × 3.640(吹抜け)\"").count(), 2, "{s}");
-        assert!(s.contains("(吹抜け)で、入力で選んだとおり、床面積に含めています"));
-        assert!(s.contains("対角線を引いた吹抜けを含めています") && s.contains("床面積に含める"));
+        assert!(s.contains("それに掛ける床面積には、入力で選んだとおり含めています"));
+        // 単位面積あたりの必要壁量に使う面積は、溝を除いた小計
+        assert!(s.contains("2階床面積 Af2") && s.contains("吹抜けを含む床面積を掛けます"));
+        assert!(s.contains("対角線を引いた吹抜けを含めています") && s.contains("吹抜けを含む"));
         // 階全体と、X1側。溝がないときと同じ大きさになる
         assert!(s.contains("\"13.2496\"") && s.contains("\"0.910 × 3.640\""));
         let (_, warnings) = typeset::typeset(s).unwrap();
@@ -1190,7 +1220,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         let t = f.get_mut("project.toml").unwrap();
         *t = t.replace("void_area = \"include\"", "void_area = \"exclude\"");
         let s = body(&f);
-        assert!(!s.contains("(吹抜け)\"") && s.contains("床面積に含めない"));
+        assert!(!s.contains("(吹抜け)\"") && s.contains("吹抜けを除く"));
     }
 
     /// 階ごとの計算は、階を行にした表に並べ、式は1度だけ書く

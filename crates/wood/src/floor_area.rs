@@ -8,9 +8,9 @@ use serde::Serialize;
 /// 階の床面積の算定範囲
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct FloorArea {
-    /// 計算に使う床面積。`counts_voids` なら、吹抜けを含む
+    /// 単位面積あたりの必要壁量に掛ける床面積。`counts_voids` なら、吹抜けを含む
     pub area: SquareMeter,
-    /// `voids` を床面積に含めているか。吹抜けがなければ false
+    /// `voids` を `area` に含めているか。吹抜けがなければ false
     pub counts_voids: bool,
     /// 範囲を分けた長方形。平面図で上から、左から。`counts_voids` なら、床の後に `voids` が続く
     pub parts: Vec<Rectangle>,
@@ -44,7 +44,7 @@ pub fn meters(v: Mm) -> String {
     format!("{:.digits$}", v.0 / 1000.0)
 }
 
-/// 吹抜けの面積を床面積に含める入力か。実荷重を拾うときは、含めない
+/// 単位面積あたりの必要壁量に掛ける床面積に、吹抜けを含める入力か。実荷重を拾うときは、含めない
 pub(crate) fn includes_voids(b: &Building) -> bool {
     matches!(&b.loads.weights, Weights::Rectangle(l) if l.void_area == VoidArea::Include)
 }

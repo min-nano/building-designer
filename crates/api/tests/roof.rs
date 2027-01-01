@@ -122,12 +122,12 @@ fn a_void_keeps_its_roof_and_outer_walls() {
     }
 }
 
-/// 長方形と仮定する集計では、吹抜けを含む床面積を、重さの集計にも、掛ける面積にも、側端部分にも使う
+/// 長方形と仮定する集計では、吹抜けを含む床面積を、掛ける面積と側端部分だけに使い、重さの集計には使わない
 #[test]
 fn a_void_can_be_counted_in_the_floor_area() {
     for (second, text) in [
-        (&[CORNER][..], "1.820×1.820 + 3.640×1.820 + 1.820×1.820(吹抜け)"),
-        (&RING, "3.640×0.910 + 0.910×1.820 + 0.910×1.820 + 3.640×0.910 + 1.820×1.820(吹抜け)"),
+        (&[CORNER][..], "1.820×1.820 + 3.640×1.820"),
+        (&RING, "3.640×0.910 + 0.910×1.820 + 0.910×1.820 + 3.640×0.910"),
     ] {
         let f = rectangle(faces(&[WHOLE], second, &[WHOLE]));
         let w = ok(&f);
@@ -135,27 +135,29 @@ fn a_void_can_be_counted_in_the_floor_area() {
             &w,
             &[
                 ("area-1", 13.2496),
-                ("area-2", 13.2496),
-                ("weight-1", 50.2803392),
-                ("weight-2", 20.7148032),
-                ("seismic-1", 516.7344),
-                ("seismic-2", 278.2416),
+                ("area-2", 9.9372),
+                ("multiplied-2", 13.2496),
+                ("weight-1", 42.9504712),
+                ("weight-2", 15.5361024),
+                ("lw-2", 22.0),
+                ("seismic-1", 450.4864),
+                ("seismic-2", 291.4912),
             ],
         );
         assert_eq!(w.steps.iter().find(|s| s.id == "area-2").unwrap().substitution, text);
-        assert_eq!(interpreted(&w), ["weight-2", "weight-1"]);
+        assert!(interpreted(&w).is_empty());
         let noted = |text: &str| w.assumptions.iter().any(|a| a.contains(text));
-        assert!(noted("吹抜けを含めて") && !noted("小さく出ます"), "{:?}", w.assumptions);
+        assert!(noted("吹抜けを含めて") && noted("吹抜けを除いた床面積を使って"), "{:?}", w.assumptions);
         // 側端部分は 0.91 m × 3.64 m。吹抜けの上でも分けない
         for side in w.balances.iter().filter(|x| x.storey == 2).flat_map(|x| &x.sides) {
             assert_eq!(side.parts.len(), 1, "{side:?}");
-            assert!((side.area.0 - 3.3124).abs() < 1e-9 && (side.required.0 - 69.5604).abs() < 1e-6);
+            assert!((side.area.0 - 3.3124).abs() < 1e-9 && (side.required.0 - 72.8728).abs() < 1e-6);
         }
         // 書かなければ含める
         let mut silent = f.clone();
         let t = silent.get_mut("project.toml").unwrap();
         *t = t.lines().filter(|l| !l.starts_with("void_area")).collect::<Vec<_>>().join("\n");
-        near(&ok(&silent), &[("seismic-1", 516.7344), ("seismic-2", 278.2416)]);
+        near(&ok(&silent), &[("seismic-1", 450.4864), ("seismic-2", 291.4912)]);
     }
     // 実荷重を拾うときは、選択によらず、床だけの面積にする
     let w = ok(&faces(&[WHOLE], &[CORNER], &[WHOLE]));

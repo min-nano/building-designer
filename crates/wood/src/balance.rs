@@ -29,7 +29,7 @@ pub struct BalanceSide {
     /// 計算機の端数とみなす差 mm。[`Building::gap`]
     #[serde(skip)]
     gap: f64,
-    /// 床のある範囲を分けた長方形。平面図で上から、左から。床面積に吹抜けを含めるときは、吹抜けの範囲も入る
+    /// 床のある範囲を分けた長方形。平面図で上から、左から。掛ける床面積に吹抜けを含めるときは、吹抜けの範囲も入る
     pub parts: Vec<Rectangle>,
     pub area: SquareMeter,
     /// 建物より低いので、何階建ての必要壁量を使うか。建物全体と同じ階数なら None

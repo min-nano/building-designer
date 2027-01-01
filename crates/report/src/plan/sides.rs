@@ -221,7 +221,7 @@ pub fn required(w: &WallQuantity) -> String {
         ["方向", ""],
         ["側端部分", ""],
         ["符号", ""],
-        ["床面積 Af", "[m²]"],
+        [if w.floor_areas.iter().any(|a| a.counts_voids) { "掛ける床面積" } else { "床面積 Af" }, "[m²]"],
         ["単位面積あたりの必要壁量 Lwi", "[cm/m²]"],
         ["必要壁量", "[cm]"],
     ];
