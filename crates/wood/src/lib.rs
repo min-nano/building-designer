@@ -18,7 +18,7 @@ pub use floor_area::{FloorArea, meters};
 pub use foundation::{FoundationCheck, FoundationItem, FoundationSection};
 pub use joints::{Check, ColumnJoint, Connection, End, Joints, METHODS, Method, Side, Term, Undecided};
 pub use load_area::{LoadAreas, LoadCell};
-pub use seismic::{SurfaceLoad, number, storeys_name};
+pub use seismic::{SurfaceLoad, eaves_text, height_text, number, slope_text, storeys_name};
 pub use wind::{EXCLUDED_HEIGHT, ProjectedFace, Projection};
 
 use bd_model::envelope::{FloorSpace, FloorUse, SLIP, narrow_faces, shown};

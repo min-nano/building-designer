@@ -9,6 +9,7 @@ mod typeset;
 
 pub use typeset::Error;
 
+use bd_model::roof::Auto;
 use bd_model::seismic::{ActualLoads, RoofArea, Weights};
 use bd_model::units::KnPerM2;
 use bd_model::wall::Reduction;
@@ -150,7 +151,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     let heights: Vec<String> = (0..b.storeys.len()).map(|i| format!("{}階 {} [mm]", i + 1, h(i))).collect();
     let mut rows: Vec<(&str, String)> = vec![
         ("構造・階数", format!("木造軸組構法 {}階建て", b.storeys.len())),
-        ("建築物の高さ h", format!("{} [m]", b.height.0)),
+        ("建築物の高さ h", with_origin(bd_wood::height_text(b.height.0), b.auto.height)),
         (height_name, heights.join(if heights.len() > 2 { "\n" } else { "、" })),
         ("標準せん断力係数 Co", b.standard_shear_coefficient.to_string()),
         ("見付面積に乗じる値", format!("{} [cm/m²]", b.wind_wall_quantity_per_area)),
@@ -159,7 +160,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         let capacity = format!("{} [kN/m²]", f.bearing_capacity.0);
         [("基礎の種類", f.kind.label().to_string()), ("地耐力(地盤の長期許容応力度)", capacity)]
     }));
-    rows.extend(load_rows(&b.loads.weights));
+    rows.extend(load_rows(&b.loads.weights, b.auto));
     rows.extend(w.columns.as_ref().and_then(|_| columns::frame_live(b)));
     writeln!(s, "#columns(2, gutter: 6mm)[")?;
     for (i, half) in rows.chunks(rows.len().div_ceil(2)).enumerate() {
@@ -248,8 +249,13 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     writeln!(s, "- 入力ファイルの SHA-256: #{}", text(&spaced(meta.input_hash)))
 }
 
+/// 面の形から求めた値には、入力値と区別できるように添える
+fn with_origin(value: String, is_auto: bool) -> String {
+    if is_auto { format!("{value}(形から算定)") } else { value }
+}
+
 /// 重さの集計の仕方と、長方形と仮定するときの重さ
-fn load_rows(loads: &Weights) -> Vec<(&'static str, String)> {
+fn load_rows(loads: &Weights, auto: Auto) -> Vec<(&'static str, String)> {
     let l = match loads {
         Weights::Actual(_) => return vec![("重さの集計", "実荷重".into())],
         Weights::Rectangle(l) => l,
@@ -258,8 +264,8 @@ fn load_rows(loads: &Weights) -> Vec<(&'static str, String)> {
     match l.roof_area {
         RoofArea::Ratio { roof_area_ratio } => rows.push(("屋根面の面積の比", roof_area_ratio.to_string())),
         RoofArea::Shape { eaves, roof_slope } => {
-            rows.push(("軒の出", format!("{} [mm]", eaves.0)));
-            rows.push(("屋根の勾配", format!("{}/10", bd_wood::number(roof_slope * 10.0))));
+            rows.push(("軒の出", with_origin(bd_wood::eaves_text(eaves.0), auto.eaves)));
+            rows.push(("屋根の勾配", with_origin(bd_wood::slope_text(roof_slope), auto.slope)));
         }
     }
     rows.push(("開口の比", l.opening_ratio.to_string()));
@@ -844,7 +850,15 @@ mod tests {
 
     fn sample() -> Files {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sample-2x2");
-        bd_model::load(bd_model::ENTRY, |n| std::fs::read_to_string(format!("{dir}/{n}")).map(Some)).unwrap()
+        let read = |n: &str| std::fs::read_to_string(format!("{dir}/{n}")).map(Some);
+        let mut f = bd_model::load(bd_model::ENTRY, read).unwrap();
+        // 高さと屋根の形は、検算と同じ値にする
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t
+            .replace("height = \"auto\"", "height = 7.2")
+            .replace("eaves = \"auto\"", "roof_area_ratio = 1.3")
+            .replace("roof_slope = \"auto\"", "");
+        f
     }
 
     fn body(files: &Files) -> String {
@@ -1205,8 +1219,15 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         let t = f.get_mut("project.toml").unwrap();
         *t = t.replace("roof_area_ratio = 1.3", "eaves = 455\nroof_slope = \"4/10\"");
         let s = body(&f);
-        for x in ["軒の出", "455 [mm]", "屋根の勾配", "4/10"] {
+        for x in ["軒の出", "\"455 [mm]\"", "屋根の勾配", "\"4/10\"", "\"7.2 [m]\""] {
             assert!(s.contains(x), "{x}\n{s}");
+        }
+        // 面の形から求めた値は、入力値と区別する
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("height = 7.2", "").replace("eaves = 455", "").replace("\"4/10\"", "\"auto\"");
+        let s = body(&f);
+        for x in ["6.891 [m]", "455 [mm]", "4/10"] {
+            assert!(s.contains(&format!("\"{x}(形から算定)\"")), "{x}\n{s}");
         }
     }
 

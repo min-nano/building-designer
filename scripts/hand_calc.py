@@ -117,6 +117,9 @@ print("同じ吹抜け、長方形と仮定", rectangle(S, S - V))
 print("見本の平面、長方形と仮定", rectangle(S, S))
 EAVES = (6 + 0.91) * (16.5 + 0.91) / 99 * STEEP
 print("同じ平面で、軒の出 455 mm、4寸勾配", EAVES, rectangle(S, S, slope=EAVES))
+RIDGE = 6.022 + 0.728 + 0.130 * STEEP  # 垂木の下端の棟に、屋根の厚みを鉛直に測って足す
+print("同じ平面で、高さも屋根の形から求める", RIDGE, rectangle(S, S, top=RIDGE - 6.022, slope=EAVES))
+print("同じ高さの、見本の実荷重", actual(**SAMPLE, h=RIDGE))
 RING = E + 4 * 1.82
 print("見本の真ん中に、1階から空まで抜ける 1.82×1.82 の中庭", actual((S - V, S - V), (RING * 2.8, RING * 2.7), (0, S - V), (0, S - V)))
 W = S / 2

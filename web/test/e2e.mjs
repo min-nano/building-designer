@@ -583,7 +583,7 @@ try {
 
   // 同じ所に重ねて書いた面は、行を示して警告するだけで、計算と書き出しは止めない。数値は式でも書ける
   const asWritten = await page.inputValue('#text');
-  const doubled = asWritten.replace(/^A1 = (.*)$/m, '$&\nA9 = $1').replace(/^height = 7\.2/m, 'height = "36/5"');
+  const doubled = asWritten.replace(/^A1 = (.*)$/m, '$&\nA9 = $1').replace(/^height = "auto"/m, 'height = "36/5"');
   assert.ok(doubled.includes('A9 = ') && doubled.includes('"36/5"'));
   await page.fill('#text', doubled);
   await page.waitForFunction(() => /警告 project\.toml \d+行目/.test(document.getElementById('problems').textContent));

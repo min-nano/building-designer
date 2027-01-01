@@ -3,8 +3,10 @@
 use crate::Place;
 use crate::doc::Table;
 use crate::parse::Names;
+use crate::roof::{Auto, RoofShape, STEEPEST};
 use crate::units::{KnPerM2, Mm};
 use serde::Serialize;
+use std::ops::RangeInclusive;
 
 /// 面積あたりの重さから、階ごとの重さを集計する仕方
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -180,37 +182,60 @@ impl ActualLoads {
     }
 }
 
+const RATIO: &str = "roof_area_ratio";
+const EAVES: &str = "eaves";
+const SLOPE: &str = "roof_slope";
+
+/// 軒の出として受け付ける範囲 mm
+const EAVES_RANGE: RangeInclusive<f64> = 0.0..=3000.0;
+
 impl RoofArea {
+    /// 書かれていない軒の出と勾配は、仮に 0 とし、面を読んでから [`Self::fill`] で埋める
     fn read(t: &Table) -> Option<Self> {
-        const RATIO: &str = "roof_area_ratio";
-        const SHAPE: [&str; 2] = ["eaves", "roof_slope"];
-        let has_shape = SHAPE.iter().any(|k| t.has(k));
-        if t.has(RATIO) == has_shape && !t.is_broken() {
-            for key in [RATIO].iter().chain(&SHAPE) {
-                t.optional(key);
+        if t.optional(RATIO).is_some() {
+            // どちらも読んだことにして、知らない項目とは知らせない
+            if [EAVES, SLOPE].map(|key| t.optional(key).is_some()).contains(&true) {
+                t.error_here("屋根面の面積の比は、roof_area_ratio か、軒の出 eaves と屋根の勾配 roof_slope の、どちらかで書いてください");
+                return None;
             }
-            t.error_here("屋根面の面積の比は、roof_area_ratio か、軒の出 eaves と屋根の勾配 roof_slope の組の、どちらかで書いてください");
-            return None;
-        }
-        if !has_shape {
             return t.number(RATIO, 1.0..=3.0).map(|roof_area_ratio| Self::Ratio { roof_area_ratio });
         }
-        let [eaves, slope] = SHAPE;
-        let (eaves_mm, roof_slope) = (t.number(eaves, 0.0..=3000.0), t.number(slope, 0.0..=10.0));
+        let given = |key: &str, range| if t.is_auto(key) { Some(0.0) } else { t.number(key, range) };
+        let (eaves, roof_slope) = (given(EAVES, EAVES_RANGE), given(SLOPE, 0.0..=STEEPEST));
         // 寸の値をそのまま書いた間違い。1 は1寸勾配とも10寸勾配とも読めるので、受け付けない
         if roof_slope.is_some_and(|v| v >= 1.0) {
             t.error(
-                slope,
-                "急すぎます。4寸勾配なら \"4/10\" か 0.4 のように、水平に対する高さの比で書いてください。10寸勾配以上の屋根は、roof_area_ratio に屋根面の面積の比を書いてください",
+                SLOPE,
+                "急すぎます。4寸勾配なら \"4/10\" か 0.4 のように、水平に対する高さの比で書いてください。10寸勾配以上の屋根は、\"auto\" として面の形から求めるか、roof_area_ratio に屋根面の面積の比を書いてください",
             );
             return None;
         }
         // 0 でない軒の出が 10 mm より短いことはなく、m で書いた間違い
-        if eaves_mm.is_some_and(|v| v > 0.0 && v < 10.0) {
-            t.error(eaves, "短すぎます。mm で書いてください");
+        if eaves.is_some_and(|v| v > 0.0 && v < 10.0) {
+            t.error(EAVES, "短すぎます。mm で書いてください");
             return None;
         }
-        Some(Self::Shape { eaves: Mm(eaves_mm?), roof_slope: roof_slope? })
+        Some(Self::Shape { eaves: Mm(eaves?), roof_slope: roof_slope? })
+    }
+
+    /// 書かれていない軒の出と勾配を、面の形から求めた値で埋める。どれを埋めたかを返す
+    pub(crate) fn fill(&mut self, found: &RoofShape, t: &Table) -> Auto {
+        let Self::Shape { eaves, roof_slope } = self else { return Auto::default() };
+        let auto = Auto { eaves: t.is_auto(EAVES), slope: t.is_auto(SLOPE), ..Default::default() };
+        if auto.eaves {
+            match &found.eaves {
+                Some(f) if EAVES_RANGE.contains(&f.value) => *eaves = Mm(f.value),
+                Some(f) => t.error(EAVES, format!("屋根の面 {} の先が、外壁の線から {:.0} mm 出ているので、軒の出とみなせません。軒の出を mm で書いてください", f.face, f.value)),
+                None => t.error(EAVES, "屋根の面がないので、軒の出を求められません。mm で書いてください"),
+            }
+        }
+        if auto.slope {
+            match &found.slope {
+                Some(f) => *roof_slope = f.value,
+                None => t.error(SLOPE, "屋根の面がないか、鉛直に近い屋根の面があるので、勾配を求められません。\"4/10\" のように書いてください"),
+            }
+        }
+        auto
     }
 }
 

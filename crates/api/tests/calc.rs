@@ -66,7 +66,7 @@ fn sample_matches_the_published_tool() {
     near(value(&w, "weight-1"), 3.80136319342037 * 13.2496);
     near(value(&w, "seismic-1"), 39.0 * 13.2496);
     near(value(&w, "seismic-2"), 21.0 * 13.2496);
-    assert!(w.assumptions.iter().any(|a| a.contains("eaves") && !a.contains("roof_area_ratio")));
+    assert!(w.assumptions.iter().any(|a| a.contains("四方に同じ軒の出") && !a.contains("roof_area_ratio")));
     // 風圧力に対する必要壁量と存在壁量は、重さの集計によらない
     let outline = ok(&sample());
     for (a, b) in w.judgements.iter().zip(&outline.judgements) {

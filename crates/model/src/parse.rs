@@ -2,6 +2,7 @@
 //!
 //! 誤りは最初の1件で止めず、読めるところまで読んですべて返す。知らないキーは誤りにする
 //! (書き間違いを黙って既定値で計算しないため)。既定値は置かない。
+//! 建築物の高さと屋根の形は、書かれていなければ面の形から求める([`crate::roof`])。
 
 use crate::doc::{Docs, FORMAT_KEY, Table};
 use crate::envelope::{Face, FaceRole};
@@ -13,6 +14,7 @@ use crate::trim::{tolerance, trim};
 use crate::units::{KnPerM2, Meter, Mm};
 use crate::wall::{Layer, SpecInput, WallType};
 use crate::*;
+use seismic::Weights;
 use std::ops::RangeInclusive;
 use toml_edit::{Item, Value};
 
@@ -23,6 +25,11 @@ impl<'a> Table<'a> {
     pub fn number(&self, key: &str, range: RangeInclusive<f64>) -> Option<f64> {
         let v = number(self.required(key)?.as_value());
         self.check_number(key, v, &range)
+    }
+
+    /// 面の形から求める項目か。書かれていないか、"auto" と書かれている
+    pub fn is_auto(&self, key: &str) -> bool {
+        self.optional(key).is_none_or(|v| v.as_str() == Some(AUTO))
     }
 
     pub fn check_number(&self, key: &str, v: Option<f64>, range: &RangeInclusive<f64>) -> Option<f64> {
@@ -165,13 +172,8 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let (id, name, standard_shear_coefficient, wind_wall_quantity_per_area, height, loads) = project?;
     let (layers, storeys) = (layers?, storeys?);
     let (grid_x, grid_y, levels) = frame.finish(&layers, &storeys)?;
-    let highest = |l: &FloorLayer| {
-        let z = l.levels.iter().map(|&i| levels[i].z.0);
-        z.fold(l.beam_level.z.0, f64::max)
-    };
-    let top = layers.iter().max_by(|a, b| highest(a).total_cmp(&highest(b)))?;
-    if height.0 * 1000.0 < highest(top) {
-        root.error("height", format!("建築物の高さが、いちばん高い層 {} より低くなっています", top.name));
+    if let Some(height) = height {
+        check_height(height, &layers, &levels, &root);
     }
 
     let mut b = Building {
@@ -180,7 +182,9 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         name,
         standard_shear_coefficient,
         wind_wall_quantity_per_area,
-        height,
+        height: height.unwrap_or_default(),
+        roof_shape: Default::default(),
+        auto: roof::Auto { height: height.is_none(), ..Default::default() },
         loads,
         levels,
         layers,
@@ -214,11 +218,61 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     if !docs.has_errors() {
         check_walls(&b, docs);
         b.enclosure = envelope::enclosure(&b);
+        b.roof_shape = roof::shape(&b);
+        b.fill(&root);
     }
     Some(b)
 }
 
-type Project = (String, String, f64, f64, Meter, seismic::Loads);
+fn check_height(height: Meter, layers: &[FloorLayer], levels: &[Level], root: &Table) {
+    let highest = |l: &FloorLayer| {
+        let z = l.levels.iter().map(|&i| levels[i].z.0);
+        z.fold(l.beam_level.z.0, f64::max)
+    };
+    let top = layers.iter().max_by(|a, b| highest(a).total_cmp(&highest(b)));
+    if let Some(top) = top.filter(|l| height.0 * 1000.0 < highest(l)) {
+        root.error("height", format!("建築物の高さが、いちばん高い層 {} より低くなっています", top.name));
+    }
+}
+
+impl Building {
+    /// 入力していない高さと屋根の形を、面の形から求めた値で埋める
+    fn fill(&mut self, root: &Table) {
+        if self.auto.height {
+            self.fill_height(root);
+        }
+        let Weights::Rectangle(l) = &mut self.loads.weights else { return };
+        let Some(t) = root.optional_table("loads").and_then(|t| t.optional_table("rectangle")) else {
+            return;
+        };
+        self.auto = roof::Auto { height: self.auto.height, ..l.roof_area.fill(&self.roof_shape, &t) };
+    }
+
+    fn fill_height(&mut self, root: &Table) {
+        let Some(found) = &self.roof_shape.height else {
+            let message = "外壁や屋根の面がないので、建築物の高さを求められません。数で書いてください";
+            return root.error("height", message);
+        };
+        self.height = Meter(found.value);
+        if !HEIGHTS.contains(&found.value) {
+            let message = format!(
+                "面 {} の形から求めた建築物の高さ {:.3} は範囲外です({}〜{})",
+                found.face,
+                found.value,
+                HEIGHTS.start(),
+                HEIGHTS.end()
+            );
+            root.error("height", message);
+        }
+        check_height(self.height, &self.layers, &self.levels, root);
+    }
+}
+
+/// 高さは、面の形から求めるなら None
+type Project = (String, String, f64, f64, Option<Meter>, seismic::Loads);
+
+/// 建築物の高さとして受け付ける範囲 m
+const HEIGHTS: RangeInclusive<f64> = 1.0..=16.0;
 
 fn read_project<'a>(t: &Table<'a>) -> (Option<Project>, seismic::LoadNames<'a>) {
     if let Some(item) = t.required(FORMAT_KEY) {
@@ -231,7 +285,8 @@ fn read_project<'a>(t: &Table<'a>) -> (Option<Project>, seismic::LoadNames<'a>) 
     let name = t.string("name").map(str::to_string);
     let co = t.number("standard_shear_coefficient", 0.2..=0.3);
     let wind = t.number("wind_wall_quantity_per_area", 50.0..=75.0);
-    let height = t.number("height", 1.0..=16.0).map(Meter);
+    let height =
+        if t.is_auto("height") { Some(None) } else { t.number("height", HEIGHTS).map(|h| Some(Meter(h))) };
     let (loads, names) = t.table("loads").map_or_else(Default::default, |l| seismic::Loads::read(&l));
     let project = || Some((id?, name?, co?, wind?, height?, loads?));
     (project(), names)
@@ -296,6 +351,9 @@ impl<'a> Names<'a> {
         ids.into_iter().enumerate().map(choice).collect()
     }
 }
+
+/// 値を面の形から求めるときの書き方
+const AUTO: &str = "auto";
 
 /// 角を書いた面から仕上げ面までの距離の範囲 mm
 const THICKNESSES: RangeInclusive<f64> = 0.0..=1_000.0;

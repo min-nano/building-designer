@@ -324,9 +324,14 @@ fn wrong_loads() {
     for (from, to, line, message) in [
         (r#"aggregation = "actual""#, r#"aggregation = "outline""#, "aggregation", "rectangle"),
         ("roof_area_ratio = 1.3", "roof_area_ratio = 0.9", "roof_area_ratio", "範囲外"),
-        ("roof_area_ratio = 1.3", "eaves = 455", "[loads.rectangle]", "roof_slope がありません"),
         ("roof_area_ratio = 1.3", "roof_area_ratio = 1.3\neaves = 455", "[loads.rectangle]", "どちらか"),
-        ("roof_area_ratio = 1.3", "", "[loads.rectangle]", "どちらか"),
+        (
+            "roof_area_ratio = 1.3",
+            "roof_area_ratio = 1.3\nroof_slope = \"auto\"",
+            "[loads.rectangle]",
+            "どちらか",
+        ),
+        ("roof_area_ratio = 1.3", "eaves = \"自動\"", "eaves", "数値"),
         // m で書いた間違い
         ("roof_area_ratio = 1.3", "eaves = 0.455\nroof_slope = 0.4", "eaves", "mm で"),
         // 寸で書いた間違い

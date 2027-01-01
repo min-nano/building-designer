@@ -6,6 +6,7 @@
 use crate::floor_area::{FloorArea, meters};
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
 use bd_model::envelope::{Enclosure, FaceRole, FloorUse};
+use bd_model::roof::Found;
 use bd_model::seismic::{
     ActualLoads, Aggregation, INNER_WALL_HEIGHT, LiveLoad, RectangleWeights, RoofArea, Weights,
 };
@@ -185,7 +186,7 @@ fn roof_area_ratio(roof: RoofArea, steps: &mut Vec<Step>) -> f64 {
         "roof-ratio",
         "床面積に対する屋根面の面積の比",
         &format!("({x}+2e)·({y}+2e)/({x}×{y})·√(1+s²)、e = 軒の出 [m]、s = 屋根の勾配"),
-        format!("({x}+2×{eaves})×({y}+2×{eaves})/({x}×{y})×√(1+{slope}²)"),
+        format!("({x}+2×{e})×({y}+2×{e})/({x}×{y})×√(1+{}²)", number(slope), e = number(eaves)),
         ratio,
         format!("{ratio:.4}"),
         TOOL,
@@ -578,7 +579,9 @@ fn calculate(
             "0.03·h、h = 土台と基礎 0.5 m + 最下階の下の層から最上階の上の層まで + (最高の高さ − 最上階の上の層の高さ)/2",
             format!("0.03×({BASE_HEIGHT}+{storeys:.3}+{roof:.3}/2)"),
         ),
-        Height::Whole(height) => (0.03 * height, "h·(0.02+0.01α) = 0.03·h", format!("0.03×{height}")),
+        Height::Whole(height) => {
+            (0.03 * height, "h·(0.02+0.01α) = 0.03·h", format!("0.03×{}", number(ceil_to(height, 3))))
+        }
     };
     steps.push(step(
         "period",
@@ -702,6 +705,78 @@ pub(crate) fn required(b: &Building, areas: &[FloorArea], loads: &[SurfaceLoad])
     (steps, required.into_iter().map(WallCm).collect())
 }
 
+/// 建築物の高さ、軒の出、勾配の表示。値と単位
+pub fn height_text(m: f64) -> String {
+    format!("{} [m]", number(ceil_to(m, 3)))
+}
+
+pub fn eaves_text(mm: f64) -> String {
+    format!("{} [mm]", number(ceil_to(mm, 1)))
+}
+
+pub fn slope_text(slope: f64) -> String {
+    format!("{}/10", number(slope * 10.0))
+}
+
+/// 小数第 `digits` 位まで残して切り上げる
+fn ceil_to(v: f64, digits: i32) -> f64 {
+    round_up(v, 0.1_f64.powi(digits))
+}
+
+/// 高さ、軒の出、勾配を、面の形からどう求めたか。入力した値なら、形から求めた値との違い
+fn shape_assumptions(b: &Building) -> Vec<String> {
+    type Row<'a> = (&'a str, bool, f64, &'a Option<Found>, fn(f64) -> String, &'a str);
+    let (found, auto) = (&b.roof_shape, b.auto);
+    let mut rows: Vec<Row> = vec![(
+        "建築物の高さ",
+        auto.height,
+        b.height.0,
+        &found.height,
+        height_text,
+        "外壁、屋根、屋外床の仕上げ面のいちばん高い所までの、設計GLからの高さです。棟の納まりや煙突など、面に書いていない部分は入っていません。",
+    )];
+    if let Weights::Rectangle(RectangleWeights { roof_area: RoofArea::Shape { eaves, roof_slope }, .. }) =
+        &b.loads.weights
+    {
+        rows.push((
+            "軒の出",
+            auto.eaves,
+            eaves.0,
+            &found.eaves,
+            eaves_text,
+            "屋根の面の角から、その屋根がかかる階の、いちばん近い外壁の線か柱の芯までの水平距離のうち、いちばん大きい値です。けらばの出も含みます。この測り方は独自の解釈です。",
+        ));
+        rows.push((
+            "屋根の勾配",
+            auto.slope,
+            *roof_slope,
+            &found.slope,
+            slope_text,
+            "屋根の面のうち、いちばん急な面の勾配です。",
+        ));
+    }
+    let text = |(name, is_auto, used, found, text, how): Row| {
+        let found = found.as_ref()?;
+        if is_auto {
+            return Some(format!("{name} {} は、面 {} の形から求めています。{how}", text(used), found.face));
+        }
+        // 表示が同じなら、違いとしない
+        let [given, shaped] = [used, found.value].map(text);
+        let is_smaller = if used < found.value {
+            "入力値の方が小さいので、必要壁量は、形から求めた値を使うときより小さいか同じになります。"
+        } else {
+            ""
+        };
+        (given != shaped).then(|| {
+            format!(
+                "{name}は入力値の {given} です。面の形から求めると {shaped}(面 {})です。{is_smaller}",
+                found.face
+            )
+        })
+    };
+    rows.into_iter().filter_map(text).collect()
+}
+
 /// 重さと集計の前提
 pub(crate) fn assumptions(b: &Building) -> Vec<String> {
     let mut v =
@@ -714,13 +789,14 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
             let [x, y] = PLAN;
             let roof = match &b.loads.weights {
                 Weights::Rectangle(RectangleWeights { roof_area: RoofArea::Shape { .. }, .. }) => {
-                    "屋根面の面積は、書かれた屋根の面でなく、軒の出(eaves)と勾配(roof_slope)の入力値から、長方形の平面の四方に同じ軒の出があるとして求めています。軒の出と勾配"
+                    "屋根面の面積は、屋根の面の面積でなく、1つの軒の出と勾配から、長方形の平面の四方に同じ軒の出があるとして求めています。"
                 }
-                _ => "屋根面の面積の比(roof_area_ratio)",
+                _ => "屋根面の面積の比(roof_area_ratio)が形に合う値かどうかは、設計者が確かめてください。",
             };
-            format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールの方法で重さを集計しています。重さは建物全体で部位ごとに1つの値を使い、面ごとに選んだ固定荷重と積載は使っていません。外皮から使うのは床面積だけで、外壁、屋根、間仕切壁の面の面積は使っていません。{roof}と開口の比(opening_ratio)が形に合う値かどうかは、設計者が確かめてください。固有周期に使う高さは、建築物の高さの入力値から、最上階の上の層より上の高さの半分を除き、土台と基礎を {BASE_HEIGHT} m と仮定したものです。")
+            format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールの方法で重さを集計しています。重さは建物全体で部位ごとに1つの値を使い、面ごとに選んだ固定荷重と積載は使っていません。外皮から使うのは床面積だけで、外壁、屋根、間仕切壁の面の面積は使っていません。{roof}開口の比(opening_ratio)が形に合う値かどうかは、設計者が確かめてください。固有周期に使う高さは、建築物の高さから、最上階の上の層より上の高さの半分を除き、土台と基礎を {BASE_HEIGHT} m と仮定したものです。")
         }
     });
+    v.extend(shape_assumptions(b));
     let last = b.storeys.len() - 1;
     let top = &b.layers[b.storeys[last].upper_layer].name;
     v.push(match b.loads.aggregation {
