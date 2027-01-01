@@ -234,6 +234,40 @@ fn the_project_file_can_have_any_name() {
     assert_eq!(json(&run(&["calc", "--json", &path("")]))["files"], serde_json::json!(["project.toml"]));
 }
 
+/// project.toml という名前のモジュールは、物件のファイルと取り違えない。format の書き忘れなら、別の物件を計算しない
+#[test]
+fn project_toml_without_format_is_a_module_or_a_mistake() {
+    let dir = folder("module-named-project");
+    for item in std::fs::read_dir(format!("{SAMPLE}-modules")).unwrap() {
+        let path = item.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap().replace("\"roof.toml\"", "\"project.toml\"");
+        let name = match path.file_name().unwrap().to_str().unwrap() {
+            "project.toml" => "案A.toml",
+            "roof.toml" => "project.toml",
+            name => name,
+        };
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let o = run(&["check", dir.to_str().unwrap()]);
+    assert_eq!((o.code, o.out.trim()), (0, "誤りはありません"), "{}", o.err);
+    // 書き間違いがあれば、その行を知らせる
+    let text = std::fs::read_to_string(dir.join("案A.toml")).unwrap();
+    std::fs::write(dir.join("案A.toml"), text.replace("format = 1", "format = 1\nname = ")).unwrap();
+    let o = run(&["check", dir.to_str().unwrap()]);
+    assert!(o.code == 2 && o.err.contains("TOML として読めません"), "{}", o.err);
+
+    let dir = edited("format-forgotten", |t| t.replace("format = 1\n", ""));
+    let o = run(&["check", &dir]);
+    assert!(o.code == 2 && o.err.contains("project.toml:1: format がありません"), "{}", o.err);
+    std::fs::copy(format!("{SAMPLE}/project.toml"), format!("{dir}/案B.toml")).unwrap();
+    let o = run(&["check", &dir]);
+    assert!(
+        o.code == 2 && o.err.contains("format = 1 がありません") && o.err.contains("案B.toml"),
+        "{}",
+        o.err
+    );
+}
+
 #[test]
 fn tells_which_path_failed() {
     let o = run(&["check", &format!("{SAMPLE}/none.toml")]);

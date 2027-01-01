@@ -456,13 +456,22 @@ async function save(data: BlobPart, type: string, name: string) {
   toast(`${name} を書き出しました`);
 }
 
+/** 保存したものを開くと、同じ物件になるか。開くときと同じ選び方で確かめる */
+function reopens(list: [string, string][], data: string | Uint8Array<ArrayBuffer>): boolean {
+  try {
+    const again = typeof data === 'string' ? pick(list) : unpack(data, engine.isEntry);
+    return again.entry === entry && again.opened.length === list.length;
+  } catch { return false; }
+}
+
 // 入力に誤りがあっても保存できる。ファイルが1つなら、開いたときの名前で、分かれていれば ZIP にまとめる
 $('save').onclick = async () => {
-  const only = Object.keys(files).length === 1 ? files[entry] : undefined;
+  const list = Object.entries(files), only = list.length === 1 ? files[entry] : undefined;
   try {
-    if (only !== undefined) await save(only, 'application/toml', entry);
-    else await save(pack(files), 'application/zip', named('zip'));
-    if (entry !== ENTRY && !engine.isEntry(files[entry]!)) toast(`書き出しましたが、${entry} の先頭に format = 1 がないので、このままでは物件のファイルとして開き直せません`);
+    const data = only ?? pack(files);
+    if (only !== undefined) await save(data, 'application/toml', entry);
+    else await save(data, 'application/zip', named('zip'));
+    if (!reopens(list, data)) toast(`書き出しましたが、このままでは同じ物件として開き直せません。format = 1 を、${entry} の先頭だけに書いてください`);
   } catch (e) { toast(`保存できませんでした: ${(e as Error).message}`); }
 };
 $('ifc').onclick = async () => {
