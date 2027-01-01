@@ -281,6 +281,11 @@ fn walls_on_the_boundary_of_a_step() {
         let crossed = format!(r#"Z1 = {{ spec = "A", side = "-X", bottom = "{bottom}", top = "{top}""#);
         assert_eq!(ok(&boundary(&crossed)).uncounted, ["Z1"]);
     }
+    // 上下に横架材があっても、階高にならない高さの壁は、1つの階の壁ではない
+    let mut f = boundary(r#"Z1 = { spec = "A", side = "-X", bottom = "1F段差", top = "2F梁""#);
+    let sill = r#"DX = { role = "土台", from = ["X3", "Y1", "1F段差"], to = ["X3", "Y5", "1F段差"], alignment = "top", section = "120x120" }"#;
+    replace(&mut f, "floor-1.toml", "[members]\n", &format!("[members]\n{sill}\n"));
+    assert_eq!(ok(&f).uncounted, ["Z1"]);
     // 同じ階の壁が、違う高さで重なる
     let (item, message) = stop(&boundary(&format!("{low}\n{high}")));
     assert_eq!(item, "walls.Z2");

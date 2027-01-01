@@ -207,3 +207,17 @@ fn beams_may_stop_at_the_columns_or_be_joined() {
     ));
     assert_eq!(s[0].0, "walls.ZX");
 }
+
+/// 柱の外の面にそろえて芯をずらした梁でもよい。途中の高さを横切る梁があれば止まる
+#[test]
+fn beams_may_be_off_the_centre_but_not_cross_the_wall() {
+    let row = PORCH.iter().find(|l| l.starts_with("BX")).unwrap();
+    ok(&porch(row, &row.replace("alignment", "offset = [0, -7.5, 0], alignment")));
+    let crossing = row.replace("BX =", "BW =").replace("2F梁", "2F段差");
+    let mut f = porch(row, &format!("{row}\n{crossing}"));
+    let t = f.get_mut("frame.toml").unwrap();
+    *t = t.replace("[layers]\n", "\"2F段差\" = { base = \"2F梁\", offset = -400 }\n[layers]\n");
+    *t = t.replace(r#"beam_level = "2F梁""#, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
+    let s = stops(&f);
+    assert!(s.len() == 1 && s[0].0 == "walls.ZX" && s[0].1.contains("横切って"), "{s:?}");
+}

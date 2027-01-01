@@ -305,12 +305,14 @@ impl Building {
             .filter(move |(_, top)| low.0 - self.eps < *top && *top < high.0 + self.eps)
     }
 
-    /// 壁の線の上にある層の横架材の、壁に沿う範囲と、下端と天端の高さ
+    /// 壁の線が幅の中を通る、層の横架材の、壁に沿う範囲と、下端と天端の高さ
     fn beams_along(&self, wall: &Wall, layer: usize) -> impl Iterator<Item = ([f64; 2], [f64; 2])> {
         let (direction, (_, line)) = (wall.direction, wall.span());
         self.layer_beams(layer).filter_map(move |(m, top)| {
             let ((s, p), (t, q)) = (along(direction, m.from.at), along(direction, m.to.at));
-            let is_on = (p - line).abs() <= self.eps && (q - line).abs() <= self.eps;
+            let half = m.size()[0].0 / 2.0;
+            // 柱の外の面にそろえて、芯をずらして書いた横架材も入れる
+            let is_on = (p - q).abs() <= self.eps && (p - line).abs() < half;
             is_on.then_some(([s.min(t), s.max(t)], [top - m.size()[1].0, top]))
         })
     }
@@ -339,16 +341,22 @@ impl Building {
         reach > end - eps && beams.iter().any(|[from, to]| *from < end - eps && *to > start + eps)
     }
 
-    /// 壁の上下端に横架材が続き、その間を横切る横架材が階の上下の層にないか
-    fn is_framed(&self, wall: &Wall, layers: [usize; 2]) -> bool {
+    /// 階の上下の層の横架材が、壁の途中の高さを横切るか
+    pub fn is_crossed(&self, wall: &Wall, layers: [usize; 2]) -> bool {
         let ([start, end], _) = wall.span();
         let is_between = |(ends, [_, top]): ([f64; 2], [f64; 2])| {
             let is_over = ends[0] < end - self.eps && ends[1] > start + self.eps;
             is_over && top > wall.bottom.z.0 + self.eps && top < wall.top.z.0 - self.eps
         };
-        self.has_beam_along(wall, layers[0], wall.bottom.z)
+        layers.iter().any(|&l| self.beams_along(wall, l).any(is_between))
+    }
+
+    /// 壁の高さが階高の範囲にあり、上下端に横架材が続き、その間を横切る横架材がないか
+    fn is_framed(&self, wall: &Wall, layers: [usize; 2]) -> bool {
+        STOREY_HEIGHTS.contains(&(wall.top.z.0 - wall.bottom.z.0))
+            && self.has_beam_along(wall, layers[0], wall.bottom.z)
             && self.has_beam_along(wall, layers[1], wall.top.z)
-            && !layers.iter().any(|&l| self.beams_along(wall, l).any(is_between))
+            && !self.is_crossed(wall, layers)
     }
 
     /// 上下端が階の上下の層にある壁が、1つの階の壁か。上下の横架材に囲まれていれば、床の高さは問わない。

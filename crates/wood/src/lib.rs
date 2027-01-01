@@ -384,6 +384,13 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
                 let ends = [("下端", lower, w.bottom), ("上端", upper, w.top)];
                 let open = ends.into_iter().filter(|(_, layer, end)| !b.has_beam_along(w, *layer, end.z));
                 let open: Vec<&str> = open.map(|(name, ..)| name).collect();
+                if open.is_empty() && b.is_crossed(w, [lower, upper]) {
+                    let message = format!(
+                        "{}階の屋内の範囲に接していない部分があり、壁の途中の高さを、土台か梁が横切っています。1つの階の耐力壁として数えられるか決められません。壁の上下端を、囲む横架材に合わせてください",
+                        i + 1
+                    );
+                    stops.push(stop(format!("walls.{}", w.id), message));
+                }
                 if !open.is_empty() {
                     stops.push(stop(
                         format!("walls.{}", w.id),
