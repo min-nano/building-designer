@@ -1,7 +1,8 @@
 //! 四分割法の側端部分の床面積の図と表、地震力に対する必要壁量の表。値は [`bd_wood::BalanceSide`] のもので、ここでは計算しない。
 
-use super::area::{EDGE, beside, label, mark, plane, room, size_head, size_text, voids};
+use super::area::{EDGE, beside, mark, plane, size_head, size_text, voids, widened};
 use super::balance::{of_storey, on_paper, quarters, side_floor, side_ink};
+use super::callout::{self, Callout, label, room};
 use super::*;
 use bd_model::Trapezoid;
 use bd_wood::{BalanceSide, FloorArea};
@@ -41,7 +42,13 @@ pub fn side_area_plan(b: &Building, w: &WallQuantity, storey: usize, scale: u32)
         ends.map(in_order)
     };
     let ends: Vec<_> = (0..w.floor_areas.len()).map(ends).collect();
-    let (plane, size) = plane(b, &ends, storey, scale);
+    let figure = |i: usize| {
+        let (plane, size) = plane(b, &ends, i, scale);
+        let callouts = marks(w, i, &plane).1;
+        (plane, size, callouts)
+    };
+    let margins = callout::margins(&(0..ends.len()).map(figure).collect::<Vec<_>>());
+    let (plane, size) = widened(plane(b, &ends, storey, scale), margins);
     let mut figure = String::new();
     // String への書き込みは失敗しない
     let _ = draw(&mut figure, b, w, storey, &plane, size);
@@ -59,7 +66,7 @@ fn draw(
 ) -> Result {
     let area: &FloorArea = &w.floor_areas[storey];
     let corners = |r: &Trapezoid| r.corners().map(|p| plane.at(p));
-    let labels = marks(w, storey, plane);
+    let (labels, callouts) = marks(w, storey, plane);
     writeln!(s, "box(width: {:.3}mm, height: {:.3}mm, {{", size[0], size[1])?;
     let mut c = Canvas { s, fit: 1.0 };
     for r in &area.parts {
@@ -79,6 +86,10 @@ fn draw(
     quarters(&mut c, of_storey(w, storey), plane, &labels)?;
     for (center, size, t) in labels {
         c.cell(center, size, "center", false, &t)?;
+    }
+    let directions: Vec<Direction> = parts(w, storey).map(|(x, ..)| x.direction).collect();
+    for x in &callouts {
+        callout::draw(&mut c, plane, x, [side_ink(directions[x.index]); 2])?;
     }
     write!(c.s, "}})")
 }
@@ -115,8 +126,8 @@ fn divisions(w: &WallQuantity, storey: usize) -> Vec<(Direction, [Point; 2])> {
 }
 
 /// 側端部分の床の符号。長方形の中で、ほかの符号と線に重ならず、もう一方の方向の側端部分にもなるべく入らない、
-/// 中央に一番近い所に置く
-fn marks(w: &WallQuantity, storey: usize, plane: &Plane) -> Vec<Label> {
+/// 中央に一番近い所に置く。入らない符号は引き出す
+fn marks(w: &WallQuantity, storey: usize, plane: &Plane) -> (Vec<Label>, Vec<Callout>) {
     /// 中央から端までを分ける数
     const STEPS: i32 = 8;
     // 線は、太さと少しの空きを足した帯とみなす
@@ -135,13 +146,17 @@ fn marks(w: &WallQuantity, storey: usize, plane: &Plane) -> Vec<Label> {
         });
     }
     let mut out: Vec<Label> = Vec::new();
-    for (x, _, r, t) in parts(w, storey) {
-        let (center, size, body) = label(plane, r, &t, MIN_TEXT);
+    let mut rest = Vec::new();
+    for (index, (x, _, r, t)) in parts(w, storey).enumerate() {
         let others: Vec<Rect> = parts(w, storey)
             .filter(|(other, ..)| other.direction != x.direction)
             .map(|(_, _, r, _)| r.bounds())
             .map(|r| Rect::between(plane.at(r.low), plane.at(r.high)))
             .collect();
+        let Some((center, size, body)) = label(plane, r, &t) else {
+            rest.push((index, r, t, others));
+            continue;
+        };
         // 形からはみ出さない範囲で動かす
         let room = [0, 1].map(|i| ((room(r)[i] * plane.k - size[i]) / 2.0).max(0.0));
         let steps = (-STEPS..=STEPS).flat_map(|i| (-STEPS..=STEPS).map(move |j| [i, j]));
@@ -158,7 +173,8 @@ fn marks(w: &WallQuantity, storey: usize, plane: &Plane) -> Vec<Label> {
         let best = places.min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         out.push((best.map_or(center, |p| p.2), size, inked(x.direction, &body)));
     }
-    out
+    let callouts = callout::arrange(plane, &rest, &out);
+    (out, callouts)
 }
 
 /// 文字を、側端部分の方向の色にする
@@ -332,7 +348,7 @@ mod tests {
                 [(low, p), (q, high)].map(|(low, high)| bd_model::Rectangle { low, high }.into()).to_vec();
         }
         let (plane, _) = plane(&b, &[Default::default(), Default::default()], 0, 50);
-        let marks = marks(&w, 0, &plane).iter().map(|(c, s, _)| Rect::around(*c, *s)).collect();
+        let marks = marks(&w, 0, &plane).0.iter().map(|(c, s, _)| Rect::around(*c, *s)).collect();
         let on_page = |p: Point, q: Point| Rect::between(plane.at(p), plane.at(q));
         let floors = parts(&w, 0).map(|(_, _, r, _)| on_page(r.bounds().low, r.bounds().high)).collect();
         let lines = divisions(&w, 0).into_iter().map(|(_, [p, q])| on_page(p, q)).collect();

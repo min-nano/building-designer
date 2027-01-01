@@ -6,6 +6,7 @@
 
 mod area;
 mod balance;
+mod callout;
 mod foundation;
 mod joint;
 mod load_area;
