@@ -81,9 +81,11 @@ const VERDICT_GAP: f64 = 1.5;
 /// 集計表の1行の高さと、行の上下の余白
 const LINE: f64 = 3.1;
 const PADDING: f64 = 1.3;
-/// 分数を組む行の高さ mm と、分数の線から上下の文字までの空き、2乗の数字が文字の上に出る高さ、線が文字より左右に出る長さ
-const FRACTION: f64 = 5.6;
+/// 分数を組む行の高さ mm と、分数の線から上下の中身までの空き、2乗の数字が文字の上に出る高さ、線が中身より左右に出る長さ
+const FRACTION: f64 = 6.2;
 const BAR: [f64; 3] = [0.5, 0.35, 0.3];
+/// 根号の記号の幅 mm、根号の線から2乗の数字までの空き、中の文字の高さ
+const ROOT: [f64; 3] = [1.6, 0.25, 1.7];
 /// 見出しの行の高さ
 const HEADER: f64 = LINE + PADDING;
 /// 通りと通りの間の空き(約0.7行分)。平面の長さに収まらなくても狭めず、はみ出させる
@@ -737,26 +739,46 @@ fn reach(b: &Building, paper: &Paper, storey: usize, segment: &Segment, toward: 
         .fold(0.0, f64::max)
 }
 
-/// 倍率 × 長さの欄の中身と、その幅 mm。斜めの壁では cos²θ を、図の寸法で確かめられるように、
-/// 集計する方向の長さ p と直交する方向の長さ q の分数 p²/(p² + q²) で掛ける。分数の中の長さは mm
+/// 倍率 × 長さの欄の中身と、その幅 mm。斜めの壁の長さは cos²θ を掛けたものを、図の寸法で確かめられるように、
+/// 集計する方向の長さ p と直交する方向の長さ q の分数 p²/√(p² + q²) で書く
 fn formula(g: &MultiplierGroup, slant: Option<Slant>) -> (String, f64) {
     let width = |t: &str| typeset::width(SMALL_TEXT, false, t);
-    let product = format!("{} × {}", floor_text(g.multiplier, 2), floor_text(g.length_cm, 1));
-    let Some(Slant { share, .. }) = slant else { return (plain(SMALL_TEXT, &product), width(&product)) };
-    let [p, q] = [share, 1.0 - share].map(|v| length_text(g.length_cm * 10.0 * v.sqrt()));
-    let (product, over, under) = (format!("{product} × "), format!("{p}²"), format!("{p}² + {q}²"));
-    let [gap, rise, overhang] = BAR;
-    let squared = |t: &str| format!("pad(top: {rise}mm, {})", plain(SMALL_TEXT, t));
-    let (lead, bar) = (width(&product) + SLACK, width(&under) + SLACK + 2.0 * overhang);
+    let multiplier = format!("{} × ", floor_text(g.multiplier, 2));
+    let Some(Slant { share, .. }) = slant else {
+        let product = multiplier + &floor_text(g.length_cm, 1);
+        return (plain(SMALL_TEXT, &product), width(&product));
+    };
+    let [p, q] = [share, 1.0 - share].map(|v| centimeters(g.length_cm * v.sqrt()));
+    let (over, under) = (format!("{p}²"), format!("{p}² + {q}²"));
+    let ([gap, rise, overhang], [sign, clear, tall]) = (BAR, ROOT);
+    let root = sign + width(&under) + SLACK;
+    let (lead, bar) = (width(&multiplier) + SLACK, root + 2.0 * overhang);
+    let (top, pen) = (rise + clear, LineWidth::ExtraFine.mm());
+    let bottom = top + tall;
+    // 根号は、記号と上の線をひと続きの線で描く
+    let points = [(0.0, 0.62), (0.2, 0.55), (0.52, 1.0), (0.9, 0.0)].map(|(x, y)| (x * sign, y * bottom));
+    let mut steps = String::new();
+    for (i, (x, y)) in points.into_iter().chain([(root, 0.0)]).enumerate() {
+        let to = if i == 0 { "move" } else { "line" };
+        steps += &format!(", curve.{to}(({x:.3}mm, {y:.3}mm))");
+    }
     let body = format!(
         "grid(columns: ({lead:.3}mm, {bar:.3}mm), align: (left + horizon, center + horizon), {}, \
-         grid(columns: 100%, row-gutter: {gap}mm, align: center, {}, line(length: 100%, stroke: {}mm), {}))",
-        plain(SMALL_TEXT, &product),
-        squared(&over),
-        LineWidth::ExtraFine.mm(),
-        squared(&under),
+         grid(columns: 100%, row-gutter: {gap}mm, align: center, pad(top: {top}mm, {}), \
+         line(length: 100%, stroke: {pen}mm), \
+         box(width: {root:.3}mm, height: {bottom:.3}mm, align(left + top, {{ \
+         place(curve(stroke: {pen}mm{steps})); place(dx: {sign}mm, dy: {top}mm, {}) }}))))",
+        plain(SMALL_TEXT, &multiplier),
+        plain(SMALL_TEXT, &over),
+        plain(SMALL_TEXT, &under),
     );
     (body, lead + bar)
+}
+
+/// 図の寸法(mm、小数第1位まで)を cm で書く。ほかの長さにそろえて、小数第1位は省かない
+fn centimeters(cm: f64) -> String {
+    let t = format!("{cm:.2}");
+    t.strip_suffix('0').map_or(t.clone(), str::to_string)
 }
 
 /// 図の上で、横より縦に近い向きか
@@ -1274,11 +1296,11 @@ mod tests {
         let plain = line("Y1", 2.5, 91.0);
         let slant = Some(Slant { angle: 26.565, share: 0.8 });
         let slanted = WallLine { slant, ..line("Y1+227.5", 4.5, 91_f64.hypot(45.5)) };
-        assert_near(&[row_height(&plain), row_height(&slanted)], &[4.4, 6.9]);
-        let (_, product) = formula(&plain.groups[0], None);
+        assert_near(&[row_height(&plain), row_height(&slanted)], &[4.4, 7.5]);
         let (body, width) = formula(&slanted.groups[0], slant);
-        assert!(body.contains("\"910²\"") && body.contains("\"910² + 455²\""), "{body}");
-        assert!(width > product + typeset::width(SMALL_TEXT, false, "910² + 455²"));
+        assert!(body.contains("\"91.0²\"") && body.contains("\"91.0² + 45.5²\""), "{body}");
+        assert!(width > typeset::width(SMALL_TEXT, false, "4.50 × 91.0² + 45.5²"));
+        assert_eq!([22.75, 91.0, 30.333].map(centimeters), ["22.75", "91.0", "30.33"]);
     }
 
     /// 側端部分ごとの集計は、見出しと合計欄も含めて、それぞれの側端部分の中央に置く
