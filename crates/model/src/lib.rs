@@ -29,7 +29,7 @@ pub mod trim;
 pub mod units;
 pub mod wall;
 
-pub use bearing::Bearing;
+pub use bearing::{Bearing, STRAIGHT};
 pub use diag::Diagnostic;
 pub use doc::{ENTRY, Files, is_entry, load, used_files};
 pub use foundation::{Foundation, FoundationKind};

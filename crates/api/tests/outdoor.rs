@@ -519,3 +519,74 @@ fn slanted_corners_and_walls_need_their_frame() {
         open_corners(&w)
     );
 }
+
+/// 斜めの線の途中の位置を丸めて書いても、継いだ梁と、2枚に分けた屋外床は、まっすぐ続くとみなす
+#[test]
+fn rounded_points_on_a_slanted_line_stay_in_line() {
+    let at = |x: f64, y: f64, level: &str| {
+        format!("{{ at = [\"X5\", \"Y1\", \"{level}\"], offset = [{x}, {y}, 0] }}")
+    };
+    // 線から 0.004 mm ほどずれた点で継ぐ
+    let (x, y) = (303.33, 1516.66);
+    let beam = |id: &str, from: &str, to: &str| {
+        format!(
+            "{id} = {{ role = \"床大梁\", from = {from}, to = {to}, alignment = \"top\", section = \"120x180\" }}"
+        )
+    };
+    let middle = at(x, y, "2F梁");
+    let whole = ok(&slanted_porch(SLANTED_BEAM));
+    let mut f = slanted_porch(&format!("{}\n{}", beam("BS", "FROM", &middle), beam("BT", &middle, "TO")));
+    let face = |id: &str, corners: &[String]| {
+        format!(
+            "{id} = {{ role = \"屋外床\", thickness = 0, dead_load = \"合板24\", outline = [{}] }}",
+            corners.join(", ")
+        )
+    };
+    let low = |x, y| at(x, y, "1F土台");
+    let t = f.get_mut("floor-1.toml").unwrap();
+    let old = t.lines().find(|l| l.starts_with("PF = ")).unwrap().to_string();
+    let south = face("PF", &[low(0.0, 0.0), low(910.0, 0.0), low(910.0, 910.0), low(x, y), low(0.0, 1000.0)]);
+    let north = face("PG", &[low(0.0, 1000.0), low(x, y), low(0.0, 1820.0), low(0.0, 1400.0)]);
+    *t = t.replace(&old, &format!("{south}\n{north}"));
+    let w = ok(&f);
+    assert!(open_corners(&w).is_empty(), "{:?}", open_corners(&w));
+    assert!((w.floor_areas[0].area.0 - whole.floor_areas[0].area.0).abs() < 1e-4);
+    near(w.judgements[0].existing.0, whole.judgements[0].existing.0);
+}
+
+/// 囲まれた2枚と、柱のない1点だけを共有する持ち出しの三角形は、三角形だけを除く
+#[test]
+fn a_deck_sharing_one_loose_corner_is_dropped_alone() {
+    let at = |x: i32, y: i32| format!("{{ at = [\"X5\", \"Y1\", \"1F土台\"], offset = [{x}, {y}, 0] }}");
+    let face = |id: &str, corners: &[(i32, i32)]| {
+        let corners: Vec<String> = corners.iter().map(|&(x, y)| at(x, y)).collect();
+        format!(
+            "{id} = {{ role = \"屋外床\", thickness = 0, dead_load = \"合板24\", outline = [{}] }}",
+            corners.join(", ")
+        )
+    };
+    let rows = [
+        face("V1", &[(0, 0), (910, 0), (910, 1210), (0, 1210)]),
+        face("V2", &[(0, 1210), (910, 1210), (910, 1820), (0, 1820)]),
+        face("V3", &[(910, 1210), (1500, 1500), (910, 1820)]),
+    ];
+    let w = ok(&with_floor(&rows.join("\n")));
+    near(w.floor_areas[0].area.0, 14.9058);
+    assert!(w.assumptions.iter().any(|a| a.starts_with("1階の屋外床 V3 は、")));
+}
+
+/// 壁と関係のない斜めの梁が隅の柱の上を通っても、出隅のまま
+#[test]
+fn a_hip_beam_over_a_corner_keeps_it_a_corner() {
+    let at = |x: i32, y: i32| format!("{{ at = [\"X5\", \"Y1\", \"2F梁\"], offset = [{x}, {y}, 0] }}");
+    let mut f = porch("", "");
+    let t = f.get_mut("floor-1.toml").unwrap();
+    let beam = format!(
+        "BH = {{ role = \"床大梁\", from = {}, to = {}, alignment = \"top\", section = \"120x180\" }}",
+        at(455, 455),
+        at(1365, -455)
+    );
+    *t = t.replace("[members]\n", &format!("[members]\n{beam}\n"));
+    let w = ok(&f);
+    assert!(w.joints.columns[0].iter().find(|c| c.columns == ["PA"]).unwrap().is_corner);
+}

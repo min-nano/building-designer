@@ -14,7 +14,8 @@ use crate::geometry::{edges, inside};
 use crate::shape::{Vec3, cross, length, sub};
 use crate::units::{Mm, SquareMeter};
 use crate::{
-    Area, Bearing, Building, End, Floor, FloorRole, Member, Point, Region, SurfaceLoads, Trapezoid, area,
+    Area, Bearing, Building, End, Floor, FloorRole, Member, Point, Region, STRAIGHT, SurfaceLoads, Trapezoid,
+    area,
 };
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -1755,21 +1756,26 @@ fn enclosed_outdoor(
         };
         posts.iter().any(|c| c.same(p, gap)) || (0..72).any(touches)
     };
-    loop {
-        let range: Region = enclosed.iter().map(|&i| b.floors[i].outline.as_slice()).collect();
+    // 合わせた外形の、柱も屋内もない角
+    let loose = |floors: &[usize]| -> Vec<Point> {
+        let range: Region = floors.iter().map(|&i| b.floors[i].outline.as_slice()).collect();
         // 縁の線分は続く限りつながっているので、向きの違う線分が出合う所が角になる。
         // `Area::corners` は、空きを囲む範囲を左右に分けた所も角に数えるので使わない
         let boundary = Area::of([&range], |[here]| here).boundary();
         let heading = |[p, q]: [Point; 2]| Bearing::between(p, q, b.eps);
+        let is_bent = |one: Bearing, other: Bearing| one.cos(other) < STRAIGHT.to_radians().cos();
         let turns = |p: Point, at: usize| {
             let is_other = |s: &[Point; 2]| {
                 s.iter().any(|q| q.same(p, gap))
-                    && heading(*s).zip(heading(boundary[at])).is_some_and(|(a, b)| !a.is_parallel(b))
+                    && heading(*s).zip(heading(boundary[at])).is_some_and(|(a, b)| is_bent(a, b))
             };
             boundary.iter().any(is_other)
         };
         let ends = (0..boundary.len()).flat_map(|i| boundary[i].map(|p| (p, i)));
-        let bad: Vec<Point> = ends.filter(|&(p, i)| turns(p, i) && !is_held(p)).map(|(p, _)| p).collect();
+        ends.filter(|&(p, i)| turns(p, i) && !is_held(p)).map(|(p, _)| p).collect()
+    };
+    loop {
+        let bad = loose(&enclosed);
         let of = |i: usize| -> Vec<Point> {
             let own = b.floors[i].outline.iter().copied();
             own.filter(|p| bad.iter().any(|q| q.same(*p, gap))).collect()
@@ -1778,9 +1784,17 @@ fn enclosed_outdoor(
         if most == 0 {
             return (enclosed, open);
         }
-        let (drop, keep): (Vec<usize>, Vec<usize>) = enclosed.iter().partition(|&&i| of(i).len() == most);
+        // 同じ数なら、除いたあとに残る角の少ないものから除き、角を共有するだけの面を巻き込まない
+        let left = |i: usize| {
+            let rest: Vec<usize> = enclosed.iter().copied().filter(|&o| o != i).collect();
+            loose(&rest).len()
+        };
+        let worst = enclosed.iter().filter(|&&i| of(i).len() == most).map(|&i| (i, left(i)));
+        let worst: Vec<(usize, usize)> = worst.collect();
+        let least = worst.iter().map(|(_, n)| *n).min();
+        let drop: Vec<usize> = worst.iter().filter(|(_, n)| Some(*n) == least).map(|(i, _)| *i).collect();
+        enclosed.retain(|i| !drop.contains(i));
         open.extend(drop.into_iter().map(|i| (i, of(i).first().copied())));
-        enclosed = keep;
     }
 }
 

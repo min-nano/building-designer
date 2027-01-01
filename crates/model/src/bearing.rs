@@ -5,6 +5,9 @@ use serde::{Serialize, Serializer};
 /// 平行とみなす、単位ベクトルどうしの角の正弦。座標の端数だけで出る差で、3 m の壁なら端で 0.000003 mm にあたる
 const TURN: f64 = 1e-9;
 
+/// まっすぐとみなし、角に数えない縁の折れ 度。作図のずれで、まっすぐな縁を角とみなさないための独自の値
+pub const STRAIGHT: f64 = 3.0;
+
 /// 壁の平面での向き。逆向きは区別しない
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bearing {

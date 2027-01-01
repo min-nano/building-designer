@@ -6,7 +6,8 @@ use crate::{Stop, TOLERANCE, WallRow, direction_name, is_round, line_label};
 use bd_model::shape::placement;
 use bd_model::wall::{Brace, BraceClass};
 use bd_model::{
-    Area, Bearing, BraceFoot, Building, Direction, Member, Point, Region, Source, Wall, is_within, on_segment,
+    Area, Bearing, BraceFoot, Building, Direction, Member, Point, Region, STRAIGHT, Source, Wall, is_within,
+    on_segment,
 };
 use serde::Serialize;
 use std::fmt::Write;
@@ -38,9 +39,6 @@ const STANDARD_HEIGHT: f64 = 2_700.0;
 /// 出隅かどうか、上に2階があるか、外壁に面するかを調べる点の、柱の芯からの距離 mm(X方向とY方向)。
 /// 外皮の面を柱の芯からずらして書いても、同じ結果になるように離す。半間より狭い
 const PROBE: f64 = 300.0;
-
-/// 斜めの外壁の近くで、角に数えない折れ。180° との差 度。作図のずれで、まっすぐな壁を角とみなさないための独自の値で、前提に印字する
-const STRAIGHT: f64 = 3.0;
 
 /// N値 1 に当たる引張力 kN(1.96 kN/m × 2.7 m)
 const KN_PER_N: f64 = 1.96 * 2.7;
@@ -266,21 +264,21 @@ fn is_corner(region: &Region, p: Point) -> bool {
     here.peek().is_some() && here.all(|(_, angle)| *angle < 180.0)
 }
 
-/// 上端が `head` の高さ mm にある柱の上の横架材が、同じ向きのまま、柱の両側へ続くか。屋外の柱が出隅でないことを、これで決める。
+/// 上端が `head` の高さ mm にある柱の上の横架材が、X方向か Y方向か、柱に付く壁の向きに、柱の両側へ続くか。屋外の柱が出隅でないことを、これで決める。
 /// 芯から [`PROBE`] より先まで延びるものを続くとみなし、直交する梁の面や木鼻までの短い延びは数えない。
 /// 天端の高さが違う梁は、つながっていないとみなす。柱の面で止めて書いた横架材は、つながっているとみなす
 fn is_passed(b: &Building, storey: usize, column: &Member, head: f64) -> bool {
     let layer = b.storeys[storey].upper_layer;
-    let bearings = b.layer_beams(layer).filter_map(|(m, _)| Bearing::between(m.from.at, m.to.at, b.eps));
+    let walls = b.storey_walls(storey).filter(|w| beside(b, w, column.from.at).contains(&true));
+    let bearings =
+        [Direction::X, Direction::Y].map(Bearing::from).into_iter().chain(walls.map(|w| w.bearing));
     bearings.into_iter().any(|bearing| {
         let (along, across) = split(bearing, column.from.at);
         let half = bearing.extent(column.section.shape)[0] / 2.0;
         // 両端の位置と天端の高さ
         let on_line = b.layer_beams(layer).filter_map(|(m, top)| {
-            let ((s, p), (t, q)) = (split(bearing, m.from.at), split(bearing, m.to.at));
-            let is_on = (p - q).abs() <= b.on_line(bearing) && (p - across).abs() < m.size()[0].0 / 2.0;
             let is_reached = top - m.size()[1].0 < head + b.eps;
-            (is_on && is_reached).then_some(([s.min(t), s.max(t)], top))
+            b.along(m, bearing, across).filter(|_| is_reached).map(|ends| (ends, top))
         });
         let mut on_line: Vec<([f64; 2], f64)> = on_line.collect();
         on_line.sort_by(|p, q| p.0[0].total_cmp(&q.0[0]));

@@ -305,16 +305,24 @@ impl Building {
         if bearing.axis().is_some() { self.eps } else { self.gap() }
     }
 
+    /// 向きが `bearing` で、直交する位置が `line` の線に沿う横架材の、線に沿う範囲。
+    /// 斜めの線の途中の位置は丸めて書くので、線がどこでも横架材の幅の中を通ればよい
+    pub fn along(&self, beam: &Member, bearing: Bearing, line: f64) -> Option<[f64; 2]> {
+        let [[s, p], [t, q]] = [beam.from.at, beam.to.at].map(|at| bearing.split(at));
+        let half = beam.size()[0].0 / 2.0;
+        let is_parallel = bearing.axis().is_none() || (p - q).abs() <= self.eps;
+        // 線を横切る短い材は除く
+        let is_on =
+            is_parallel && (p - q).abs() < (s - t).abs() && [p, q].iter().all(|v| (v - line).abs() < half);
+        is_on.then_some([s.min(t), s.max(t)])
+    }
+
     /// 壁の線が幅の中を通る、層の横架材の、壁に沿う範囲と、下端と天端の高さ
     fn beams_along(&self, wall: &Wall, layer: usize) -> impl Iterator<Item = ([f64; 2], [f64; 2])> {
         let (bearing, (_, line)) = (wall.bearing, wall.span());
-        let near = self.on_line(bearing);
         self.layer_beams(layer).filter_map(move |(m, top)| {
-            let [[s, p], [t, q]] = [m.from.at, m.to.at].map(|at| bearing.split(at));
-            let half = m.size()[0].0 / 2.0;
             // 柱の外の面にそろえて、芯をずらして書いた横架材も入れる
-            let is_on = (p - q).abs() <= near && (p - line).abs() < half;
-            is_on.then_some(([s.min(t), s.max(t)], [top - m.size()[1].0, top]))
+            self.along(m, bearing, line).map(|ends| (ends, [top - m.size()[1].0, top]))
         })
     }
 
@@ -329,10 +337,13 @@ impl Building {
         let is_reaching = |c: &&Member| c.range()[0].0 < z.0 + eps && c.range()[1].0 > z.0 - eps;
         let columns = self.columns_between([wall.bottom.z, wall.top.z]).filter(is_reaching);
         let columns = columns.filter_map(|c| {
-            let ([at, across], [size, _]) =
-                (wall.bearing.split(c.from.at), wall.bearing.extent(c.section.shape));
-            let half = size / 2.0;
-            ((across - line).abs() <= self.on_line(wall.bearing)).then_some([at - half, at + half])
+            let [at, across] = wall.bearing.split(c.from.at);
+            let [[size, _], [x, y]] = [wall.bearing.extent(c.section.shape), c.size().map(|v| v.0)];
+            // 斜めの壁では、柱の面の位置を丸めて書いても届くように、いちばん遠い角までとする
+            let is_slanted = wall.bearing.axis().is_none();
+            let (half, near) =
+                if is_slanted { (x.hypot(y) / 2.0, x.min(y) / 2.0) } else { (size / 2.0, eps) };
+            ((across - line).abs() <= near).then_some([at - half, at + half])
         });
         let mut parts: Vec<[f64; 2]> = columns.chain(beams.iter().copied()).collect();
         parts.sort_by(|p, q| p[0].total_cmp(&q[0]));
