@@ -300,7 +300,11 @@ fn a_wall_must_reach_the_roof_beams_at_its_place() {
             at_level(EAST, "低い軒")
         ),
     );
-    // 東の壁は、低い軒桁より高い所まで書いてある
+    // 東の壁は、低い軒より高い所まで書いてある。その高さに軒桁があれば数え、なければ数えない
+    assert!(ok(&f).uncounted.is_empty());
+    let t = f.get_mut("roof.toml").unwrap();
+    let is_beam = |l: &str| l.contains("role = \"軒桁\"") || l.contains("role = \"小屋梁\"");
+    *t = t.lines().filter(|l| !is_beam(l)).collect::<Vec<_>>().join("\n");
     assert_eq!(ok(&f).uncounted, ["W22", "W24", "W27", "W28"]);
 }
 

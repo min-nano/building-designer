@@ -34,7 +34,7 @@ pub use line::LineWidth;
 pub use parse::parse;
 pub use section::{Section, SectionShape};
 pub use source::{LATER_AMENDMENT, Source};
-pub use storey::STOREY_HEIGHTS;
+pub use storey::{STOREY_HEIGHTS, is_within};
 
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
@@ -623,7 +623,7 @@ impl Building {
             (m.at_height(bottom), if turned { shape.turned() } else { shape })
         })
     }
-    /// 下端がその階の下の層、上端が上の層にあり、その場所の床から外れていない壁。1つの階の耐力壁として数えられるもの
+    /// 下端がその階の下の層、上端が上の層にあり、上下の横架材に囲まれているか、その場所の床から外れていない壁。1つの階の耐力壁として数えられるもの
     pub fn storey_walls(&self, storey: usize) -> impl Iterator<Item = &Wall> {
         let layers = move |w: &Wall| [w.bottom, w.top].map(|h| self.layer_of(h));
         self.walls.iter().filter(move |w| {

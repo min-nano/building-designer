@@ -382,7 +382,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
             let [lower, upper] = b.storeys[i].layers();
             for w in outdoor_walls(b, i) {
                 let ends = [("下端", lower, w.bottom), ("上端", upper, w.top)];
-                let open = ends.into_iter().filter(|(_, layer, end)| !is_framed(b, w, *layer, end.z.0));
+                let open = ends.into_iter().filter(|(_, layer, end)| !b.has_beam_along(w, *layer, end.z));
                 let open: Vec<&str> = open.map(|(name, ..)| name).collect();
                 if !open.is_empty() {
                     stops.push(stop(
@@ -539,38 +539,6 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
 fn outdoor_walls(b: &Building, storey: usize) -> impl Iterator<Item = &Wall> {
     let (indoor, gap) = (b.indoor(storey), b.gap());
     b.storey_walls(storey).filter(move |w| !indoor.is_beside(w.from, w.to, gap))
-}
-
-/// 壁の上端か下端の高さ `z` に、層 `layer` の横架材が、壁の端から端まで切れ目なく続くか。
-/// 横架材どうしの間は、柱の幅までなら空いていてもよい(柱の面で止めて書いた横架材)
-fn is_framed(b: &Building, w: &Wall, layer: usize, z: f64) -> bool {
-    let ([start, end], line) = w.span();
-    // 壁に沿う位置と、直交する位置
-    let split = |p: Point| if w.direction == Direction::X { (p.x.0, p.y.0) } else { (p.y.0, p.x.0) };
-    let is_on = |p: Point| (split(p).1 - line).abs() <= b.eps;
-    let beams = joints::beams(b, layer)
-        .filter(|(m, top)| joints::is_within([top - m.size()[1].0, *top], z, b.eps))
-        .filter(|(m, _)| is_on(m.from.at) && is_on(m.to.at))
-        .map(|(m, _)| [split(m.from.at).0, split(m.to.at).0]);
-    let beams: Vec<[f64; 2]> = beams.map(|[p, q]| [p.min(q), p.max(q)]).collect();
-    // 途中の高さで終わる柱は、横架材の間を埋めない
-    let is_reaching = |c: &&Member| c.range()[0].0 < z + b.eps && c.range()[1].0 > z - b.eps;
-    let columns = b.columns_between([w.bottom.z, w.top.z]).filter(is_reaching);
-    let columns = columns.filter(|c| is_on(c.from.at)).map(|c| {
-        let (at, [x, y]) = (split(c.from.at).0, c.size());
-        let half = if w.direction == Direction::X { x.0 } else { y.0 } / 2.0;
-        [at - half, at + half]
-    });
-    let mut parts: Vec<[f64; 2]> = columns.chain(beams.iter().copied()).collect();
-    parts.sort_by(|p, q| p[0].total_cmp(&q[0]));
-    let reach = parts.iter().fold(
-        start,
-        |reach, [from, to]| {
-            if *from < reach + b.eps { reach.max(*to) } else { reach }
-        },
-    );
-    // 柱だけで埋まる短い壁でも、横架材は要る
-    reach > end - b.eps && beams.iter().any(|[from, to]| *from < end - b.eps && *to > start + b.eps)
 }
 
 /// 1つの線の上にある壁を、要素の重なりが変わる位置で区切る。`rows` は `walls` と同じ並び。
@@ -1037,7 +1005,7 @@ fn assumptions(
         v.insert(
             0,
             format!(
-                "壁 {} は、上下端がその場所の床から上の階の床(小屋)までにそろっていない(階の途中で終わるか、階をまたぐ)ため、存在壁量に算入せず、図にも描いていません。",
+                "壁 {} は、階の途中で終わるか、階をまたぐか、上下端がその場所の床の高さにも横架材にもそろっていないため、存在壁量に算入せず、図にも描いていません。",
                 uncounted.join("、")
             ),
         );

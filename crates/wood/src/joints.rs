@@ -5,9 +5,7 @@
 use crate::{Stop, TOLERANCE, WallRow, is_round, line_label};
 use bd_model::shape::placement;
 use bd_model::wall::{Brace, BraceClass};
-use bd_model::{
-    Alignment, BraceFoot, Building, Direction, Member, MemberRole, Point, Region, Source, Wall, on_segment,
-};
+use bd_model::{BraceFoot, Building, Direction, Member, Point, Region, Source, Wall, is_within, on_segment};
 use serde::Serialize;
 use std::fmt::Write;
 
@@ -251,7 +249,7 @@ fn is_passed(b: &Building, storey: usize, column: &Member, head: f64) -> bool {
         let (along, across) = split(direction, column.from.at);
         let half = size.0 / 2.0;
         // 両端の位置と天端の高さ
-        let on_line = beams(b, b.storeys[storey].upper_layer).filter_map(|(m, top)| {
+        let on_line = b.layer_beams(b.storeys[storey].upper_layer).filter_map(|(m, top)| {
             let ((s, p), (t, q)) = (split(direction, m.from.at), split(direction, m.to.at));
             let is_on = (p - across).abs() <= b.eps && (q - across).abs() <= b.eps;
             let is_reached = top - m.size()[1].0 < head + b.eps;
@@ -278,27 +276,10 @@ fn is_passed(b: &Building, storey: usize, column: &Member, head: f64) -> bool {
     })
 }
 
-/// 層の横架材と、その天端の高さ mm
-pub(crate) fn beams(b: &Building, layer: usize) -> impl Iterator<Item = (&Member, f64)> {
-    let [low, high] = b.layer_range(layer);
-    let beams = b.members.iter().filter(|m| matches!(m.role, MemberRole::Beam(_)) && m.is_horizontal());
-    beams
-        .map(|m| {
-            let rise = if m.alignment == Alignment::Center { m.size()[1].0 / 2.0 } else { 0.0 };
-            (m, m.from.height.z.0 + rise)
-        })
-        .filter(move |(_, top)| low.0 - b.eps < *top && *top < high.0 + b.eps)
-}
-
 /// 位置 `p` を通る、層の横架材の下端と天端の高さ mm
 fn beams_at(b: &Building, layer: usize, p: Point) -> impl Iterator<Item = [f64; 2]> {
     let is_on = move |m: &Member| on_segment(p, m.from.at, m.to.at, b.eps);
-    beams(b, layer).filter(move |(m, _)| is_on(m)).map(|(m, top)| [top - m.size()[1].0, top])
-}
-
-/// 柱の端が、横架材の下端から天端までの間にあるか
-pub(crate) fn is_within([bottom, top]: [f64; 2], end: f64, eps: f64) -> bool {
-    bottom < end + eps && top > end - eps
+    b.layer_beams(layer).filter(move |(m, _)| is_on(m)).map(|(m, top)| [top - m.size()[1].0, top])
 }
 
 /// `p` に立つ柱の上端 `top` が、層の横架材まで届くか。天端のほか、横架材の下端で止めた柱も届くとみなす
@@ -511,7 +492,8 @@ fn supports(b: &Building, posts: &[Post], upper: &Post, direction: Direction) ->
     let (along, across) = split(direction, upper.position);
     let eps = b.eps;
     // 梁の両端の位置と、下端と天端の高さ
-    let on_line: Vec<([f64; 2], [f64; 2])> = beams(b, b.storeys[0].upper_layer)
+    let on_line: Vec<([f64; 2], [f64; 2])> = b
+        .layer_beams(b.storeys[0].upper_layer)
         .filter_map(|(m, top)| {
             let ((a, p), (b, q)) = (split(direction, m.from.at), split(direction, m.to.at));
             let is_on = (p - across).abs() <= eps && (q - across).abs() <= eps;

@@ -8,8 +8,8 @@ use crate::parse::Places;
 use crate::position::Frame;
 use crate::units::{Mm, SquareMeter};
 use crate::{
-    Building, Direction, End, Floor, FloorLayer, Height, Member, Point, Region, Storey, Wall, WindArea,
-    round_off,
+    Alignment, Building, Direction, End, Floor, FloorLayer, Height, Member, MemberRole, Point, Region,
+    Storey, Wall, WindArea, round_off,
 };
 
 /// 横架材の天端どうしの距離(階高)として受け付ける範囲 mm
@@ -261,6 +261,16 @@ impl Storey {
     }
 }
 
+/// 壁に沿う位置と、直交する位置
+fn along(direction: Direction, p: Point) -> (f64, f64) {
+    if direction == Direction::X { (p.x.0, p.y.0) } else { (p.y.0, p.x.0) }
+}
+
+/// 高さ `end` が、横架材の下端から天端までの間にあるか
+pub fn is_within([bottom, top]: [f64; 2], end: f64, eps: f64) -> bool {
+    bottom < end + eps && top > end - eps
+}
+
 impl Building {
     /// 高さが属する層。基準のレベルを書いた層に、同じ高さの横架材の天端があれば、その層。
     /// なければ、レベルからずれた高さは、同じ高さの横架材の天端のある層。それもなければ、階の途中の高さ
@@ -282,13 +292,76 @@ impl Building {
         only(&mut all().filter(has))
     }
 
-    /// 上下端が階の上下の層にある壁が、壁に沿うどこでも、その場所の床から上の床までにそろうか。
+    /// 層の横架材と、その天端の高さ mm
+    pub fn layer_beams(&self, layer: usize) -> impl Iterator<Item = (&Member, f64)> {
+        let [low, high] = self.layer_range(layer);
+        let beams =
+            self.members.iter().filter(|m| matches!(m.role, MemberRole::Beam(_)) && m.is_horizontal());
+        beams
+            .map(|m| {
+                let rise = if m.alignment == Alignment::Center { m.size()[1].0 / 2.0 } else { 0.0 };
+                (m, m.from.height.z.0 + rise)
+            })
+            .filter(move |(_, top)| low.0 - self.eps < *top && *top < high.0 + self.eps)
+    }
+
+    /// 壁の線の上にある層の横架材の、壁に沿う範囲と、下端と天端の高さ
+    fn beams_along(&self, wall: &Wall, layer: usize) -> impl Iterator<Item = ([f64; 2], [f64; 2])> {
+        let (direction, (_, line)) = (wall.direction, wall.span());
+        self.layer_beams(layer).filter_map(move |(m, top)| {
+            let ((s, p), (t, q)) = (along(direction, m.from.at), along(direction, m.to.at));
+            let is_on = (p - line).abs() <= self.eps && (q - line).abs() <= self.eps;
+            is_on.then_some(([s.min(t), s.max(t)], [top - m.size()[1].0, top]))
+        })
+    }
+
+    /// 壁の上端か下端の高さ `z` に、層 `layer` の横架材が、壁の端から端まで切れ目なく続くか。
+    /// 横架材どうしの間は、柱の幅までなら空いていてもよい(柱の面で止めて書いた横架材)
+    pub fn has_beam_along(&self, wall: &Wall, layer: usize, z: Mm) -> bool {
+        let (eps, ([start, end], line)) = (self.eps, wall.span());
+        let beams = self.beams_along(wall, layer);
+        let beams = beams.filter(|(_, [bottom, top])| is_within([*bottom, *top], z.0, eps));
+        let beams: Vec<[f64; 2]> = beams.map(|(ends, _)| ends).collect();
+        // 途中の高さで終わる柱は、横架材の間を埋めない
+        let is_reaching = |c: &&Member| c.range()[0].0 < z.0 + eps && c.range()[1].0 > z.0 - eps;
+        let columns = self.columns_between([wall.bottom.z, wall.top.z]).filter(is_reaching);
+        let columns = columns.filter_map(|c| {
+            let ((at, across), [x, y]) = (along(wall.direction, c.from.at), c.size());
+            let half = if wall.direction == Direction::X { x.0 } else { y.0 } / 2.0;
+            ((across - line).abs() <= eps).then_some([at - half, at + half])
+        });
+        let mut parts: Vec<[f64; 2]> = columns.chain(beams.iter().copied()).collect();
+        parts.sort_by(|p, q| p[0].total_cmp(&q[0]));
+        let reach = parts
+            .iter()
+            .fold(start, |reach, [from, to]| if *from < reach + eps { reach.max(*to) } else { reach });
+        // 柱だけで埋まる短い壁でも、横架材は要る
+        reach > end - eps && beams.iter().any(|[from, to]| *from < end - eps && *to > start + eps)
+    }
+
+    /// 壁の上下端に横架材が続き、その間を横切る横架材が階の上下の層にないか
+    fn is_framed(&self, wall: &Wall, layers: [usize; 2]) -> bool {
+        let ([start, end], _) = wall.span();
+        let is_between = |(ends, [_, top]): ([f64; 2], [f64; 2])| {
+            let is_over = ends[0] < end - self.eps && ends[1] > start + self.eps;
+            is_over && top > wall.bottom.z.0 + self.eps && top < wall.top.z.0 - self.eps
+        };
+        self.has_beam_along(wall, layers[0], wall.bottom.z)
+            && self.has_beam_along(wall, layers[1], wall.top.z)
+            && !layers.iter().any(|&l| self.beams_along(wall, l).any(is_between))
+    }
+
+    /// 上下端が階の上下の層にある壁が、1つの階の壁か。上下の横架材に囲まれていれば、床の高さは問わない。
+    /// 横架材を書いていなければ、壁に沿うどこでも、その場所の床から上の床までにそろうか。
     /// 段差の境界では、どちらかの側で、上下端の両方がそろえばよい。
     /// 段差のある層に、下屋の上のように床がなく高さの分からない所があれば、決められないので None
     pub fn fits(&self, wall: &Wall, storey: usize) -> Option<bool> {
         let layers = self.storeys[storey].layers();
         let [lower, upper] = layers;
         if !layers.iter().any(|&l| self.is_stepped(l)) {
+            return Some(true);
+        }
+        if self.is_framed(wall, layers) {
             return Some(true);
         }
         let ([start, end], line) = wall.span();

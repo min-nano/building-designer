@@ -291,7 +291,31 @@ fn walls_on_the_boundary_of_a_step() {
     assert!(message.contains("1階の壁 Z2 と、同じ位置で高さも重なって"), "{message}");
 }
 
-/// 上げた床の所に、上げていない高さのまま書いた壁は、床から外れるので数えない
+/// 土間や寝台のように床が土台の天端と違う高さでも、柱と横架材に囲まれた壁は数える
+#[test]
+fn framed_walls_are_counted_beside_a_floor_at_another_height() {
+    for offset in [-200, 300] {
+        let mut f = sample();
+        let level = format!("\"1F段差\" = {{ base = \"1F土台\", offset = {offset} }}\n[layers]\n");
+        replace(&mut f, "frame.toml", "[layers]\n", &level);
+        let layer = r#"beam_level = "1F土台", other_beam_levels = ["1F段差"]"#;
+        replace(&mut f, "frame.toml", r#"beam_level = "1F土台""#, layer);
+        let row = f["floor-1.toml"].lines().find(|l| l.starts_with("F1 = ")).unwrap().to_string();
+        replace(&mut f, "floor-1.toml", &row, &row.replace("1F土台", "1F段差"));
+        let mut f = enclosed(f);
+        let (w, before) = (ok(&f), ok(&sample()));
+        assert!(w.uncounted.is_empty(), "{:?}", w.uncounted);
+        assert_eq!(existing(&w), existing(&before));
+        let n = |w: &WallQuantity| w.joints.columns[0].iter().map(|c| c.n).collect::<Vec<_>>();
+        assert_eq!(n(&w), n(&before));
+        // 土台がなければ、床の高さと比べるしかない
+        let sill = f["floor-1.toml"].lines().find(|l| l.starts_with("D1 = ")).unwrap().to_string();
+        replace(&mut f, "floor-1.toml", &sill, "");
+        assert_eq!(ok(&f).uncounted, ["W1", "W2"]);
+    }
+}
+
+/// 上げた床の所に、上げていない高さのまま書いた壁は、その高さに横架材がなければ、床から外れるので数えない
 #[test]
 fn walls_away_from_their_floor_are_not_counted() {
     let mut f = split_level();
@@ -302,6 +326,12 @@ fn walls_away_from_their_floor_are_not_counted() {
         w,
         &w.replace("段差", "").replace("\"1F\"", "\"1F土台\"").replace("\"2F\"", "\"2F梁\""),
     );
+    // 上げていない高さに土台と胴差があれば、囲まれているので数える
+    let w = ok(&f);
+    assert!(w.uncounted.is_empty());
+    assert_eq!(existing(&w)[0], 1092.0);
+    let girder = f["floor-2.toml"].lines().find(|l| l.starts_with("G1 = ")).unwrap().to_string();
+    replace(&mut f, "floor-2.toml", &girder, "");
     let w = ok(&f);
     assert_eq!(w.uncounted, ["W2"]);
     assert_eq!(existing(&w)[0], 1092.0 - 91.0 * 2.5);
