@@ -1,6 +1,6 @@
 import { decodeBody, ENTRY, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Balance, Bar, ColumnMethod, Columns, Connection, Files, FoundationCheck, FoundationType, Input, Joints, Place, Section, Step } from './types';
+import type { Aggregation, Analysis, Balance, Bar, Bearing, ColumnMethod, Columns, Connection, Files, FoundationCheck, FoundationType, Input, Joints, Place, Section, Segment, Step } from './types';
 import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -366,6 +366,13 @@ function balanceRows(b: Balance): (string | Node)[][] {
   ]));
 }
 
+/** 壁の向き。斜めなら、X軸からの角度 */
+const bearingName = (b: Bearing) => typeof b === 'number' ? `斜め${b.toFixed(1)}°` : b.toUpperCase();
+
+/** 区間の壁量。斜めの壁は、X方向と Y方向に数える分を並べる */
+const segmentQuantity = ({ direction, quantity, counted: [x, y] }: Segment) =>
+  typeof direction === 'number' ? `X ${down(x)}、Y ${down(y)}` : down(quantity);
+
 /** 柱頭と柱脚の接合部。式と途中の値は計算書に書く */
 function jointTables({ columns, undecided, unsupported }: Joints): Node[] {
   if (unsupported) return [];
@@ -378,7 +385,7 @@ function jointTables({ columns, undecided, unsupported }: Joints): Node[] {
     ...undecided.map((u) => el('p', { className: 'ng' }, u.message)),
     ...[1, 0].flatMap((i) => [table([`${i + 1}階の柱`, '位置', 'N値', '柱頭', '柱脚'], columns[i]!.map((c) => [
       c.columns.join('、'), c.at.join(' ') + (c.is_corner ? '(出隅)' : ''),
-      c.checks.map((x) => `${x.direction.toUpperCase()} ${n(x.n)}`).join('、'), end(c.head),
+      c.checks.map((x) => `${bearingName(x.direction)} ${n(x.n)}`).join('、'), end(c.head),
       c.is_foot_undecided ? el('span', { className: 'ng' }, '決められない') : end(c.foot)])), el('br')]),
   ];
 }
@@ -422,8 +429,8 @@ function drawResult() {
     el('h3', {}, '存在壁量'),
     table(['符号', '仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier?.toFixed(2) ?? s.formulas.join('、')])), el('br'),
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
-      r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
-      down(r.span[1] - r.span[0]), down(r.quantity)])), el('br')]),
+      r.line, r.ends.join('〜'), r.symbols.join('+'), (r.formula ?? r.multiplier.toFixed(2)) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
+      down(r.span[1] - r.span[0]), segmentQuantity(r)])), el('br')]),
     ...jointTables(w.joints),
     ...(w.columns ? columnTables(w.columns, open) : []),
     ...(w.foundation ? foundationTable(w.foundation) : []),

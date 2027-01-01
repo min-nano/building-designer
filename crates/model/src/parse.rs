@@ -414,7 +414,8 @@ fn read_surface(id: &str, t: &Table, frame: &Frame, names: &seismic::LoadNames) 
 
 /// 床の高さと外形。どの層の床かはレベルの名前で決まるので、高さが同じでも、違うレベルの角は混ぜられない
 fn floor_outline(t: &Table, frame: &Frame, corners: &[End]) -> Option<(Height, Vec<Point>)> {
-    const SHAPE: &str = "角は4つ以上、辺はX方向かY方向に平行にしてください(斜めの辺には対応していません)";
+    const SHAPE: &str =
+        "角は3つ以上、離れた位置に、面を囲む順に書いてください(最初の角を最後にもう一度書く必要はありません)";
     let Some(height) = corners.first().map(|e| e.height) else {
         t.error("outline", SHAPE);
         return None;
@@ -434,8 +435,7 @@ fn floor_outline(t: &Table, frame: &Frame, corners: &[End]) -> Option<(Height, V
     }
     let points: Vec<Point> = corners.iter().map(|e| e.at).collect();
     let n = points.len();
-    let parallel = |(a, b): (Point, Point)| ((a.x.0 - b.x.0).abs() <= eps) != ((a.y.0 - b.y.0).abs() <= eps);
-    if n < 4 || !edges(&points).all(parallel) {
+    if n < 3 || edges(&points).any(|(a, b)| a.same(b, eps)) {
         t.error("outline", SHAPE);
         return None;
     }
@@ -460,12 +460,13 @@ fn floor_outline(t: &Table, frame: &Frame, corners: &[End]) -> Option<(Height, V
 
 type Edge = (Point, Point);
 
-/// 軸に平行な線分どうしが触れるか
+/// 線分どうしが触れるか
 fn touch(a: Edge, b: Edge, eps: f64) -> bool {
-    let range = |p: f64, q: f64| (p.min(q) - eps, p.max(q) + eps);
-    let overlap = |a: (f64, f64), b: (f64, f64)| a.0 <= b.1 && b.0 <= a.1;
-    overlap(range(a.0.x.0, a.1.x.0), range(b.0.x.0, b.1.x.0))
-        && overlap(range(a.0.y.0, a.1.y.0), range(b.0.y.0, b.1.y.0))
+    let on = |p: Point, e: Edge| on_segment(p, e.0, e.1, eps);
+    let side =
+        |e: Edge, p: Point| (e.1.x.0 - e.0.x.0) * (p.y.0 - e.0.y.0) - (e.1.y.0 - e.0.y.0) * (p.x.0 - e.0.x.0);
+    let crosses = |a: Edge, b: Edge| side(a, b.0) * side(a, b.1) < 0.0;
+    on(a.0, b) || on(a.1, b) || on(b.0, a) || on(b.1, a) || crosses(a, b) && crosses(b, a)
 }
 
 /// 隣り合う辺が折り返して重なっているか
@@ -636,27 +637,24 @@ fn read_wall(id: &str, w: &Table, frame: &Frame, specs: &Specs) -> Option<Wall> 
     });
     let (shift, from, to) = (shift?, shift?.point(from?), shift?.point(to?));
     let eps = frame.round_off(&[]).max(round_off([from.x.0, from.y.0, to.x.0, to.y.0]));
-    let (dx, dy) = ((to.x.0 - from.x.0).abs(), (to.y.0 - from.y.0).abs());
-    let direction = match (dx <= eps, dy <= eps) {
-        (false, true) => Direction::X,
-        (true, false) => Direction::Y,
-        (true, true) => {
-            w.error("to", "from と同じ位置です");
-            return None;
-        }
-        _ => {
-            w.error("to", "斜めの耐力壁には対応していません");
-            return None;
-        }
+    let Some(bearing) = Bearing::between(from, to, eps) else {
+        w.error("to", "from と同じ位置です");
+        return None;
     };
     let spec = spec?;
     let side = if spec.element.layer() == Layer::Face {
-        let axis = if direction == Direction::X { "Y" } else { "X" };
-        match side.and_then(|s| s.strip_suffix(axis)) {
-            Some("+") => Some(Side::Plus),
-            Some("-") => Some(Side::Minus),
-            _ => {
-                w.error("side", format!("面材を張る側を \"+{axis}\" か \"-{axis}\" で書いてください"));
+        // 斜めの壁の側は、どちらの軸の向きで書いてもよい
+        let [nx, ny] = bearing.normal();
+        let toward = |plus: f64| if plus > 0.0 { Side::Plus } else { Side::Minus };
+        let sides = [("X", nx), ("Y", ny)].into_iter().filter(|(_, n)| *n != 0.0);
+        let sides: Vec<(String, Side)> = sides
+            .flat_map(|(axis, n)| [(format!("+{axis}"), toward(n)), (format!("-{axis}"), toward(-n))])
+            .collect();
+        match sides.iter().find(|(name, _)| side == Some(name.as_str())) {
+            Some((_, side)) => Some(*side),
+            None => {
+                let names: Vec<String> = sides.iter().map(|(name, _)| format!("\"{name}\"")).collect();
+                w.error("side", format!("面材を張る側を {} で書いてください", names.join(" か ")));
                 return None;
             }
         }
@@ -682,7 +680,7 @@ fn read_wall(id: &str, w: &Table, frame: &Frame, specs: &Specs) -> Option<Wall> 
         None
     };
     let (bottom, top) = vertical.map(|(bottom, top)| (shift.height(bottom), shift.height(top)))?;
-    Some(Wall { id: id.to_string(), spec: spec.id.clone(), from, to, bottom, top, direction, side, foot })
+    Some(Wall { id: id.to_string(), spec: spec.id.clone(), from, to, bottom, top, bearing, side, foot })
 }
 
 fn error_on(b: &Building, docs: &Docs, item: String, message: String) {

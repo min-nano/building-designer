@@ -219,8 +219,11 @@ impl WallElement for PartialWall {
         }
         let k = coefficient(self.mud.multiplier, self.waist.is_some(), at.least_column, at.length)?;
         let span = at.length / 1_000.0;
-        let formula =
-            Formula { general: format!("{k}÷柱間長さ"), substitution: format!("{k} ÷ {span}") };
+        // 斜めの壁の長さなどの端数は、0.1 mm までで書く
+        let formula = Formula {
+            general: format!("{k}÷柱間長さ"),
+            substitution: format!("{k}/{}", (span * 10_000.0).round() / 10_000.0),
+        };
         Ok(Placed { value: k / span, formula: Some(formula) })
     }
     fn source(&self) -> Source {
@@ -313,7 +316,7 @@ mod tests {
         let placed = wall(900.0, Some(800.0)).placed(&at).unwrap();
         assert!((placed.value - 0.8 / 1.82).abs() < 1e-12);
         let formula = placed.formula.unwrap();
-        assert_eq!((&*formula.general, &*formula.substitution), ("0.8÷柱間長さ", "0.8 ÷ 1.82"));
+        assert_eq!((&*formula.general, &*formula.substitution), ("0.8÷柱間長さ", "0.8/1.82"));
         assert!(wall(1_950.0, Some(800.0)).placed(&at).unwrap_err().contains("開いていません"));
         assert!(wall(1_950.0, None).placed(&at).is_ok());
         let split = Placement { bays: vec![[52.5, 857.5], [962.5, 1_767.5]], ..at };

@@ -188,7 +188,7 @@ fn the_floor_area_is_shown_as_rectangles() {
     // 長方形の X と Y の長さ m と、床のない所の面積 m²
     let shown = |a: &FloorArea| {
         assert!(!a.has_rest(), "{a:?}");
-        let sizes: Vec<[f64; 2]> = a.parts.iter().map(|r| r.size().map(|v| v.0 / 1000.0)).collect();
+        let sizes: Vec<[f64; 2]> = a.parts.iter().map(|r| r.bounds().size().map(|v| v.0 / 1000.0)).collect();
         let void = a.voids.iter().map(|r| r.area().0).sum::<f64>();
         (sizes, (void * 1e6).round() / 1e6)
     };

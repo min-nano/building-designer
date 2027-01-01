@@ -2,9 +2,9 @@
 //!
 //! 隣り合う柱を結ぶ線の垂直二等分線で範囲を区切ることと同じになる。横架材の架け方は考えない。
 
-use crate::joints::around;
+use crate::joints::{around, probes};
 use bd_model::units::SquareMeter;
-use bd_model::{Area, Building, Point, Rectangle, Region};
+use bd_model::{Area, Building, Point, Region, Trapezoid};
 use serde::Serialize;
 
 /// 柱1本が負担する範囲
@@ -24,8 +24,8 @@ pub struct LoadCell {
 /// 1つの階の割り振り
 #[derive(Debug, Clone, Serialize)]
 pub struct LoadAreas {
-    /// 割り振る範囲を覆う、重ならない長方形
-    pub parts: Vec<Rectangle>,
+    /// 割り振る範囲を覆う、重ならない長方形・台形・三角形
+    pub parts: Vec<Trapezoid>,
     /// 範囲の縁
     pub boundary: Vec<[Point; 2]>,
     /// 柱どうしの境
@@ -52,7 +52,7 @@ impl LoadAreas {
                 positions.push(p);
             }
         }
-        let (parts, mut lines, mut cells) = (area.rectangles(), Vec::new(), Vec::new());
+        let (parts, mut lines, mut cells) = (area.pieces(), Vec::new(), Vec::new());
         for (i, &p) in positions.iter().enumerate() {
             let mut outlines = Vec::new();
             let (mut whole, mut moment) = (0.0, [0.0; 2]);
@@ -79,7 +79,9 @@ impl LoadAreas {
                 outlines.push(cell);
             }
             // 1階では、上に2階がない所との境にも2階の外壁が載る
-            let is_out = around(here, p).iter().zip(around(upper, p)).any(|(a, b)| !a && !b);
+            let is_open =
+                |q: &Point| !here.contains_point(q.x.0, q.y.0) && !upper.contains_point(q.x.0, q.y.0);
+            let is_out = probes(&[here, upper], p).iter().any(is_open);
             let is_outer = is_out || is_edge(here, p) || is_edge(upper, p);
             cells.push(LoadCell {
                 position: p,

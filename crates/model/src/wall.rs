@@ -115,7 +115,7 @@ pub struct Placed {
 pub struct Formula {
     /// 仕様の倍率の欄に書く、言葉の式(例 "0.3÷柱間長さ")
     pub general: String,
-    /// 配置した壁の数値を入れた式(例 "0.3 ÷ 1.82")
+    /// 配置した壁の数値を入れた式(例 "0.3/1.82")
     pub substitution: String,
 }
 

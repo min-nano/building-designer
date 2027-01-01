@@ -125,12 +125,13 @@ fn a_hanging_wall_depends_on_the_columns() {
         near(between(&f).unwrap()[0], k / 0.91);
         let w = analyze(&f).wall_quantity.unwrap();
         let row = w.walls[0].iter().find(|r| r.id == "P0").unwrap();
-        assert_eq!(row.formula.as_ref().unwrap().substitution, format!("{k} ÷ 0.91"));
+        assert_eq!(row.formula.as_ref().unwrap().substitution, format!("{k}/0.91"));
         let spec = w.specs.iter().find(|s| s.symbol == "H").unwrap();
         assert_eq!((spec.multiplier, &spec.formulas), (None, &vec![format!("{k}÷柱間長さ")]));
         // 長さを掛けると、間隔によらず k m になる
         let line = w.lines[0].iter().find(|l| l.label == "Y3").unwrap();
         near(line.quantity.0, k * 100.0);
+        assert!(line.groups.iter().any(|g| g.formula == Some(format!("{k}/0.91"))));
     }
     // 腰壁のある軸組は、柱の小径が 130 mm 以上でなければならない
     let e = between(&with_walls(&[WAIST], "120x120", &[("H", "X3", "")])).unwrap_err();

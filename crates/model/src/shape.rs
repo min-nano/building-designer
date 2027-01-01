@@ -88,7 +88,7 @@ fn beams_at(b: &Building, z: Mm) -> impl Iterator<Item = &Member> {
 /// 途中で壁の上の横架材に取り付くものは数えない。壁と平行なものがなければ、端の柱に載るものをすべて数える
 fn beam_depth_over_wall(b: &Building, w: &Wall, along: [f64; 2], across: f64) -> f64 {
     // [壁に沿う位置, 壁に直交する位置]
-    let flat = |p: Point| if w.direction == Direction::X { [p.x.0, p.y.0] } else { [p.y.0, p.x.0] };
+    let flat = |p: Point| w.bearing.split(p);
     let mut ends = [(flat(w.from)[0], along[0] / 2.0), (flat(w.to)[0], along[1] / 2.0)];
     ends.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (low, high, n) = (ends[0].0 + ends[0].1, ends[1].0 - ends[1].1, flat(w.from)[1]);
@@ -144,11 +144,11 @@ pub struct WallFrame {
 
 pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
     let along = unit([w.to.x.0 - w.from.x.0, w.to.y.0 - w.from.y.0, 0.0]);
-    let (a, n) = if w.direction == Direction::X { (0, 1) } else { (1, 0) };
-    // 途中で継いでいれば、大きい方の寸法に合わせる
+    // 壁に沿う寸法と、直交する寸法。途中で継いでいれば、大きい方の寸法に合わせる
     let column = |p: Point| {
         let at = b.columns_between([w.bottom.z, w.top.z]).filter(|c| c.from.at.same(p, b.eps));
-        at.map(Member::size).fold([0.0f64; 2], |s, c| [s[0].max(c[0].0), s[1].max(c[1].0)])
+        at.map(|c| w.bearing.extent(c.section.shape))
+            .fold([0.0f64; 2], |s, c| [s[0].max(c[0]), s[1].max(c[1])])
     };
     let (c0, c1) = (column(w.from), column(w.to));
     let least = |p: Point| {
@@ -168,11 +168,11 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
     };
     let outward = if inside { normal.map(|v| -v) } else { normal };
     WallFrame {
-        inner: [c0[a] / 2.0, w.length().0 - c1[a] / 2.0],
-        z: [w.bottom.z.0, w.top.z.0 - beam_depth_over_wall(b, w, [c0[a], c1[a]], c0[n].max(c1[n]))],
+        inner: [c0[0] / 2.0, w.length().0 - c1[0] / 2.0],
+        z: [w.bottom.z.0, w.top.z.0 - beam_depth_over_wall(b, w, [c0[0], c1[0]], c0[1].max(c1[1]))],
         along,
         outward,
-        column_width: c0[n].max(c1[n]),
+        column_width: c0[1].max(c1[1]),
         least_column: least(w.from).min(least(w.to)),
     }
 }
@@ -182,7 +182,6 @@ pub fn placement(b: &Building, w: &Wall) -> Placement {
     let f = wall_frame(b, w);
     // 途中の柱の、壁に沿う位置と幅の半分
     let along = |p: Point| (p.x.0 - w.from.x.0) * f.along[0] + (p.y.0 - w.from.y.0) * f.along[1];
-    let axis = usize::from(w.direction == Direction::Y);
     let eps = b.eps;
     let mut between: Vec<(f64, f64)> = b
         .columns_between([w.bottom.z, w.top.z])
@@ -191,7 +190,7 @@ pub fn placement(b: &Building, w: &Wall) -> Placement {
                 && !c.from.at.same(w.from, b.eps)
                 && !c.from.at.same(w.to, b.eps)
         })
-        .map(|c| (along(c.from.at), c.size()[axis].0 / 2.0))
+        .map(|c| (along(c.from.at), w.bearing.extent(c.section.shape)[0] / 2.0))
         .collect();
     between.sort_by(|a, b| a.0.total_cmp(&b.0));
     let starts = std::iter::once(f.inner[0]).chain(between.iter().map(|(s, half)| s + half));
@@ -262,7 +261,8 @@ pub fn bars(b: &Building) -> Vec<Bar> {
         let place = b.place(&item);
         // 壁から離す向き。面材では張る側、ほかでは軸の正の側
         let face = spec.element.layer() == Layer::Face && w.side == Some(Side::Minus);
-        let across = if w.direction == Direction::X { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+        let [nx, ny] = w.bearing.normal();
+        let across = [nx, ny, 0.0];
         let across = if face { across.map(|v| -v) } else { across };
         for (part, solid) in spec.element.solids(&placement(b, w)).into_iter().enumerate() {
             let at = |[s, z]: [f64; 2]| add(add(add(origin, f.along, s), Z, z), across, solid.offset);

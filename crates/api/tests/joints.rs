@@ -26,7 +26,7 @@ fn at<'a>(w: &'a WallQuantity, storey: usize, place: &str) -> &'a ColumnJoint {
 }
 
 fn n(w: &WallQuantity, storey: usize, place: &str, direction: Direction) -> f64 {
-    at(w, storey, place).checks.iter().find(|c| c.direction == direction).unwrap().n
+    at(w, storey, place).checks.iter().find(|c| c.bearing.axis() == Some(direction)).unwrap().n
 }
 
 /// 柱頭と柱脚の符号。継ぎ目がなければ「-」、柱脚を決められなければ「?」、告示の表の範囲を超えれば「超」
