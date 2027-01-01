@@ -126,10 +126,6 @@ impl Region<'_> {
         };
         self.0.iter().flat_map(|p| edges(p)).any(is_near)
     }
-    /// 面積の合計。多角形どうしは重ならないものとする
-    pub fn area(&self) -> SquareMeter {
-        SquareMeter(self.0.iter().map(|p| area(p).0).sum())
-    }
     /// `inner` がこの範囲からはみ出さないか
     pub fn contains(&self, inner: &Region) -> bool {
         Area::of([self, inner], |[here, inner]| inner && !here).is_empty()
