@@ -126,12 +126,15 @@ try {
   // 倍率が柱の間隔で決まる壁は、仕様の選択肢に「配置による」、表に式を書く。面材でない壁は、種類の名前で呼ぶ
   const mud = 'coating = "both-sides", thickness = 70';
   await page.fill('#text', start.replace('B = { type', `M = { type = "mud-wall", ${mud} }\nH = { type = "mud-hanging-wall", ${mud}, hanging_height = 800 }\nB = { type`)
-    .replace(/^(W1 = .*)spec = "A"(.*), side = "-Y"/m, '$1spec = "H"$2'));
+    .replace(/^(W1 = .*)spec = "A"(.*), side = "-Y"/m, '$1spec = "H"$2').replace(/^(W5 = .*)spec = "A"(.*), side = "-X"/m, '$1spec = "H"$2'));
   await page.evaluate(() => window.app.viewer.onSelect(window.app.analysis().bars.find((b) => b.item === 'walls.W1')));
   assert.equal(await page.textContent('#member h2'), '耐力壁(土塗壁) W1');
   assert.match(await page.textContent('#member'), /倍率 0\.33/);
   assert.match(await page.locator('#spec option[value=H]').textContent(), /倍率 配置による/);
   assert.match(await page.locator('#result tr', { hasText: '柱の小径150mm未満' }).first().textContent(), /0\.3÷柱間長さ/);
+  // 柱の間隔が 1.5 m 以上の W5 は、同じ符号のまま別の行になる。共通の仕様は表の下に書く
+  assert.equal(await page.locator('#result tr', { hasText: '柱間長さ1500mm以上' }).first().textContent(), '柱の小径150mm未満、柱間長さ1500mm以上0.1÷柱間長さ');
+  assert.match(await page.textContent('#result'), /※ 土塗りの垂れ壁 塗り厚70mm/);
   assert.deepEqual(await page.locator('#result mfrac').first().locator('mn').allTextContents(), ['0.3', '0.91']);
   await page.selectOption('#spec', 'M');
   assert.match(await page.textContent('#member'), /倍率 1\.50/);

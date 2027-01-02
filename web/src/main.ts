@@ -315,7 +315,7 @@ function specTable(specs: WallSpec[]): Node[] {
   const wrap = (text: string, props = {}) => el('td', { className: 'wrap', ...props }, text);
   const rows = specs.flatMap((s): (string | Node)[][] => {
     const { heading } = s;
-    if (!heading) return [[s.symbol, wrap(s.spec, { colSpan: isSplit ? 2 : 1 }), s.multiplier?.toFixed(2) ?? '']];
+    if (!heading) return [[s.symbol, wrap(s.spec, { colSpan: isSplit ? 2 : 1 }), s.multiplier!.toFixed(2)]];
     const rowSpan = s.variants.length;
     return s.variants.map((v, i) => [
       ...(i ? [] : [el('td', { rowSpan }, s.symbol), wrap(heading.title + heading.mark, { rowSpan })]), wrap(v.condition), v.formula]);
