@@ -115,6 +115,8 @@ pub struct Building {
     pub floors: Vec<Floor>,
     /// 吹抜け。書かれた順。重さのない範囲なので、`floors` とは分けて持つ
     pub voids: Vec<Floor>,
+    /// 物置などに使う小屋裏の床。書かれた順。層も階もつくらないので、`floors` とは分けて持つ
+    pub lofts: Vec<Loft>,
     /// 外壁、屋根、内壁、間仕切壁の面。書かれた順
     pub surfaces: Vec<envelope::Face>,
     /// 外皮から決めた屋内と屋外。外皮が書かれていなければ None
@@ -202,16 +204,19 @@ pub enum FloorRole {
     Outdoor,
     /// 階の床がなく、下の階とつながる所。掛ける床面積に足す範囲を示すだけで、形も重さも持たない
     Void,
+    /// 物置などに使う小屋裏、天井裏、ロフトの床。層にも階の床面積にも影響せず、告示の小屋裏面積と重さだけに使う
+    Loft,
 }
 
 impl FloorRole {
-    pub const ALL: [Self; 3] = [Self::Floor, Self::Outdoor, Self::Void];
+    pub const ALL: [Self; 4] = [Self::Floor, Self::Outdoor, Self::Void, Self::Loft];
     /// 入力に書く名前
     pub fn label(self) -> &'static str {
         match self {
             Self::Floor => "床",
             Self::Outdoor => "屋外床",
             Self::Void => "吹抜け",
+            Self::Loft => "小屋裏",
         }
     }
 }
@@ -253,6 +258,15 @@ pub struct Choice {
     /// 選んだ項目が書かれた場所。面のほかの項目と違うファイルのこともある
     #[serde(skip)]
     pub place: Place,
+}
+
+/// 物置などに使う小屋裏、天井裏、ロフトの床1枚
+#[derive(Debug, Clone, Serialize)]
+pub struct Loft {
+    #[serde(flatten)]
+    pub floor: Floor,
+    /// 内法高さの平均
+    pub average_ceiling_height: Mm,
 }
 
 impl Floor {
@@ -508,7 +522,7 @@ impl Building {
     fn coordinates(&self) -> impl Iterator<Item = f64> {
         let lines = self.grid_x.iter().chain(&self.grid_y).map(|l| l.position.0);
         let levels = self.levels.iter().map(|l| l.z.0);
-        let floors = self.floors.iter().chain(&self.voids);
+        let floors = self.floors.iter().chain(&self.voids).chain(self.lofts.iter().map(|l| &l.floor));
         let floors = floors.flat_map(|f| f.outline.iter().map(|at| End { at: *at, height: f.height }));
         let faces = self.surfaces.iter().flat_map(|f| f.outline.iter().copied());
         let members = self.members.iter().flat_map(|m| [m.from, m.to]);

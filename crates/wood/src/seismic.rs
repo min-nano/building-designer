@@ -4,6 +4,7 @@
 //! 長方形と仮定するときは、床面積だけを使い、表計算ツールと同じ段で切り上げる。
 
 use crate::floor_area::{FloorArea, part_formula};
+use crate::lofts::{self, LOFT_AREA, LoftPart, StoreyLofts, storey_of};
 use crate::{AI, KN_PER_WALL_CM, LW, PERIOD, Step, TOLERANCE, WEIGHT, ceil_text, step};
 use bd_model::envelope::{Enclosure, FaceRole, FloorSpace, FloorUse};
 use bd_model::roof::Found;
@@ -43,6 +44,19 @@ const AREA_WITH_VOID: Source = Source {
     unverified: "",
 };
 
+/// 掛ける床面積に、小屋裏面積を加えるとき
+const AREA_WITH_LOFT: Source =
+    Source {
+        title: "昭56建告1100号 第三第一号、第2項", checked_on: "2027-01-02", unverified: ""
+    };
+
+/// 掛ける床面積に、吹抜けと小屋裏面積の両方を加えるとき
+const AREA_WITH_BOTH: Source = Source {
+    title: "昭56建告1100号 第三第一号、第2項、国の質疑応答集(令和8年11月2日時点)81頁 No.35",
+    checked_on: "2027-01-02",
+    unverified: "",
+};
+
 /// 1つの階の寸法。m と m²
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Storey {
@@ -50,6 +64,8 @@ pub(crate) struct Storey {
     pub area: f64,
     /// 階の床の高さでの、吹抜けの面積
     pub void: f64,
+    /// この階と上の階の小屋裏面積の合計
+    pub loft: f64,
     pub height: f64,
 }
 
@@ -137,6 +153,13 @@ fn surface_loads_in(b: &Building, found: &Enclosure) -> Vec<SurfaceLoad> {
                     vec![0.0; count],
                 );
             }
+        }
+    }
+    for (l, space) in b.lofts.iter().zip(&found.lofts) {
+        if let Some(here) = storey_of(&space.storeys) {
+            let mut tops = vec![0.0; count];
+            tops[here] = area(&l.floor.outline).0;
+            add(l.floor.role.label(), &l.floor.id, &l.floor.loads, tops, vec![0.0; count]);
         }
     }
     out
@@ -519,15 +542,29 @@ pub(crate) fn as_lower(b: &Building, storeys: usize, whole: &[Step]) -> (Vec<f64
         let text = format!("1 + (1/√{alpha:.4} − {alpha:.4})×2×{period:.3}/(1+3×{period:.3})");
         let formula = "1 + (1/√αi − αi)·2T/(1+3T)";
         add("ai", n, "層せん断力分布係数 Ai", formula, text, ai, ceil_text(ai, 3));
-        let area = value(&format!("area-{n}"));
+        // 屋根と同じに、上の階の小屋裏の重さも残すので、小屋裏面積を加えた床面積で割る
+        let loft = value(&format!("loft-{n}"));
+        let area = value(&format!("area-{n}")) + loft;
         let lw = ai * co * w / (KN_PER_WALL_CM * area);
         let text = format!("{ai:.4}×{co}×{w:.3}/(0.0196×{area:.3})");
         let title = "単位面積あたりの必要壁量 Lwi";
-        add("lw", n, title, "Ai·Co·Σwi/(0.0196·Afi)", text, lw, format!("{} [cm/m²]", ceil_text(lw, 2)));
+        add(
+            "lw",
+            n,
+            title,
+            if loft > 0.0 { LW_WITH_LOFT } else { LW_FORMULA },
+            text,
+            lw,
+            format!("{} [cm/m²]", ceil_text(lw, 2)),
+        );
         per_area.push(lw);
     }
     (per_area, steps)
 }
+
+/// 告示の式。Afi は、小屋裏があれば、小屋裏面積を加えた床面積
+const LW_FORMULA: &str = "Ai·Co·Σwi/(0.0196·Afi)";
+const LW_WITH_LOFT: &str = "Ai·Co·Σwi/(0.0196·(Afi + a))";
 
 /// 面積あたりの重さ。計算機の丸めの端数を除き、小数第4位までで書く
 pub fn number(v: f64) -> String {
@@ -552,6 +589,7 @@ enum Height {
 fn calculate(
     weights: &Weights,
     areas: &[String],
+    lofts: &[String],
     loads: &[SurfaceLoad],
     co: f64,
     storeys: &[Storey],
@@ -574,6 +612,14 @@ fn calculate(
             .on(n),
         );
     }
+    // 小屋裏がなければ空
+    for (i, (s, text)) in storeys.iter().zip(lofts).enumerate() {
+        let formula = "Σ h/2.1·A。この階と上の階の小屋裏について足す。h は内法高さの平均(同じ階に2つ以上あれば最大)[m]、A は水平投影面積。A の合計が、小屋裏のある階の床面積の 1/8 以下なら 0";
+        let result = format!("{:.2} [m²]", s.loft);
+        let title = "小屋裏面積 a";
+        steps.push(step("loft", title, formula, text.clone(), s.loft, result, LOFT_AREA).on(i + 1));
+    }
+    let has_loft = storeys.iter().any(|s| s.loft > 0.0);
     let loaded = match weights {
         Weights::Actual(_) => weights_by_surfaces(loads, storeys.len(), &SEISMIC, &mut steps),
         // 2階建てのほかは、先に止めてある
@@ -633,14 +679,16 @@ fn calculate(
             )
             .on(n),
         );
-        let exact = ai * co * w / (KN_PER_WALL_CM * a);
-        let substitution = format!("{ai:.4}×{co}×{w:.3}/(0.0196×{a:.3})");
+        // 表計算ツールには、小屋裏を除いた床面積を入れる(国の質疑応答集 81頁 No.34)
+        let divided = if rectangle { a } else { a + s.loft };
+        let exact = ai * co * w / (KN_PER_WALL_CM * divided);
+        let substitution = format!("{ai:.4}×{co}×{w:.3}/(0.0196×{divided:.3})");
         let (lw, formula, substitution, result) = if rectangle {
             let lw = round_up(exact, 1.0);
             let formula = "Ai·Co·Σwi/(0.0196·Afi) を整数に切り上げ";
             (lw, formula, format!("{substitution} = {exact:.3}"), lw.to_string())
         } else {
-            (exact, "Ai·Co·Σwi/(0.0196·Afi)", substitution, ceil_text(exact, 2))
+            (exact, if has_loft { LW_WITH_LOFT } else { LW_FORMULA }, substitution, ceil_text(exact, 2))
         };
         steps.push(
             step(
@@ -654,18 +702,27 @@ fn calculate(
             )
             .on(n),
         );
-        let counted = rectangle && has_void(s);
-        let multiplied = if counted { a + s.void } else { a };
+        let parts = [
+            (rectangle && has_void(s), " + 吹抜けの面積", s.void),
+            (s.loft > 0.0, " + 小屋裏面積 a", s.loft),
+        ];
+        let added: Vec<_> = parts.iter().filter(|p| p.0).collect();
+        let counted = !added.is_empty();
+        let multiplied = added.iter().fold(a, |sum, p| sum + p.2);
         if counted {
             steps.push(
                 step(
                     "multiplied",
                     "掛ける床面積",
-                    "床面積 Afi + 吹抜けの面積",
-                    format!("{a:.3} + {:.3}", s.void),
+                    &added.iter().fold("床面積 Afi".to_string(), |t, p| t + p.1),
+                    added.iter().fold(format!("{a:.3}"), |t, p| t + &format!(" + {:.3}", p.2)),
                     multiplied,
                     format!("{multiplied:.2} [m²]"),
-                    AREA_WITH_VOID,
+                    match (parts[0].0, parts[1].0) {
+                        (true, true) => AREA_WITH_BOTH,
+                        (false, true) => AREA_WITH_LOFT,
+                        _ => AREA_WITH_VOID,
+                    },
                 )
                 .on(n),
             );
@@ -676,7 +733,11 @@ fn calculate(
                 "seismic",
                 "地震力に対する必要壁量",
                 if counted { "Lwi·掛ける床面積" } else { "Lwi·Afi" },
-                if rectangle { format!("{lw}×{multiplied:.3}") } else { format!("{lw:.3}×{a:.3}") },
+                if rectangle {
+                    format!("{lw}×{multiplied:.3}")
+                } else {
+                    format!("{lw:.3}×{multiplied:.3}")
+                },
                 quantity,
                 format!("{} [cm]", ceil_text(quantity, 1)),
                 LW,
@@ -698,17 +759,43 @@ fn area_text(a: &FloorArea) -> String {
     parts.join(" + ")
 }
 
+/// 階ごとの、小屋裏面積を求める式。小屋裏がなければ空
+fn loft_text(lofts: &[StoreyLofts], areas: &[FloorArea]) -> Vec<String> {
+    if lofts.is_empty() {
+        return Vec::new();
+    }
+    let one = |(i, a): (usize, &FloorArea)| {
+        let none = lofts.iter().filter(|l| l.storey > i && !l.is_counted).map(|l| {
+            format!("0({}階の A = {:.3} は、床面積 {:.3} の 1/8 以下)", l.storey, l.plan.0, l.floor.0)
+        });
+        let parts: Vec<String> = a.lofts.iter().map(LoftPart::formula).chain(none).collect();
+        if parts.is_empty() { "0".into() } else { parts.join(" + ") }
+    };
+    areas.iter().enumerate().map(one).collect()
+}
+
 /// 重さを集計する階の寸法
 pub(crate) fn sizes(b: &Building) -> Vec<Storey> {
     let found = b.enclosure.iter().flat_map(|e| &e.storeys).enumerate();
     found
-        .map(|(i, s)| Storey { area: s.floor.0, void: s.void.0, height: b.storey_height(i).0 / 1000.0 })
+        .map(|(i, s)| Storey {
+            area: s.floor.0,
+            void: s.void.0,
+            loft: 0.0,
+            height: b.storey_height(i).0 / 1000.0,
+        })
         .collect()
 }
 
 /// 地震力に対する必要壁量。結果は1階からの順。
-pub(crate) fn required(b: &Building, areas: &[FloorArea], loads: &[SurfaceLoad]) -> (Vec<Step>, Vec<WallCm>) {
-    let storeys = sizes(b);
+pub(crate) fn required(
+    b: &Building,
+    areas: &[FloorArea],
+    lofts: &[StoreyLofts],
+    loads: &[SurfaceLoad],
+) -> (Vec<Step>, Vec<WallCm>) {
+    let with_loft = |(s, a): (Storey, &FloorArea)| Storey { loft: lofts::total(&a.lofts), ..s };
+    let storeys: Vec<Storey> = sizes(b).into_iter().zip(areas).map(with_loft).collect();
     let height = match b.loads.aggregation {
         Aggregation::Actual => Height::Whole(b.height.0),
         Aggregation::Rectangle => Height::Parts {
@@ -719,6 +806,7 @@ pub(crate) fn required(b: &Building, areas: &[FloorArea], loads: &[SurfaceLoad])
     let (steps, required) = calculate(
         &b.loads.weights,
         &areas.iter().map(area_text).collect::<Vec<_>>(),
+        &loft_text(lofts, areas),
         loads,
         b.standard_shear_coefficient,
         &storeys,
@@ -822,8 +910,8 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
     let last = b.storeys.len() - 1;
     let top = &b.layers[b.storeys[last].upper_layer].name;
     v.push(match b.loads.aggregation {
-        Aggregation::Actual => format!("層 {top} の面のうち、屋根の下にある所は小屋梁面とみなし、面に選んだ固定荷重だけを見込んでいます。小屋裏収納など、積載がかかる使い方には対応していません。"),
-        Aggregation::Rectangle => format!("層 {top} の面は小屋梁面とみなし、屋根と天井断熱材の重さだけを見込んでいます。小屋裏収納など、床や積載の重さがかかる使い方なら、必要壁量が小さく出るので使えません。"),
+        Aggregation::Actual => format!("層 {top} の面のうち、屋根の下にある所は小屋梁面とみなし、面に選んだ固定荷重だけを見込んでいます。物置などに使う小屋裏の床と積載は、役割が小屋裏の面で加えます。"),
+        Aggregation::Rectangle => format!("層 {top} の面は小屋梁面とみなし、屋根と天井断熱材の重さだけを見込んでいます。物置などに使う小屋裏は、役割が小屋裏の面から、掛ける床面積に小屋裏面積を加えます(国の質疑応答集 81頁 No.34、No.35)。"),
     });
     let Some(found) = &b.enclosure else { return v };
     if b.loads.aggregation == Aggregation::Actual {
@@ -983,10 +1071,11 @@ mod tests {
                 live: KnPerM2(0.6),
                 frame_live: None,
             });
-            let storey = |area, height| Storey { area, void: 0.0, height };
+            let storey = |area, height| Storey { area, void: 0.0, loft: 0.0, height };
             let (steps, _) = calculate(
                 &weights,
                 &[String::new(), String::new()],
+                &[],
                 &[],
                 c[2],
                 &[storey(c[3], c[0]), storey(c[4], c[1])],
@@ -1033,11 +1122,11 @@ mod tests {
         for line in include_str!("../tests/spreadsheet-roof.csv").lines().skip(1) {
             let c: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
             let weights = Weights::Rectangle(with_roof_shape([c[6], c[7], c[13]], &c[8..13]));
-            let storey = |area, height| Storey { area, void: 0.0, height };
+            let storey = |area, height| Storey { area, void: 0.0, loft: 0.0, height };
             let storeys = [storey(c[4], c[0]), storey(c[5], c[1])];
             let height = Height::Parts { storeys: c[0] + c[1], roof: c[2] };
             let (steps, _) =
-                calculate(&weights, &[String::new(), String::new()], &[], c[3], &storeys, height);
+                calculate(&weights, &[String::new(), String::new()], &[], &[], c[3], &storeys, height);
             let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
             // ツールの重さは1階の床面積あたり
             for (found, expected) in [
@@ -1062,11 +1151,15 @@ mod tests {
             let c: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
             let weights = Weights::Rectangle(with_roof_shape([c[2], c[3], 600.0], &c[4..9]));
             // 2階の大きさと高さは、平屋の値に影響しない
-            let storeys =
-                [(60.0, c[0]), (30.0, 2.7)].map(|(area, height)| Storey { area, void: 0.0, height });
+            let storeys = [(60.0, c[0]), (30.0, 2.7)].map(|(area, height)| Storey {
+                area,
+                void: 0.0,
+                loft: 0.0,
+                height,
+            });
             let height = Height::Parts { storeys: c[0] + 2.7, roof: 1.0 };
             let (steps, _) =
-                calculate(&weights, &[String::new(), String::new()], &[], c[1], &storeys, height);
+                calculate(&weights, &[String::new(), String::new()], &[], &[], c[1], &storeys, height);
             let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
             assert!((value("roof") + 0.5 * value("wall-1") - c[9]).abs() < 1e-9, "{line}");
             assert_eq!(one_storey_rectangle(c[1], &steps).value, c[10], "{line}");
@@ -1097,10 +1190,17 @@ mod tests {
                 frame_live: None,
             });
             // 2階の大きさは、平屋の値に影響しない
-            let storey = |area, height| Storey { area, void: 0.0, height };
+            let storey = |area, height| Storey { area, void: 0.0, loft: 0.0, height };
             let storeys = [storey(60.0, c[0]), storey(30.0, 2.7)];
-            let (steps, _) =
-                calculate(&weights, &[String::new(), String::new()], &[], c[1], &storeys, Height::Whole(8.0));
+            let (steps, _) = calculate(
+                &weights,
+                &[String::new(), String::new()],
+                &[],
+                &[],
+                c[1],
+                &storeys,
+                Height::Whole(8.0),
+            );
             let value = |id: &str| steps.iter().find(|s| s.id == id).unwrap().value;
             assert!((value("roof") + 0.5 * value("wall-1") - c[7]).abs() < 1e-9, "{line}");
             assert_eq!(one_storey_rectangle(c[1], &steps).value, c[8], "{line}");
@@ -1122,6 +1222,7 @@ mod tests {
             area: SquareMeter(1.8323),
             counts_voids: false,
             parts: vec![bd_model::Rectangle { low: point(0.0, 0.0), high: point(1000.0, 1820.25) }.into()],
+            lofts: Vec::new(),
             rest: SquareMeter(0.0121),
             boundary: Vec::new(),
             voids: Vec::new(),

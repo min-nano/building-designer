@@ -167,7 +167,7 @@ function loadAggregation(): HTMLElement {
 
 // ---- 面ごとの荷重 ----
 function loadRows(): (string | Node)[][] {
-  const { floors, surfaces, loads: { weights } } = analysis.building!;
+  const { floors, lofts, surfaces, loads: { weights } } = analysis.building!;
   if (!('dead' in weights)) return [];
   const pick = (id: string, label: string, place: Place, now: string, options: [string, number][]) => {
     const select = el('select', { id, ariaLabel: label }, ...options.map(([value, weight]) =>
@@ -182,7 +182,7 @@ function loadRows(): (string | Node)[][] {
   const total = new Map<string, number[]>();
   // 使われ方で区切った面は、2つの重さを持つ
   for (const l of analysis.wall_quantity!.surface_loads) for (const id of l.ids) total.set(id, [...(total.get(id) ?? []), l.weight]);
-  return [...floors, ...surfaces].map(({ id, role, loads }) => {
+  return [...floors, ...lofts, ...surfaces].map(({ id, role, loads }) => {
     const places = analysis.load_places[id]!, weight = total.get(id);
     return [
       `${role} ${id}`,
@@ -303,9 +303,13 @@ function enclosure(): Node[] {
   const e = analysis.building?.enclosure;
   if (!e) return [];
   const m2 = (v: number) => v.toFixed(2);
+  // 小屋裏の水平投影面積。属する階は計算の中で決まるので、計算が止まっているときは列を出さない
+  const lofts = analysis.wall_quantity?.lofts ?? [], hasLoft = lofts.length > 0;
+  const loft = (i: number) => m2(lofts.find((l) => l.storey === i + 1)?.plan ?? 0);
   return [
     el('h3', {}, '外皮による屋内の判定'),
-    table(['階', '床面積 [m²]', '吹抜け [m²]', '間仕切壁 [m²]'], e.storeys.map((s) => [s.name, m2(s.floor), m2(s.void), m2(s.partition + s.attic_partition)])), el('br'),
+    table(['階', '床面積 [m²]', '吹抜け [m²]', ...(hasLoft ? ['小屋裏 [m²]'] : []), '間仕切壁 [m²]'], e.storeys.map((s, i) => [
+      s.name, m2(s.floor), m2(s.void), ...(hasLoft ? [loft(i)] : []), m2(s.partition + s.attic_partition)])), el('br'),
     // 上に屋根などがあるのに屋外とつながる面は、外皮のどこかが開いている
     table(['面', '使われ方と面積 [m²]', '外皮'], e.floors.map((f) => [f.id, f.parts.map(([use, area]) => `${use} ${m2(area)}`).join('、'),
       f.opening ? el('span', { className: 'ng' }, '開いている') : ''])),

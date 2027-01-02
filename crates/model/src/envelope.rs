@@ -572,6 +572,17 @@ pub struct Stray {
     pub by: f64,
 }
 
+/// 物置などに使う小屋裏の床1枚が、どの階に属するか
+#[derive(Debug, Clone, Default)]
+pub struct LoftSpace {
+    /// 1階からの階ごとの、属する面積。[`Building::storeys`] の順
+    pub storeys: Vec<SquareMeter>,
+    /// 階の部屋の床と同じ高さにある面積。小屋裏でなく、階の床
+    pub on_floor: SquareMeter,
+    /// 屋外や、屋根と軒天の間などの、屋内でない所にある面積
+    pub outside: SquareMeter,
+}
+
 /// 外皮から決めた屋内と屋外
 #[derive(Debug, Clone, Serialize)]
 pub struct Enclosure {
@@ -582,6 +593,9 @@ pub struct Enclosure {
     /// 面ごと。[`Building::surfaces`] の順
     #[serde(skip)]
     pub faces: Vec<FaceSpace>,
+    /// 面ごと。[`Building::lofts`] の順
+    #[serde(skip)]
+    pub lofts: Vec<LoftSpace>,
     /// 同じ所に重ねて書かれた面の id の組。二重に書いた誤りかもしれないので、警告する
     pub overlaps: Vec<[String; 2]>,
     /// 間仕切壁と内壁のうち、屋内にない部分のあるものの id と、その面積
@@ -647,9 +661,13 @@ impl Model {
         // 傾いた内壁(勾配天井など)は、面積を空間ごとに分けるために、塞がない面として入れる
         let slanted = |f: &Face| f.role == FaceRole::Inner && upright(&f.plan(), gap).is_none();
         let sheeted = || b.surfaces.iter().enumerate().filter(|(_, f)| f.role.is_envelope() || slanted(f));
-        let plans = sheeted()
-            .map(|(_, f)| f.plan())
-            .chain(b.floors.iter().chain(&b.voids).map(|f| f.outline.clone()));
+        let plans = sheeted().map(|(_, f)| f.plan()).chain(
+            b.floors
+                .iter()
+                .chain(&b.voids)
+                .chain(b.lofts.iter().map(|l| &l.floor))
+                .map(|f| f.outline.clone()),
+        );
         let points: Vec<Point> = plans.flatten().collect();
         let ((x0, x1), (y0, y1)) = (range(points.iter().map(|p| p.x.0)), range(points.iter().map(|p| p.y.0)));
         let center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
@@ -698,6 +716,16 @@ impl Model {
         for (i, s) in sheets.iter().enumerate() {
             for o in sheets[..i].iter().filter(|o| !(s.is_level() && o.is_level())) {
                 s.crossing(o, near).map(&mut add);
+            }
+        }
+        // 小屋裏の床は空間を分けない。縁と、屋根などと交わる線だけで升を切る
+        for f in b.lofts.iter().map(|l| &l.floor) {
+            for (p, q) in edges(&f.outline) {
+                Line::through(p, q, gap).map(&mut add);
+            }
+            let plane = Sheet { floor: None, ..Sheet::floor(0, f) };
+            for s in sheets.iter().filter(|s| !s.is_level()) {
+                plane.crossing(s, near).map(&mut add);
             }
         }
         // 間仕切壁は、判定が変わらないように、升を切る線には加えない
@@ -1136,7 +1164,38 @@ impl Model {
         let [bare, inner] = [bare, inner]
             .map(|v| v.into_iter().map(|i| (b.surfaces[i].id.clone(), faces[i].bare)).collect::<Vec<_>>());
         partitions_outside.extend(inner);
-        Enclosure { storeys, floors, faces, overlaps, partitions_outside, strays, reversed, bare }
+        let lofts = b.lofts.iter().map(|l| self.place(b, &l.floor, &owners, &outside)).collect();
+        Enclosure { storeys, floors, faces, lofts, overlaps, partitions_outside, strays, reversed, bare }
+    }
+
+    /// 小屋裏の床を、そのすぐ上の空間が入る階に割り当てる
+    fn place(
+        &self,
+        b: &Building,
+        loft: &Floor,
+        owners: &[Option<Owner>],
+        outside: &[Option<Option<(usize, Vec3)>>],
+    ) -> LoftSpace {
+        let (gap, z) = (self.near.gap, loft.height.z.0);
+        let mut out = LoftSpace { storeys: vec![SquareMeter(0.0); b.storeys.len()], ..Default::default() };
+        for (c, cell) in self.cells.iter().enumerate() {
+            let [x, y] = cell.center();
+            if !inside(x, y, &loft.outline) {
+                continue;
+            }
+            let bottom = |i: usize| self.spaces[i].below.map(|s| self.sheets[s].at([x, y]));
+            let here = self.of_cell[c].clone().rev().find(|&i| bottom(i).is_none_or(|low| low <= z + gap));
+            let owner = here.filter(|&i| outside[i].is_none()).and_then(|i| Some((i, owners[i]?)));
+            let to = match owner {
+                Some((i, owner)) if !owner.attic && bottom(i).is_some_and(|low| low >= z - gap) => {
+                    &mut out.on_floor
+                }
+                Some((_, owner)) => &mut out.storeys[owner.storey],
+                None => &mut out.outside,
+            };
+            to.0 += cell.area();
+        }
+        out
     }
 
     /// 空間 `from` から上へたどって、はじめに当たる屋根か上の層の面

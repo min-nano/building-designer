@@ -286,7 +286,7 @@ pub fn bars(b: &Building) -> Vec<Bar> {
     out
 }
 
-/// 外壁、屋根、屋外床、内壁、間仕切壁の面の形。厚みのある面は、仕上げ面の位置
+/// 外壁、屋根、屋外床、小屋裏、内壁、間仕切壁の面の形。厚みのある面は、仕上げ面の位置
 #[derive(Debug, Clone, Serialize)]
 pub struct Panel {
     /// 入力での場所(例 "surfaces.S1")
@@ -316,11 +316,12 @@ pub fn panels(b: &Building) -> Vec<Panel> {
         Panel { place: b.place(&item), item, id: id.to_string(), role, triangles, area, corners, has_sides }
     };
     let faces = b.surfaces.iter().map(|f| panel(&f.id, f.role.label(), f.corners(), f.role.has_sides()));
-    let outdoors = b.floors.iter().filter(|f| f.role == FloorRole::Outdoor).map(|f| {
+    let outdoors = b.floors.iter().filter(|f| f.role == FloorRole::Outdoor);
+    let level = outdoors.chain(b.lofts.iter().map(|l| &l.floor)).map(|f| {
         let corners = f.outline.iter().map(|p| [p.x.0, p.y.0, f.height.z.0]).collect();
-        panel(&f.id, f.role.label(), corners, true)
+        panel(&f.id, f.role.label(), corners, f.role == FloorRole::Outdoor)
     });
-    faces.chain(outdoors).collect()
+    faces.chain(level).collect()
 }
 
 /// 面を三角形に分ける。角の番号の組で返す

@@ -3,13 +3,15 @@
 use super::callout::{self, Callout, label};
 use super::*;
 use bd_model::Trapezoid;
-use bd_wood::{FloorArea, part_formula};
+use bd_wood::{FloorArea, LoftPart, part_formula};
 
 /// 算定範囲の縁と、分けた形の境
 pub(super) const EDGE: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
 const DIVISION: Pen = Pen(LineWidth::Fine, "#000000", Dash::Solid);
 /// 床のない所の縁と対角線。二点鎖線
 const VOID: Pen = Pen(LineWidth::ExtraFine, "#555555", Dash::DoubleChain);
+/// 掛ける床面積に加える小屋裏の縁。上にあるものなので、破線
+const LOFT: Pen = Pen(LineWidth::Fine, "#000000", Dash::Dashed);
 /// 図と表の間 mm
 const TABLE_GAP: f64 = 8.0;
 /// 表の1行の高さ mm
@@ -28,8 +30,18 @@ pub(super) fn size_head<'a>(mut parts: impl Iterator<Item = &'a Trapezoid>) -> &
 
 /// 寸法の欄に書く式
 pub(super) fn size_text(r: &Trapezoid) -> String {
-    part_formula(r).chars().fold(String::new(), |t, c| match c {
-        '×' | '÷' | '+' => format!("{t} {c} "),
+    spaced(&part_formula(r))
+}
+
+/// 小屋裏の寸法の欄に書く式
+pub(super) fn loft_text(l: &LoftPart) -> String {
+    format!("{}({}階の小屋裏)", spaced(&l.formula()), l.storey)
+}
+
+/// 式の記号の前後を空ける
+fn spaced(formula: &str) -> String {
+    formula.chars().fold(String::new(), |t, c| match c {
+        '×' | '÷' | '+' | '/' => format!("{t} {c} "),
         c => format!("{t}{c}"),
     })
 }
@@ -47,7 +59,7 @@ pub(super) fn mark(index: usize) -> String {
 }
 
 /// 縮尺 1/`scale` の算定範囲の図と表。表は、用紙に収まれば図の右に、収まらなければ図の下に置く。
-/// 符号は1階から上の階へ続く通し番号にする。`total` は合計の名前と、単位を除いた値。`subtotal` は、合計に吹抜けを含めるときの、除いた床面積で、吹抜けの行の前に書く。返すのは、改ページで分けない部分と、図の下に続く表(右に置いたときは空)
+/// 符号は1階から上の階へ続く通し番号にする。`total` は合計の名前と、単位を除いた値。`subtotal` は、合計に吹抜けか小屋裏面積を含めるときの、除いた床面積で、その行の前に書く。返すのは、改ページで分けない部分と、図の下に続く表(右に置いたときは空)
 pub fn area_plan(
     b: &Building,
     areas: &[FloorArea],
@@ -58,7 +70,7 @@ pub fn area_plan(
 ) -> [String; 2] {
     let area = &areas[storey];
     let held: Vec<_> = areas.iter().map(ends).collect();
-    let first = |storey: usize| areas[..storey].iter().map(|a| a.parts.len()).sum::<usize>();
+    let first = |storey: usize| areas[..storey].iter().map(FloorArea::marks).sum::<usize>();
     let figure = |i: usize| {
         let (plane, size) = plane(b, &held, i, scale);
         let callouts = marks(&plane, &areas[i], first(i)).1;
@@ -101,7 +113,13 @@ pub(super) fn beside(
 /// 寸法を押さえる X と Y の位置
 fn ends(area: &FloorArea) -> [Vec<f64>; 2] {
     let all = |of: fn(&Point) -> f64| {
-        in_order(area.parts.iter().flat_map(|r| r.corners().map(|p| of(&p))).collect())
+        in_order(
+            area.parts
+                .iter()
+                .chain(area.lofts.iter().map(|l| &l.part))
+                .flat_map(|r| r.corners().map(|p| of(&p)))
+                .collect(),
+        )
     };
     [all(|p| p.x.0), all(|p| p.y.0)]
 }
@@ -145,6 +163,10 @@ fn marks(plane: &Plane, area: &FloorArea, first: usize) -> (Vec<Label>, Vec<Call
             None => rest.push((i, r, mark(first + i), Vec::new())),
         }
     }
+    // 小屋裏は床と重なるので、床の符号と見分けられるように、いつも引き出す
+    for (i, l) in (area.parts.len()..).zip(&area.lofts) {
+        rest.push((i, &l.part, mark(first + i), rim(plane, l)));
+    }
     let callouts = callout::arrange(plane, &rest, &labels);
     (labels, callouts)
 }
@@ -172,6 +194,7 @@ fn draw(
     for [p, q] in &area.boundary {
         c.line(plane.at(*p), plane.at(*q), EDGE)?;
     }
+    lofts(&mut c, area, plane, &labels)?;
     for (center, size, t) in labels {
         c.cell(center, size, "center", false, &t)?;
     }
@@ -179,6 +202,35 @@ fn draw(
         callout::draw(&mut c, plane, x, [LEADER.1, EDGE.1])?;
     }
     write!(c.s, "}})")
+}
+
+/// 小屋裏を分けた形の縁。線は、符号の所を空ける
+pub(super) fn lofts(c: &mut Canvas, area: &FloorArea, plane: &Plane, labels: &[Label]) -> Result {
+    for l in &area.lofts {
+        let p = l.part.corners().map(|p| plane.at(p));
+        for (a, b) in (0..4).flat_map(|i| around_labels(p[i], p[(i + 1) % 4], labels)) {
+            c.line(a, b, LOFT)?;
+        }
+    }
+    Ok(())
+}
+
+/// 小屋裏の符号を引き出す点を置かない、縁に沿う帯。点が縁の線に隠れないようにする
+pub(super) fn rim(plane: &Plane, l: &LoftPart) -> Vec<Rect> {
+    /// 帯の幅の半分 mm
+    const WIDTH: f64 = 1.5;
+    let p = l.part.corners().map(|p| plane.at(p));
+    let side = |i: usize| {
+        let (a, b) = (p[i], p[(i + 1) % 4]);
+        let low = (a.0.min(b.0) - WIDTH, a.1.min(b.1) - WIDTH);
+        Rect::between(low, (a.0.max(b.0) + WIDTH, a.1.max(b.1) + WIDTH))
+    };
+    // 斜めの辺は、囲む長方形が中まで覆ってしまうので、除く
+    let is_level = |i: &usize| {
+        let (a, b) = (p[*i], p[(i + 1) % 4]);
+        (a.0 - b.0).abs() < 1e-9 || (a.1 - b.1).abs() < 1e-9
+    };
+    (0..4).filter(is_level).map(side).collect()
 }
 
 /// 床のない所の縁と対角線。長方形でなければ、角と図心を結ぶ線。線は、符号の所を空ける
@@ -234,6 +286,8 @@ fn rows(area: &FloorArea, first: usize, subtotal: Option<[String; 2]>) -> Vec<[S
     }
     rows.extend(subtotal.map(|[name, value]| [String::new(), name, value]));
     rows.extend(voids.into_iter().map(part));
+    let loft = |(i, l): (usize, &LoftPart)| [mark(first + i), loft_text(l), format!("{:.4}", l.area.0)];
+    rows.extend((area.parts.len()..).zip(&area.lofts).map(loft));
     rows
 }
 
@@ -295,6 +349,7 @@ mod tests {
             rest: SquareMeter(rest),
             boundary: Vec::new(),
             voids: Vec::new(),
+            lofts: Vec::new(),
             void_boundary: Vec::new(),
         }
     }

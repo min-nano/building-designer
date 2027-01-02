@@ -153,13 +153,14 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let wall_combinations =
         combinations.map_or_else(Vec::new, |t| t.rows(&mut places, |id, c| read_combination(id, c, &specs)));
     let [surfaces, members, walls] = tables;
-    let (mut floors, mut voids, mut faces) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut floors, mut voids, mut lofts, mut faces) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for surface in surfaces
         .map_or_else(Vec::new, |t| t.rows(&mut places, |id, s| read_surface(id, s, &frame, &load_names)))
     {
         match surface {
             Surface::Floor(f) if f.role == FloorRole::Void => voids.push(f),
             Surface::Floor(f) => floors.push(f),
+            Surface::Loft(f) => lofts.push(f),
             Surface::Face(f) => faces.push(f),
         }
     }
@@ -200,6 +201,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         column_sizing: column_sizing.flatten(),
         floors,
         voids,
+        lofts,
         surfaces: faces,
         enclosure: None,
         sections: sections.into_list(),
@@ -368,9 +370,13 @@ const AUTO: &str = "auto";
 /// 角を書いた面から仕上げ面までの距離の範囲 mm
 const THICKNESSES: RangeInclusive<f64> = 0.0..=1_000.0;
 
+/// 小屋裏の内法高さの平均の範囲 mm
+const CEILING_HEIGHTS: RangeInclusive<f64> = 100.0..=5_000.0;
+
 /// 面1枚。床は層をつくり、ほかの面とは違う検査と計算をするので、読み取った後は分けて持つ
 enum Surface {
     Floor(Floor),
+    Loft(Loft),
     Face(Face),
 }
 
@@ -388,12 +394,18 @@ fn read_surface(id: &str, t: &Table, frame: &Frame, names: &seismic::LoadNames) 
     } else {
         SurfaceLoads { dead: names.dead.chosen_list(t, "dead_load"), live: names.live.chosen(t, "live_load") }
     };
+    let is_loft = floor_role == Some(FloorRole::Loft);
+    let average = is_loft.then(|| t.number("average_ceiling_height", CEILING_HEIGHTS));
     if let Some(role) = floor_role {
         let (shift, corners) = (shift?, outline?);
         let (height, outline) = floor_outline(t, frame, &corners)?;
         let outline = outline.into_iter().map(|p| shift.point(p)).collect();
         let height = shift.height(height);
-        return Some(Surface::Floor(Floor { id: id.to_string(), role, height, outline, thickness, loads }));
+        let floor = Floor { id: id.to_string(), role, height, outline, thickness, loads };
+        return Some(match average {
+            Some(average) => Surface::Loft(Loft { floor, average_ceiling_height: Mm(average?) }),
+            None => Surface::Floor(floor),
+        });
     }
     let Some(role) = role else {
         if name.is_some() {
@@ -798,6 +810,16 @@ fn check_floors(b: &Building, docs: &Docs) {
         } else if let Some(o) = all[..i].iter().find(stacked) {
             let layer = layer.map_or("", |i| b.layers[i].name.as_str());
             error(format!("同じ層 {layer} の {} と、平面で重なっています", o.id));
+        }
+    }
+    // 小屋裏は層をつくらないので、同じ高さの小屋裏どうしの二重書きだけを誤りとする
+    for (i, l) in b.lofts.iter().enumerate() {
+        let over = |o: &&Loft| {
+            o.floor.height.same(l.floor.height.z, b.eps) && o.floor.region().overlaps(&l.floor.region())
+        };
+        if let Some(o) = b.lofts[..i].iter().find(over) {
+            let message = format!("{} と同じ高さで重なっています", o.floor.id);
+            error_on(b, docs, format!("surfaces.{}", l.floor.id), message);
         }
     }
     // レベルどうしの距離が範囲に入る相手があっても、実際に重なる床の間の階高が範囲に入るとは限らない。

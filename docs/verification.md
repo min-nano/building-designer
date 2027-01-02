@@ -2,7 +2,7 @@
 
 ## 計算
 
-[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs)、[crates/api/tests/balance.rs](../crates/api/tests/balance.rs)、[crates/api/tests/joints.rs](../crates/api/tests/joints.rs)、[crates/api/tests/outdoor.rs](../crates/api/tests/outdoor.rs)、[crates/api/tests/columns.rs](../crates/api/tests/columns.rs)、[crates/api/tests/slanted.rs](../crates/api/tests/slanted.rs) の期待値にしています。
+[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs)、[crates/api/tests/balance.rs](../crates/api/tests/balance.rs)、[crates/api/tests/joints.rs](../crates/api/tests/joints.rs)、[crates/api/tests/outdoor.rs](../crates/api/tests/outdoor.rs)、[crates/api/tests/columns.rs](../crates/api/tests/columns.rs)、[crates/api/tests/slanted.rs](../crates/api/tests/slanted.rs)、[crates/api/tests/lofts.rs](../crates/api/tests/lofts.rs) の期待値にしています。
 
 外壁、屋根、間仕切壁の面積は、寸法から手で起こした式で求め、Rust の分け方は使いません。
 
@@ -20,6 +20,17 @@
 | 同じ所の1階をなくし、2階の外のバルコニーにする | 580.112 | 248.013 |
 | 見本の屋根の片面に、固定荷重 0.15 kN/m² を重ねる | 834.472 | 469.266 |
 | 見本の屋根の片面に、積載 0.60 kN/m² をかける | 885.664 | 525.486 |
+
+物置などに使う小屋裏(固定荷重 0.61、積載 0.60 kN/m²、内法高さの平均 0.6 m)を書いた建物です。[crates/api/tests/lofts.rs](../crates/api/tests/lofts.rs) と [crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs) で比べます。東の側端部分は、Y方向の壁を確かめる側です。
+
+| 建物 | 1階 地震力 cm | 2階 地震力 cm | 1階 東の側端部分 cm | 2階 東の側端部分 cm |
+|---|---|---|---|---|
+| 見本の2階の東に 1.82 m × 1.82 m の小屋裏 | 858.305 | 495.523 | 228.881 | 132.140 |
+| 同じ建物で、長方形と仮定する集計 | 553.644 | 298.116 | 147.638 | 79.498 |
+| 見本の2階に、床面積のちょうど 1/8 の小屋裏(小屋裏面積は 0 で、重さだけが増える) | 837.856 | 473.004 | | |
+| 上の2つの小屋裏を合わせ、小さい方の高さの平均を 0.9 m とする。長方形と仮定 | | 322.959 | | |
+| 見本の2階の東半分を吹抜けと書き、その上に 1.82 m × 1.82 m の小屋裏。長方形と仮定 | 397.488 | 326.508 | | |
+| 下屋の建物で、下屋の小屋裏の東の端 0.91 m を使う(東の側端部分は平屋とみなす) | 643.025 | 253.867 | 107.896 | |
 
 次の建物は、間仕切壁がなく、屋根を小屋梁面の高さの陸屋根とします。
 

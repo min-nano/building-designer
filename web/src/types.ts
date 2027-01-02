@@ -92,6 +92,8 @@ export interface ColumnJoint {
 export interface Joints { columns: [ColumnJoint[], ColumnJoint[]]; undecided: Stop[]; /** 計算できない建物なら、その理由 */ unsupported: string | null; unresolved: { columns: string[]; at: [string, string] }[]; sources: Source[]; assumptions: string[]; ok: boolean }
 export interface WallQuantity {
   balances: Balance[]; balance_steps: Step[];
+  /** 小屋裏のある階ごと。storey は 1 から、plan は水平投影面積 */
+  lofts: { storey: number; plan: number }[];
   steps: Step[]; surface_loads: SurfaceLoad[]; walls: WallRow[][]; segments: Segment[][]; specs: WallSpec[]; lines: WallLine[][]; judgements: Judgement[];
   /** 柱の小径の求め方が入力に書かれていなければ null */
   columns: Columns | null;
@@ -102,9 +104,9 @@ export type FoundationType = 'べた基礎' | '布基礎';
 export interface FoundationCheck {
   type: FoundationType; items: { part: string; name: string; spec: string; required: string; source: Source; ok: boolean }[]; assumptions: string[]; ok: boolean;
 }
-/** 外壁、屋根、屋外床、内壁、間仕切壁の面。厚みのある面の corners は仕上げ面の位置。triangles は corners の番号の組で、表から見て左回り */
+/** 外壁、屋根、屋外床、内壁、間仕切壁、小屋裏の面。厚みのある面の corners は仕上げ面の位置。triangles は corners の番号の組で、表から見て左回り */
 export interface Panel {
-  item: string; file: string; line: number; path: string[]; id: string; role: '外壁' | '屋根' | '屋外床' | '内壁' | '間仕切壁';
+  item: string; file: string; line: number; path: string[]; id: string; role: '外壁' | '屋根' | '屋外床' | '内壁' | '間仕切壁' | '小屋裏';
   corners: Vec3[]; triangles: [number, number, number][]; area: number; /** 表と裏の区別があるか */ has_sides: boolean;
 }
 /** 外皮から決めた屋内と屋外 */
@@ -125,6 +127,7 @@ export interface Building {
   sections: Section[];
   /** 床と小屋梁面、屋外床 */
   floors: { id: string; role: string; loads: SurfaceLoads }[];
+  lofts: { id: string; role: string; loads: SurfaceLoads }[];
   /** 外壁、屋根、内壁、間仕切壁 */
   surfaces: { id: string; role: string; loads: SurfaceLoads }[];
   /** 計算書の用紙と縮尺の分母(null は自動) */

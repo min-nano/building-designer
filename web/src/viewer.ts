@@ -12,10 +12,11 @@ export const LAYERS = [
   { name: '屋外床', color: '#8fae7a' },
   { name: '内壁', color: '#6fb0b8' },
   { name: '間仕切壁', color: '#9c8fc0' },
+  { name: '小屋裏', color: '#c9a227' },
 ] as const;
 const LAYER_OF = { column: 0, beam: 1, diagonal: 3, panel: 2, brace: 3, device: 3, slab: 2 } as const;
 const GRID = 4;
-export const PANEL = { 外壁: 5, 屋根: 6, 屋外床: 7, 内壁: 8, 間仕切壁: 9 } as const;
+export const PANEL = { 外壁: 5, 屋根: 6, 屋外床: 7, 内壁: 8, 間仕切壁: 9, 小屋裏: 10 } as const;
 /** 表と裏のある面の、裏の色 */
 export const BACK = '#c4547a';
 const N = 18; // 部材1つの数値の数: 中心3、半分の寸法3、材軸3、せいの向き3、種類1、円の断面なら1、両端の切り口の傾き4
@@ -43,7 +44,7 @@ void main(){float l=.62+.3*max(dot(normalize(vn),normalize(vec3(.45,-.7,.9))),0.
  float line=(1.-smoothstep(.5*w,1.5*w,e))*clamp(t/w/3.,0.,1.)*.55;
  vec3 col=mix(vc,vec3(.85,.2,.1),vs*.8)*l;o=vec4(mix(col,vec3(.08),line),1);}`;
 
-// 外壁、屋根、屋外床、内壁、間仕切壁の面。中の部材が見えるように透かして塗り、輪郭は透かさずに描く
+// 外壁、屋根、屋外床、内壁、間仕切壁、小屋裏の面。中の部材が見えるように透かして塗り、輪郭は透かさずに描く
 const PANEL_VERTEX = `#version 300 es
 layout(location=0)in vec3 p;uniform mat4 V;void main(){gl_Position=V*vec4(p,1);}`;
 const PANEL_FRAGMENT = `#version 300 es
