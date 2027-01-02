@@ -145,6 +145,11 @@ HALF = dict(floor=(S, W), roof=(0, 3.64 * sqrt(1.82**2 + 0.5**2)), ceiling=(0, W
 TERRACE = (W * (1.10 + 0.60), 0)
 print("同じ平面の下屋を、固定荷重 1.10、積載 0.60 の屋上にする", actual(**HALF, wall=(E * 2.8, 10.92 * 2.7), extra=TERRACE))
 print("同じ所の1階をなくし、2階の外のバルコニーにする", actual(**{**HALF, "floor": (W, W)}, wall=(10.92 * 2.8, 10.92 * 2.7), extra=TERRACE))
+# 2階の東の半分が、屋根の下で柱に囲まれた屋外床。陸屋根が全体を覆い、天井は西だけ。床の固定荷重 1.10、積載 0.60
+INNER_BALCONY = actual(
+    floor=(S, S), wall=(E * 2.8, 10.92 * 2.7), roof=(0, S), ceiling=(0, W), floor2=W * (FLOOR + LIVE), extra=TERRACE)
+print("2階の東の半分をインナーバルコニーにする", INNER_BALCONY, "側端部分", INNER_BALCONY["2階 cm"] / 4)
+print("同じ建物、長方形と仮定", rectangle(S, S))
 SIDE = 4.55 * 2.275 * STEEP  # 見本の屋根の片面
 print("見本の屋根の片面に、固定荷重 0.15 を重ねる", actual(**SAMPLE, extra=(0, SIDE * 0.15)))
 print("見本の屋根の片面に、積載 0.60 をかける", actual(**SAMPLE, extra=(0, SIDE * 0.60)))
@@ -169,6 +174,12 @@ print("見本 2階 X方向", balance((R2, R2), (2 * PLY, 2 * PLY)))
 print("見本 2階 Y方向", balance((R2, R2), (2 * PLY, 2 * PLY)))
 print("右のたすき掛けの両面に面材を重ねる。上限 7", balance((R1, R1), (4 * PLY, PLY + 91 * 7)))
 print("同じ所で、上限をかけない和 9", balance((R1, R1), (4 * PLY, PLY + 91 * 9.0)))
+# 東の外の 0.91 m × 1.82 m のポーチを1階の床面積に入れる。端から 1/4 は 4.55 m の 1/4
+P = 0.91 * 1.82
+west, east = 4.55 / 4 * 3.64, (4.55 / 4 - 0.91) * 3.64 + P
+side = v["1階 cm"] / (S + P)
+print("見本にポーチの床。1階の床面積", S + P, "Y方向", balance((side * west, side * east), (4 * PLY, PLY + CROSS + PLY)))
+print("同じ建物、長方形と仮定。床面積に入れないとき", rectangle(S, S)["1階 cm"], "入れるとき", rectangle(S + P, S)["1階 cm"])
 # 下屋の建物から2階の床と壁を除き、2階の屋根、妻壁、天井を1階に載せた平屋。Σw と Afi は階全体の値
 v = actual(**{**LEAN_TO, "ceiling": (W, W)})
 roofs, gables = sum(LEAN_TO["roof"]), sum(LEAN_TO["gable"])
@@ -176,6 +187,8 @@ flat = roofs * (ROOF + SOLAR) + shell(gables) + S * CEILING + shell(E * 2.8) / 2
 one = CO * flat / 0.0196 / S * Q
 print("下屋の建物を平屋とみなす。重さ kN", flat, "1 m² あたり", one / Q)
 print("下屋の建物 1階 Y方向", balance((v["1階 cm"] / S * Q, one), (4 * PLY, PLY + CROSS)))
+flat = S * (ROOF + SOLAR) + W * CEILING + shell(E * 2.8) / 2
+print("2階の東の半分がインナーバルコニーで、1階の東に 1.82 m のポーチ。平屋とみなす重さ kN", flat, "1 m² あたり", CO * flat / 0.0196 / (S + W))
 w1 = rectangle(S, W)["1階 cm"] / S
 wall1 = 45 * 2.8 / 99
 wall1 = sum(ceil(p * 100 - 1e-9) / 100 for p in (OUTER * wall1 * 0.91, INSULATION * wall1 * 0.91, WINDOW * wall1 * 0.09)) + INNER
@@ -309,6 +322,10 @@ show("見本の1階の階高を 3.4 m にする", {
     "X5Y5 Y": tension(1.0, (4.0 * ALPHA, 0.8, 3.4), UPPER_CORNER),
     "X2Y1 X": tension(1.6, (2.5, 0.5, 3.4), UPPER),
 })
+show("見本の東の外に、面材の壁を2枚付けたポーチ", {
+    "隅(出隅)": tension(0.4, (2.5, 0.8, 2.8)),
+    "梁が両側へ続く柱": tension(0.6, (2.5, 0.5, 2.8)),
+})
 show("見本の X3〜X5 を平屋にする。2階の東の壁は X3 に移る", {
     "X5Y1(下屋の出隅)": tension(0.4, (2.5, 0.8, 2.8)),
     "X5Y5 Y(下屋の出隅)": tension(0.4, (4.0, 0.8, 2.8)),
@@ -370,3 +387,44 @@ LW3 = {(n, i + 1): row["Lw"] for n, rows in BY_STOREYS.items() for i, row in enu
 for i, (west, east) in {1: (4 * PLY, 2 * (PLY + CROSS)), 2: (4 * PLY, 2 * PLY), 3: (4 * PLY, 2 * PLY)}.items():
     side = AREAS[i - 1] / 4
     print(f"{i}階 Y方向", balance((LW3[3, i] * side, LW3[i, i] * side), (west, east)))
+
+print("以下は斜めの壁の見本(examples/sample-slanted)。7.28 m × 5.46 m の南東の角を、X 1.82 m、Y 0.91 m の三角形で落とした総2階の陸屋根")
+CUT_X, CUT_Y = 1.82, 0.91
+CUT = CUT_X * CUT_Y / 2
+SLANT = sqrt(CUT_X**2 + CUT_Y**2)  # 斜めの外壁の長さ。その西の半分が耐力壁
+IN_X, IN_Y = CUT_X / SLANT, CUT_Y / SLANT  # 斜めの壁と X軸、Y軸のなす角の余弦
+AREA_S = 7.28 * 5.46 - CUT
+AROUND = 5.46 + SLANT + (5.46 - CUT_Y) + 7.28 + 5.46
+s1, s2 = stacked(
+    [AREA_S * (FLOOR + LIVE), AREA_S * (0.50 + CEILING)],
+    [shell(AROUND * 2.8), shell(AROUND * 2.7)], 0.03 * 6.2, [AREA_S, AREA_S],
+)
+show("床面積と外壁の面積", {"床 m²": AREA_S, "1階の外壁 m²": AROUND * 2.8, "2階の外壁 m²": AROUND * 2.7})
+show("1階", s1)
+show("2階", s2)
+SIDES_S = [7.28 * 1.365 - CUT, 7.28 * 1.365, 5.46 * 1.82, 5.46 * 1.82 - CUT]  # Y1側、Y4側、X1側、X5側
+HALF = SLANT * 100 / 2
+for i, (row, m, east) in enumerate(((s1, 4.5, 455), (s2, 2.5, 273))):
+    x = (364 * 2.5 + m * HALF * IN_X**2, 364 * 2.5)
+    y = (364 * 2.5, east * 2.5 + m * HALF * IN_Y**2)
+    show(f"{i + 1}階の存在壁量 cm", {"X": sum(x), "Y": sum(y)})
+    need = [row["Lw"] * a for a in SIDES_S]
+    print(f"{i + 1}階 必要壁量", [round(v, 6) for v in need])
+    print(f"{i + 1}階 壁量充足率", [round(v / r, 6) for v, r in zip((*x, *y), need)])
+    # X3・Y3 と X4・Y4 を結ぶ壁(X 1.82 m、Y 2.73 m)を足す。上の側端部分は Y 4.095 m からで、壁の半分が入る。X5側には入らない
+    if i == 0:
+        share = 1.82**2 / (1.82**2 + 2.73**2)
+        more = 2.5 * 100 * sqrt(1.82**2 + 2.73**2)
+        show("1階に、側端部分の境をまたぐ斜めの壁を足す", {
+            "X": sum(x) + more * share, "Y": sum(y) + more * (1 - share), "Y4側": x[1] + more * share / 2, "X5側": y[1],
+        })
+# N値。向きの違う壁は、なす角の余弦を掛けて向こう側の倍率とする。角の柱には筋かいの上端、中間の柱には下端が付く
+up_x, up_s = (abs(2.5 - 2.5 * IN_X), 0.8, 2.7), (abs(2.5 * IN_X - 2.5), 0.8, 2.7)
+show("斜めの壁の2階", {
+    "角 X": tension(0.4, up_x), "角 斜め": tension(0.4, up_s), "中間 斜め": tension(0.6, UPPER),
+})
+show("斜めの壁の1階", {
+    "角 X": tension(1.0, (abs(2.5 - 4.5 * IN_X) + 0.5 * IN_X, 0.8, 2.7), up_x),
+    "角 斜め": tension(1.0, (abs(2.5 * IN_X - 4.5) + 0.5, 0.8, 2.7), up_s),
+    "中間 斜め": tension(1.6, (4.5 - 0.5, 0.5, 2.7), UPPER),
+})

@@ -5,7 +5,7 @@
 
 use crate::envelope::{Face, FaceRole, normal};
 use crate::finish::finished;
-use crate::{Area, Building, Half, Point, Region, area};
+use crate::{Area, Building, Point, Region};
 use serde::Serialize;
 
 /// 面の形から求めた値と、それを決めた面
@@ -90,36 +90,47 @@ fn eaves(b: &Building, index: usize, f: &Face) -> Option<f64> {
         return None;
     }
     let walls = Area::of([&indoor], |[here]| here).boundary();
-    let posts = storeys.iter().flat_map(|&i| b.columns_on_plan(i)).map(|(p, _)| [p, p]);
-    let supports: Vec<[Point; 2]> = walls.into_iter().chain(posts).collect();
-    let nearest = |p: &Point| supports.iter().map(|s| distance(*p, *s)).fold(f64::INFINITY, f64::min);
+    let posts: Vec<Point> = storeys.iter().flat_map(|&i| b.columns_on_plan(i)).map(|(p, _)| p).collect();
     let out = plan.iter().filter(|p| !indoor.contains_point(p.x.0, p.y.0));
-    Some(out.map(nearest).fold(0.0, f64::max))
+    Some(out.map(|p| reach(*p, &walls, &posts, b.gap())).fold(0.0, f64::max))
 }
 
-/// 平面に映した屋根が、範囲に重なるか
+/// 点から、いちばん近い外壁の線か柱の芯までの距離。距離は、その点にいちばん近い外壁の線の向きで測る。
+/// 斜めの外壁の前の点を、隣の外壁の向きで測ると、外壁に直角な距離より短くなるため。
+/// 角で2つの線が同じ近さなら、大きい方にする。`near` は計算機の端数とみなす差
+fn reach(p: Point, walls: &[[Point; 2]], posts: &[Point], near: f64) -> f64 {
+    let straight = |wall: &[Point; 2]| {
+        let [along, off] = apart(p, *wall, *wall);
+        along.hypot(off)
+    };
+    let nearest = walls.iter().map(straight).fold(f64::INFINITY, f64::min);
+    let here = walls.iter().filter(|w| straight(w) <= nearest + near).map(|w| {
+        let supports = posts.iter().map(|q| [*q; 2]).chain([*w]);
+        supports.map(|s| distance(p, s, *w)).fold(f64::INFINITY, f64::min)
+    });
+    here.fold(0.0, f64::max)
+}
+
+/// 平面に映した屋根が、範囲に重なるか。どちらの辺も斜めでもよい
 fn covers(plan: &[Point], indoor: &Region, sliver: f64) -> bool {
-    Area::of([indoor], |[here]| here).rectangles().iter().any(|r| {
-        let side = |by_x, at, upper| Half { by_x, at, upper };
-        let sides = [
-            side(true, r.low.x, true),
-            side(true, r.high.x, false),
-            side(false, r.low.y, true),
-            side(false, r.high.y, false),
-        ];
-        area(&sides.iter().fold(plan.to_vec(), |p, s| s.clip(&p))).0 > sliver
-    })
+    let plan = [plan].into_iter().collect();
+    Area::of([&plan, indoor], |[roof, here]| roof && here).area().0 > sliver
 }
 
-/// 点から線分までの、線分に直角な向きと平行な向きの距離の大きい方。長さのない線分では、X方向とY方向
-fn distance(p: Point, [a, b]: [Point; 2]) -> f64 {
-    let (dx, dy) = (b.x.0 - a.x.0, b.y.0 - a.y.0);
-    let length = dx.hypot(dy);
-    let [ux, uy] = if length > 0.0 { [dx / length, dy / length] } else { [1.0, 0.0] };
+/// 点から線分までの、`wall` に直角な向きと平行な向きの距離の大きい方。`s` は `wall` そのものか、長さのない線分(柱)
+fn distance(p: Point, s: [Point; 2], wall: [Point; 2]) -> f64 {
+    let [along, off] = apart(p, s, wall);
+    along.max(off)
+}
+
+/// 点から線分までの、`wall` に平行な向きと直角な向きの距離
+fn apart(p: Point, [a, b]: [Point; 2], [from, to]: [Point; 2]) -> [f64; 2] {
+    let (dx, dy) = (to.x.0 - from.x.0, to.y.0 - from.y.0);
+    let [ux, uy] = [dx, dy].map(|v| v / dx.hypot(dy));
     let (px, py) = (p.x.0 - a.x.0, p.y.0 - a.y.0);
     let along = px * ux + py * uy;
-    let past = (-along).max(along - length).max(0.0);
-    past.max((py * ux - px * uy).abs())
+    let length = (b.x.0 - a.x.0).hypot(b.y.0 - a.y.0);
+    [(-along).max(along - length).max(0.0), (py * ux - px * uy).abs()]
 }
 
 #[cfg(test)]
@@ -131,14 +142,51 @@ mod tests {
         let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} と {b}");
         let p = Point::new;
         let wall = [p(0., 0.), p(3000., 0.)];
-        near(distance(p(-455., -300.), wall), 455.);
-        near(distance(p(3100., -300.), wall), 300.);
-        near(distance(p(1000., -300.), [wall[1], wall[0]]), 300.);
+        let from = |q: Point, wall: [Point; 2]| distance(q, wall, wall);
+        near(from(p(-455., -300.), wall), 455.);
+        near(from(p(3100., -300.), wall), 300.);
+        near(from(p(1000., -300.), [wall[1], wall[0]]), 300.);
         // 45 度の壁から直角に 500
         let d = 500. / std::f64::consts::SQRT_2;
-        near(distance(p(1000. + d, 1000. - d), [p(0., 0.), p(3000., 3000.)]), 500.);
-        // 柱
-        near(distance(p(400., -900.), [p(0., 0.); 2]), 900.);
+        let slanted = [p(0., 0.), p(3000., 3000.)];
+        near(from(p(1000. + d, 1000. - d), slanted), 500.);
+        // 柱。近い外壁の向きで測る
+        near(distance(p(400., -900.), [p(0., 0.); 2], wall), 900.);
+        near(distance(p(d, -d), [p(0., 0.); 2], slanted), 500.);
+    }
+
+    #[test]
+    fn a_slanted_wall_is_measured_squarely() {
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} と {b}");
+        let p = Point::new;
+        // 南の外壁から 45 度に折れて、東の外壁へ続く
+        let walls =
+            [[p(0., 0.), p(3000., 0.)], [p(3000., 0.), p(5000., 2000.)], [p(5000., 2000.), p(5000., 6000.)]];
+        let posts = [p(3000., 0.), p(5000., 2000.), p(4000., 1000.)];
+        let d = 500. / std::f64::consts::SQRT_2;
+        // 折れた所、少し入った所、途中の柱の前と、そこから少しずれた所
+        for along in [0., 100., 1000., 1100.] {
+            near(reach(p(3000. + along + d, along - d), &walls, &posts, 1e-6), 500.);
+        }
+        // どの外壁からも 500 出した軒の角
+        let t = 500. * std::f64::consts::FRAC_PI_8.tan();
+        for q in [p(3000. + t, -500.), p(5500., 2000. - t), p(-500., -500.)] {
+            near(reach(q, &walls, &posts, 1e-6), 500.);
+        }
+        // 外壁から離れて立つ柱
+        let free = [p(3000. + 4. * d, -4. * d)];
+        near(reach(p(3000. + 5. * d, -5. * d), &walls, &free, 1e-6), 500.);
+    }
+
+    #[test]
+    fn a_roof_over_a_cut_corner_does_not_cover_the_rooms() {
+        let p = Point::new;
+        let rooms = [p(0., 0.), p(3000., 0.), p(5000., 2000.), p(5000., 6000.), p(0., 6000.)];
+        let indoor: Region = [&rooms[..]].into_iter().collect();
+        // 斜めに落とした角にだけかかる屋根と、それを屋内へ 100 ずらしたもの
+        let cut = [p(3000., 0.), p(5000., 0.), p(5000., 2000.)];
+        assert!(!covers(&cut, &indoor, 1e-6));
+        assert!(covers(&cut.map(|q| p(q.x.0 - 100., q.y.0)), &indoor, 1e-6));
     }
 
     #[test]

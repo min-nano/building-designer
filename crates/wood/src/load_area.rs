@@ -2,9 +2,9 @@
 //!
 //! 隣り合う柱を結ぶ線の垂直二等分線で範囲を区切ることと同じになる。横架材の架け方は考えない。
 
-use crate::joints::around;
+use crate::joints::{around, probes};
 use bd_model::units::SquareMeter;
-use bd_model::{Area, Building, Point, Rectangle, Region};
+use bd_model::{Area, Building, Point, Region, Trapezoid};
 use serde::Serialize;
 
 /// 柱1本が負担する範囲
@@ -24,8 +24,8 @@ pub struct LoadCell {
 /// 1つの階の割り振り
 #[derive(Debug, Clone, Serialize)]
 pub struct LoadAreas {
-    /// 割り振る範囲を覆う、重ならない長方形
-    pub parts: Vec<Rectangle>,
+    /// 割り振る範囲を覆う、重ならない長方形・台形・三角形
+    pub parts: Vec<Trapezoid>,
     /// 範囲の縁
     pub boundary: Vec<[Point; 2]>,
     /// 柱どうしの境
@@ -36,11 +36,13 @@ pub struct LoadAreas {
 }
 
 impl LoadAreas {
-    /// 階の屋内(1階では、2階が張り出した所も)を、`columns` の位置に割り振る。
+    /// 階の屋内(床面積に入れる屋外床と、1階では2階が張り出した所も)を、`columns` の位置に割り振る。
     /// 範囲の外にある柱には割り振らず、結果にも入れない
     pub(crate) fn of(b: &Building, storey: usize, columns: impl Iterator<Item = Point>) -> Self {
-        let above: Vec<Region> = (storey..2).map(|i| b.indoor(i)).collect();
+        let above: Vec<Region> = (storey..2).map(|i| b.with_outdoor(i)).collect();
         let empty = Region::default();
+        // 屋外床に面する外壁の下の柱も、外周の柱とする
+        let inside: Vec<Region> = (storey..2).map(|i| b.indoor(i)).collect();
         let [here, upper] = [above.first(), above.get(1)].map(|r| r.unwrap_or(&empty));
         let area = Area::of([here, upper], |[a, b]| a || b);
         // 境の角は、垂直二等分線の交点として求めるので、外皮の交点と同じだけ端数が増える
@@ -52,7 +54,7 @@ impl LoadAreas {
                 positions.push(p);
             }
         }
-        let (parts, mut lines, mut cells) = (area.rectangles(), Vec::new(), Vec::new());
+        let (parts, mut lines, mut cells) = (area.pieces(), Vec::new(), Vec::new());
         for (i, &p) in positions.iter().enumerate() {
             let mut outlines = Vec::new();
             let (mut whole, mut moment) = (0.0, [0.0; 2]);
@@ -79,8 +81,11 @@ impl LoadAreas {
                 outlines.push(cell);
             }
             // 1階では、上に2階がない所との境にも2階の外壁が載る
-            let is_out = around(here, p).iter().zip(around(upper, p)).any(|(a, b)| !a && !b);
-            let is_outer = is_out || is_edge(here, p) || is_edge(upper, p);
+            let is_open =
+                |q: &Point| !here.contains_point(q.x.0, q.y.0) && !upper.contains_point(q.x.0, q.y.0);
+            let is_out = probes(&[here, upper], p).iter().any(is_open);
+            let is_outer =
+                is_out || is_edge(here, p) || inside.iter().any(|r| is_edge(r, p)) || is_edge(upper, p);
             cells.push(LoadCell {
                 position: p,
                 outlines,

@@ -1,9 +1,11 @@
 //! 壁の配置の検討(四分割法)。階と方向ごとに、両端 1/4 の側端部分の壁量充足率と壁率比を求める。
 
 use crate::seismic::as_lower;
-use crate::{FloorArea, MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label};
+use crate::{
+    FloorArea, MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label, wall_lines,
+};
 use bd_model::units::{Mm, SquareMeter, WallCm};
-use bd_model::{Area, Building, Direction, GridLine, Half, Point, Rectangle, Region, Source};
+use bd_model::{Area, Building, Direction, GridLine, Half, Point, Region, Source, Trapezoid};
 use serde::Serialize;
 
 /// 側端部分の取り方と、壁率比の判定の根拠。令和7年告示第976号までを反映した法令集の条文で、第四に改正がないことを確かめた
@@ -29,22 +31,22 @@ pub struct BalanceSide {
     /// 計算機の端数とみなす差 mm。[`Building::gap`]
     #[serde(skip)]
     gap: f64,
-    /// 床のある範囲を分けた長方形。平面図で上から、左から。掛ける床面積に吹抜けを含めるときは、吹抜けの範囲も入る
-    pub parts: Vec<Rectangle>,
+    /// 床のある範囲を分けた長方形・台形・三角形。平面図で上から、左から。掛ける床面積に吹抜けを含めるときは、吹抜けの範囲も入る
+    pub parts: Vec<Trapezoid>,
     pub area: SquareMeter,
     /// 建物より低いので、何階建ての必要壁量を使うか。建物全体と同じ階数なら None
     pub as_storeys: Option<usize>,
     /// 単位面積あたりの必要壁量 cm/m²
     pub per_area: f64,
     pub required: WallCm,
-    /// 範囲にある耐力壁の、通りの名前と壁量。位置の小さい順
-    pub lines: Vec<(String, WallCm)>,
+    /// 範囲にある耐力壁の、通りごとの集計。位置の小さい順。斜めの壁は、範囲に入る長さの分
+    pub lines: Vec<WallLine>,
 }
 
 impl BalanceSide {
-    /// 線の位置(壁に直交する向き)が、この側端部分にあるか
-    pub fn holds(&self, position: Mm) -> bool {
-        holds(&self.half, position, self.gap)
+    /// 線分の一部でも、この側端部分にあるか
+    pub fn holds(&self, ends: [Point; 2]) -> bool {
+        part_in(&self.half, ends, self.gap).is_some()
     }
 }
 
@@ -81,18 +83,19 @@ pub struct Balance {
     pub ok: bool,
 }
 
-/// 側端部分の範囲。両端は、階の床の高さでの屋内の範囲の端
+/// 側端部分の範囲。両端は、階の床の高さでの屋内と、床面積に入れる屋外床の範囲の端
 fn halves(b: &Building, storey: usize, direction: Direction) -> [Half; 2] {
     let by_x = direction == Direction::Y;
-    let corners = b.enclosure.iter().flat_map(|e| &e.storeys[storey].indoor).flatten();
-    let (low, high) = corners
+    let range = b.with_outdoor(storey);
+    let (low, high) = range
+        .corners()
         .map(|p| if by_x { p.x.0 } else { p.y.0 })
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
     let quarter = (high - low) / 4.0;
     [Half { by_x, at: Mm(low + quarter), upper: false }, Half { by_x, at: Mm(high - quarter), upper: true }]
 }
 
-/// 側端部分の呼び方。`ends` は屋内の範囲の両端。その端に一番近い通りの名前を借りる。両側で同じ通りになるときだけ、通りからのずれも書いて見分ける
+/// 側端部分の呼び方。`ends` は屋内と、床面積に入れる屋外床の範囲の両端。その端に一番近い通りの名前を借りる。両側で同じ通りになるときだけ、通りからのずれも書いて見分ける
 fn side_names(grid: &[GridLine], ends: [f64; 2], eps: f64) -> [String; 2] {
     let away = |v: f64| move |g: &&GridLine| (g.position.0 - v).abs();
     let nearest = ends.map(|v| {
@@ -111,9 +114,34 @@ fn cover(half: &Half, far: f64) -> Vec<Point> {
     half.clip(&square)
 }
 
-/// 線の位置(壁に直交する向き)が、側端部分にあるか。1/4 の線の上も入れる
-fn holds(half: &Half, position: Mm, eps: f64) -> bool {
-    half.depth(Point { x: position, y: position }) >= -eps
+/// 線分のうち、側端部分に入る所。始点を 0、終点を 1 とする範囲。1/4 の線の上の線分も入れる
+fn part_in(half: &Half, ends: [Point; 2], gap: f64) -> Option<[f64; 2]> {
+    let [a, b] = ends.map(|p| half.depth(p));
+    match (a >= -gap, b >= -gap) {
+        (true, true) => Some([0.0, 1.0]),
+        (false, false) => None,
+        // 端だけが線に触れる壁は入れない
+        (true, false) => (a > gap).then(|| [0.0, a / (a - b)]),
+        (false, true) => (b > gap).then(|| [a / (a - b), 1.0]),
+    }
+}
+
+/// 区間のうち、側端部分に入る分。斜めの壁は 1/4 の線で切る
+fn clipped(s: &Segment, half: &Half, gap: f64) -> Option<Segment> {
+    let [from, to] = part_in(half, s.points, gap)?;
+    if [from, to] == [0.0, 1.0] {
+        return Some(s.clone());
+    }
+    let [a, b] = s.points;
+    let at = |t: f64| Point::new(a.x.0 + (b.x.0 - a.x.0) * t, a.y.0 + (b.y.0 - a.y.0) * t);
+    let length = s.span[1] - s.span[0];
+    Some(Segment {
+        points: [if from > 0.0 { at(from) } else { a }, if to < 1.0 { at(to) } else { b }],
+        span: [s.span[0] + length * from, s.span[0] + length * to],
+        quantity: WallCm(s.quantity.0 * (to - from)),
+        counted: s.counted.map(|q| WallCm(q.0 * (to - from))),
+        ..s.clone()
+    })
 }
 
 /// 告示の判定。側端部分ごとの必要壁量と存在壁量の組は、同じ順
@@ -155,18 +183,28 @@ fn uncapped(s: &Segment) -> f64 {
     if s.sum > MAX_MULTIPLIER + TOLERANCE { s.sum } else { s.multiplier }
 }
 
+/// 側端部分にある、その方向の壁量に数える区間
+fn counted<'a>(
+    segments: &'a [Segment],
+    direction: Direction,
+    half: &'a Half,
+    gap: f64,
+) -> impl Iterator<Item = Segment> + 'a {
+    let here = segments.iter().filter(move |s| s.bearing.share(direction) > 0.0);
+    here.filter_map(move |s| clipped(s, half, gap))
+}
+
 /// 階と方向ごとの検討と、建物より階数の少ない側端部分の必要壁量の段。`whole` は建物全体の必要壁量の段
 pub(crate) fn balances(
     b: &Building,
     whole: &[Step],
     segments: &[Vec<Segment>],
-    lines: &[Vec<WallLine>],
     areas: &[FloorArea],
 ) -> (Vec<Balance>, Vec<Step>) {
     let mut out = Vec::new();
     let count = b.storeys.len();
-    for storey in 0..count {
-        let corners: Vec<[Point; 4]> = areas[storey].parts.iter().map(Rectangle::corners).collect();
+    for (storey, segments) in segments.iter().enumerate() {
+        let corners: Vec<[Point; 4]> = areas[storey].parts.iter().map(Trapezoid::corners).collect();
         let floor: Region = corners.iter().map(<[Point; 4]>::as_slice).collect();
         let per_area = |s: &&Step| s.id == format!("lw-{}", storey + 1);
         let per_area = whole.iter().find(per_area).map_or(0.0, |s| s.value);
@@ -180,21 +218,18 @@ pub(crate) fn balances(
                 let (half, name) = (halves[i], names[i].clone());
                 let cover = cover(&half, b.farthest());
                 let within: Region = [cover.as_slice()].into_iter().collect();
-                let parts = Area::of([&floor, &within], |[a, b]| a && b).rectangles();
+                let parts = Area::of([&floor, &within], |[a, b]| a && b).pieces();
                 // 床がないときに、負の 0 にしない
                 let area = SquareMeter(parts.iter().fold(0.0, |sum, r| sum + r.area().0));
                 // 屋内の範囲の縁は、外皮の判定で出る端数の分だけずれる
                 let gap = b.gap();
                 // 一番上の階で決め、間の階がここにかかるかは問わない
-                let is_over = |i: &usize| {
-                    let found = b.enclosure.iter().flat_map(|e| &e.storeys[*i].indoor);
-                    found.flatten().any(|p| half.depth(*p) > gap)
-                };
+                let is_over = |i: &usize| b.with_outdoor(*i).corners().any(|p| half.depth(p) > gap);
                 let storeys = (storey + 1..count).rev().find(is_over).unwrap_or(storey) + 1;
                 let as_storeys = Some(storeys).filter(|n| *n < count);
-                let here = |l: &&WallLine| l.direction == direction && holds(&half, l.position, b.gap());
-                let lines =
-                    lines[storey].iter().filter(here).map(|l| (l.label.clone(), l.quantity)).collect();
+                let walls: Vec<Segment> = counted(segments, direction, &half, gap).collect();
+                let lines = wall_lines(b, &walls).into_iter().filter(|l| l.direction == direction);
+                let lines = lines.collect();
                 BalanceSide {
                     name,
                     half,
@@ -225,16 +260,17 @@ pub(crate) fn balances(
     }
     for x in &mut out {
         let (direction, all) = (x.direction, &segments[x.storey - 1]);
-        let here = |half: Half| {
-            all.iter().filter(move |s| s.direction == direction && holds(&half, s.position, b.gap()))
-        };
-        let halves = x.sides.each_ref().map(|s| s.half);
+        let here = x.sides.each_ref().map(|s| counted(all, direction, &s.half, b.gap()).collect::<Vec<_>>());
         let required = x.sides.each_ref().map(|s| s.required);
-        let is_over = |half: &Half| here(*half).any(|s| uncapped(s) > s.multiplier + TOLERANCE);
-        let mut checks = vec![check(required, halves.map(|h| here(h).map(|s| s.quantity).sum()), false)];
-        if halves.iter().any(is_over) {
+        let is_over = here.iter().flatten().any(|s| uncapped(s) > s.multiplier + TOLERANCE);
+        let sums = |of: fn(&Segment) -> WallCm| {
+            let of = |s: &Segment| WallCm(of(s).0 * s.bearing.share(direction));
+            here.each_ref().map(|side| side.iter().map(of).sum())
+        };
+        let mut checks = vec![check(required, sums(|s| s.quantity), false)];
+        if is_over {
             let quantity = |s: &Segment| Mm(s.span[1] - s.span[0]).wall_quantity(uncapped(s));
-            checks.push(check(required, halves.map(|h| here(h).map(quantity).sum()), true));
+            checks.push(check(required, sums(quantity), true));
         }
         x.ok = checks.iter().all(|c| c.ok);
         x.checks = checks;
@@ -253,13 +289,13 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[FloorArea
         ""
     };
     let mut v = vec![format!(
-        "壁の配置(四分割法)の側端部分は、各階の床の高さでの屋内の範囲(吹抜けを含む)の両端から 1/4 の範囲です。必要壁量は地震力に対するもので、風圧力は見込みません。上に{upper}が少しでもかかる側端部分には、{upper}建ての{below}の値を使います。{lower}偏心率を計算して確かめる方法には対応していません。"
+        "壁の配置(四分割法)の側端部分は、各階の床の高さでの屋内の範囲(吹抜けと、床面積に入れた屋外床を含む)の両端から 1/4 の範囲です。必要壁量は地震力に対するもので、風圧力は見込みません。上に{upper}が少しでもかかる側端部分には、{upper}建ての{below}の値を使います。{lower}偏心率を計算して確かめる方法には対応していません。"
     )];
     let mut on_line = Vec::new();
     for x in balances {
         for side in &x.sides {
             let is_on = |w: &&bd_model::Wall| {
-                w.direction == x.direction && (w.span().1 - side.half.at.0).abs() <= b.gap()
+                w.bearing.is_parallel(x.direction.into()) && (w.span().1 - side.half.at.0).abs() <= b.gap()
             };
             on_line.extend(b.storey_walls(x.storey - 1).filter(is_on).map(|w| w.id.clone()));
         }
@@ -268,6 +304,26 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[FloorArea
         v.push(format!(
             "壁 {} は、端から 1/4 の線の上にあるので、側端部分の存在壁量に入れています。線の上の壁の扱いは、告示と国のマニュアルに記載が見つからず、独自の解釈です。",
             on_line.join("、")
+        ));
+    }
+    let is_cut = |w: &&bd_model::Wall, x: &Balance| {
+        let cut = |s: &BalanceSide| {
+            part_in(&s.half, [w.from, w.to], b.gap()).is_some_and(|part| part != [0.0, 1.0])
+        };
+        w.bearing.axis().is_none() && x.sides.iter().any(cut)
+    };
+    let mut cut: Vec<&str> = Vec::new();
+    for x in balances {
+        for w in b.storey_walls(x.storey - 1).filter(|w| is_cut(w, x)) {
+            if !cut.contains(&w.id.as_str()) {
+                cut.push(&w.id);
+            }
+        }
+    }
+    if !cut.is_empty() {
+        v.push(format!(
+            "斜めの耐力壁 {} は、端から 1/4 の線をまたぐので、四分割法では、側端部分に入る長さの分だけを存在壁量に入れています。告示と国の資料に記載は見つからず、独自の解釈です。",
+            cut.join("、")
         ));
     }
     let empty: Vec<String> = (balances.iter())
@@ -284,7 +340,7 @@ pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[FloorArea
     v
 }
 
-/// 長方形に分けた残りがあるときの前提
+/// 床を分けた残りがあるときの前提
 fn rest_note(areas: &[crate::FloorArea]) -> Option<String> {
     let has_rest = areas.iter().any(crate::FloorArea::has_rest);
     has_rest.then(|| "側端部分の床面積には、面と面の細いすき間の分を入れていません。".into())

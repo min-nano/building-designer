@@ -211,16 +211,15 @@ fn stops_where_faces_do_not_tell_what_a_place_is() {
     }
 }
 
-/// 長方形と仮定する集計は2階の張り出しを認めるが、その下は屋外なので、耐力壁を1階に数えない
+/// 長方形と仮定する集計は2階の張り出しを認める。その下は屋外でも、柱と横架材に囲まれた耐力壁は1階に数える
 #[test]
-fn walls_under_an_overhang_are_not_counted() {
+fn walls_under_an_overhang_are_counted() {
     let mut f = without_voids(faces(&[WEST], &[WHOLE], &[WHOLE]));
-    let s = stops(&f);
-    assert_eq!(
-        s.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(),
-        ["walls.W2", "walls.W4", "walls.W7", "walls.W8"]
-    );
-    assert!(s[0].1.starts_with("1階の屋内の範囲"), "{}", s[0].1);
+    let w = ok(&f);
+    let existing: Vec<f64> = w.judgements.iter().map(|j| j.existing.0).collect();
+    let whole: Vec<f64> = ok(&sample()).judgements.iter().map(|j| j.existing.0).collect();
+    assert_eq!(existing, whole);
+    assert!(w.assumptions.iter().any(|a| a.starts_with("壁 W2、W4、W7、W8 は、屋内の範囲に接していない")));
     // 張り出しのある建物の吹抜けでは、外壁と屋根の重さが抜けることを書く
     let first = f.get_mut("floor-1.toml").unwrap();
     let keep = |l: &&str| !["W2 =", "W4 =", "W7 =", "W8 ="].iter().any(|w| l.starts_with(w));
@@ -240,7 +239,7 @@ fn the_floor_area_is_shown_as_rectangles() {
     // 長方形の X と Y の長さ m と、床のない所の面積 m²
     let shown = |a: &FloorArea| {
         assert!(!a.has_rest(), "{a:?}");
-        let sizes: Vec<[f64; 2]> = a.parts.iter().map(|r| r.size().map(|v| v.0 / 1000.0)).collect();
+        let sizes: Vec<[f64; 2]> = a.parts.iter().map(|r| r.bounds().size().map(|v| v.0 / 1000.0)).collect();
         let void = a.voids.iter().map(|r| r.area().0).sum::<f64>();
         (sizes, (void * 1e6).round() / 1e6)
     };
@@ -278,15 +277,12 @@ fn slabs_are_written_only_for_floors() {
     let guid = |l: &String| l.split('\'').nth(1).unwrap().to_string();
     let whole = slabs(&sample());
     assert_eq!(whole.len(), 2);
-    let mut lean_to = rectangle(faces(&[WHOLE], &[WHOLE], &[WEST]));
-    // 下屋の上に2階の壁が残っていれば、数えずに止める
-    let outdoor = ["walls.W22", "walls.W24", "walls.W27", "walls.W28"];
-    let s = stops(&lean_to);
-    assert_eq!(s.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), outdoor);
-    assert!(s[0].1.starts_with("2階の屋内の範囲"), "{}", s[0].1);
-    let t = lean_to.get_mut("floor-2.toml").unwrap();
-    let keep = |l: &&str| !outdoor.iter().any(|w| l.starts_with(&format!("{} =", &w[6..])));
-    *t = t.lines().filter(keep).collect::<Vec<_>>().join("\n");
+    let lean_to = rectangle(faces(&[WHOLE], &[WHOLE], &[WEST]));
+    // 下屋の上に残る2階の壁も、柱と横架材に囲まれているので数える
+    let w = ok(&lean_to);
+    assert!(
+        w.assumptions.iter().any(|a| a.starts_with("壁 W22、W24、W27、W28 は、屋内の範囲に接していない"))
+    );
     let cut = slabs(&lean_to);
     // 床の番号は、切り取っても変わらない
     assert_eq!(cut.iter().map(guid).collect::<Vec<_>>(), whole.iter().map(guid).collect::<Vec<_>>());
@@ -356,7 +352,11 @@ fn a_wall_must_reach_the_roof_beams_at_its_place() {
             at_level(EAST, "低い軒")
         ),
     );
-    // 東の壁は、低い軒桁より高い所まで書いてある
+    // 東の壁は、低い軒より高い所まで書いてある。その高さに軒桁があれば数え、なければ数えない
+    assert!(ok(&f).uncounted.is_empty());
+    let t = f.get_mut("roof.toml").unwrap();
+    let is_beam = |l: &str| l.contains("role = \"軒桁\"") || l.contains("role = \"小屋梁\"");
+    *t = t.lines().filter(|l| !is_beam(l)).collect::<Vec<_>>().join("\n");
     assert_eq!(ok(&f).uncounted, ["W22", "W24", "W27", "W28"]);
 }
 

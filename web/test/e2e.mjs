@@ -434,6 +434,16 @@ try {
   assert.doesNotMatch(await page.textContent('#result'), /検討を要しない向き|\(四分割法\)、柱の小径/);
   await page.fill('#text', start);
 
+  // 平面で斜めの壁。壁量は X方向と Y方向に分けて、N値の向きは角度で示す
+  await page.fill('#text', readFileSync(`${import.meta.dirname}/../../examples/sample-slanted/project.toml`, 'utf8'));
+  await page.waitForFunction(() => /斜め26\.6°/.test(document.getElementById('result')?.textContent));
+  assert.match(await page.textContent('#result'), /X 366\.2、Y 91\.5/);
+  assert.match(await page.textContent('#result'), /X 0\.79、斜め26\.6° 1\.43/);
+  assert.equal(await page.textContent('#result h2'), '壁量は足りています');
+  await settle(page);
+  await shot(page, 'slanted');
+  await page.fill('#text', start);
+
   // 対応範囲の外では、入力の誤りとは別の案内を出す
   await page.fill('#text', start.replace(/^F2 = .*\n/m, ''));
   assert.match(await page.textContent('#result'), /対応範囲を外れています/);
@@ -747,8 +757,17 @@ try {
   // format のないまま保存すると、開き直せないことを知らせる
   await page.fill('#text', good.replace('format = 1', ''));
   await saveInput();
-  assert.match(await page.textContent('#toast'), /format = 1 がない/);
+  assert.match(await page.textContent('#toast'), /同じ物件として開き直せません.*format = 1/);
   await page.click('#undo');
+  // モジュールにも format があり、同じ物件として開き直せない ZIP でも知らせる。物件のファイルより先に選ばれる名前でも同じ
+  for (const name of ['walls.toml', 'project.toml']) {
+    await choose(['a.zip', zip({ '案A.toml': good, [name]: 'a = 1\n' })]);
+    await page.waitForFunction((name) => name in window.app.files() && window.app.analysis().files[0] === '案A.toml', name);
+    await page.click(`#tabs button:text-is("${name.replace('.toml', '')}")`);
+    await page.fill('#text', 'format = 1\n');
+    await saveInput();
+    assert.match(await page.textContent('#toast'), /同じ物件として開き直せません/);
+  }
   await choose(archive);
   await page.waitForFunction(() => Object.keys(window.app.files()).length === 7);
 

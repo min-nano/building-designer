@@ -1,16 +1,15 @@
-//! 床面積の算定範囲の図と、長方形ごとの面積の表。値は [`bd_wood::FloorArea`] のもので、ここでは計算しない。
+//! 床面積の算定範囲の図と、分けた形(長方形・台形・三角形)ごとの面積の表。値は [`bd_wood::FloorArea`] のもので、ここでは計算しない。
 
+use super::callout::{self, Callout, label};
 use super::*;
-use bd_model::Rectangle;
-use bd_wood::{FloorArea, meters};
+use bd_model::Trapezoid;
+use bd_wood::{FloorArea, part_formula};
 
-/// 算定範囲の縁と、長方形の境
+/// 算定範囲の縁と、分けた形の境
 pub(super) const EDGE: Pen = Pen(LineWidth::Thick, "#000000", Dash::Solid);
 const DIVISION: Pen = Pen(LineWidth::Fine, "#000000", Dash::Solid);
 /// 床のない所の縁と対角線。二点鎖線
 const VOID: Pen = Pen(LineWidth::ExtraFine, "#555555", Dash::DoubleChain);
-/// 長方形の符号の文字の大きさ pt。小さい長方形では下限まで縮める
-const MARK: f64 = 10.0;
 /// 図と表の間 mm
 const TABLE_GAP: f64 = 8.0;
 /// 表の1行の高さ mm
@@ -18,7 +17,24 @@ const ROW: f64 = 5.2;
 /// 表の見出し
 const HEAD: [&str; 3] = ["符号", "幅 [m] × 奥行 [m]", "面積 [m²]"];
 
-/// 長方形の符号
+/// 寸法の欄の見出し。長方形でない形があれば、式の読み方を書く
+pub(super) fn size_head<'a>(mut parts: impl Iterator<Item = &'a Trapezoid>) -> &'static str {
+    if parts.all(|r| r.rectangle().is_some()) {
+        HEAD[1]
+    } else {
+        "幅 × 奥行、三角形、台形の式 [m]"
+    }
+}
+
+/// 寸法の欄に書く式
+pub(super) fn size_text(r: &Trapezoid) -> String {
+    part_formula(r).chars().fold(String::new(), |t, c| match c {
+        '×' | '÷' | '+' => format!("{t} {c} "),
+        c => format!("{t}{c}"),
+    })
+}
+
+/// 分けた形の符号
 pub(super) fn mark(index: usize) -> String {
     let n = index as u32 + 1;
     let circled = match n {
@@ -41,15 +57,24 @@ pub fn area_plan(
     total: [String; 2],
 ) -> [String; 2] {
     let area = &areas[storey];
-    let (plane, size) = plane(b, &areas.iter().map(ends).collect::<Vec<_>>(), storey, scale);
+    let held: Vec<_> = areas.iter().map(ends).collect();
+    let first = |storey: usize| areas[..storey].iter().map(|a| a.parts.len()).sum::<usize>();
+    let figure = |i: usize| {
+        let (plane, size) = plane(b, &held, i, scale);
+        let callouts = marks(&plane, &areas[i], first(i)).1;
+        (plane, size, callouts)
+    };
+    let margins = callout::margins(&(0..areas.len()).map(figure).collect::<Vec<_>>());
+    let (plane, size) = widened(plane(b, &held, storey, scale), margins);
+    let first = first(storey);
     let mut figure = String::new();
     // String への書き込みは失敗しない
-    let first = areas[..storey].iter().map(|a| a.parts.len()).sum();
     let _ = draw(&mut figure, b, area, first, &plane, size);
     let rows = rows(area, first, subtotal);
     let total = total.each_ref().map(String::as_str);
-    let widths = widths(&rows, total);
-    let table = table(&rows, widths, total);
+    let head = [HEAD[0], size_head(area.parts.iter()), HEAD[2]];
+    let widths = widths(&rows, head, total);
+    let table = table(&rows, widths, head, total);
     beside(b, figure, size[0], table, [widths.iter().sum(), (rows.len() + 2) as f64 * ROW])
 }
 
@@ -75,8 +100,9 @@ pub(super) fn beside(
 
 /// 寸法を押さえる X と Y の位置
 fn ends(area: &FloorArea) -> [Vec<f64>; 2] {
-    let all =
-        |of: fn(&Point) -> f64| in_order(area.parts.iter().flat_map(|r| [of(&r.low), of(&r.high)]).collect());
+    let all = |of: fn(&Point) -> f64| {
+        in_order(area.parts.iter().flat_map(|r| r.corners().map(|p| of(&p))).collect())
+    };
     [all(|p| p.x.0), all(|p| p.y.0)]
 }
 
@@ -101,7 +127,29 @@ pub(super) fn plane(b: &Building, held: &[[Vec<f64>; 2]], storey: usize, scale: 
     (plane, size)
 }
 
-/// `first` は、この階の最初の長方形の番号
+/// 図の上と右と下に、引き出した符号のための幅を足す
+pub(super) fn widened(
+    (mut plane, size): (Plane, [f64; 2]),
+    [above, right, below]: [f64; 3],
+) -> (Plane, [f64; 2]) {
+    plane.corner.1 += above;
+    (plane, [size[0] + right, size[1] + above + below])
+}
+
+/// 形の中に置く符号と、引き出す符号。`first` は、この階の最初の形の番号
+fn marks(plane: &Plane, area: &FloorArea, first: usize) -> (Vec<Label>, Vec<Callout>) {
+    let (mut labels, mut rest) = (Vec::new(), Vec::new());
+    for (i, r) in area.parts.iter().enumerate() {
+        match label(plane, r, &mark(first + i)) {
+            Some(x) => labels.push(x),
+            None => rest.push((i, r, mark(first + i), Vec::new())),
+        }
+    }
+    let callouts = callout::arrange(plane, &rest, &labels);
+    (labels, callouts)
+}
+
+/// `first` は、この階の最初の形の番号
 fn draw(
     s: &mut String,
     b: &Building,
@@ -110,8 +158,7 @@ fn draw(
     plane: &Plane,
     size: [f64; 2],
 ) -> Result {
-    let labels: Vec<Label> =
-        (area.parts.iter().enumerate()).map(|(i, r)| label(plane, r, &mark(first + i), MIN_TEXT)).collect();
+    let (labels, callouts) = marks(plane, area, first);
     writeln!(s, "box(width: {:.3}mm, height: {:.3}mm, {{", size[0], size[1])?;
     let mut c = Canvas { s, fit: 1.0 };
     for r in &area.parts {
@@ -128,20 +175,25 @@ fn draw(
     for (center, size, t) in labels {
         c.cell(center, size, "center", false, &t)?;
     }
+    for x in &callouts {
+        callout::draw(&mut c, plane, x, [LEADER.1, EDGE.1])?;
+    }
     write!(c.s, "}})")
 }
 
-/// 床のない所の縁と対角線。対角線は、符号の所を空ける
+/// 床のない所の縁と対角線。長方形でなければ、角と図心を結ぶ線。線は、符号の所を空ける
 pub(super) fn voids(c: &mut Canvas, area: &FloorArea, plane: &Plane, labels: &[Label]) -> Result {
     for [p, q] in &area.void_boundary {
         c.line(plane.at(*p), plane.at(*q), VOID)?;
     }
     for r in &area.voids {
         let corners = r.corners().map(|p| plane.at(p));
-        for (p, q) in [(corners[0], corners[2]), (corners[1], corners[3])] {
-            for (p, q) in around_labels(p, q, labels) {
-                c.line(p, q, VOID)?;
-            }
+        let lines = match r.rectangle() {
+            Some(_) => vec![(corners[0], corners[2]), (corners[1], corners[3])],
+            None => corners.map(|corner| (corner, plane.at(r.center()))).to_vec(),
+        };
+        for (p, q) in lines.into_iter().flat_map(|(p, q)| around_labels(p, q, labels)) {
+            c.line(p, q, VOID)?;
         }
     }
     Ok(())
@@ -168,21 +220,11 @@ fn around_labels(p: At, q: At, labels: &[Label]) -> Vec<(At, At)> {
     left.into_iter().map(|(a, b)| (at(a), at(b))).collect()
 }
 
-/// 長方形の中央に置く符号。入らなければ下限の大きさ `least` まで縮め、それでも入らないときははみ出させる
-pub(super) fn label(plane: &Plane, r: &Rectangle, t: &str, least: f64) -> Label {
-    let [w, h] = r.size().map(|v| v.0 * plane.k);
-    let at_one = typeset::width(1.0, false, t);
-    // 1 ポイントの文字の高さは、ゆとりを入れて 0.4 mm
-    let size = MARK.min(w / (at_one + 0.1)).min(h / 0.4).max(least);
-    (plane.at(r.center()), [at_one * size + 0.8, size * 0.4], plain(size, t))
-}
-
-/// 表の行。符号、式、面積。`first` は最初の長方形の番号
+/// 表の行。符号、式、面積。`first` は最初の形の番号
 fn rows(area: &FloorArea, first: usize, subtotal: Option<[String; 2]>) -> Vec<[String; 3]> {
-    let part = |(i, r): (usize, &Rectangle)| {
-        let [x, y] = r.size().map(meters);
+    let part = |(i, r): (usize, &Trapezoid)| {
         let of = if area.is_void(i) { "(吹抜け)" } else { "" };
-        [mark(first + i), format!("{x} × {y}{of}"), format!("{:.4}", r.area().0)]
+        [mark(first + i), size_text(r) + of, format!("{:.4}", r.area().0)]
     };
     let (voids, floors): (Vec<_>, Vec<_>) =
         area.parts.iter().enumerate().partition(|(i, _)| area.is_void(*i));
@@ -196,10 +238,10 @@ fn rows(area: &FloorArea, first: usize, subtotal: Option<[String; 2]>) -> Vec<[S
 }
 
 /// 表の欄の幅 mm
-fn widths(rows: &[[String; 3]], total: [&str; 2]) -> [f64; 3] {
+fn widths(rows: &[[String; 3]], head: [&str; 3], total: [&str; 2]) -> [f64; 3] {
     let mut out: [f64; 3] = std::array::from_fn(|i| {
         let body = rows.iter().map(|r| typeset::width(TEXT, false, &r[i]));
-        body.fold(typeset::width(SMALL_TEXT, true, HEAD[i]), f64::max) + FIELD_GAP
+        body.fold(typeset::width(SMALL_TEXT, true, head[i]), f64::max) + FIELD_GAP
     });
     let [name, value] = total.map(|t| typeset::width(TEXT, true, t) + FIELD_GAP);
     out[1] = out[1].max(name - out[0]);
@@ -207,7 +249,7 @@ fn widths(rows: &[[String; 3]], total: [&str; 2]) -> [f64; 3] {
     out
 }
 
-fn table(rows: &[[String; 3]], widths: [f64; 3], total: [&str; 2]) -> String {
+fn table(rows: &[[String; 3]], widths: [f64; 3], head: [&str; 3], total: [&str; 2]) -> String {
     let [a, b, c] = widths;
     let line = format!("{}mm + rgb(\"{}\")", LEADER.0.mm(), LEADER.1);
     let mut s = format!(
@@ -215,7 +257,7 @@ fn table(rows: &[[String; 3]], widths: [f64; 3], total: [&str; 2]) -> String {
         rows.len()
     );
     // String への書き込みは失敗しない
-    let _ = writeln!(s, "table.header({}),", HEAD.map(|t| plain(SMALL_TEXT, t)).join(", "));
+    let _ = writeln!(s, "table.header({}),", head.map(|t| plain(SMALL_TEXT, t)).join(", "));
     for row in rows {
         let _ = writeln!(s, "{},", row.each_ref().map(|t| plain(TEXT, t)).join(", "));
     }
@@ -229,8 +271,12 @@ mod tests {
     use super::*;
     use bd_model::units::SquareMeter;
 
-    fn rectangle(x: f64, y: f64) -> Rectangle {
-        Rectangle { low: Point::new(0.0, 0.0), high: Point::new(x, y) }
+    fn between(low: Point, high: Point) -> Trapezoid {
+        bd_model::Rectangle { low, high }.into()
+    }
+
+    fn rectangle(x: f64, y: f64) -> Trapezoid {
+        between(Point::new(0.0, 0.0), Point::new(x, y))
     }
 
     fn sample() -> Building {
@@ -241,7 +287,7 @@ mod tests {
         bd_model::parse(&files, bd_walls::TYPES).unwrap()
     }
 
-    fn area(parts: Vec<Rectangle>, rest: f64) -> FloorArea {
+    fn area(parts: Vec<Trapezoid>, rest: f64) -> FloorArea {
         FloorArea {
             area: SquareMeter(parts.iter().map(|r| r.area().0).sum::<f64>() + rest),
             counts_voids: false,
@@ -256,7 +302,7 @@ mod tests {
     /// 寸法の文字の段の数が階で違っても、平面は紙の上の同じ位置に来る
     #[test]
     fn storeys_are_at_the_same_place_on_paper() {
-        let slit = |x: f64| Rectangle { low: Point::new(x, x), high: Point::new(x + 60.0, x + 60.0) };
+        let slit = |x: f64| between(Point::new(x, x), Point::new(x + 60.0, x + 60.0));
         let areas =
             [area(vec![rectangle(3640.0, 3640.0)], 0.0), area(vec![slit(0.0), slit(60.0), slit(120.0)], 0.0)];
         let b = sample();
@@ -275,15 +321,41 @@ mod tests {
         assert_eq!(around_labels(p, q, &[label(5.0), label(8.0)]).len(), 3);
     }
 
+    /// 床と通り芯の外の柱も図の範囲に入れ、集計の文字と重ねない
     #[test]
-    fn marks_shrink_in_small_rectangles() {
+    fn the_plan_holds_columns_outside() {
+        let mut b = sample();
+        let before = plan_range(&b, 0);
+        let mut post = b.storey_columns(0).next().unwrap().clone();
+        (post.from.at, post.to.at) = (Point::new(4550.0, -910.0), Point::new(4550.0, -910.0));
+        b.members.push(post);
+        assert_eq!(before, [(0.0, 3640.0); 2]);
+        assert_eq!(plan_range(&b, 0), [(0.0, 4550.0), (-910.0, 3640.0)]);
+    }
+
+    /// 符号は縮めない。入らない形では、平面の外へ引き出す
+    #[test]
+    fn marks_of_small_parts_are_led_out() {
         let b = sample();
-        let areas = [area(vec![rectangle(3640.0, 3640.0)], 0.0), area(vec![], 0.0)];
-        let (plane, _) = plane(&b, &areas.each_ref().map(ends), 0, 100);
-        let text = |x, y| label(&plane, &rectangle(x, y), "①", MIN_TEXT).2;
-        assert!(text(910.0, 910.0).contains("10pt"));
-        assert!(text(910.0, 280.0).contains("7"));
-        assert!(text(100.0, 910.0).contains("6pt"));
+        // 下の帯と中ほどの縦の帯は、1/100 で 2.8 mm しかない。縦の帯は上へ引き出す
+        let parts = vec![
+            between(Point::new(0.0, 0.0), Point::new(3640.0, 280.0)),
+            between(Point::new(0.0, 280.0), Point::new(1820.0, 3640.0)),
+            between(Point::new(1820.0, 280.0), Point::new(2100.0, 3640.0)),
+            between(Point::new(2100.0, 280.0), Point::new(3640.0, 3640.0)),
+        ];
+        let areas = [area(parts, 0.0), area(vec![rectangle(3640.0, 3640.0)], 0.0)];
+        let held = areas.each_ref().map(ends);
+        let (plane, size) = plane(&b, &held, 0, 100);
+        let (labels, callouts) = marks(&plane, &areas[0], 0);
+        assert_eq!((labels.len(), callouts.iter().map(|c| c.index).collect::<Vec<_>>()), (2, vec![0, 2]));
+        let margins = callout::margins(&[(plane, size, callouts)]);
+        assert!(margins[0] > 5.0 && margins[1] > 5.0, "{margins:?}");
+        for i in [0, 1] {
+            let page = area_plan(&b, &areas, i, 100, None, ["床面積", "13.25"].map(String::from)).concat();
+            assert!(page.contains("10pt") && !page.contains("text(size: 6pt, \"①"));
+            assert_eq!(page.matches("circle(radius: 0.4mm").count(), [2, 0][i]);
+        }
     }
 
     #[test]
@@ -310,5 +382,22 @@ mod tests {
     fn marks_are_circled_while_the_font_has_them() {
         assert_eq!([0, 19, 20, 34, 35, 49, 50].map(mark), ["①", "⑳", "㉑", "㉟", "㊱", "㊿", "(51)"]);
         // 書体にない文字の幅は、ちょうど全角1文字分になる。丸囲みの数字は書体にあることを、PDF の警告で確かめる
+    }
+
+    /// 長方形でない床のない所には、角と図心を結ぶ線を引く
+    #[test]
+    fn a_slanted_void_is_crossed_at_its_center() {
+        let p = [(0.0, 0.0), (910.0, 0.0), (910.0, 910.0)].map(|(x, y)| Point::new(x, y));
+        let region: bd_model::Region = [p.as_slice()].into_iter().collect();
+        let voids = bd_model::Area::of([&region], |[inside]| inside).pieces();
+        assert_eq!(voids.len(), 1);
+        let whole = || area(vec![rectangle(3640.0, 3640.0)], 0.0);
+        let lines = |a: FloorArea| {
+            area_plan(&sample(), &[a, whole()], 0, 100, None, ["床面積", "13.25"].map(String::from))
+                .concat()
+                .matches("line(")
+                .count()
+        };
+        assert_eq!(lines(FloorArea { voids, ..whole() }) - lines(whole()), 4);
     }
 }

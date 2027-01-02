@@ -1,20 +1,21 @@
 //! 四分割法の側端部分の床面積の図と表、地震力に対する必要壁量の表。値は [`bd_wood::BalanceSide`] のもので、ここでは計算しない。
 
-use super::area::{EDGE, beside, label, mark, plane, voids};
+use super::area::{EDGE, beside, mark, plane, size_head, size_text, voids, widened};
 use super::balance::{of_storey, on_paper, quarters, side_floor, side_ink};
+use super::callout::{self, Callout, label, room};
 use super::*;
-use bd_model::Rectangle;
-use bd_wood::{BalanceSide, FloorArea, meters};
+use bd_model::Trapezoid;
+use bd_wood::{BalanceSide, FloorArea};
 
 /// 床面積の表の1行の高さ mm
 const ROW: f64 = 5.2;
 /// 床面積の表の見出し
 const AREA_HEAD: [&str; 5] = ["方向", "側端部分", "符号", "幅 [m] × 奥行 [m]", "面積 [m²]"];
-/// 側端部分を分けた長方形と、符号。番号は各階の床面積の図の続きで、図を通して振る。紙の上の並びの順
+/// 側端部分を分けた形と、符号。番号は各階の床面積の図の続きで、図を通して振る。紙の上の並びの順
 fn parts(
     w: &WallQuantity,
     storey: usize,
-) -> impl Iterator<Item = (&Balance, &BalanceSide, &Rectangle, String)> {
+) -> impl Iterator<Item = (&Balance, &BalanceSide, &Trapezoid, String)> {
     let all = w.balances.iter().flat_map(|x| {
         on_paper(x).into_iter().flat_map(move |side| side.parts.iter().map(move |r| (x, side, r)))
     });
@@ -25,7 +26,7 @@ fn parts(
 }
 
 /// 側端部分1つの長方形と符号
-fn own_parts<'w>(w: &'w WallQuantity, storey: usize, side: &BalanceSide) -> Vec<(&'w Rectangle, String)> {
+fn own_parts<'w>(w: &'w WallQuantity, storey: usize, side: &BalanceSide) -> Vec<(&'w Trapezoid, String)> {
     let here = parts(w, storey).filter(|(_, other, ..)| std::ptr::eq(*other, side));
     here.map(|(_, _, r, mark)| (r, mark)).collect()
 }
@@ -36,12 +37,18 @@ pub fn side_area_plan(b: &Building, w: &WallQuantity, storey: usize, scale: u32)
     let ends = |i: usize| {
         let mut ends = balance::held(of_storey(w, i));
         for (r, all) in w.floor_areas[i].parts.iter().flat_map(|r| [(r, 0), (r, 1)]) {
-            ends[all].extend([r.low, r.high].map(|p| if all == 0 { p.x.0 } else { p.y.0 }));
+            ends[all].extend(r.corners().map(|p| if all == 0 { p.x.0 } else { p.y.0 }));
         }
         ends.map(in_order)
     };
     let ends: Vec<_> = (0..w.floor_areas.len()).map(ends).collect();
-    let (plane, size) = plane(b, &ends, storey, scale);
+    let figure = |i: usize| {
+        let (plane, size) = plane(b, &ends, i, scale);
+        let callouts = marks(w, i, &plane).1;
+        (plane, size, callouts)
+    };
+    let margins = callout::margins(&(0..ends.len()).map(figure).collect::<Vec<_>>());
+    let (plane, size) = widened(plane(b, &ends, storey, scale), margins);
     let mut figure = String::new();
     // String への書き込みは失敗しない
     let _ = draw(&mut figure, b, w, storey, &plane, size);
@@ -58,8 +65,8 @@ fn draw(
     size: [f64; 2],
 ) -> Result {
     let area: &FloorArea = &w.floor_areas[storey];
-    let corners = |r: &Rectangle| r.corners().map(|p| plane.at(p));
-    let labels = marks(w, storey, plane);
+    let corners = |r: &Trapezoid| r.corners().map(|p| plane.at(p));
+    let (labels, callouts) = marks(w, storey, plane);
     writeln!(s, "box(width: {:.3}mm, height: {:.3}mm, {{", size[0], size[1])?;
     let mut c = Canvas { s, fit: 1.0 };
     for r in &area.parts {
@@ -80,21 +87,38 @@ fn draw(
     for (center, size, t) in labels {
         c.cell(center, size, "center", false, &t)?;
     }
+    let directions: Vec<Direction> = parts(w, storey).map(|(x, ..)| x.direction).collect();
+    for x in &callouts {
+        callout::draw(&mut c, plane, x, [side_ink(directions[x.index]); 2])?;
+    }
     write!(c.s, "}})")
 }
 
-/// 側端部分の中で、長方形どうしが接する線。隅では2つの方向の側端部分が重なるので、方向を添える
+/// 側端部分の中で、分けた形どうしが接する線。隅では2つの方向の側端部分が重なるので、方向を添える
 fn divisions(w: &WallQuantity, storey: usize) -> Vec<(Direction, [Point; 2])> {
+    // 分けた形は、軸に平行な辺だけで接する。下と上、左と右の辺
+    let level = |[p, q]: [Point; 2]| (p.y == q.y).then_some([p, q]);
+    let upright = |[p, q]: [Point; 2]| (p.x == q.x).then_some([p, q]);
     let mut out = Vec::new();
     for (x, side) in of_storey(w, storey).iter().flat_map(|x| x.sides.iter().map(move |s| (x, s))) {
         for (a, b) in side.parts.iter().flat_map(|a| side.parts.iter().map(move |b| (a, b))) {
-            let pick =
-                |f: fn(f64, f64) -> f64, p: Point, q: Point| Point::new(f(p.x.0, q.x.0), f(p.y.0, q.y.0));
-            let (low, high) = (pick(f64::max, a.low, b.low), pick(f64::min, a.high, b.high));
-            let is_level = a.high.y == b.low.y && low.x.0 < high.x.0;
-            let is_upright = a.high.x == b.low.x && low.y.0 < high.y.0;
-            if is_level || is_upright {
-                out.push((x.direction, [low, high]));
+            let ([_, a1, a2, a3], [b0, b1, _, b3]) = (a.corners(), b.corners());
+            let shared = |[p, q]: [Point; 2], [s, t]: [Point; 2]| {
+                let low = Point::new(p.x.0.max(s.x.0), p.y.0.max(s.y.0));
+                let high = Point::new(q.x.0.min(t.x.0), q.y.0.min(t.y.0));
+                (low, high)
+            };
+            if let Some((top, bottom)) = level([a3, a2]).zip(level([b0, b1])) {
+                let (low, high) = shared(top, bottom);
+                if top[0].y == bottom[0].y && low.x.0 < high.x.0 {
+                    out.push((x.direction, [low, high]));
+                }
+            }
+            if let Some((right, left)) = upright([a1, a2]).zip(upright([b0, b3])) {
+                let (low, high) = shared(right, left);
+                if right[0].x == left[0].x && low.y.0 < high.y.0 {
+                    out.push((x.direction, [low, high]));
+                }
             }
         }
     }
@@ -102,8 +126,8 @@ fn divisions(w: &WallQuantity, storey: usize) -> Vec<(Direction, [Point; 2])> {
 }
 
 /// 側端部分の床の符号。長方形の中で、ほかの符号と線に重ならず、もう一方の方向の側端部分にもなるべく入らない、
-/// 中央に一番近い所に置く
-fn marks(w: &WallQuantity, storey: usize, plane: &Plane) -> Vec<Label> {
+/// 中央に一番近い所に置く。入らない符号は引き出す
+fn marks(w: &WallQuantity, storey: usize, plane: &Plane) -> (Vec<Label>, Vec<Callout>) {
     /// 中央から端までを分ける数
     const STEPS: i32 = 8;
     // 線は、太さと少しの空きを足した帯とみなす
@@ -122,14 +146,19 @@ fn marks(w: &WallQuantity, storey: usize, plane: &Plane) -> Vec<Label> {
         });
     }
     let mut out: Vec<Label> = Vec::new();
-    for (x, _, r, t) in parts(w, storey) {
-        let (center, size, body) = label(plane, r, &t, MIN_TEXT);
+    let mut rest = Vec::new();
+    for (index, (x, _, r, t)) in parts(w, storey).enumerate() {
         let others: Vec<Rect> = parts(w, storey)
             .filter(|(other, ..)| other.direction != x.direction)
-            .map(|(_, _, r, _)| Rect::between(plane.at(r.low), plane.at(r.high)))
+            .map(|(_, _, r, _)| r.bounds())
+            .map(|r| Rect::between(plane.at(r.low), plane.at(r.high)))
             .collect();
-        // 長方形からはみ出さない範囲で動かす
-        let room = [0, 1].map(|i| ((r.size()[i].0 * plane.k - size[i]) / 2.0).max(0.0));
+        let Some((center, size, body)) = label(plane, r, &t) else {
+            rest.push((index, r, t, others));
+            continue;
+        };
+        // 形からはみ出さない範囲で動かす
+        let room = [0, 1].map(|i| ((room(r)[i] * plane.k - size[i]) / 2.0).max(0.0));
         let steps = (-STEPS..=STEPS).flat_map(|i| (-STEPS..=STEPS).map(move |j| [i, j]));
         let places = steps.map(|[i, j]| {
             let shift =
@@ -144,7 +173,8 @@ fn marks(w: &WallQuantity, storey: usize, plane: &Plane) -> Vec<Label> {
         let best = places.min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         out.push((best.map_or(center, |p| p.2), size, inked(x.direction, &body)));
     }
-    out
+    let callouts = callout::arrange(plane, &rest, &out);
+    (out, callouts)
 }
 
 /// 文字を、側端部分の方向の色にする
@@ -168,7 +198,9 @@ fn direction_cell(d: Direction, rows: usize) -> String {
 /// 側端部分の長方形ごとの面積の表と、その大きさ mm。長方形が2つ以上の側端部分には、合計の行を足す
 fn area_table(w: &WallQuantity, storey: usize) -> (String, [f64; 2]) {
     // 欄の幅を決めるための、欄ごとの文字
-    let mut widths = AREA_HEAD.map(|t| typeset::width(SMALL_TEXT, true, t));
+    let [a, b, c, _, e] = AREA_HEAD;
+    let heads = [a, b, c, size_head(parts(w, storey).map(|(_, _, r, _)| r)), e];
+    let mut widths = heads.map(|t| typeset::width(SMALL_TEXT, true, t));
     let mut fit = |i: usize, t: &str| widths[i] = widths[i].max(typeset::width(TEXT, false, t));
     let mut cells = Vec::new();
     let mut count = 0;
@@ -179,10 +211,7 @@ fn area_table(w: &WallQuantity, storey: usize) -> (String, [f64; 2]) {
             let own = own_parts(w, storey, side);
             let mut lines: Vec<[String; 3]> = own
                 .iter()
-                .map(|(r, mark)| {
-                    let [x, y] = r.size().map(meters);
-                    [mark.clone(), format!("{x} × {y}"), format!("{:.4}", r.area().0)]
-                })
+                .map(|(r, mark)| [mark.clone(), size_text(r), format!("{:.4}", r.area().0)])
                 .collect();
             if own.len() != 1 {
                 let name = if own.is_empty() { "床なし" } else { "合計" };
@@ -208,7 +237,7 @@ fn area_table(w: &WallQuantity, storey: usize) -> (String, [f64; 2]) {
         "table(columns: ({}), rows: {ROW}mm, inset: (x: {SIDE}mm, y: 0mm), align: (x, y) => (if x == 4 {{ right }} else {{ center }}) + horizon, stroke: (x, y) => if y > 0 {{ (bottom: {}) }},\ntable.header({}),\n{})",
         widths.map(|v| format!("{v:.3}mm")).join(", "),
         line(),
-        AREA_HEAD.map(|t| plain(SMALL_TEXT, t)).join(", "),
+        heads.map(|t| plain(SMALL_TEXT, t)).join(", "),
         cells.join(", ")
     );
     (table, [widths.iter().sum(), (count + 1) as f64 * ROW])
@@ -308,7 +337,7 @@ mod tests {
         let mut w = bd_wood::wall_quantity(&b).unwrap();
         for side in w.balances.iter_mut().flat_map(|x| &mut x.sides).filter(|_| is_split) {
             let whole = side.parts.remove(0);
-            let (low, high) = (whole.low, whole.high);
+            let bd_model::Rectangle { low, high } = whole.bounds();
             let middle = |a: f64, b: f64| (a + b) / 2.0;
             let (p, q) = if high.x.0 - low.x.0 > high.y.0 - low.y.0 {
                 let x = middle(low.x.0, high.x.0);
@@ -317,12 +346,13 @@ mod tests {
                 let y = middle(low.y.0, high.y.0);
                 (Point::new(high.x.0, y), Point::new(low.x.0, y))
             };
-            side.parts = vec![Rectangle { low, high: p }, Rectangle { low: q, high }];
+            side.parts =
+                [(low, p), (q, high)].map(|(low, high)| bd_model::Rectangle { low, high }.into()).to_vec();
         }
         let (plane, _) = plane(&b, &[Default::default(), Default::default()], 0, 50);
-        let marks = marks(&w, 0, &plane).iter().map(|(c, s, _)| Rect::around(*c, *s)).collect();
+        let marks = marks(&w, 0, &plane).0.iter().map(|(c, s, _)| Rect::around(*c, *s)).collect();
         let on_page = |p: Point, q: Point| Rect::between(plane.at(p), plane.at(q));
-        let floors = parts(&w, 0).map(|(_, _, r, _)| on_page(r.low, r.high)).collect();
+        let floors = parts(&w, 0).map(|(_, _, r, _)| on_page(r.bounds().low, r.bounds().high)).collect();
         let lines = divisions(&w, 0).into_iter().map(|(_, [p, q])| on_page(p, q)).collect();
         (marks, floors, lines)
     }

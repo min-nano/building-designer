@@ -2,7 +2,7 @@
 
 ## 計算
 
-[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs)、[crates/api/tests/balance.rs](../crates/api/tests/balance.rs)、[crates/api/tests/joints.rs](../crates/api/tests/joints.rs)、[crates/api/tests/columns.rs](../crates/api/tests/columns.rs) の期待値にしています。
+[scripts/hand_calc.py](../scripts/hand_calc.py) は、Rust とは別に書いた検算です。その値を [crates/api/tests/calc.rs](../crates/api/tests/calc.rs) 、[crates/api/tests/floors.rs](../crates/api/tests/floors.rs)、[crates/api/tests/layers.rs](../crates/api/tests/layers.rs)、[crates/api/tests/roof.rs](../crates/api/tests/roof.rs)、[crates/api/tests/envelope.rs](../crates/api/tests/envelope.rs)、[crates/api/tests/balance.rs](../crates/api/tests/balance.rs)、[crates/api/tests/joints.rs](../crates/api/tests/joints.rs)、[crates/api/tests/outdoor.rs](../crates/api/tests/outdoor.rs)、[crates/api/tests/columns.rs](../crates/api/tests/columns.rs)、[crates/api/tests/slanted.rs](../crates/api/tests/slanted.rs) の期待値にしています。
 
 外壁、屋根、間仕切壁の面積は、寸法から手で起こした式で求め、Rust の分け方は使いません。
 
@@ -142,12 +142,40 @@
 | 見本の1階の階高を 3.4 m にしたときの X1Y5 | 5.90963 | 表の範囲を超える |
 | 見本の X3〜X5 を平屋にしたときの X5Y5(下屋の出隅、たすき掛け) Y | 2.80 | と |
 | 同じ建物の X3Y1(2階の出隅と、同じ梁に載る2階の柱2本を受ける) Y | 2.90 | ち |
+| 見本の東の外に、面材の壁を2枚付けたポーチの隅の柱(出隅) | 1.60 | ほ |
+| 同じポーチの、梁が両側へ続く柱(平部) | 0.65 | ろ |
 
 真上の2階の柱が出隅で、1階の柱が平部のときの押さえの効果 L は、審査マニュアルの式の説明に、どちらの階の出隅かが書かれていません。同じマニュアルの 104頁 表3-15 で「上階が出隅、当該階が平部」の欄を逆算し、1階の柱の位置で決まる 1.6 が合うことを確かめました(倍率 2.5、3.0、4.0 で N = 1.65、2.30、3.60、接合方法は へ、と、ち。1.0 とすると、どれも合いません)。
+
+同じポーチを役割 `屋外床` の面で1階の床面積に入れた建物も、同じ検算と比べました。床面積は 14.9058 m²、1階のY方向の側端部分の必要壁量は 227.0576 cm(西)と 136.2346 cm(東)です。長方形と仮定する集計では、1階の地震力の必要壁量は 516.7344 cm から 551.5146 cm に増えます。
+
+見本の2階の東の半分を、陸屋根の下のインナーバルコニー(固定荷重 1.10、積載 0.60)にした建物では、2階の床面積は 13.2496 m²、地震力の必要壁量は1階 644.4583 cm、2階 285.9468 cm です。長方形と仮定する集計では、1階 516.7344 cm、2階 278.2416 cm です。同じ建物の1階の東に、柱と屋根のある 1.82 m × 3.64 m のポーチを足すと、1階の床面積は 19.8744 m² です。2階のかからない東の側端部分は平屋とみなすので、インナーバルコニーの床の重さも除き、階が負担する重さは 24.1245 kN、単位面積あたりの必要壁量は 12.3862 cm/m² です。
 
 倍率の和 9.0 の X2Y5 は、上限 7 をかけると 3.15 で、1つ弱い「ち」になります。上限をかけていないことを、この値で確かめています。
 
 式と補正値は、審査マニュアルの正誤表にある計算例とも照合しました(2026-12-27)。別に書いた使い捨てのスクリプトに計算例の壁を入れ、補正値と A は 123 行、1階のN値は 54 行が、計算例の値と一致しました。Rust には計算例の全部は入れていません。補正値の表は [crates/wood/src/joints.rs](../crates/wood/src/joints.rs) のテストで確かめています。
+
+### 斜めの壁
+
+[斜めの壁の見本](../examples/sample-slanted)(7.28 m × 5.46 m の南東の角を、X 1.82 m、Y 0.91 m の三角形で落とした総2階)を、同じ検算で求めました。斜めの外壁の西の半分が耐力壁で、cos²θ = 0.8、sin²θ = 0.2 です。床面積はどちらの階も 7.28 × 5.46 − 1.82 × 0.91 ÷ 2 = 38.9207 m² です。
+
+| 階・方向 | 地震力 cm | 存在壁量 cm | うち斜めの壁 cm | 側端部分の壁量充足率(下・左、上・右) |
+|---|---|---|---|---|
+| 1階 X | 1413.575 | 2186.268 | 366.268 | 3.858、2.521 |
+| 1階 Y | 1413.575 | 2139.067 | 91.567 | 2.521、3.715 |
+| 2階 X | 624.205 | 2023.482 | 203.482 | 7.622、5.710 |
+| 2階 Y | 624.205 | 1643.371 | 50.871 | 5.710、5.020 |
+
+1階に、X3・Y3 と X4・Y4 を結ぶ面材の壁を足すと、Y4側の側端部分には長さの半分だけが入り、存在壁量は 1036.194 cm になります。
+
+| 柱と向き | N値 |
+|---|---|
+| 1階 X4Y1(斜めの壁の角) X、斜め | 0.789、1.422 |
+| 1階 X4+910 Y1+455(斜めの壁の途中) 斜め | 1.65 |
+| 2階 X4Y1 X、斜め | −0.189、−0.189 |
+| 2階 X4+910 Y1+455 斜め | 0.65 |
+
+斜めの壁のある建物について、公的な計算例との照合はまだ行っていません。
 
 ### 基礎の仕様
 

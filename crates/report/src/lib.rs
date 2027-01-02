@@ -205,7 +205,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
         "床面積に入れていません"
     };
     s.push_str(&format!(
-        "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁、屋根、屋外床)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
+        "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁、屋根、屋外床)で囲まれた屋内の部分と、屋根か上の階の下の屋外床のうち外壁と柱の芯で囲まれた面で、壁の芯など、入力した面の位置で測ります。\
          太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は屋内で床のない所(吹抜け)で、{void}。\n\n",
     ));
     for i in 0..b.storeys.len() {
@@ -431,7 +431,7 @@ fn balances(s: &mut String, all: &[Balance]) {
 fn placement_section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
     s.push_str("#pagebreak(weak: true)\n= 壁の配置(四分割法)\n\n");
     s.push_str(
-        "黒い一点鎖線が屋内の範囲の端から 1/4 の線、緑色がX方向の壁を確かめる側端部分、青色がY方向の壁を確かめる側端部分の床で、隅では重なります。側端部分は、端に一番近い通りの名前で「X1側」のように呼びます。\
+        "黒い一点鎖線が屋内の範囲(床面積に入れた屋外床を含む)の端から 1/4 の線、緑色がX方向の壁を確かめる側端部分、青色がY方向の壁を確かめる側端部分の床で、隅では重なります。側端部分は、端に一番近い通りの名前で「X1側」のように呼びます。\
          赤い形が側端部分の存在壁量に入れた耐力壁で、灰色の壁は入れていません。側端部分ごとの集計は、その側端部分の並びに置きます。必要壁量は「必要壁量」の節で求めた値です。\
          寸法の単位は [mm] です。\n\n",
     );
@@ -453,7 +453,7 @@ fn side_areas(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
     for i in 0..b.storeys.len() {
         let [figure, table] = plan::side_area_plan(b, w, i, scale);
         let mut note = if i == 0 {
-            "壁の配置(四分割法)の検討に使う面積です。黒い一点鎖線が屋内の範囲の端から 1/4 の線で、緑色がX方向の壁を、青色がY方向の壁を確かめる側端部分です。隅では重なります。同じ色の線は、面積を求める長方形の境です。端に一番近い通りの名前で「X1側」のように呼びます。\n\n".to_string()
+            "壁の配置(四分割法)の検討に使う面積です。黒い一点鎖線が屋内の範囲(床面積に入れた屋外床を含む)の端から 1/4 の線で、緑色がX方向の壁を、青色がY方向の壁を確かめる側端部分です。隅では重なります。同じ色の線は、面積を求めるときに分けた形の境です。端に一番近い通りの名前で「X1側」のように呼びます。\n\n".to_string()
         } else {
             String::new()
         };
@@ -490,8 +490,8 @@ fn required_table(s: &mut String, w: &WallQuantity) {
     let source = format!("{}(階全体)、第四(側端部分)", bd_wood::LW.title);
     let void = w.steps.iter().find(|x| x.id.starts_with("multiplied-"));
     let (area, quantity) = match void {
-        Some(_) => (["掛ける床面積", "符号の長方形の面積の合計。吹抜けを含む"], "Lwi·掛ける床面積"),
-        None => (["Af", "符号の長方形の面積の合計。階全体では Afi"], "Lwi·Af"),
+        Some(_) => (["掛ける床面積", "符号の所の面積の合計。吹抜けを含む"], "Lwi·掛ける床面積"),
+        None => (["Af", "符号の所の面積の合計。階全体では Afi"], "Lwi·Af"),
     };
     let of_area = void.map_or(source.clone(), |x| format!("{}(階全体)", x.source.title));
     let row = |name, formula, source| [math(name), math(formula), source];
@@ -789,6 +789,10 @@ fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt
     if w.sources.contains(&bd_wood::COMBINATION) {
         notes.push(format!("重ねたときの倍率: {}", bd_wood::COMBINATION.title));
     }
+    if w.sources.contains(&bd_wood::SLANTED) {
+        notes.push(format!("斜めの壁に掛ける cos²θ: {}", bd_wood::SLANTED.title));
+        notes.push(format!("斜めの壁: {}", bd_wood::SLANTED.unverified));
+    }
     let used = w.specs.iter().map(|x| (x.source, x.symbol.as_str()));
     notes.extend(
         unverified(used).into_iter().map(|(note, symbols)| format!("{}: {note}", symbols.join("、"))),
@@ -906,6 +910,31 @@ mod tests {
         let b = bd_model::parse(files, bd_walls::TYPES).unwrap();
         let w = bd_wood::wall_quantity(&b).unwrap();
         source(&b, &w, plan::scale(&b, &w).unwrap(), Meta { input_hash: "0123456789abcdef0123" })
+    }
+
+    #[test]
+    fn prints_slanted_walls_and_floors() {
+        let mut f = sample();
+        let text = include_str!("../../../examples/sample-slanted/project.toml");
+        f.texts = [("project.toml".into(), text.into())].into();
+        let t = body(&f);
+        // 台形の床、cos²θ を掛けた式、向きごとのN値、根拠
+        for part in [
+            "(5.460 + 7.280) × 0.910 ÷ 2",
+            "4.50 × ",
+            "\"91.0²\"",
+            "\"91.0² + 45.5²\"",
+            "\"45.5²\"",
+            "\"45.5² + 91.0²\"",
+            "Y1+227.5",
+            "斜め26.6°",
+            "建築基準整備促進事業",
+        ] {
+            assert!(t.contains(part), "{part}");
+        }
+        assert!(!t.contains("斜めは") && !t.contains("Y1〜Y1+455"));
+        assert!(!body(&sample()).contains("斜め26.6°"));
+        assert!(pdf(&f).unwrap().starts_with(b"%PDF"));
     }
 
     /// 表で見える文字を、書いた順に空白でつなぐ。色と、位置をそろえるための見えない文字は除く
@@ -1642,7 +1671,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         let first = part.lines().find(|l| l.starts_with("[1階], ")).unwrap();
         assert_eq!(words(first), "13.25 14.81 30.38 64.54 1.0000 1.000 49.6998");
         // 2つの部分で同じ値になる、除く床の重さは1度だけ書く
-        assert_eq!(table.matches("3階の部屋の床の面積").count(), 1);
+        assert_eq!(table.matches("3階の部屋の床と、床面積に入れた屋外床の面積").count(), 1);
         assert!(s.contains("接合部は計算していません") && !s.contains("= 柱頭・柱脚の接合部"));
         let (doc, warnings) = typeset::typeset(s).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");

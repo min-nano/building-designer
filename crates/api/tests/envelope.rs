@@ -288,11 +288,11 @@ fn a_terrace_and_a_missing_roof_look_alike() {
         stops.iter().any(|s| s.item == "surfaces.LF" && s.message.contains("上が屋内の所が 6.63 m²")),
         "{stops:?}"
     );
-    // 1階の床の層には書けない
+    // 1階でも同じ
     let t = f.get_mut("floor-1.toml").unwrap();
     *t = t.replace("F1 = { role = \"床\", ", "F1 = { role = \"屋外床\", thickness = 0, ");
     let stops = analyze(&f).stops;
-    assert!(stops.iter().any(|s| s.item == "surfaces.F1" && s.message.contains("屋外床を書けません")));
+    assert!(stops.iter().any(|s| s.item == "surfaces.F1" && s.message.contains("上が屋内の所が")));
 }
 
 /// 面 LF を屋外床にする。`live` は積載の項目
@@ -797,7 +797,7 @@ fn places_that_cannot_be_counted_stop_with_a_reason() {
     let mut h = lean_to().wall("Z", [3., 1., 3., 5.], FIRST, SECOND);
     h.floors.remove(2);
     has(&h, "surfaces.F1", "1階の部屋ともつながっていない所が 6.63 m²");
-    // 平面で斜めの外壁
+    // 床の角を落とさずに、外壁だけを斜めにした。落ちる三角形は 0.91 m × 0.91 m ÷ 2
     let corners = [(1., 1.), (4., 1.), (5., 2.), (5., 5.), (1., 5.)];
     let mut h = House::new(&plain().floors);
     for (level, top) in [(FIRST, SECOND), (SECOND, ROOF)] {
@@ -806,7 +806,7 @@ fn places_that_cannot_be_counted_stop_with_a_reason() {
             h = h.wall(&format!("{}{i}", if level == FIRST { "A" } else { "B" }), [a, b, c, d], level, top);
         }
     }
-    has(&h.gable(), "storeys.1F", "斜めの外形には、まだ対応していません");
+    has(&h.gable(), "surfaces.F1", "外皮で囲まれていない所が 0.42 m²");
     // 床下まで囲んだ建物で、1階の床の一部を書いていない
     let mut h = plain().gable().face(
         "U",
@@ -1153,7 +1153,13 @@ fn a_small_cut_corner_is_not_taken_as_a_rectangle() {
         h.wall(&format!("A{i}"), [a, b, c, d], FIRST, SECOND)
     });
     let e = h.walls("B", FULL, SECOND, ROOF).gable().judge();
-    assert_eq!(e.storeys.iter().map(|s| s.has_slanted_edge).collect::<Vec<_>>(), [true, false]);
+    // 1階だけ、角が 100 mm × 100 mm の三角形の分だけ小さい
+    let corners: Vec<usize> = e.storeys.iter().map(|s| s.indoor.iter().map(Vec::len).sum()).collect();
+    assert_eq!(corners, [5, 4]);
+    let floors = e.storeys.iter().map(|s| s.floor_parts.iter().map(|t| t.area().0).sum::<f64>());
+    for ((found, storey), expected) in floors.zip(&e.storeys).zip([squares(16.) - 0.005, squares(16.)]) {
+        assert!((found - expected).abs() < 1e-9 && (storey.floor.0 - expected).abs() < 1e-9, "{found}");
+    }
 }
 
 /// 小屋梁面に空きがあっても(勾配天井など)、妻壁の重さの入る階は変わらない
@@ -1472,6 +1478,109 @@ fn an_outdoor_floor_may_be_under_an_upper_face() {
     }
     let a = analyze(&f);
     assert!(a.wall_quantity.is_some() && a.stops.is_empty(), "{:?} {:?}", a.diagnostics, a.stops);
+}
+
+/// 2階の東の半分が屋外床で、陸屋根が `edge` まで覆う建物。柱は見本のまま
+fn inner_balcony(edge: f64) -> Files {
+    let west = [1., 1., 3., 5.];
+    let flat = [(1., 1., ROOF, 0.), (edge, 1., ROOF, 0.), (edge, 5., ROOF, 0.), (1., 5., ROOF, 0.)];
+    let h = House::new(&[
+        ("F1", FIRST, FULL),
+        ("F2", SECOND, west),
+        ("LF", SECOND, [3., 1., 5., 5.]),
+        ("RF", ROOF, west),
+    ])
+    .walls("A", FULL, FIRST, SECOND)
+    .walls("B", west, SECOND, ROOF)
+    .face("R", "屋根", &flat)
+    .face(
+        "RS",
+        SOFFIT,
+        &[(3., 5., ROOF, 0.), (edge, 5., ROOF, 0.), (edge, 1., ROOF, 0.), (3., 1., ROOF, 0.)],
+    );
+    let mut f = outdoor(h.files(), "防水モルタル", "live_load = \"居室\", ");
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace("\"瓦屋根\" =", "\"防水モルタル\" = 1.10\n\"瓦屋根\" =");
+    f
+}
+
+/// 上の階でも、屋根の下で柱に囲まれた屋外床は床面積に入る。期待値は scripts/hand_calc.py による
+#[test]
+fn an_inner_balcony_is_part_of_its_storey() {
+    let f = inner_balcony(5.);
+    let as_rectangle = |f: &Files| {
+        let mut f = f.clone();
+        let t = f.get_mut("project.toml").unwrap();
+        *t = t.replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
+        analyze(&f)
+    };
+    let a = analyze(&f);
+    let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?} {:?}", a.diagnostics, a.stops));
+    let value = |id: &str| w.steps.iter().find(|s| s.id == id).unwrap().value;
+    assert_near(&[value("weight-1"), value("weight-2")], &[63.156912000000005, 20.344324]);
+    assert_near(&[value("area-1"), value("area-2")], &[13.2496, 13.2496]);
+    let seismic = |w: &bd_api::WallQuantity, storey: usize| {
+        let x = w.balances.iter().find(|x| x.storey == storey).unwrap();
+        assert!(x.sides.iter().all(|s| s.as_storeys.is_none()));
+        x.sides[0].per_area * w.floor_areas[storey - 1].area.0
+    };
+    assert_near(&[seismic(&w, 1), seismic(&w, 2)], &[644.4582857142858, 285.94677766131343]);
+    let told = |w: &bd_api::WallQuantity, text: &str| w.assumptions.iter().any(|a| a.contains(text));
+    assert!(told(&w, "屋外床 LF の 6.62 m² は、床面積に入れ、面に選んだ荷重を"), "{:?}", w.assumptions);
+    assert!(told(&w, "2階の屋外床 LF の 6.62 m² を") && !told(&w, "とみなしています。床面積には入れず"));
+    // 床版になり、柱にも割り振る
+    let b = a.building.unwrap();
+    let deck = b.floors.iter().find(|f| f.id == "LF").unwrap();
+    assert_eq!(b.floor_parts(deck).len(), 1);
+    let areas = w.columns.as_ref().unwrap().load_areas.as_ref().unwrap();
+    assert_near(&[areas[1].area.0], &[13.2496]);
+
+    let a = as_rectangle(&f);
+    let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?}", a.stops));
+    assert_near(&[seismic(&w, 1), seismic(&w, 2)], &[516.7344, 278.2416]);
+
+    // 屋根のない所があれば、これまでどおり張り出しか屋上として扱う
+    let f = inner_balcony(4.);
+    let w = analyze(&f).wall_quantity.unwrap();
+    assert_near(&[w.floor_areas[1].area.0], &[1.82 * 3.64]);
+    assert!(told(&w, "2階の屋外床 LF は、上に屋根も") && told(&w, "屋上とみなしています。床面積には入れず"));
+    let a = as_rectangle(&f);
+    assert!(a.stops.iter().any(|s| s.item == "surfaces.LF" && s.message.contains("まだ計算できません")));
+}
+
+/// 平屋とみなす側端部分では、2階の床面積に入れた屋外床の重さも除く。期待値は scripts/hand_calc.py による
+#[test]
+fn an_inner_balcony_is_taken_off_with_its_storey() {
+    let mut f = inner_balcony(5.);
+    let at = |x: u32, y: u32, level: &str| {
+        format!("{{ at = [\"X1\", \"Y1\", \"{level}\"], offset = [{x}, {y}, 0] }}")
+    };
+    let outline = |level: &str, corners: [(u32, u32); 4]| corners.map(|(x, y)| at(x, y, level)).join(", ");
+    let up = [(3640, 0), (5460, 0), (5460, 3640), (3640, 3640)];
+    let down = [(3640, 0), (3640, 3640), (5460, 3640), (5460, 0)];
+    let faces = [
+        ("PF", "屋外床", "天井断熱", outline(FIRST, up)),
+        ("PR", "屋根", SOFFIT, outline(SECOND, up)),
+        ("PS", "外壁", SOFFIT, outline(SECOND, down)),
+    ]
+    .map(|(id, role, load, outline)| {
+        format!(
+            "{id} = {{ role = \"{role}\", thickness = 0, dead_load = \"{load}\", outline = [{outline}] }}\n"
+        )
+    });
+    let posts = [("PA", 0), ("PB", 3640)].map(|(id, y)| {
+        let (from, to) = (at(5460, y, FIRST), at(5460, y, SECOND));
+        format!("{id} = {{ role = \"柱\", from = {from}, to = {to}, section = \"120x120\" }}\n")
+    });
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t.replace("[members]\n", &format!("[members]\n{}", posts.concat()));
+    *t = t.replacen("\nF1 = ", &format!("\n{}F1 = ", faces.concat()), 1);
+    let a = analyze(&f);
+    let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?} {:?}", a.diagnostics, a.stops));
+    assert_near(&[w.floor_areas[0].area.0], &[19.8744]);
+    let x = w.balances.iter().find(|x| x.storey == 1 && x.direction == bd_model::Direction::Y).unwrap();
+    assert_eq!(x.sides[1].as_storeys, Some(1));
+    assert_near(&[x.sides[1].per_area], &[12.386185243328102]);
 }
 
 /// 外側の面を1枚ずつ裏返すと、その面だけを知らせる。屋内の判定は変わらない

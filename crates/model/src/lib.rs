@@ -4,6 +4,7 @@
 //! 「ファイル名 → 本文」の組で受け取る。ファイルを読む処理はここに置かない
 //! (ブラウザでも同じ処理を使うため)。
 
+mod bearing;
 pub mod column;
 mod diag;
 mod doc;
@@ -21,21 +22,23 @@ pub mod roof;
 mod section;
 pub mod seismic;
 pub mod shape;
+mod slabs;
 mod source;
 mod storey;
 pub mod trim;
 pub mod units;
 pub mod wall;
 
+pub use bearing::{Bearing, STRAIGHT};
 pub use diag::Diagnostic;
 pub use doc::{ENTRY, Files, is_entry, load, used_files};
 pub use foundation::{Foundation, FoundationKind};
-pub use geometry::{Area, Half, Point, Rectangle, Region, area, on_segment};
+pub use geometry::{Area, Half, Point, Rectangle, Region, Trapezoid, area, on_segment};
 pub use line::LineWidth;
 pub use parse::parse;
 pub use section::{Section, SectionShape};
 pub use source::{LATER_AMENDMENT, Source};
-pub use storey::STOREY_HEIGHTS;
+pub use storey::{STOREY_HEIGHTS, is_within};
 
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
@@ -193,7 +196,7 @@ pub struct Storey {
 pub enum FloorRole {
     /// 屋内の床か小屋梁面。どちらかは、書かずに外皮と層から決める
     Floor,
-    /// 屋外の床。屋上と、張り出すバルコニー。下が屋内の所は、外皮として屋内を囲む
+    /// 屋外の床。屋上、張り出すバルコニーと、1階のポーチやデッキなど。下が屋内の所は、外皮として屋内を囲む
     Outdoor,
 }
 
@@ -223,7 +226,7 @@ pub struct Floor {
     pub height: Height,
     /// 床の外形(閉じる点は書かない)
     pub outline: Vec<Point>,
-    /// 屋外床の、横架材の天端から仕上げ面までの距離。床では None
+    /// 屋外床の、横架材の天端から仕上げ面までの距離。ほかでは None
     pub thickness: Option<Mm>,
     pub loads: SurfaceLoads,
 }
@@ -436,7 +439,7 @@ pub struct WallCombination {
     pub max: f64,
 }
 
-/// 面材を張る側。壁に直交する軸の向き
+/// 面材を張る側。壁に直交する軸の向き([`Bearing::normal`])
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
@@ -453,7 +456,8 @@ pub struct Wall {
     pub to: Point,
     pub bottom: Height,
     pub top: Height,
-    pub direction: Direction,
+    #[serde(rename = "direction")]
+    pub bearing: Bearing,
     /// 面材を張る側。面材でなければ None
     pub side: Option<Side>,
     /// 下端のある側。向きのない要素なら None
@@ -466,17 +470,25 @@ impl Wall {
     }
     /// 壁に沿う向きの両端の位置(小さい順)と、直交する向きの位置
     pub fn span(&self) -> ([f64; 2], f64) {
-        let (a, b, line) = match self.direction {
-            Direction::X => (self.from.x.0, self.to.x.0, self.from.y.0),
-            Direction::Y => (self.from.y.0, self.to.y.0, self.from.x.0),
-        };
+        let [[a, line], [b, _]] = [self.from, self.to].map(|p| self.bearing.split(p));
         ([a.min(b), a.max(b)], line)
+    }
+    /// もう1枚の壁の両端が、この壁を通る線の上にあるか
+    pub fn is_in_line(&self, other: &Wall, eps: f64) -> bool {
+        let length = self.length().0;
+        let line = self.span().1;
+        self.bearing.is_parallel(other.bearing)
+            && [other.from, other.to].iter().all(|p| {
+                // 斜めの壁の向きは端の座標から求めるので、離れた所ほど端数が大きくなる
+                let reach = (p.x.0 - self.from.x.0).hypot(p.y.0 - self.from.y.0);
+                let grown = if self.bearing.axis().is_some() { 1.0 } else { 1.0 + reach / length };
+                (self.bearing.split(*p)[1] - line).abs() <= eps * grown
+            })
     }
     /// 同じ線の上で、長さも高さも重なるか
     pub fn overlaps(&self, other: &Wall, eps: f64) -> bool {
-        let (([a0, a1], a), ([b0, b1], b)) = (self.span(), other.span());
-        self.direction == other.direction
-            && (a - b).abs() <= eps
+        let ([a0, a1], [b0, b1]) = (self.span().0, other.span().0);
+        self.is_in_line(other, eps)
             && a1.min(b1) - a0.max(b0) > eps
             && overlaps([self.bottom.z, self.top.z], [other.bottom.z, other.top.z], eps)
     }
@@ -571,12 +583,22 @@ impl Building {
     pub fn indoor(&self, storey: usize) -> Region<'_> {
         self.covered(self.storeys[storey].lower_layer)
     }
-    /// 1枚の面のうち、床になる部分。階の部屋の外は小屋梁面(下屋か小屋)などで、床ではない。
+    /// 階の屋内と、床面積に入れる屋外床の範囲
+    pub fn with_outdoor(&self, storey: usize) -> Region<'_> {
+        self.indoor(storey).joined(self.counted_outdoor(storey).map(|f| f.outline.as_slice()).collect())
+    }
+    /// 階の床面積に入れる屋外床。ポーチやインナーバルコニーなど。外皮がなければない
+    pub fn counted_outdoor(&self, storey: usize) -> impl Iterator<Item = &Floor> {
+        let found = self.enclosure.iter().flat_map(move |e| &e.storeys[storey].outdoor_floors);
+        found.map(|&i| &self.floors[i])
+    }
+    /// 1枚の面のうち、床になる部分。床面積に入れる屋外床は全体。階の部屋の外は小屋梁面(下屋か小屋)などで、床ではない。
     /// 外皮がなければ決められないので、面の全体
     pub fn floor_parts(&self, floor: &Floor) -> Vec<Vec<Point>> {
         let Some(layer) = self.layer_of(floor.height) else { return Vec::new() };
         let above = self.covered(layer);
-        if self.enclosure.is_none() {
+        let is_counted = (0..self.storeys.len()).any(|s| self.counted_outdoor(s).any(|f| f.id == floor.id));
+        if self.enclosure.is_none() || is_counted {
             return vec![floor.outline.clone()];
         }
         // 切り取らない面は、入力の角の順のままにする
@@ -632,7 +654,7 @@ impl Building {
             (m.at_height(bottom), if turned { shape.turned() } else { shape })
         })
     }
-    /// 下端がその階の下の層、上端が上の層にあり、その場所の床から外れていない壁。1つの階の耐力壁として数えられるもの
+    /// 下端がその階の下の層、上端が上の層にあり、上下の横架材に囲まれているか、その場所の床から外れていない壁。1つの階の耐力壁として数えられるもの
     pub fn storey_walls(&self, storey: usize) -> impl Iterator<Item = &Wall> {
         let layers = move |w: &Wall| [w.bottom, w.top].map(|h| self.layer_of(h));
         self.walls.iter().filter(move |w| {
