@@ -1,5 +1,6 @@
 //! 床面積に入れた範囲。長方形・台形・三角形に分けて、寸法と面積をたどれるようにする。
 
+use bd_model::seismic::Aggregation;
 use bd_model::units::{Mm, SquareMeter};
 use bd_model::{Area, Building, Point, Region, Trapezoid};
 use serde::Serialize;
@@ -7,16 +8,18 @@ use serde::Serialize;
 /// 階の床面積の算定範囲
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct FloorArea {
-    /// 計算に使う床面積
+    /// 単位面積あたりの必要壁量に掛ける床面積。`counts_voids` なら、吹抜けを含む
     pub area: SquareMeter,
-    /// 範囲を分けた長方形・台形・三角形。平面図で上から、左から
+    /// `voids` を `area` に含めているか。吹抜けがなければ false
+    pub counts_voids: bool,
+    /// 範囲を分けた長方形・台形・三角形。平面図で上から、左から。`counts_voids` なら、床の後に `voids` が続く
     pub parts: Vec<Trapezoid>,
     /// 床面積から分けた形の面積の合計を引いた残り。面と面の細いすき間の分で、ふつうは 0
     pub rest: SquareMeter,
     /// 範囲の縁の線分
     #[serde(skip)]
     pub boundary: Vec<[Point; 2]>,
-    /// 屋内のうち、階の床のない所(吹抜け)
+    /// 役割を吹抜けと書いた所
     pub voids: Vec<Trapezoid>,
     /// 床のない所の縁の線分
     #[serde(skip)]
@@ -24,6 +27,11 @@ pub struct FloorArea {
 }
 
 impl FloorArea {
+    /// `parts` の `index` 番目が、床面積に含めた吹抜けか
+    pub fn is_void(&self, index: usize) -> bool {
+        self.counts_voids && index + self.voids.len() >= self.parts.len()
+    }
+
     /// 面積を小数第4位まで書くときに、残りを書く必要があるか
     pub fn has_rest(&self) -> bool {
         self.rest.0.abs() >= 5e-5
@@ -54,11 +62,11 @@ pub fn part_formula(part: &Trapezoid) -> String {
 pub(crate) fn floor_areas(b: &Building) -> Vec<FloorArea> {
     let one = |storey: usize| {
         let found = b.enclosure.as_ref().map(|e| &e.storeys[storey]);
-        let parts = found.map(|s| s.floor_parts.clone()).unwrap_or_default();
-        let area = found.map(|s| s.floor).unwrap_or_default();
+        let mut parts = found.map(|s| s.floor_parts.clone()).unwrap_or_default();
+        let mut area = found.map(|s| s.floor).unwrap_or_default();
         let corners: Vec<[Point; 4]> = parts.iter().map(Trapezoid::corners).collect();
         let floor: Region = corners.iter().map(<[Point; 4]>::as_slice).collect();
-        let void = Area::of([&b.indoor(storey), &floor], |[inside, floor]| inside && !floor);
+        let void = Area::of([&b.void_region(storey)], |[void]| void);
         // 床の縁と外壁の、計算機の端数によるずれの分は、床のない所とみなさない
         let gap = b.gap();
         let is_wide = |r: &Trapezoid| {
@@ -66,10 +74,18 @@ pub(crate) fn floor_areas(b: &Building) -> Vec<FloorArea> {
             r.area().0 * 1e6 > gap * (x + y)
         };
         let voids = Some(void.pieces()).filter(|v| v.iter().any(is_wide));
+        let mut boundary = Area::of([&floor], |[here]| here).boundary();
+        let counts_voids = voids.is_some() && b.loads.aggregation == Aggregation::Rectangle;
+        if let Some(voids) = voids.as_ref().filter(|_| counts_voids) {
+            area.0 += void.area().0;
+            parts.extend(voids);
+            boundary = Area::of([&b.void_region(storey), &floor], |[void, floor]| void || floor).boundary();
+        }
         FloorArea {
             area,
+            counts_voids,
             rest: SquareMeter(area.0 - parts.iter().map(|r| r.area().0).sum::<f64>()),
-            boundary: Area::of([&floor], |[here]| here).boundary(),
+            boundary,
             void_boundary: voids.as_ref().map(|_| void.boundary()).unwrap_or_default(),
             voids: voids.unwrap_or_default(),
             parts,

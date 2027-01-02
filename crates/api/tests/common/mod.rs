@@ -52,6 +52,16 @@ pub fn at_level(outline: &str, level: &str) -> String {
     outline.replace("\"]", &format!("\", \"{level}\"]"))
 }
 
+/// 役割が吹抜けの面を `file` の `[surfaces]` に足す。`outline` にはレベルも書く
+#[allow(dead_code)]
+pub fn with_void(mut f: Files, file: &str, outline: &str) -> Files {
+    let text = f.get_mut(file).unwrap();
+    assert_eq!(text.matches("[surfaces]\n").count(), 1);
+    let row = format!("[surfaces]\nVF = {{ role = \"吹抜け\", outline = {outline} }}\n");
+    *text = text.replace("[surfaces]\n", &row);
+    f
+}
+
 /// 表と裏が逆の面の、角の順を逆にする。向きは屋内の判定に影響しないので、判定の結果で直せる。
 /// 向きの誤りは、別のテストで確かめる。軒天は、床を屋外床に直す前の判定では決まらないので、書いたままにする
 #[allow(dead_code)]

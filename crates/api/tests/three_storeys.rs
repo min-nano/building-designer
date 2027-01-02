@@ -104,8 +104,9 @@ fn the_third_storey_is_checked_like_the_second() {
     let t = f.get_mut("project.toml").unwrap();
     let line = t.lines().find(|l| l.starts_with("F3 = ")).unwrap().to_string();
     *t = t.replace(&line, &line.replace("\"Y5\"", "\"Y4\""));
-    let w = ok(&f);
-    assert!(w.assumptions.iter().any(|a| a.starts_with("3階の屋内に、床のない所(吹抜け)が 1.66 m²")));
+    let open = r#"[["X1", "Y4", "3F梁"], ["X3", "Y4", "3F梁"], ["X3", "Y5", "3F梁"], ["X1", "Y5", "3F梁"]]"#;
+    let w = ok(&common::with_void(f.clone(), "project.toml", open));
+    assert!(w.assumptions.iter().any(|a| a.contains("3階に 1.66 m²")));
 
     let wall = r#"to = ["X2", "Y1"], bottom = "3F梁""#;
     let mut f = edited(wall, r#"to = ["X4", "Y1"], bottom = "3F梁""#);
@@ -120,6 +121,35 @@ fn the_third_storey_is_checked_like_the_second() {
     let t = f.get_mut("project.toml").unwrap();
     *t = t.replace("[members]\n", &format!("[members]\n{beam}\n"));
     ok(&f);
+}
+
+/// 2階と3階の同じ所に床も吹抜けも書いていなくても、1階の上にあるので、張り出しの書き忘れとはしない
+#[test]
+fn an_unwritten_place_over_the_first_storey_is_not_an_overhang() {
+    let mut f = three();
+    let t = f.get_mut("project.toml").unwrap();
+    for id in ["F2 = ", "F3 = "] {
+        let line = t.lines().find(|l| l.starts_with(id)).unwrap().to_string();
+        *t = t.replace(&line, &line.replace("\"Y5\"", "\"Y4\""));
+    }
+    let a = analyze(&f);
+    let blanks = |i: usize| a.building.as_ref().unwrap().enclosure.as_ref().unwrap().storeys[i].blanks.len();
+    assert_eq!([blanks(1), blanks(2)], [1, 1]);
+    assert!(!a.stops.iter().any(|s| s.message.contains("張り出した")), "{:?}", a.stops);
+}
+
+/// 2階に床も吹抜けも書いていない所の上に3階があれば、下の階だけの部分ではないので止める
+#[test]
+fn an_unwritten_place_under_the_third_storey_stops() {
+    let mut f = three();
+    let t = f.get_mut("project.toml").unwrap();
+    let line = t.lines().find(|l| l.starts_with("F2 = ")).unwrap().to_string();
+    *t = t.replace(&line, &line.replace("\"Y5\"", "\"Y4\""));
+    let a = analyze(&f);
+    assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+    let told =
+        |s: &bd_api::Stop| s.item == "storeys.2F" && s.message.contains("3F の下にある所のうち 1.66 m²");
+    assert!(a.stops.iter().any(told), "{:?}", a.stops);
 }
 
 /// 3階が下屋の上へ張り出していても、間が屋外なら下屋の天井にはならない。小屋梁面の書き忘れを知らせる

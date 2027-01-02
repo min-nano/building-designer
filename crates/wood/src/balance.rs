@@ -1,7 +1,9 @@
 //! 壁の配置の検討(四分割法)。階と方向ごとに、両端 1/4 の側端部分の壁量充足率と壁率比を求める。
 
 use crate::seismic::as_lower;
-use crate::{MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label, wall_lines};
+use crate::{
+    FloorArea, MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label, wall_lines,
+};
 use bd_model::units::{Mm, SquareMeter, WallCm};
 use bd_model::{Area, Building, Direction, GridLine, Half, Point, Region, Source, Trapezoid};
 use serde::Serialize;
@@ -29,7 +31,7 @@ pub struct BalanceSide {
     /// 計算機の端数とみなす差 mm。[`Building::gap`]
     #[serde(skip)]
     gap: f64,
-    /// 床のある範囲を分けた長方形・台形・三角形。平面図で上から、左から
+    /// 床のある範囲を分けた長方形・台形・三角形。平面図で上から、左から。掛ける床面積に吹抜けを含めるときは、吹抜けの範囲も入る
     pub parts: Vec<Trapezoid>,
     pub area: SquareMeter,
     /// 建物より低いので、何階建ての必要壁量を使うか。建物全体と同じ階数なら None
@@ -193,12 +195,16 @@ fn counted<'a>(
 }
 
 /// 階と方向ごとの検討と、建物より階数の少ない側端部分の必要壁量の段。`whole` は建物全体の必要壁量の段
-pub(crate) fn balances(b: &Building, whole: &[Step], segments: &[Vec<Segment>]) -> (Vec<Balance>, Vec<Step>) {
+pub(crate) fn balances(
+    b: &Building,
+    whole: &[Step],
+    segments: &[Vec<Segment>],
+    areas: &[FloorArea],
+) -> (Vec<Balance>, Vec<Step>) {
     let mut out = Vec::new();
     let count = b.storeys.len();
     for (storey, segments) in segments.iter().enumerate() {
-        let parts = b.enclosure.iter().flat_map(|e| &e.storeys[storey].floor_parts);
-        let corners: Vec<[Point; 4]> = parts.map(Trapezoid::corners).collect();
+        let corners: Vec<[Point; 4]> = areas[storey].parts.iter().map(Trapezoid::corners).collect();
         let floor: Region = corners.iter().map(<[Point; 4]>::as_slice).collect();
         let per_area = |s: &&Step| s.id == format!("lw-{}", storey + 1);
         let per_area = whole.iter().find(per_area).map_or(0.0, |s| s.value);
@@ -273,7 +279,7 @@ pub(crate) fn balances(b: &Building, whole: &[Step], segments: &[Vec<Segment>]) 
 }
 
 /// 検討の前提
-pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[crate::FloorArea]) -> Vec<String> {
+pub(crate) fn assumptions(b: &Building, balances: &[Balance], areas: &[FloorArea]) -> Vec<String> {
     // 3階建てでは、2階までの側端部分と、1階だけの側端部分がある
     let is_three = b.storeys.len() > 2;
     let (upper, below) = if is_three { ("3階", "その階") } else { ("2階", "1階") };
