@@ -84,9 +84,9 @@ fn listed_walls_are_added() {
     }
 }
 
-/// 柱の細い軸組は、間隔が 1.5 m 以上になると告示の表の値が変わるので、仕様の欄に両方の式が要る
+/// 柱の細い軸組は、間隔が 1.5 m 以上になると告示の表の値が変わるので、仕様の表を条件ごとの行に分ける
 #[test]
-fn every_formula_of_a_hanging_wall_is_listed() {
+fn a_hanging_wall_is_listed_for_each_condition() {
     let mut f = with_walls(&[HANGING], "120x120", &[("H", "X3", "")]);
     let t = f.get_mut("floor-1.toml").unwrap();
     *t = t.replace(
@@ -97,7 +97,14 @@ fn every_formula_of_a_hanging_wall_is_listed() {
     let a = analyze(&f);
     let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?} {:?}", a.diagnostics, a.stops));
     let spec = w.specs.iter().find(|s| s.symbol == "H").unwrap();
-    assert_eq!(spec.formulas, ["0.1÷柱間長さ", "0.3÷柱間長さ"]);
+    let rows: Vec<_> = spec.variants.iter().map(|v| (v.condition, &*v.formula)).collect();
+    assert_eq!(
+        rows,
+        [
+            ("柱の小径150mm未満、柱間長さ450mm以上1500mm未満", "0.3÷柱間長さ"),
+            ("柱の小径150mm未満、柱間長さ1500mm以上", "0.1÷柱間長さ"),
+        ]
+    );
 }
 
 #[test]
@@ -127,7 +134,8 @@ fn a_hanging_wall_depends_on_the_columns() {
         let row = w.walls[0].iter().find(|r| r.id == "P0").unwrap();
         assert_eq!(row.formula.as_ref().unwrap().substitution, format!("{k}/0.91"));
         let spec = w.specs.iter().find(|s| s.symbol == "H").unwrap();
-        assert_eq!((spec.multiplier, &spec.formulas), (None, &vec![format!("{k}÷柱間長さ")]));
+        assert_eq!((spec.multiplier, spec.variants.len()), (None, 1));
+        assert_eq!(spec.variants[0].formula, format!("{k}÷柱間長さ"));
         // 長さを掛けると、間隔によらず k m になる
         let line = w.lines[0].iter().find(|l| l.label == "Y3").unwrap();
         near(line.quantity.0, k * 100.0);

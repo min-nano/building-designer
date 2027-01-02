@@ -131,7 +131,7 @@ try {
   assert.equal(await page.textContent('#member h2'), '耐力壁(土塗壁) W1');
   assert.match(await page.textContent('#member'), /倍率 0\.33/);
   assert.match(await page.locator('#spec option[value=H]').textContent(), /倍率 配置による/);
-  assert.match(await page.locator('#result tr', { hasText: '土塗りの垂れ壁' }).first().textContent(), /0\.3÷柱間長さ/);
+  assert.match(await page.locator('#result tr', { hasText: '柱の小径150mm未満' }).first().textContent(), /0\.3÷柱間長さ/);
   assert.deepEqual(await page.locator('#result mfrac').first().locator('mn').allTextContents(), ['0.3', '0.91']);
   await page.selectOption('#spec', 'M');
   assert.match(await page.textContent('#member'), /倍率 1\.50/);

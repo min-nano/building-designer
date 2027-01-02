@@ -438,7 +438,9 @@ function drawResult() {
     ...w.steps.map((s) => stepDetails(s, `step-${s.id}`, open)),
     ...w.balance_steps.map((s) => stepDetails(s, `step-${s.id}`, open, `${s.as_storeys === 1 ? '平屋' : `${s.as_storeys}階`}建ての部分 `)),
     el('h3', {}, '存在壁量'),
-    table(['符号', '仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier?.toFixed(2) ?? s.formulas.join('、')])), el('br'),
+    table(['符号', '仕様', '倍率'], w.specs.flatMap((s) => [
+      [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier?.toFixed(2) ?? ''],
+      ...s.variants.map((v) => ['', el('td', { className: 'wrap' }, v.condition), v.formula])])), el('br'),
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
       r.line, r.ends.join('〜'), r.symbols.join('+'), el('span', {}, ...withFractions(r.formula ?? r.multiplier.toFixed(2)), r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), segmentQuantity(r)])), el('br')]),

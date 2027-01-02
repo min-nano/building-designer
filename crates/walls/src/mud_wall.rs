@@ -2,7 +2,8 @@
 
 use crate::infill;
 use bd_model::wall::{
-    Clause, Formula, Layer, Paper, Placed, Placement, Shape, Solid, SpecInput, WallElement, WallType,
+    Clause, Condition, Formula, Layer, Paper, Placed, Placement, Shape, Solid, SpecInput, WallElement,
+    WallType,
 };
 use bd_model::{Source, round_off};
 use std::sync::Arc;
@@ -151,8 +152,8 @@ fn read_partial(t: &SpecInput, has_waist: bool) -> Option<Arc<dyn WallElement>> 
     Some(Arc::new(PartialWall { mud: mud?, hanging: hanging?, waist }))
 }
 
-/// 柱の中心間距離で割って倍率にする値 m。別表第六、第七。`column` は両端の柱の小径の小さい方 mm
-fn coefficient(wall: f64, has_waist: bool, column: f64, length: f64) -> Result<f64, String> {
+/// 柱の中心間距離で割って倍率にする値 m と、当たる条件。別表第六、第七。`column` は両端の柱の小径の小さい方 mm
+fn coefficient(wall: f64, has_waist: bool, column: f64, length: f64) -> Result<(f64, Condition), String> {
     let eps = round_off([length]);
     if length < 450.0 - eps {
         return Err(format!("告示では、両端の柱の中心間距離は 450 mm 以上です(今は {length} mm)"));
@@ -180,9 +181,25 @@ fn coefficient(wall: f64, has_waist: bool, column: f64, length: f64) -> Result<f
                 "告示では、柱の小径が 150 mm 未満のとき、両端の柱の中心間距離は 1500 mm 未満です(今は小径 {column} mm、距離 {length} mm)"
             ));
         }
-        return Ok(by_wall([0.2, 0.5, 0.8]));
+        let condition = if is_thick {
+            Condition { order: 1, text: "柱の小径150mm以上、柱間長さ450mm以上" }
+        } else {
+            Condition {
+                order: 0, text: "柱の小径130mm以上150mm未満、柱間長さ450mm以上1500mm未満"
+            }
+        };
+        return Ok((by_wall([0.2, 0.5, 0.8]), condition));
     }
-    Ok(if is_thick || is_short { by_wall([0.1, 0.2, 0.3]) } else { 0.1 })
+    Ok(match (is_thick, is_short) {
+        (true, _) => {
+            (by_wall([0.1, 0.2, 0.3]), Condition { order: 2, text: "柱の小径150mm以上、柱間長さ450mm以上" })
+        }
+        (false, true) => (
+            by_wall([0.1, 0.2, 0.3]),
+            Condition { order: 0, text: "柱の小径150mm未満、柱間長さ450mm以上1500mm未満" },
+        ),
+        (false, false) => (0.1, Condition { order: 1, text: "柱の小径150mm未満、柱間長さ1500mm以上" }),
+    })
 }
 
 impl WallElement for PartialWall {
@@ -217,10 +234,12 @@ impl WallElement for PartialWall {
             }
             .into());
         }
-        let k = coefficient(self.mud.multiplier, self.waist.is_some(), at.least_column, at.length)?;
+        let (k, condition) =
+            coefficient(self.mud.multiplier, self.waist.is_some(), at.least_column, at.length)?;
         let span = at.length / 1_000.0;
         // 斜めの壁の長さなどの端数は、0.1 mm までで書く
         let formula = Formula {
+            condition,
             general: format!("{k}÷柱間長さ"),
             substitution: format!("{k}/{}", (span * 10_000.0).round() / 10_000.0),
         };
@@ -289,12 +308,12 @@ mod tests {
             (150.0, 1_500.0, [0.1, 0.2, 0.3]),
             (150.0, 3_640.0, [0.1, 0.2, 0.3]),
         ] {
-            let got = [0.5, 1.0, 1.5].map(|m| coefficient(m, false, column, length).unwrap());
+            let got = [0.5, 1.0, 1.5].map(|m| coefficient(m, false, column, length).unwrap().0);
             assert_eq!(got, expected, "{column} {length}");
         }
         // 別表第七
         for (column, length) in [(130.0, 450.0), (149.0, 1_499.0), (150.0, 1_500.0), (180.0, 2_730.0)] {
-            let got = [0.5, 1.0, 1.5].map(|m| coefficient(m, true, column, length).unwrap());
+            let got = [0.5, 1.0, 1.5].map(|m| coefficient(m, true, column, length).unwrap().0);
             assert_eq!(got, [0.2, 0.5, 0.8], "{column} {length}");
         }
         for (waist, column, length) in

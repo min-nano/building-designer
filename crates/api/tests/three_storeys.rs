@@ -97,7 +97,7 @@ fn what_is_not_checked_is_told() {
     assert!(w.joints.columns.iter().all(Vec::is_empty));
 }
 
-/// 3階の床の一部をなくすと、3階の吹抜けになる。3階の壁を、床の外に書けば止まる
+/// 3階の床の一部をなくすと、3階の吹抜けになる。3階の壁を床の外に書けば、上に梁がなければ止まり、あれば数える
 #[test]
 fn the_third_storey_is_checked_like_the_second() {
     let mut f = three();
@@ -114,8 +114,12 @@ fn the_third_storey_is_checked_like_the_second() {
     let t = f.get_mut("project.toml").unwrap();
     *t = t.replace("[members]\n", &format!("[members]\n{column}\n"));
     let a = analyze(&f);
-    let outside = |s: &bd_api::Stop| s.message.starts_with("3階の屋内の範囲に接していない部分がある");
+    let outside = |s: &bd_api::Stop| s.message.starts_with("3階の屋内の範囲に接していない部分があり、上端に");
     assert!(a.stops.iter().any(outside), "{:?} {:?}", a.diagnostics, a.stops);
+    let beam = r#"BX = { role = "軒桁", from = ["X3", "Y1", "RFL"], to = ["X4", "Y1", "RFL"], alignment = "top", section = "120x120" }"#;
+    let t = f.get_mut("project.toml").unwrap();
+    *t = t.replace("[members]\n", &format!("[members]\n{beam}\n"));
+    ok(&f);
 }
 
 /// 3階が下屋の上へ張り出していても、間が屋外なら下屋の天井にはならない。小屋梁面の書き忘れを知らせる

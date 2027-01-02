@@ -200,7 +200,7 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     // 各階の床面積の図を、なるべく同じページに並べる
     writeln!(s, "\n#pagebreak(weak: true)\n= 必要壁量\n")?;
     s.push_str(
-        "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁、屋根、屋外床)で囲まれた屋内の部分で、壁の芯など、入力した面の位置で測ります。\
+        "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁、屋根、屋外床)で囲まれた屋内の部分と、屋根か上の階の下の屋外床のうち外壁と柱の芯で囲まれた面で、壁の芯など、入力した面の位置で測ります。\
          太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は屋内で床のない所で、床面積に入れていません。\n\n",
     );
     for i in 0..b.storeys.len() {
@@ -421,7 +421,7 @@ fn balances(s: &mut String, all: &[Balance]) {
 fn placement_section(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
     s.push_str("#pagebreak(weak: true)\n= 壁の配置(四分割法)\n\n");
     s.push_str(
-        "黒い一点鎖線が屋内の範囲の端から 1/4 の線、緑色がX方向の壁を確かめる側端部分、青色がY方向の壁を確かめる側端部分の床で、隅では重なります。側端部分は、端に一番近い通りの名前で「X1側」のように呼びます。\
+        "黒い一点鎖線が屋内の範囲(床面積に入れた屋外床を含む)の端から 1/4 の線、緑色がX方向の壁を確かめる側端部分、青色がY方向の壁を確かめる側端部分の床で、隅では重なります。側端部分は、端に一番近い通りの名前で「X1側」のように呼びます。\
          赤い形が側端部分の存在壁量に入れた耐力壁で、灰色の壁は入れていません。側端部分ごとの集計は、その側端部分の並びに置きます。必要壁量は「必要壁量」の節で求めた値です。\
          寸法の単位は [mm] です。\n\n",
     );
@@ -443,7 +443,7 @@ fn side_areas(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) {
     for i in 0..b.storeys.len() {
         let [figure, table] = plan::side_area_plan(b, w, i, scale);
         let note = if i == 0 {
-            "壁の配置(四分割法)の検討に使う面積です。黒い一点鎖線が屋内の範囲の端から 1/4 の線で、緑色がX方向の壁を、青色がY方向の壁を確かめる側端部分です。隅では重なります。同じ色の線は、面積を求めるときに分けた形の境です。端に一番近い通りの名前で「X1側」のように呼びます。\n\n"
+            "壁の配置(四分割法)の検討に使う面積です。黒い一点鎖線が屋内の範囲(床面積に入れた屋外床を含む)の端から 1/4 の線で、緑色がX方向の壁を、青色がY方向の壁を確かめる側端部分です。隅では重なります。同じ色の線は、面積を求めるときに分けた形の境です。端に一番近い通りの名前で「X1側」のように呼びます。\n\n"
         } else {
             ""
         };
@@ -721,10 +721,18 @@ fn storey_table(s: &mut String, items: &[&Vec<&Step>], lower: &[&[Step]]) -> std
     writeln!(s, ")\n")
 }
 
+/// 本文の文字の大きさ pt と、表の欄の左右の余白の合計 mm(5 pt ずつ)に、幅の端数の余裕を足したもの
+const BODY_TEXT: f64 = 9.0;
+const CELL_PADDING: f64 = 10.0 * 25.4 / 72.0 + 0.2;
+
 fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt::Result {
+    // 倍率の欄の幅。auto のままでは、仕様と倍率の欄にまたがる行に合わせて広がってしまう
+    let formulas =
+        w.specs.iter().flat_map(|x| &x.variants).map(|v| typeset::width(BODY_TEXT, false, &v.formula));
+    let width = formulas.fold(typeset::width(BODY_TEXT, true, "倍率"), f64::max) + CELL_PADDING;
     writeln!(
         s,
-        "#table(columns: (auto, auto, 1.15fr, auto, 1fr), align: (center + horizon, center + horizon, left + horizon, right + horizon, left + horizon),"
+        "#table(columns: (auto, auto, 1.15fr, {width:.3}mm, 1fr), align: (center + horizon, center + horizon, left + horizon, right + horizon, left + horizon),"
     )?;
     writeln!(s, "table.header([符号], [凡例], [仕様], [倍率], [根拠]),")?;
     // 行の高さをそろえるため、どの凡例にも一番高い形と同じ高さを取る。仕様が折り返す行だけは高くなる
@@ -734,15 +742,21 @@ fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt
     let tallest = samples.iter().map(|x| x.1).fold(0.0, f64::max);
     for (x, (shape, _)) in w.specs.iter().zip(samples) {
         let shape = format!("box(height: {tallest:.3}mm, align(horizon, {shape}))");
-        let formulas = || x.formulas.iter().map(|f| format!("#{}", text(f))).collect::<Vec<_>>();
-        let multiplier = x.multiplier.map_or_else(|| formulas().join(" #linebreak() "), |v| floor_text(v, 2));
+        let (symbol, spec, source) = (text(&x.symbol), text(&x.spec), text(x.source.title));
+        if x.variants.is_empty() {
+            let multiplier = x.multiplier.map_or("—".into(), |v| floor_text(v, 2));
+            writeln!(s, "[#{symbol}], [#{shape}], [#{spec}], [{multiplier}], [#{source}],")?;
+            continue;
+        }
+        // 共通の仕様の下に、柱の条件ごとの行を並べ、それぞれの倍率を示す
+        let cell = format!("table.cell.with(rowspan: {})", x.variants.len() + 1);
         writeln!(
             s,
-            "[#{}], [#{shape}], [#{}], [{multiplier}], [#{}],",
-            text(&x.symbol),
-            text(&x.spec),
-            text(x.source.title)
+            "({cell})[#{symbol}], ({cell})[#{shape}], table.cell(colspan: 2)[#{spec}], ({cell})[#{source}],"
         )?;
+        for v in &x.variants {
+            writeln!(s, "[#{}], [#{}],", text(v.condition), text(&v.formula))?;
+        }
     }
     writeln!(s, ")\n")?;
     let mut notes = vec![format!("壁量の求め方: {}", bd_wood::EXISTING.title)];
@@ -753,7 +767,7 @@ fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt
         notes.push(format!("斜めの壁に掛ける cos²θ: {}", bd_wood::SLANTED.title));
         notes.push(format!("斜めの壁: {}", bd_wood::SLANTED.unverified));
     }
-    if w.specs.iter().any(|x| !x.formulas.is_empty()) {
+    if w.specs.iter().any(|x| !x.variants.is_empty()) {
         notes.push("柱間長さ: 両端の柱の中心間距離 [m]。図の集計には、数値を入れた式を書く".into());
     }
     let used = w.specs.iter().map(|x| (x.source, x.symbol.as_str()));
@@ -930,10 +944,12 @@ mod tests {
         });
         *t = rows.collect::<Vec<_>>().join("\n");
         let s = body(&f);
-        assert!(s.contains("0.3÷柱間長さ") && !s.contains("配置による"));
+        assert!(words(&s).contains("柱の小径150mm未満、柱間長さ450mm以上1500mm未満 0.3÷柱間長さ"));
         // 集計には数値を入れた式を書き、同じ式の壁は長さをまとめる
         assert!(s.contains("\"× 182.0\"") && s.contains("\"0.91\"") && !s.contains("0.32"));
-        let (_, warnings) = typeset::typeset(s).unwrap();
+        // またがる行で倍率の欄が広がり、仕様の欄がつぶれると、ページが増える
+        let (doc, warnings) = typeset::typeset(s).unwrap();
+        assert!(doc.pages().len() <= 18);
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
@@ -1634,7 +1650,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         let first = part.lines().find(|l| l.starts_with("[1階], ")).unwrap();
         assert_eq!(words(first), "13.25 14.81 30.38 64.54 1.0000 1.000 49.6998");
         // 2つの部分で同じ値になる、除く床の重さは1度だけ書く
-        assert_eq!(table.matches("3階の部屋の床の面積").count(), 1);
+        assert_eq!(table.matches("3階の部屋の床と、床面積に入れた屋外床の面積").count(), 1);
         assert!(s.contains("接合部は計算していません") && !s.contains("= 柱頭・柱脚の接合部"));
         let (doc, warnings) = typeset::typeset(s).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");

@@ -113,10 +113,20 @@ pub struct Placed {
 /// 倍率を配置から求めた式。計算書に書く
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Formula {
+    /// 告示の表の、どの条件に当たるか。仕様の表を条件ごとの行に分ける
+    pub condition: Condition,
     /// 仕様の倍率の欄に書く、言葉の式(例 "0.3÷柱間長さ")
     pub general: String,
     /// 配置した壁の数値を入れた式(例 "0.3/1.82")
     pub substitution: String,
+}
+
+/// 倍率を決める、柱の太さや間隔の条件
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+pub struct Condition {
+    /// 告示の表での並び順
+    pub order: u8,
+    pub text: &'static str,
 }
 
 /// 告示の併用の表での、壁と筋かいの区分。表に並ぶ条項が同じものをまとめる

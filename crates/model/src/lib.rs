@@ -29,7 +29,7 @@ pub mod trim;
 pub mod units;
 pub mod wall;
 
-pub use bearing::Bearing;
+pub use bearing::{Bearing, STRAIGHT};
 pub use diag::Diagnostic;
 pub use doc::{ENTRY, Files, is_entry, load, used_files};
 pub use foundation::{Foundation, FoundationKind};
@@ -38,7 +38,7 @@ pub use line::LineWidth;
 pub use parse::parse;
 pub use section::{Section, SectionShape};
 pub use source::Source;
-pub use storey::STOREY_HEIGHTS;
+pub use storey::{STOREY_HEIGHTS, is_within};
 
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
@@ -196,7 +196,7 @@ pub struct Storey {
 pub enum FloorRole {
     /// 屋内の床か小屋梁面。どちらかは、書かずに外皮と層から決める
     Floor,
-    /// 屋外の床。屋上と、張り出すバルコニー。下が屋内の所は、外皮として屋内を囲む
+    /// 屋外の床。屋上、張り出すバルコニーと、1階のポーチやデッキなど。下が屋内の所は、外皮として屋内を囲む
     Outdoor,
 }
 
@@ -226,7 +226,7 @@ pub struct Floor {
     pub height: Height,
     /// 床の外形(閉じる点は書かない)
     pub outline: Vec<Point>,
-    /// 屋外床の、横架材の天端から仕上げ面までの距離。床では None
+    /// 屋外床の、横架材の天端から仕上げ面までの距離。ほかでは None
     pub thickness: Option<Mm>,
     pub loads: SurfaceLoads,
 }
@@ -583,12 +583,22 @@ impl Building {
     pub fn indoor(&self, storey: usize) -> Region<'_> {
         self.covered(self.storeys[storey].lower_layer)
     }
-    /// 1枚の面のうち、床になる部分。階の部屋の外は小屋梁面(下屋か小屋)などで、床ではない。
+    /// 階の屋内と、床面積に入れる屋外床の範囲
+    pub fn with_outdoor(&self, storey: usize) -> Region<'_> {
+        self.indoor(storey).joined(self.counted_outdoor(storey).map(|f| f.outline.as_slice()).collect())
+    }
+    /// 階の床面積に入れる屋外床。ポーチやインナーバルコニーなど。外皮がなければない
+    pub fn counted_outdoor(&self, storey: usize) -> impl Iterator<Item = &Floor> {
+        let found = self.enclosure.iter().flat_map(move |e| &e.storeys[storey].outdoor_floors);
+        found.map(|&i| &self.floors[i])
+    }
+    /// 1枚の面のうち、床になる部分。床面積に入れる屋外床は全体。階の部屋の外は小屋梁面(下屋か小屋)などで、床ではない。
     /// 外皮がなければ決められないので、面の全体
     pub fn floor_parts(&self, floor: &Floor) -> Vec<Vec<Point>> {
         let Some(layer) = self.layer_of(floor.height) else { return Vec::new() };
         let above = self.covered(layer);
-        if self.enclosure.is_none() {
+        let is_counted = (0..self.storeys.len()).any(|s| self.counted_outdoor(s).any(|f| f.id == floor.id));
+        if self.enclosure.is_none() || is_counted {
             return vec![floor.outline.clone()];
         }
         // 切り取らない面は、入力の角の順のままにする
@@ -644,7 +654,7 @@ impl Building {
             (m.at_height(bottom), if turned { shape.turned() } else { shape })
         })
     }
-    /// 下端がその階の下の層、上端が上の層にあり、その場所の床から外れていない壁。1つの階の耐力壁として数えられるもの
+    /// 下端がその階の下の層、上端が上の層にあり、上下の横架材に囲まれているか、その場所の床から外れていない壁。1つの階の耐力壁として数えられるもの
     pub fn storey_walls(&self, storey: usize) -> impl Iterator<Item = &Wall> {
         let layers = move |w: &Wall| [w.bottom, w.top].map(|h| self.layer_of(h));
         self.walls.iter().filter(move |w| {
