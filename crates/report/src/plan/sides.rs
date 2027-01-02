@@ -76,7 +76,7 @@ fn draw(
         c.fill(&corners(r), side_floor(x.direction))?;
     }
     plane.guides(&mut c, b, &labels)?;
-    voids(&mut c, area, plane)?;
+    voids(&mut c, area, plane, &labels)?;
     for (d, [p, q]) in divisions(w, storey) {
         c.line(plane.at(p), plane.at(q), Pen(LineWidth::Medium, side_ink(d), Dash::Solid))?;
     }
@@ -250,7 +250,7 @@ pub fn required(w: &WallQuantity) -> String {
         ["方向", ""],
         ["側端部分", ""],
         ["符号", ""],
-        ["床面積 Af", "[m²]"],
+        [if w.floor_areas.iter().any(|a| a.counts_voids) { "掛ける床面積" } else { "床面積 Af" }, "[m²]"],
         ["単位面積あたりの必要壁量 Lwi", "[cm/m²]"],
         ["必要壁量", "[cm]"],
     ];

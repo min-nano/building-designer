@@ -636,3 +636,27 @@ fn wrong_formulas() {
     let a = analyze(&edited("project.toml", height, "height = 7.2.1 # 1/3 "));
     assert!(!a.diagnostics[0].message.contains("引用符"), "{:?}", a.diagnostics);
 }
+
+#[test]
+fn voids_are_written_on_the_floor_layer_of_an_upper_storey() {
+    let with = |rest: &str, outline: &str| {
+        let row = format!("[surfaces]\nVF = {{ role = \"吹抜け\", {rest}outline = {outline} }}\n");
+        let a = analyze(&edited("floor-2.toml", "[surfaces]\n", &row));
+        a.diagnostics.iter().map(|d| d.message.clone()).collect::<Vec<_>>()
+    };
+    let at =
+        |level: &str| common::at_level(r#"[["X1", "Y1"], ["X3", "Y1"], ["X3", "Y3"], ["X1", "Y3"]]"#, level);
+    for (rest, level, message) in [
+        // 見本の床と重なる
+        ("", "2F梁", "と同じ高さで重なっています"),
+        ("", "1F土台", "2階から上の階の床の層のレベル"),
+        ("", "RFL", "2階から上の階の床の層のレベル"),
+        // 重さはない
+        ("dead_load = \"合板24\", ", "2F梁", "dead_load"),
+        ("live_load = \"居室\", ", "2F梁", "live_load"),
+        ("thickness = 100, ", "2F梁", "thickness"),
+    ] {
+        let found = with(rest, &at(level));
+        assert!(found.iter().any(|m| m.contains(message)), "{message}: {found:?}");
+    }
+}

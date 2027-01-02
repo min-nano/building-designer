@@ -153,11 +153,12 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
     let wall_combinations =
         combinations.map_or_else(Vec::new, |t| t.rows(&mut places, |id, c| read_combination(id, c, &specs)));
     let [surfaces, members, walls] = tables;
-    let (mut floors, mut faces) = (Vec::new(), Vec::new());
+    let (mut floors, mut voids, mut faces) = (Vec::new(), Vec::new(), Vec::new());
     for surface in surfaces
         .map_or_else(Vec::new, |t| t.rows(&mut places, |id, s| read_surface(id, s, &frame, &load_names)))
     {
         match surface {
+            Surface::Floor(f) if f.role == FloorRole::Void => voids.push(f),
             Surface::Floor(f) => floors.push(f),
             Surface::Face(f) => faces.push(f),
         }
@@ -198,6 +199,7 @@ fn read_all(docs: &Docs, types: &[WallType]) -> Option<Building> {
         // 読めなかったときは、誤りとして止まる
         column_sizing: column_sizing.flatten(),
         floors,
+        voids,
         surfaces: faces,
         enclosure: None,
         sections: sections.into_list(),
@@ -380,9 +382,11 @@ fn read_surface(id: &str, t: &Table, frame: &Frame, names: &seismic::LoadNames) 
     // 仕上げ面の位置は見付面積に影響するので、省かせない
     let finished = floor_role == Some(FloorRole::Outdoor) || role.is_some_and(FaceRole::has_sides);
     let thickness = if finished { t.number("thickness", THICKNESSES).map(Mm) } else { None };
-    let loads = SurfaceLoads {
-        dead: names.dead.chosen_list(t, "dead_load"),
-        live: names.live.chosen(t, "live_load"),
+    // 吹抜けには重さがないので、荷重の項目は、知らない項目として誤りになる
+    let loads = if floor_role == Some(FloorRole::Void) {
+        SurfaceLoads { dead: Vec::new(), live: None }
+    } else {
+        SurfaceLoads { dead: names.dead.chosen_list(t, "dead_load"), live: names.live.chosen(t, "live_load") }
     };
     if let Some(role) = floor_role {
         let (shift, corners) = (shift?, outline?);
@@ -770,18 +774,28 @@ fn check_beam_level(b: &Building, docs: &Docs, item: String, height: Height) {
 }
 
 fn check_floors(b: &Building, docs: &Docs) {
-    for f in &b.floors {
+    let all: Vec<&Floor> = b.floors.iter().chain(&b.voids).collect();
+    for f in &all {
         check_beam_level(b, docs, format!("surfaces.{}", f.id), f.height);
     }
-    for (i, f) in b.floors.iter().enumerate() {
-        let over = |o: &&Floor| o.height.same(f.height.z, b.eps) && o.region().overlaps(&f.region());
+    for v in &b.voids {
+        let layer = b.layer_of(v.height);
+        let is_upper = |s: &Storey| Some(s.lower_layer) == layer && s.lower_layer != b.storeys[0].lower_layer;
+        if !b.storeys.iter().any(is_upper) {
+            let message = "吹抜けは、2階から上の階の床の層のレベルで書いてください";
+            error_on(b, docs, format!("surfaces.{}", v.id), message.into());
+        }
+    }
+    for (i, f) in all.iter().enumerate() {
+        let over = |o: &&&Floor| o.height.same(f.height.z, b.eps) && o.region().overlaps(&f.region());
         let layer = b.layer_of(f.height);
-        let stacked =
-            |o: &&Floor| layer.is_some() && b.layer_of(o.height) == layer && o.region().overlaps(&f.region());
+        let stacked = |o: &&&Floor| {
+            layer.is_some() && b.layer_of(o.height) == layer && o.region().overlaps(&f.region())
+        };
         let error = |m: String| error_on(b, docs, format!("surfaces.{}", f.id), m);
-        if let Some(o) = b.floors[..i].iter().find(over) {
+        if let Some(o) = all[..i].iter().find(over) {
             error(format!("{} と同じ高さで重なっています", o.id));
-        } else if let Some(o) = b.floors[..i].iter().find(stacked) {
+        } else if let Some(o) = all[..i].iter().find(stacked) {
             let layer = layer.map_or("", |i| b.layers[i].name.as_str());
             error(format!("同じ層 {layer} の {} と、平面で重なっています", o.id));
         }

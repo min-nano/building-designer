@@ -374,6 +374,8 @@ fn a_void_is_told_with_the_rectangle() {
     let t = f.get_mut("floor-2.toml").unwrap();
     assert!(t.contains(&whole));
     *t = t.replace(&whole, &part);
+    let open = level(r#"[["X1", "Y3"], ["X5", "Y3"], ["X5", "Y5"], ["X1", "Y5"]]"#);
+    let f = common::with_void(f, "floor-2.toml", &open);
     assert!(columns(&f).assumptions.iter().any(|a| a.contains("吹抜けがあります")));
 }
 

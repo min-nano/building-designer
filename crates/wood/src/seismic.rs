@@ -36,13 +36,17 @@ const FLOOR_AREA: Source = Source {
 /// 面の面積による集計について、根拠の資料で確かめられていない点
 const FACES: &str = "面ごとに選んだ固定荷重と積載に面の面積(傾いた面では勾配なり)を掛けて合計することと、その面積を階に分ける方法は、この資料に記載が見つからず、独自の解釈";
 
-/// 長方形と仮定するとき。屋根と外壁の重さに、吹抜けの分は入らない
-const VOID_BY_FLOOR: &str = "吹抜けのある階に床面積だけを使ってよいかは、この資料に記載が見つからない";
+/// 掛ける床面積に、吹抜けを含めるとき。見上げの面積の方が大きければ、安全側の値として使えるとしている
+const AREA_WITH_VOID: Source = Source {
+    title: "国の質疑応答集(令和8年11月2日時点)81頁 No.35",
+    checked_on: "2027-01-01",
+    unverified: "",
+};
 
 /// 1つの階の寸法。m と m²
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Storey {
-    /// 床面積
+    /// 床面積。吹抜けは含まない
     pub area: f64,
     /// 階の床の高さでの、吹抜けの面積
     pub void: f64,
@@ -278,8 +282,6 @@ pub(crate) fn weights_per_floor_area(
 /// 1階、2階が地震時に負担する重さ。床面積に、床面積あたりの重さを掛ける。長方形と仮定するとき
 fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut Vec<Step>) -> [f64; 2] {
     let FloorWeights { roof, walls, .. } = weights_per_floor_area(whole, storeys, steps);
-    // 2階の床面積を使う重さの集計だけが、吹抜けの扱いによる
-    let source = if has_void(&storeys[1]) { Source { unverified: VOID_BY_FLOOR, ..TOOL } } else { TOOL };
     let [a1, a2] = storeys.map(|s| s.area);
     let floor = whole.floor.0 + whole.live.0;
     let formula = "gr·(i階から上の階の Af の最大) + 上の階の (g + 床 G4 + 積載 P1)·Af + 0.5·gi·Afi。最上階では、上の階の分は 0";
@@ -292,7 +294,7 @@ fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut 
             format!("({roof:.3} + 0.5×{:.3})×{a2:.3}", walls[1]),
             w2,
             format!("{} [kN]", ceil_text(w2, 2)),
-            source,
+            TOOL,
         )
         .on(2),
     );
@@ -312,7 +314,7 @@ fn weights_by_floor(whole: &RectangleWeights, storeys: [Storey; 2], steps: &mut 
             ),
             w1,
             format!("{} [kN]", ceil_text(w1, 2)),
-            source,
+            TOOL,
         )
         .on(1),
     );
@@ -652,13 +654,29 @@ fn calculate(
             )
             .on(n),
         );
-        let quantity = lw * a;
+        let counted = rectangle && has_void(s);
+        let multiplied = if counted { a + s.void } else { a };
+        if counted {
+            steps.push(
+                step(
+                    "multiplied",
+                    "掛ける床面積",
+                    "床面積 Afi + 吹抜けの面積",
+                    format!("{a:.3} + {:.3}", s.void),
+                    multiplied,
+                    format!("{multiplied:.2} [m²]"),
+                    AREA_WITH_VOID,
+                )
+                .on(n),
+            );
+        }
+        let quantity = lw * multiplied;
         steps.push(
             step(
                 "seismic",
                 "地震力に対する必要壁量",
-                "Lwi·Afi",
-                if rectangle { format!("{lw}×{a:.3}") } else { format!("{lw:.3}×{a:.3}") },
+                if counted { "Lwi·掛ける床面積" } else { "Lwi·Afi" },
+                if rectangle { format!("{lw}×{multiplied:.3}") } else { format!("{lw:.3}×{a:.3}") },
                 quantity,
                 format!("{} [cm]", ceil_text(quantity, 1)),
                 LW,
@@ -670,9 +688,10 @@ fn calculate(
     (steps, required)
 }
 
-/// 床面積を長方形・台形・三角形に分けて求める式
+/// 床面積を長方形・台形・三角形に分けて求める式。吹抜けは含まない
 fn area_text(a: &FloorArea) -> String {
-    let mut parts: Vec<String> = a.parts.iter().map(part_formula).collect();
+    let floors = a.parts.iter().enumerate().filter(|(i, _)| !a.is_void(*i));
+    let mut parts: Vec<String> = floors.map(|(_, r)| part_formula(r)).collect();
     if a.has_rest() {
         parts.push(format!("({:.4})", a.rest.0));
     }
@@ -796,7 +815,7 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
                 }
                 _ => "屋根面の面積の比(roof_area_ratio)が形に合う値かどうかは、設計者が確かめてください。",
             };
-            format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールの方法で重さを集計しています。重さは建物全体で部位ごとに1つの値を使い、面ごとに選んだ固定荷重と積載は使っていません。外皮から使うのは床面積だけで、外壁、屋根、間仕切壁の面の面積は使っていません。{roof}開口の比(opening_ratio)が形に合う値かどうかは、設計者が確かめてください。固有周期に使う高さは、建築物の高さから、最上階の上の層より上の高さの半分を除き、土台と基礎を {BASE_HEIGHT} m と仮定したものです。")
+            format!("地震力に対する必要壁量は、平面を {x} m × {y} m の長方形と仮定する、表計算ツールの方法で重さを集計しています。重さは建物全体で部位ごとに1つの値を使い、面ごとに選んだ固定荷重と積載は使っていません。外皮から使うのは床面積と吹抜けの面積だけで、外壁、屋根、間仕切壁の面の面積は使っていません。{roof}開口の比(opening_ratio)が形に合う値かどうかは、設計者が確かめてください。固有周期に使う高さは、建築物の高さから、最上階の上の層より上の高さの半分を除き、土台と基礎を {BASE_HEIGHT} m と仮定したものです。")
         }
     });
     v.extend(shape_assumptions(b));
@@ -899,6 +918,7 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
             if of.is_some() { v.insert(0, text) } else { v.push(text) }
         }
     }
+    let ground = sizes(b).first().map_or(0.0, |s| s.area);
     for (n, s) in (1..).zip(sizes(b)).skip(1).filter(|(_, s)| has_void(s)) {
         let area = s.void;
         let weights = match b.loads.aggregation {
@@ -906,10 +926,18 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
                 format!("{n}階の床面積に入れず、まわりの外壁と、上の屋根や小屋梁面の重さは加えています。")
             }
             Aggregation::Rectangle => {
-                "2階の屋根と外壁の重さを床面積だけから求める、表計算ツールと同じ式なので、吹抜けの分の外壁と屋根の重さが抜けて、必要壁量が小さく出ます。加えて求めるときは、実荷重を拾う方法(actual)を使ってください。".to_string()
+                // 屋根は、1階と2階の大きい方の床面積に載るとして集計する
+                let missing = if s.area + s.void > ground + 0.005 {
+                    "まわりの外壁の重さと、1階と2階の大きい方の床面積を超える分の屋根の重さ"
+                } else {
+                    "まわりの外壁の重さ"
+                };
+                format!(
+                    "重さの集計と単位面積あたりの必要壁量には、表計算ツールの入れ方と同じに、吹抜けを除いた床面積を使い、それに掛ける{n}階の床面積に、吹抜けを含めています(国の質疑応答集 81頁 No.34、No.35)。四分割法の側端部分の床面積も同じです。側端部分の扱いを直接定めた資料は見つからず、独自の解釈です。1階の必要壁量には、2階の吹抜けの{missing}が入らず、その分は小さく出ます。"
+                )
             }
         };
-        v.push(format!("{n}階の屋内に、床のない所(吹抜け)が {area:.2} m² あります。{weights}吹抜けのまわりの床が力を伝えられるかと、2階分の高さの柱と壁は確かめていません。"));
+        v.push(format!("入力で役割を吹抜けとした面が、{n}階に {area:.2} m² あります。{weights}吹抜けのまわりの床が力を伝えられるかと、2階分の高さの柱と壁は確かめていません。"));
     }
     let courtyard = |i| !Area::of([&b.indoor(i)], |[inside]| inside).holes().is_empty();
     if b.loads.aggregation == Aggregation::Rectangle && (0..b.storeys.len()).any(courtyard) {
@@ -1092,6 +1120,7 @@ mod tests {
         let point = bd_model::Point::new;
         let area = FloorArea {
             area: SquareMeter(1.8323),
+            counts_voids: false,
             parts: vec![bd_model::Rectangle { low: point(0.0, 0.0), high: point(1000.0, 1820.25) }.into()],
             rest: SquareMeter(0.0121),
             boundary: Vec::new(),

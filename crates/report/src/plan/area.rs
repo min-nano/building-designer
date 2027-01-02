@@ -47,13 +47,14 @@ pub(super) fn mark(index: usize) -> String {
 }
 
 /// 縮尺 1/`scale` の算定範囲の図と表。表は、用紙に収まれば図の右に、収まらなければ図の下に置く。
-/// 符号は1階から上の階へ続く通し番号にする。`total` は床面積の名前と、単位を除いた値。返すのは、改ページで分けない部分と、図の下に続く表(右に置いたときは空)
+/// 符号は1階から上の階へ続く通し番号にする。`total` は合計の名前と、単位を除いた値。`subtotal` は、合計に吹抜けを含めるときの、除いた床面積で、吹抜けの行の前に書く。返すのは、改ページで分けない部分と、図の下に続く表(右に置いたときは空)
 pub fn area_plan(
     b: &Building,
     areas: &[FloorArea],
     storey: usize,
     scale: u32,
-    total: [&str; 2],
+    subtotal: Option<[String; 2]>,
+    total: [String; 2],
 ) -> [String; 2] {
     let area = &areas[storey];
     let held: Vec<_> = areas.iter().map(ends).collect();
@@ -69,7 +70,8 @@ pub fn area_plan(
     let mut figure = String::new();
     // String への書き込みは失敗しない
     let _ = draw(&mut figure, b, area, first, &plane, size);
-    let rows = rows(area, first);
+    let rows = rows(area, first, subtotal);
+    let total = total.each_ref().map(String::as_str);
     let head = [HEAD[0], size_head(area.parts.iter()), HEAD[2]];
     let widths = widths(&rows, head, total);
     let table = table(&rows, widths, head, total);
@@ -163,7 +165,7 @@ fn draw(
         c.fill(&r.corners().map(|p| plane.at(p)), FLOOR)?;
     }
     plane.guides(&mut c, b, &labels)?;
-    voids(&mut c, area, plane)?;
+    voids(&mut c, area, plane, &labels)?;
     for r in &area.parts {
         c.polygon(&r.corners().map(|p| plane.at(p)), "none", DIVISION)?;
     }
@@ -179,32 +181,59 @@ fn draw(
     write!(c.s, "}})")
 }
 
-/// 床のない所の縁と対角線。長方形でなければ、角と図心を結ぶ線
-pub(super) fn voids(c: &mut Canvas, area: &FloorArea, plane: &Plane) -> Result {
+/// 床のない所の縁と対角線。長方形でなければ、角と図心を結ぶ線。線は、符号の所を空ける
+pub(super) fn voids(c: &mut Canvas, area: &FloorArea, plane: &Plane, labels: &[Label]) -> Result {
     for [p, q] in &area.void_boundary {
         c.line(plane.at(*p), plane.at(*q), VOID)?;
     }
     for r in &area.voids {
         let corners = r.corners().map(|p| plane.at(p));
-        if r.rectangle().is_none() {
-            for corner in corners {
-                c.line(corner, plane.at(r.center()), VOID)?;
-            }
-            continue;
+        let lines = match r.rectangle() {
+            Some(_) => vec![(corners[0], corners[2]), (corners[1], corners[3])],
+            None => corners.map(|corner| (corner, plane.at(r.center()))).to_vec(),
+        };
+        for (p, q) in lines.into_iter().flat_map(|(p, q)| around_labels(p, q, labels)) {
+            c.line(p, q, VOID)?;
         }
-        c.line(corners[0], corners[2], VOID)?;
-        c.line(corners[1], corners[3], VOID)?;
     }
     Ok(())
 }
 
-/// 表の行。符号、式、面積。`first` は最初の長方形の番号
-fn rows(area: &FloorArea, first: usize) -> Vec<[String; 3]> {
-    let part = |(i, r): (usize, &Trapezoid)| [mark(first + i), size_text(r), format!("{:.4}", r.area().0)];
-    let mut rows: Vec<[String; 3]> = area.parts.iter().enumerate().map(part).collect();
+/// 線分から、符号の四角の中を通る部分を除いた残り
+fn around_labels(p: At, q: At, labels: &[Label]) -> Vec<(At, At)> {
+    let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+    let mut left = vec![(0.0, 1.0)];
+    for (center, size, _) in labels {
+        // 線分の長さを 1 として、四角に入る所と出る所。入らなければ、入る所の方が大きくなる
+        let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
+        for (from, step, middle, width) in [(p.0, dx, center.0, size[0]), (p.1, dy, center.1, size[1])] {
+            let ends = [-0.5, 0.5].map(|side| (middle + side * width - from) / step);
+            enter = enter.max(ends[0].min(ends[1]));
+            leave = leave.min(ends[0].max(ends[1]));
+        }
+        if enter < leave {
+            let cut = |(a, b): (f64, f64)| [(a, b.min(enter)), (a.max(leave), b)];
+            left = left.into_iter().flat_map(cut).filter(|(a, b)| a < b).collect();
+        }
+    }
+    let at = |t: f64| (p.0 + dx * t, p.1 + dy * t);
+    left.into_iter().map(|(a, b)| (at(a), at(b))).collect()
+}
+
+/// 表の行。符号、式、面積。`first` は最初の形の番号
+fn rows(area: &FloorArea, first: usize, subtotal: Option<[String; 2]>) -> Vec<[String; 3]> {
+    let part = |(i, r): (usize, &Trapezoid)| {
+        let of = if area.is_void(i) { "(吹抜け)" } else { "" };
+        [mark(first + i), size_text(r) + of, format!("{:.4}", r.area().0)]
+    };
+    let (voids, floors): (Vec<_>, Vec<_>) =
+        area.parts.iter().enumerate().partition(|(i, _)| area.is_void(*i));
+    let mut rows: Vec<[String; 3]> = floors.into_iter().map(part).collect();
     if area.has_rest() {
         rows.push([String::new(), "面と面の細いすき間".into(), format!("{:.4}", area.rest.0)]);
     }
+    rows.extend(subtotal.map(|[name, value]| [String::new(), name, value]));
+    rows.extend(voids.into_iter().map(part));
     rows
 }
 
@@ -261,6 +290,7 @@ mod tests {
     fn area(parts: Vec<Trapezoid>, rest: f64) -> FloorArea {
         FloorArea {
             area: SquareMeter(parts.iter().map(|r| r.area().0).sum::<f64>() + rest),
+            counts_voids: false,
             parts,
             rest: SquareMeter(rest),
             boundary: Vec::new(),
@@ -279,6 +309,16 @@ mod tests {
         let [(first, a), (second, c)] = [0, 1].map(|i| plane(&b, &areas.each_ref().map(ends), i, 100));
         assert!(first.dims_x.end() < second.dims_x.end() && first.dims_y.end() < second.dims_y.end());
         assert_eq!((first.corner, first.origin, a), (second.corner, second.origin, c));
+    }
+
+    #[test]
+    fn diagonals_leave_room_for_marks() {
+        let label = |x: f64| ((x, x), [2.0, 4.0], String::new());
+        let (p, q) = ((0.0, 0.0), (10.0, 10.0));
+        assert_eq!(around_labels(p, q, &[label(20.0)]), [(p, q)]);
+        let found = around_labels(p, q, &[label(5.0)]);
+        assert_eq!(found, [(p, (4.0, 4.0)), ((6.0, 6.0), q)]);
+        assert_eq!(around_labels(p, q, &[label(5.0), label(8.0)]).len(), 3);
     }
 
     /// 床と通り芯の外の柱も図の範囲に入れ、集計の文字と重ねない
@@ -312,7 +352,7 @@ mod tests {
         let margins = callout::margins(&[(plane, size, callouts)]);
         assert!(margins[0] > 5.0 && margins[1] > 5.0, "{margins:?}");
         for i in [0, 1] {
-            let page = area_plan(&b, &areas, i, 100, ["床面積", "13.25"]).concat();
+            let page = area_plan(&b, &areas, i, 100, None, ["床面積", "13.25"].map(String::from)).concat();
             assert!(page.contains("10pt") && !page.contains("text(size: 6pt, \"①"));
             assert_eq!(page.matches("circle(radius: 0.4mm").count(), [2, 0][i]);
         }
@@ -321,8 +361,8 @@ mod tests {
     #[test]
     fn a_remainder_has_its_own_row() {
         let area = |rest| area(vec![rectangle(2000.0, 1000.0)], rest);
-        assert_eq!(rows(&area(1e-9), 0), [["①", "2.000 × 1.000", "2.0000"]]);
-        assert_eq!(rows(&area(0.0123), 0)[1], ["", "面と面の細いすき間", "0.0123"]);
+        assert_eq!(rows(&area(1e-9), 0, None), [["①", "2.000 × 1.000", "2.0000"]]);
+        assert_eq!(rows(&area(0.0123), 0, None)[1], ["", "面と面の細いすき間", "0.0123"]);
     }
 
     #[test]
@@ -330,7 +370,8 @@ mod tests {
         let areas =
             [area(vec![rectangle(3640.0, 1820.0); 2], 0.0), area(vec![rectangle(3000.0, 3000.0)], 0.0)];
         let marks = [0, 1].map(|i| {
-            let page = area_plan(&sample(), &areas, i, 100, ["床面積", "9.00"]).concat();
+            let page =
+                area_plan(&sample(), &areas, i, 100, None, ["床面積", "9.00"].map(String::from)).concat();
             ["①", "②", "③"].map(|m| page.matches(m).count())
         });
         // 図と表に1つずつ
@@ -352,7 +393,10 @@ mod tests {
         assert_eq!(voids.len(), 1);
         let whole = || area(vec![rectangle(3640.0, 3640.0)], 0.0);
         let lines = |a: FloorArea| {
-            area_plan(&sample(), &[a, whole()], 0, 100, ["床面積", "13.25"]).concat().matches("line(").count()
+            area_plan(&sample(), &[a, whole()], 0, 100, None, ["床面積", "13.25"].map(String::from))
+                .concat()
+                .matches("line(")
+                .count()
         };
         assert_eq!(lines(FloorArea { voids, ..whole() }) - lines(whole()), 4);
     }

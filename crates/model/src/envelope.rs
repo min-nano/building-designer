@@ -506,6 +506,17 @@ pub struct FaceSpace {
     pub bare: SquareMeter,
 }
 
+/// 階の部屋とつながるのに、床も吹抜けも書かれていない所
+#[derive(Debug, Clone, Serialize)]
+pub struct Blank {
+    pub area: SquareMeter,
+    /// 階の床の高さから、真上の屋根か上の層までの高さの、いちばん低い所といちばん高い所
+    pub heights: [Mm; 2],
+    /// 範囲を覆う多角形
+    #[serde(skip)]
+    pub outline: Vec<Vec<Point>>,
+}
+
 /// 階の屋内の判定と、重さを求めるための外皮の面積
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct StoreySpace {
@@ -520,9 +531,13 @@ pub struct StoreySpace {
     /// 階の床の層にあって、床面積に入れない屋外床の番号と、柱にも屋内の範囲にも当たらない角の1つ。上に屋根も上の階もない所があるなら None
     #[serde(skip)]
     pub open_floors: Vec<(usize, Option<Point>)>,
-    /// 吹抜けの面積
+    /// 役割を吹抜けと書いた面の面積。屋外の分も入る
     pub void: SquareMeter,
-    /// 階の床の高さでの屋内の範囲(床と吹抜け)を覆う多角形
+    /// `void` のうち、上に屋根も上の階もない面積
+    pub open_void: SquareMeter,
+    /// 階の部屋とつながるのに、床も吹抜けも書かれていない所。つながる所ごと
+    pub blanks: Vec<Blank>,
+    /// 階の床の高さでの屋内の範囲(床と吹抜け。`blanks` は除く)を覆う多角形
     #[serde(skip)]
     pub indoor: Vec<Vec<Point>>,
     /// `indoor` のうち床のある範囲と、床面積に入れる屋外床を分けた長方形・台形・三角形
@@ -632,7 +647,9 @@ impl Model {
         // 傾いた内壁(勾配天井など)は、面積を空間ごとに分けるために、塞がない面として入れる
         let slanted = |f: &Face| f.role == FaceRole::Inner && upright(&f.plan(), gap).is_none();
         let sheeted = || b.surfaces.iter().enumerate().filter(|(_, f)| f.role.is_envelope() || slanted(f));
-        let plans = sheeted().map(|(_, f)| f.plan()).chain(b.floors.iter().map(|f| f.outline.clone()));
+        let plans = sheeted()
+            .map(|(_, f)| f.plan())
+            .chain(b.floors.iter().chain(&b.voids).map(|f| f.outline.clone()));
         let points: Vec<Point> = plans.flatten().collect();
         let ((x0, x1), (y0, y1)) = (range(points.iter().map(|p| p.x.0)), range(points.iter().map(|p| p.y.0)));
         let center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
@@ -650,7 +667,7 @@ impl Model {
         let on = |line: Line, corners: &[Vec3]| -> Vec<Point> {
             corners.iter().map(|c| Point::new(line.along([c[0], c[1]]), c[2])).collect()
         };
-        for (p, q) in b.floors.iter().flat_map(|f| edges(&f.outline)) {
+        for (p, q) in b.floors.iter().chain(&b.voids).flat_map(|f| edges(&f.outline)) {
             Line::through(p, q, gap).map(&mut add);
         }
         let mut uprights = Vec::new();
@@ -992,16 +1009,62 @@ impl Model {
         for (s, storey) in b.storeys.iter().enumerate() {
             let faces = b.layer_region(storey.lower_layer);
             let mut counted = indoor[s].clone();
-            let at_level =
-                |i: &usize| rooms[s][*i] && self.spaces[*i].below == Some(level(storey.lower_layer));
-            for i in (0..self.spaces.len()).filter(at_level) {
-                let cell = self.spaces[i].cell;
+            let levels: Vec<f64> =
+                b.layers[storey.lower_layer].levels.iter().map(|&l| b.levels[l].z.0).collect();
+            // 張り出しの軒天が階の床と同じ高さにあれば、部屋の下の面は、層の高さでなく軒天になる
+            let at_level = |i: &usize| {
+                let Space { below: Some(below), cell, .. } = self.spaces[*i] else { return false };
+                let is_on_soffit = || {
+                    let z = self.sheets[below].at(self.cells[cell].center());
+                    self.sheets[below].face.is_some() && levels.iter().any(|l| (l - z).abs() <= gap)
+                };
+                rooms[s][*i] && (below == level(storey.lower_layer) || is_on_soffit())
+            };
+            // 吹抜けは、書いたとおりに数える。階の部屋とつながっているかは問わない
+            let void = b.void_region(s);
+            let here = Some(storey.lower_layer);
+            let voids: Vec<&Floor> = b.voids.iter().filter(|v| b.layer_of(v.height) == here).collect();
+            for cell in 0..self.cells.len() {
                 let [x, y] = self.cells[cell].center();
-                if !faces.contains_point(x, y) {
-                    storeys[s].void.0 += self.cells[cell].area();
-                    indoor[s].push(cell);
+                let Some(face) = voids.iter().find(|v| inside(x, y, &v.outline)) else { continue };
+                let area = self.cells[cell].area();
+                storeys[s].void.0 += area;
+                let z = |sheet: usize| self.sheets[sheet].at([x, y]);
+                let here = self.of_cell[cell].clone();
+                // 面の高さをまたぐか、その高さから上へ続く空間
+                let is_low =
+                    |i: &usize| self.spaces[*i].below.is_none_or(|sheet| z(sheet) <= face.height.z.0 + gap);
+                match here.rev().find(is_low) {
+                    Some(on) if outside[on].is_none() => indoor[s].push(cell),
+                    Some(on) if self.ceiling(on).is_some() => {}
+                    _ => storeys[s].open_void.0 += area,
                 }
             }
+            let is_blank = |i: usize| {
+                let cell = self.spaces[i].cell;
+                let [x, y] = self.cells[cell].center();
+                at_level(&i) && !faces.contains_point(x, y) && !void.contains_point(x, y)
+            };
+            storeys[s].blanks = (self.parts(0..self.spaces.len(), is_blank).into_iter())
+                .map(|part| {
+                    let area = part.iter().map(|&i| self.cells[self.spaces[i].cell].area()).sum();
+                    let low = b.layer_range(storey.lower_layer)[0].0;
+                    let (bottom, top) = range(part.iter().flat_map(|&i| {
+                        let sheet = self.ceiling(i).map(|sheet| &self.sheets[sheet]);
+                        let corners = &self.cells[self.spaces[i].cell].corners;
+                        sheet.into_iter().flat_map(move |s| corners.iter().map(move |p| s.at(*p) - low))
+                    }));
+                    let cells: Vec<usize> = part.iter().map(|&i| self.spaces[i].cell).collect();
+                    let outline = self.merged(&cells).outlines();
+                    Blank { area: SquareMeter(area), heights: [Mm(bottom), Mm(top)], outline }
+                })
+                // 床の縁と外壁の、計算機の端数によるずれの分は除く
+                .filter(|blank| {
+                    let edges = blank.outline.iter().flat_map(|o| edges(o));
+                    let around: f64 = edges.map(|(p, q)| (q.x.0 - p.x.0).hypot(q.y.0 - p.y.0)).sum();
+                    blank.area.0 * 1e6 > around / 2.0 * gap
+                })
+                .collect();
             // 面が上下にあるのに床が1つもなければ、外皮のどこかが開いている
             if indoor[s].is_empty() {
                 let covered = |cell: usize| {
@@ -1074,6 +1137,12 @@ impl Model {
             .map(|v| v.into_iter().map(|i| (b.surfaces[i].id.clone(), faces[i].bare)).collect::<Vec<_>>());
         partitions_outside.extend(inner);
         Enclosure { storeys, floors, faces, overlaps, partitions_outside, strays, reversed, bare }
+    }
+
+    /// 空間 `from` から上へたどって、はじめに当たる屋根か上の層の面
+    fn ceiling(&self, from: usize) -> Option<usize> {
+        let above = (from..self.of_cell[self.spaces[from].cell].end).filter_map(|i| self.spaces[i].above);
+        above.into_iter().find(|&s| self.sheets[s].solid || self.sheets[s].floor.is_some())
     }
 
     /// 屋外床 `floor` の全体の上に、屋根か上の階があるか

@@ -21,7 +21,7 @@ pub use load_area::{LoadAreas, LoadCell};
 pub use seismic::{SurfaceLoad, eaves_text, height_text, number, slope_text, storeys_name};
 pub use wind::{EXCLUDED_HEIGHT, ProjectedFace, Projection};
 
-use bd_model::envelope::{FloorSpace, FloorUse, SLIP, narrow_faces, shown};
+use bd_model::envelope::{Blank, FloorSpace, FloorUse, SLIP, StoreySpace, narrow_faces, shown};
 use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
@@ -383,8 +383,10 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
         );
         warning(format!("walls.{}", w.id), message)
     });
+    let tall = blanks(b).into_iter().filter(|(_, is_tall, _)| *is_tall);
+    let tall = tall.map(|(i, _, text)| warning(format!("storeys.{}", b.storeys[i].name), text));
     let askew = askew_walls(b).into_iter().map(|(item, message)| warning(item, message));
-    let outlines = b.floors.iter().map(|f| (&f.id, f.outline.clone()));
+    let outlines = b.floors.iter().chain(&b.voids).map(|f| (&f.id, f.outline.clone()));
     let outlines =
         outlines.chain(b.surfaces.iter().map(|f| (&f.id, f.outline.iter().map(|e| e.at).collect())));
     let leaning = outlines.filter_map(|(id, p): (_, Vec<Point>)| {
@@ -405,6 +407,7 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
         .chain(askew)
         .chain(leaning)
         .chain(trims)
+        .chain(tall)
         .collect()
 }
 
@@ -525,7 +528,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
                     stops.push(stop(
                         format!("walls.{}", w.id),
                         format!(
-                            "{}階の屋内の範囲に接していない部分があり、{}に、壁の端から端まで続く横架材がありません。屋外の耐力壁は、両端の柱と上下の横架材で囲んでください。屋内の壁なら、外皮、床、小屋梁面の書き方を確かめてください",
+                            "{}階の屋内の範囲に接していない部分があり、{}に、壁の端から端まで続く横架材がありません。屋外の耐力壁は、両端の柱と上下の横架材で囲んでください。屋内の壁なら、外皮、床、吹抜け、小屋梁面の書き方を確かめてください",
                             i + 1,
                             open.join("と")
                         ),
@@ -622,7 +625,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         }
     }
     let lines: Vec<Vec<WallLine>> = segments.iter().map(|s| wall_lines(b, s)).collect();
-    let (balances, balance_steps) = balance::balances(b, &steps, &segments);
+    let (balances, balance_steps) = balance::balances(b, &steps, &segments, &floor_areas);
     if balances.iter().any(|x| x.checks.len() > 1) {
         used.push(UNCAPPED);
     }
@@ -1106,14 +1109,139 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             stops.push((on(&f.id), message.into()));
         }
     }
-    if some(found.storeys[0].void) {
+    let blank = |s: &StoreySpace| SquareMeter(s.blanks.iter().map(|x| x.area.0).sum());
+    let ground = blank(&found.storeys[0]);
+    if some(ground) {
         let message = format!(
             "1階の屋内に、床のない所が {} あります。土間なども、1階の床として surfaces に書いてください",
-            size(found.storeys[0].void)
+            size(ground)
         );
         stops.push((b.storey_floors(0).next().map_or(String::new(), |f| on(&f.id)), message));
     }
+    for (n, s) in found.storeys.iter().enumerate().skip(1) {
+        // 下に階がないので、下の階だけの部分とは考えられない
+        let beyond = SquareMeter(s.blanks.iter().map(|x| beyond(b, n, x)).sum());
+        if some(beyond) {
+            let message = format!(
+                "{}階の屋内で、{n}階より外へ張り出した所のうち {} に、床も吹抜けも書かれていません。床の書き忘れなら役割を床として、床のない所なら役割を吹抜けとして、surfaces に書いてください",
+                n + 1,
+                size(beyond)
+            );
+            stops.push((format!("storeys.{}", s.name), message));
+        }
+        // 上に階があるので、下の階だけの部分とは考えられない
+        if let Some(upper) = b.storeys.get(n + 1) {
+            let here = s.blanks.iter().flat_map(|x| &x.outline).map(Vec::as_slice).collect();
+            let under = Area::of([&here, &b.indoor(n + 1)], |[here, above]| here && above).area();
+            if some(under) {
+                let message = format!(
+                    "{}階の屋内で、{} の下にある所のうち {} に、床も吹抜けも書かれていません。床の書き忘れなら役割を床として、床のない所なら役割を吹抜けとして、surfaces に書いてください",
+                    n + 1,
+                    upper.name,
+                    size(under)
+                );
+                stops.push((format!("storeys.{}", s.name), message));
+            }
+        }
+        if some(s.open_void) {
+            let layer = Some(b.storeys[n].lower_layer);
+            let void = b.voids.iter().find(|v| b.layer_of(v.height) == layer);
+            let message = format!(
+                "吹抜けのうち {} の上に、屋根も上の階もありません。中庭などの空に開いた所には書けません",
+                size(s.open_void)
+            );
+            stops.push((void.map_or(String::new(), |v| on(&v.id)), message));
+        }
+    }
     stops
+}
+
+/// 階 `storey` の、床も吹抜けも書かれていない所のうち、下のどの階の上にもない面積 m²
+fn beyond(b: &Building, storey: usize, blank: &Blank) -> f64 {
+    let here = blank.outline.iter().map(Vec::as_slice).collect();
+    let below = (0..storey).map(|i| b.with_outdoor(i)).reduce(bd_model::Region::joined).unwrap_or_default();
+    Area::of([&here, &below], |[here, below]| here && !below).area().0
+}
+
+/// 床も吹抜けも書かれていない所の小屋梁の上端が、階高に対してこれ以上の高さなら、吹抜けの書き忘れとみて警告する。独自の値
+const TALL: f64 = 0.5;
+
+/// 階 `storey` の、床も吹抜けも書かれていない所に架かる軒桁と小屋梁のうち、いちばん高いものの上端。階の床の高さから測る。
+/// 階の床との境に架かるものと、屋根より上にあるものは除く。なければ None
+fn roof_beam_top(b: &Building, storey: usize, blank: &Blank) -> Option<Mm> {
+    let low = b.layer_range(b.storeys[storey].lower_layer)[0].0;
+    let here: bd_model::Region = blank.outline.iter().map(Vec::as_slice).collect();
+    let indoor = b.indoor(storey);
+    let corners: Vec<Point> = here.corners().chain(indoor.corners()).collect();
+    let edges: Vec<[Point; 2]> = [&here, &indoor]
+        .into_iter()
+        .flat_map(|region| Area::of([region], |[inside]| inside).boundary())
+        .collect();
+    let is_roof_beam =
+        |m: &&bd_model::Member| matches!(m.role, MemberRole::Beam("軒桁" | "小屋梁")) && m.is_horizontal();
+    let tops = b.members.iter().filter(is_roof_beam).filter_map(|m| {
+        let [width, depth] = m.size().map(|v| v.0);
+        let is_centered = m.alignment == bd_model::Alignment::Center;
+        let top = m.from.height.z.0 + if is_centered { depth / 2.0 } else { 0.0 } - low;
+        let (a, c) = (m.from.at, m.to.at);
+        let [dx, dy] = [c.x.0 - a.x.0, c.y.0 - a.y.0];
+        let length = dx.hypot(dy);
+        let [ux, uy] = [dx / length, dy / length];
+        // 部材に沿う位置と、部材からの離れ
+        let split = |p: Point| {
+            let [x, y] = [p.x.0 - a.x.0, p.y.0 - a.y.0];
+            [x * ux + y * uy, y * ux - x * uy]
+        };
+        // 範囲の縁をまたぐ位置で区切り、その間の中央で確かめる
+        let crossings = edges.iter().filter_map(|e| {
+            let [[s, d], [t, f]] = e.map(split);
+            (d * f < 0.0).then(|| s + (t - s) * d / (d - f))
+        });
+        let mut cuts: Vec<f64> = corners.iter().map(|p| split(*p)[0]).chain(crossings).collect();
+        cuts.retain(|t| *t > b.eps && *t < length - b.eps);
+        cuts.extend([0.0, length]);
+        cuts.sort_by(f64::total_cmp);
+        let is_over = cuts.windows(2).filter(|w| w[1] - w[0] > b.eps).any(|w| {
+            let t = (w[0] + w[1]) / 2.0;
+            let sides =
+                [-width / 2.0, width / 2.0].map(|o| [a.x.0 + t * ux - o * uy, a.y.0 + t * uy + o * ux]);
+            sides.iter().any(|[x, y]| here.contains_point(*x, *y))
+                && !sides.iter().any(|[x, y]| indoor.contains_point(*x, *y))
+        });
+        (is_over && top > b.eps && top - depth < blank.heights[1].0).then_some(top)
+    });
+    tops.reduce(f64::max).map(Mm)
+}
+
+/// 階の部屋とつながるのに、床も吹抜けも書かれていない所。階の番号、階高に対して高いか、知らせる文
+fn blanks(b: &Building) -> Vec<(usize, bool, String)> {
+    let storeys = b.enclosure.iter().flat_map(|e| &e.storeys).enumerate().skip(1);
+    let all = storeys.flat_map(|(i, s)| s.blanks.iter().map(move |x| (i, x)));
+    all.map(|(i, x)| {
+        let whole = b.storey_height(i).0;
+        // 梁が書かれていなければ、屋根のいちばん低い所を、軒桁の上端の代わりにする
+        let (name, top) = match roof_beam_top(b, i, x) {
+            Some(top) => ("軒桁か小屋梁の上端", top.0),
+            None => ("屋根のいちばん低い所", x.heights[0].0),
+        };
+        let is_tall = top >= TALL * whole - b.eps;
+        let guess = if is_tall { "階高の半分以上なので、吹抜けか床の書き忘れではありませんか。" } else { "" };
+        let weight = if b.loads.aggregation == Aggregation::Actual {
+            format!("上の屋根と、まわりの外壁の重さは、{}階に入れています。", i + 1)
+        } else {
+            String::new()
+        };
+        let text = format!(
+            "{}階の部屋とつながる所のうち {:.2} m² に、床も吹抜けも書かれていません({name}は床の高さから {:.2} m、階高は {:.2} m)。{guess}下の階だけの部分とみなし、{}階の床面積にも、四分割法の範囲にも入れていません。{weight}書き忘れなら、必要壁量が小さく出ています。床か吹抜けなら、その役割の面を surfaces に書いてください。",
+            i + 1,
+            x.area.0,
+            top / 1000.0,
+            whole / 1000.0,
+            i + 1
+        );
+        (i, is_tall, text)
+    })
+    .collect()
 }
 
 /// 屋外床を床面積に入れる根拠
@@ -1320,6 +1448,9 @@ fn assumptions(
             n + 1,
             overhang.area().0
         ));
+    }
+    for (.., text) in blanks(b) {
+        v.insert(0, text);
     }
     if b.standard_shear_coefficient < 0.3 {
         v.push(format!(
