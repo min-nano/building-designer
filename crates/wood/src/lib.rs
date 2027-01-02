@@ -1149,27 +1149,79 @@ fn beyond(b: &Building, storey: usize, blank: &Blank) -> f64 {
     Area::of([&here, &below], |[here, below]| here && !below).area().0
 }
 
-/// 床も吹抜けも書かれていない所が、階高に対してこれ以上の高さなら、吹抜けの書き忘れとみて警告する。独自の値
-const TALL: f64 = 0.8;
+/// 床も吹抜けも書かれていない所の小屋梁の上端が、階高に対してこれ以上の高さなら、吹抜けの書き忘れとみて警告する。独自の値
+const TALL: f64 = 0.5;
 
-/// 階の部屋とつながるのに、床も吹抜けも書かれていない所。階の番号、平均の高さが階高に近いか、知らせる文
+/// 階 `storey` の、床も吹抜けも書かれていない所に架かる軒桁と小屋梁のうち、いちばん高いものの上端。階の床の高さから測る。
+/// 階の床との境に架かるものと、屋根より上にあるものは除く。なければ None
+fn roof_beam_top(b: &Building, storey: usize, blank: &Blank) -> Option<Mm> {
+    let low = b.layer_range(b.storeys[storey].lower_layer)[0].0;
+    let here: bd_model::Region = blank.outline.iter().map(Vec::as_slice).collect();
+    let indoor = b.indoor(storey);
+    let corners: Vec<Point> = here.corners().chain(indoor.corners()).collect();
+    let edges: Vec<[Point; 2]> = [&here, &indoor]
+        .into_iter()
+        .flat_map(|region| Area::of([region], |[inside]| inside).boundary())
+        .collect();
+    let is_roof_beam =
+        |m: &&bd_model::Member| matches!(m.role, MemberRole::Beam("軒桁" | "小屋梁")) && m.is_horizontal();
+    let tops = b.members.iter().filter(is_roof_beam).filter_map(|m| {
+        let [width, depth] = m.size().map(|v| v.0);
+        let is_centered = m.alignment == bd_model::Alignment::Center;
+        let top = m.from.height.z.0 + if is_centered { depth / 2.0 } else { 0.0 } - low;
+        let (a, c) = (m.from.at, m.to.at);
+        let [dx, dy] = [c.x.0 - a.x.0, c.y.0 - a.y.0];
+        let length = dx.hypot(dy);
+        let [ux, uy] = [dx / length, dy / length];
+        // 部材に沿う位置と、部材からの離れ
+        let split = |p: Point| {
+            let [x, y] = [p.x.0 - a.x.0, p.y.0 - a.y.0];
+            [x * ux + y * uy, y * ux - x * uy]
+        };
+        // 範囲の縁をまたぐ位置で区切り、その間の中央で確かめる
+        let crossings = edges.iter().filter_map(|e| {
+            let [[s, d], [t, f]] = e.map(split);
+            (d * f < 0.0).then(|| s + (t - s) * d / (d - f))
+        });
+        let mut cuts: Vec<f64> = corners.iter().map(|p| split(*p)[0]).chain(crossings).collect();
+        cuts.retain(|t| *t > b.eps && *t < length - b.eps);
+        cuts.extend([0.0, length]);
+        cuts.sort_by(f64::total_cmp);
+        let is_over = cuts.windows(2).filter(|w| w[1] - w[0] > b.eps).any(|w| {
+            let t = (w[0] + w[1]) / 2.0;
+            let sides =
+                [-width / 2.0, width / 2.0].map(|o| [a.x.0 + t * ux - o * uy, a.y.0 + t * uy + o * ux]);
+            sides.iter().any(|[x, y]| here.contains_point(*x, *y))
+                && !sides.iter().any(|[x, y]| indoor.contains_point(*x, *y))
+        });
+        (is_over && top > b.eps && top - depth < blank.heights[1].0).then_some(top)
+    });
+    tops.reduce(f64::max).map(Mm)
+}
+
+/// 階の部屋とつながるのに、床も吹抜けも書かれていない所。階の番号、階高に対して高いか、知らせる文
 fn blanks(b: &Building) -> Vec<(usize, bool, String)> {
     let storeys = b.enclosure.iter().flat_map(|e| &e.storeys).enumerate().skip(1);
     let all = storeys.flat_map(|(i, s)| s.blanks.iter().map(move |x| (i, x)));
     all.map(|(i, x)| {
         let whole = b.storey_height(i).0;
-        let is_tall = x.height.0 >= TALL * whole;
-        let guess = if is_tall { "高さが階高に近いので、吹抜けか床の書き忘れではありませんか。" } else { "" };
+        // 梁が書かれていなければ、屋根のいちばん低い所を、軒桁の上端の代わりにする
+        let (name, top) = match roof_beam_top(b, i, x) {
+            Some(top) => ("軒桁か小屋梁の上端", top.0),
+            None => ("屋根のいちばん低い所", x.heights[0].0),
+        };
+        let is_tall = top >= TALL * whole - b.eps;
+        let guess = if is_tall { "階高の半分以上なので、吹抜けか床の書き忘れではありませんか。" } else { "" };
         let weight = if b.loads.aggregation == Aggregation::Actual {
             format!("上の屋根と、まわりの外壁の重さは、{}階に入れています。", i + 1)
         } else {
             String::new()
         };
         let text = format!(
-            "{}階の部屋とつながる所のうち {:.2} m² に、床も吹抜けも書かれていません(床の高さから屋根か上の層までの平均は {:.2} m、階高は {:.2} m)。{guess}下の階だけの部分とみなし、{}階の床面積にも、四分割法の範囲にも入れていません。{weight}書き忘れなら、必要壁量が小さく出ています。床か吹抜けなら、その役割の面を surfaces に書いてください。",
+            "{}階の部屋とつながる所のうち {:.2} m² に、床も吹抜けも書かれていません({name}は床の高さから {:.2} m、階高は {:.2} m)。{guess}下の階だけの部分とみなし、{}階の床面積にも、四分割法の範囲にも入れていません。{weight}書き忘れなら、必要壁量が小さく出ています。床か吹抜けなら、その役割の面を surfaces に書いてください。",
             i + 1,
             x.area.0,
-            x.height.0 / 1000.0,
+            top / 1000.0,
             whole / 1000.0,
             i + 1
         );

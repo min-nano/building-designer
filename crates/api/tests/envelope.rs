@@ -2056,15 +2056,37 @@ fn open_lean_to(low: f64, high: f64, is_void: bool) -> Files {
 /// 下屋の小屋裏が2階とつながっていても、吹抜けと書かなければ、1階だけの部分とみなす。高さは、知らせ方だけを変える
 #[test]
 fn an_attic_open_to_the_second_storey_is_a_void_only_if_written() {
-    // 階高は 2700 mm。その 8 割は 2160 mm
-    for (low, high, mean, is_tall) in
-        [(100., 1000., "0.55", false), (2000., 2300., "2.15", false), (2100., 2240., "2.17", true)]
-    {
-        let a = analyze(&open_lean_to(low, high, false));
+    // 階高は 2700 mm。その半分は 1350 mm。梁は [X の位置(マス), 2階の床から上端までの高さ]
+    let (none, roof, beam) = (&[][..], "屋根のいちばん低い所", "軒桁か小屋梁の上端");
+    for (low, high, beams, name, height, is_tall) in [
+        (100., 1000., none, roof, "0.10", false),
+        (1349., 2300., none, roof, "1.35", false),
+        (1350., 2300., none, roof, "1.35", true),
+        // 梁があれば、屋根でなく、いちばん高い梁で決める
+        (1400., 2300., &[[4., 1349.]], beam, "1.35", false),
+        (100., 2300., &[[4., 200.], [5., 1350.]], beam, "1.35", true),
+        // 2階の床との境の梁と、屋根より上の梁は見ない
+        (100., 1000., &[[3., 1900.], [4., 2200.]], roof, "0.10", false),
+    ] {
+        let with_beams = |mut f: Files| {
+            let rows = beams.iter().enumerate().map(|(i, [x, z])| {
+                let end = |y: &str| {
+                    format!("{{ at = [\"X1\", \"{y}\", \"2F梁\"], offset = [{}, 0, {z}] }}", (x - 1.) * 910.)
+                };
+                format!("RX{i} = {{ role = \"小屋梁\", from = {}, to = {}, alignment = \"top\", section = \"120x180\" }}\n", end("Y1"), end("Y5"))
+            });
+            let t = f.get_mut("roof.toml").unwrap();
+            assert_eq!(t.matches("[members]\n").count(), 1);
+            *t = t.replace("[members]\n", &format!("[members]\n{}", rows.collect::<String>()));
+            f
+        };
+        let a = analyze(&with_beams(open_lean_to(low, high, false)));
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
         let s = &a.building.as_ref().unwrap().enclosure.as_ref().unwrap().storeys[1];
         check(a.building.as_ref().unwrap().enclosure.as_ref().unwrap(), [16., 8.], 0.);
         assert_eq!(s.blanks.len(), 1);
-        assert_near(&[s.blanks[0].area.0, s.blanks[0].height.0], &[squares(8.), (low + high) / 2.0]);
+        let found = &s.blanks[0];
+        assert_near(&[found.area.0, found.heights[0].0, found.heights[1].0], &[squares(8.), low, high]);
         let warned = a
             .warnings
             .iter()
@@ -2073,11 +2095,9 @@ fn an_attic_open_to_the_second_storey_is_a_void_only_if_written() {
         let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?} {:?}", a.diagnostics, a.stops));
         assert_near(&[w.floor_areas[1].area.0], &[squares(8.)]);
         let first = &w.assumptions[0];
-        assert!(
-            first.contains("6.62 m² に、床も吹抜けも") && first.contains(&format!("{mean} m、階高は 2.70 m")),
-            "{first}"
-        );
-        assert_eq!(first.contains("階高に近い"), is_tall, "{first}");
+        let told = format!("{name}は床の高さから {height} m、階高は 2.70 m");
+        assert!(first.contains("6.62 m² に、床も吹抜けも") && first.contains(&told), "{first}");
+        assert_eq!(first.contains("階高の半分以上"), is_tall, "{first}");
         // 四分割法の範囲も、床のある西半分だけ
         let y = w.balances.iter().find(|x| x.storey == 2 && x.direction == bd_model::Direction::Y).unwrap();
         assert_near(&[y.sides[1].area.0], &[squares(2.)]);

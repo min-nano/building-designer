@@ -510,8 +510,8 @@ pub struct FaceSpace {
 #[derive(Debug, Clone, Serialize)]
 pub struct Blank {
     pub area: SquareMeter,
-    /// 階の床の高さから、真上の屋根か上の層までの高さの平均
-    pub height: Mm,
+    /// 階の床の高さから、真上の屋根か上の層までの高さの、いちばん低い所といちばん高い所
+    pub heights: [Mm; 2],
     /// 範囲を覆う多角形
     #[serde(skip)]
     pub outline: Vec<Vec<Point>>,
@@ -1047,18 +1047,16 @@ impl Model {
             };
             storeys[s].blanks = (self.parts(0..self.spaces.len(), is_blank).into_iter())
                 .map(|part| {
-                    let (mut area, mut volume) = (0.0, 0.0);
-                    for &i in &part {
-                        let cell = &self.cells[self.spaces[i].cell];
-                        let z = |sheet: Option<usize>| {
-                            sheet.map_or(0.0, |sheet| self.sheets[sheet].at(cell.center()))
-                        };
-                        area += cell.area();
-                        volume += cell.area() * (z(self.ceiling(i)) - z(self.spaces[i].below));
-                    }
+                    let area = part.iter().map(|&i| self.cells[self.spaces[i].cell].area()).sum();
+                    let low = b.layer_range(storey.lower_layer)[0].0;
+                    let (bottom, top) = range(part.iter().flat_map(|&i| {
+                        let sheet = self.ceiling(i).map(|sheet| &self.sheets[sheet]);
+                        let corners = &self.cells[self.spaces[i].cell].corners;
+                        sheet.into_iter().flat_map(move |s| corners.iter().map(move |p| s.at(*p) - low))
+                    }));
                     let cells: Vec<usize> = part.iter().map(|&i| self.spaces[i].cell).collect();
                     let outline = self.merged(&cells).outlines();
-                    Blank { area: SquareMeter(area), height: Mm(volume / area), outline }
+                    Blank { area: SquareMeter(area), heights: [Mm(bottom), Mm(top)], outline }
                 })
                 // 床の縁と外壁の、計算機の端数によるずれの分は除く
                 .filter(|blank| {
