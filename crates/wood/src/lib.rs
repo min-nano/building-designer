@@ -9,6 +9,7 @@ mod floor_area;
 mod foundation;
 mod joints;
 mod load_area;
+mod lofts;
 mod seismic;
 mod wind;
 
@@ -18,6 +19,7 @@ pub use floor_area::{FloorArea, meters, part_formula};
 pub use foundation::{FoundationCheck, FoundationItem, FoundationSection};
 pub use joints::{Check, ColumnJoint, Connection, End, Joints, METHODS, Method, Side, Term, Undecided};
 pub use load_area::{LoadAreas, LoadCell};
+pub use lofts::{LOFT_AREA, LoftPart, StoreyLofts};
 pub use seismic::{SurfaceLoad, eaves_text, height_text, number, slope_text, storeys_name};
 pub use wind::{EXCLUDED_HEIGHT, ProjectedFace, Projection};
 
@@ -220,6 +222,8 @@ pub struct WallQuantity {
     pub steps: Vec<Step>,
     /// 1階からの階ごとの、床面積に入れた範囲
     pub floor_areas: Vec<FloorArea>,
+    /// 物置などに使う小屋裏のある階ごとの、小屋裏面積の求め方
+    pub lofts: Vec<StoreyLofts>,
     /// X方向、Y方向から見た建物の投影と、面の形から求めた見付面積
     pub projections: [Projection; 2],
     /// 実荷重を拾うときの、面の荷重と面積
@@ -386,7 +390,9 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
     let tall = blanks(b).into_iter().filter(|(_, is_tall, _)| *is_tall);
     let tall = tall.map(|(i, _, text)| warning(format!("storeys.{}", b.storeys[i].name), text));
     let askew = askew_walls(b).into_iter().map(|(item, message)| warning(item, message));
-    let outlines = b.floors.iter().chain(&b.voids).map(|f| (&f.id, f.outline.clone()));
+    let lofts = lofts::storey_like(b).into_iter().map(|(id, text)| warning(format!("surfaces.{id}"), text));
+    let level = b.floors.iter().chain(&b.voids).chain(b.lofts.iter().map(|l| &l.floor));
+    let outlines = level.map(|f| (&f.id, f.outline.clone()));
     let outlines =
         outlines.chain(b.surfaces.iter().map(|f| (&f.id, f.outline.iter().map(|e| e.at).collect())));
     let leaning = outlines.filter_map(|(id, p): (_, Vec<Point>)| {
@@ -408,6 +414,7 @@ pub fn warnings(b: &Building) -> Vec<Stop> {
         .chain(leaning)
         .chain(trims)
         .chain(tall)
+        .chain(lofts)
         .collect()
 }
 
@@ -582,8 +589,9 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
 
     let foundation = foundation::foundation(b).map_err(|(item, message)| vec![stop(item, message)])?;
     let surface_loads = seismic::surface_loads(b);
-    let floor_areas = floor_area::floor_areas(b);
-    let (mut steps, seismic) = seismic::required(b, &floor_areas, &surface_loads);
+    let lofts = lofts::lofts(b);
+    let floor_areas = floor_area::floor_areas(b, &lofts);
+    let (mut steps, seismic) = seismic::required(b, &floor_areas, &lofts, &surface_loads);
     let mut judgements = Vec::new();
     let projections = wind::projections(b);
     for (storey, given) in b.storeys.iter().map(|s| s.wind_area).enumerate() {
@@ -625,7 +633,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
         }
     }
     let lines: Vec<Vec<WallLine>> = segments.iter().map(|s| wall_lines(b, s)).collect();
-    let (balances, balance_steps) = balance::balances(b, &steps, &segments, &floor_areas);
+    let (balances, balance_steps) = balance::balances(b, &steps, &segments, &floor_areas, &lofts);
     if balances.iter().any(|x| x.checks.len() > 1) {
         used.push(UNCAPPED);
     }
@@ -650,6 +658,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let uncounted: Vec<String> = b.walls.iter().filter(|w| !counted(w)).map(|w| w.id.clone()).collect();
     let mut assumptions = assumptions(b, &specs, &segments, &uncounted, &projections, columns.as_ref());
     assumptions.extend(slanted_note(&segments, &judgements, columns.is_some()));
+    assumptions.extend(lofts::assumptions(b));
     assumptions.extend(balance::assumptions(b, &balances, &floor_areas));
     let specs = specs
         .into_iter()
@@ -663,6 +672,7 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     Ok(WallQuantity {
         steps,
         floor_areas,
+        lofts,
         projections,
         surface_loads,
         walls,
@@ -952,7 +962,7 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
     let mut stops = Vec::new();
     let on = |id: &str| format!("surfaces.{id}");
     for f in b.floors.iter().filter(|f| b.layer_of(f.height).is_none()) {
-        let message = "どの層にもない高さの床(小屋裏など)の面積と重さは、まだ計算できません。段差のある床や下屋の小屋梁面なら、その高さに名前を付けて layers に入れてください";
+        let message = "どの層にもない高さの床の面積と重さは、計算できません。物置などに使う小屋裏やロフトの床なら、role を小屋裏にしてください。段差のある床や下屋の小屋梁面なら、その高さに名前を付けて layers に入れてください";
         stops.push((on(&f.id), message.into()));
     }
     let last = b.storeys.len() - 1;
@@ -999,12 +1009,36 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
         return stops;
     }
     let actual = b.loads.aggregation == Aggregation::Actual;
-    let floors = b.floors.iter().map(|f| (&f.id, &f.loads));
+    let floors = b.floors.iter().chain(b.lofts.iter().map(|l| &l.floor)).map(|f| (&f.id, &f.loads));
     for (id, _) in floors.chain(b.surfaces.iter().map(|f| (&f.id, &f.loads))).filter(|x| x.1.dead.is_empty())
     {
         if actual {
             let message = "固定荷重 dead_load がありません。loads.actual.dead の名前を選んで書いてください。重さを見込まない面でも、0 の荷重を作って選びます";
             stops.push((on(id), message.into()));
+        }
+    }
+    for (l, space) in b.lofts.iter().zip(&found.lofts) {
+        let mut add = |message: String| stops.push((on(&l.floor.id), message));
+        if actual && l.floor.loads.live.is_none() {
+            add("小屋裏の積載 live_load がありません。loads.actual.live の名前を選んで書いてください。積載を見込まないなら、0 の積載を作って選びます".into());
+        }
+        let [outside, on_floor] = [space.outside, space.on_floor].map(|a| a.0);
+        if outside > sliver {
+            add(format!(
+                "小屋裏なのに、屋内でない所が {} m² あります。屋根と外壁の内側に収まる範囲と高さにしてください",
+                ceil_text(outside, 2)
+            ));
+        }
+        if on_floor > sliver {
+            add(format!(
+                "階の床と同じ高さの所が {} m² あります。階の部屋の床なら、役割を床にしてください。小屋裏やロフトなら、その高さで書いてください",
+                ceil_text(on_floor, 2)
+            ));
+        }
+        let some = b.storeys.iter().zip(&space.storeys).filter(|(_, a)| a.0 > sliver);
+        let names: Vec<&str> = some.map(|(s, _)| s.name.as_str()).collect();
+        if names.len() > 1 {
+            add(format!("{} の小屋裏にまたがっています。階ごとの面に分けてください", names.join(" と ")));
         }
     }
     for (id, area) in &found.partitions_outside {
@@ -1257,7 +1291,7 @@ fn check_live(f: &FloorSpace, live: bool, storey: usize, sliver: f64) -> Option<
             ceil_text(area, 2)
         )),
         (None, Some(_)) if live => Some(
-            "上が小屋裏なので、小屋梁面とみなします。小屋裏収納などの積載には、まだ対応していないので、live_load は書けません".into(),
+            "上が小屋裏なので、小屋梁面とみなします。小屋梁面に live_load は書けません。物置などに使うなら、その範囲に、役割を小屋裏とした面を重ねて書き、積載はその面に選んでください".into(),
         ),
         _ => None,
     }
@@ -1305,7 +1339,7 @@ fn assumptions(
     );
     let mut v: Vec<String> = [
         &checked,
-        "屋内の範囲は、surfaces に書いた外壁、屋根、屋外床の面で囲まれた所です。床面積は、役割が床の面のうち屋内の部分と、屋根か上の階の下の屋外床のうち外壁と柱の芯で囲まれた面の、面積の合計です。小屋梁面は入れていません。小屋裏の物置等の面積は加えていません。該当する場合は使えません。",
+        "屋内の範囲は、surfaces に書いた外壁、屋根、屋外床の面で囲まれた所です。床面積は、役割が床の面のうち屋内の部分と、屋根か上の階の下の屋外床のうち外壁と柱の芯で囲まれた面の、面積の合計です。小屋梁面は入れていません。物置などに使う小屋裏やロフトは、役割を小屋裏とした面だけを数えます。書き忘れは見つけられず、必要壁量が小さく出ます。",
         "面材と筋かいの倍率は、入力した寸法とくぎから告示の表で決めました。受材、くぎの打ち方、合板の種類(屋外は特類)など、ほかの条件は確かめていません。",
         "準耐力壁等は存在壁量に算入していません。",
         "積雪荷重は、地震時の重さに含めていません。",

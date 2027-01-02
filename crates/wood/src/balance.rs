@@ -1,5 +1,6 @@
 //! 壁の配置の検討(四分割法)。階と方向ごとに、両端 1/4 の側端部分の壁量充足率と壁率比を求める。
 
+use crate::lofts::{self, LoftPart, StoreyLofts};
 use crate::seismic::as_lower;
 use crate::{
     FloorArea, MAX_MULTIPLIER, Segment, Step, TOLERANCE, WallLine, floor_text, line_label, wall_lines,
@@ -33,6 +34,9 @@ pub struct BalanceSide {
     gap: f64,
     /// 床のある範囲を分けた長方形・台形・三角形。平面図で上から、左から。掛ける床面積に吹抜けを含めるときは、吹抜けの範囲も入る
     pub parts: Vec<Trapezoid>,
+    /// この部分に入る、この階と上の階の小屋裏。零にできるものは入れない
+    pub lofts: Vec<LoftPart>,
+    /// 掛ける床面積。`parts` の面積と、`lofts` の小屋裏面積の合計
     pub area: SquareMeter,
     /// 建物より低いので、何階建ての必要壁量を使うか。建物全体と同じ階数なら None
     pub as_storeys: Option<usize>,
@@ -200,6 +204,7 @@ pub(crate) fn balances(
     whole: &[Step],
     segments: &[Vec<Segment>],
     areas: &[FloorArea],
+    lofts: &[StoreyLofts],
 ) -> (Vec<Balance>, Vec<Step>) {
     let mut out = Vec::new();
     let count = b.storeys.len();
@@ -220,7 +225,9 @@ pub(crate) fn balances(
                 let within: Region = [cover.as_slice()].into_iter().collect();
                 let parts = Area::of([&floor, &within], |[a, b]| a && b).pieces();
                 // 床がないときに、負の 0 にしない
-                let area = SquareMeter(parts.iter().fold(0.0, |sum, r| sum + r.area().0));
+                let area = parts.iter().fold(0.0, |sum, r| sum + r.area().0);
+                let lofts = lofts::added(lofts, storey, Some((&half, b.farthest())));
+                let area = SquareMeter(area + lofts::total(&lofts));
                 // 屋内の範囲の縁は、外皮の判定で出る端数の分だけずれる
                 let gap = b.gap();
                 // 一番上の階で決め、間の階がここにかかるかは問わない
@@ -235,6 +242,7 @@ pub(crate) fn balances(
                     half,
                     gap,
                     parts,
+                    lofts,
                     area,
                     as_storeys,
                     per_area,

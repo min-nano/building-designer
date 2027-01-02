@@ -514,7 +514,7 @@ fn mistakes_in_a_face_are_reported() {
     };
     assert!(
         error(r#"Z = { role = "窓", outline = [["X1", "Y1", "RFL"]] }"#)
-            .contains("床、屋外床、吹抜け、外壁、屋根、内壁、間仕切壁 のどれか")
+            .contains("床、屋外床、吹抜け、小屋裏、外壁、屋根、内壁、間仕切壁 のどれか")
     );
     assert!(error(r#"Z = { role = "屋根", outline = "X1" }"#).contains("位置を並べて"));
     assert!(error(r#"Z = { role = "屋根", outline = [["X1", "Y1"]] }"#).contains("のように書いてください"));
@@ -1549,6 +1549,24 @@ fn an_inner_balcony_is_part_of_its_storey() {
     assert!(told(&w, "2階の屋外床 LF は、上に屋根も") && told(&w, "屋上とみなしています。床面積には入れず"));
     let a = as_rectangle(&f);
     assert!(a.stops.iter().any(|s| s.item == "surfaces.LF" && s.message.contains("まだ計算できません")));
+}
+
+/// 下屋の小屋裏は1階だけに加え、平屋とみなす側端部分にも、面積と重さの両方を入れる。期待値は scripts/hand_calc.py による
+#[test]
+fn a_loft_over_a_lean_to_is_added_to_the_first_storey() {
+    let mut f = lean_to().files();
+    let loft = r#"LO = { role = "小屋裏", dead_load = "合板24", live_load = "居室", average_ceiling_height = 600, outline = [["X4", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X4", "Y5", "2F梁"]] }"#;
+    writeln!(f.get_mut("surfaces.toml").unwrap(), "{loft}").unwrap();
+    let a = analyze(&f);
+    assert!(a.stops.is_empty() && a.diagnostics.is_empty(), "{:?} {:?}", a.stops, a.diagnostics);
+    let w = a.wall_quantity.unwrap();
+    let value = |id: &str| w.steps.iter().find(|s| s.id == id).unwrap().value;
+    assert_eq!((w.lofts.len(), w.lofts[0].storey, value("loft-2")), (1, 1, 0.0));
+    assert_near(&[value("loft-1")], &[0.9464]);
+    assert_near(&[value("seismic-1"), value("seismic-2")], &[643.0245421890899, 253.8667853204659]);
+    let of = |x: &&bd_wood::Balance| x.storey == 1 && x.direction == bd_model::Direction::Y;
+    let sides = &w.balances.iter().find(of).unwrap().sides;
+    assert_near(&[sides[1].required.0], &[107.89627694244119]);
 }
 
 /// 平屋とみなす側端部分では、2階の床面積に入れた屋外床の重さも除く。期待値は scripts/hand_calc.py による

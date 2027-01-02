@@ -82,6 +82,7 @@ pub fn analyze(files: &Files) -> Analysis {
                 (id.clone(), LoadPlaces { dead, live: of.live.as_ref().map(|c| c.place.clone()) })
             };
             out.load_places = (b.floors.iter().map(|f| places(&f.id, &f.loads)))
+                .chain(b.lofts.iter().map(|l| places(&l.floor.id, &l.floor.loads)))
                 .chain(b.surfaces.iter().map(|f| places(&f.id, &f.loads)))
                 .collect();
             out.warnings = bd_wood::warnings(&b);

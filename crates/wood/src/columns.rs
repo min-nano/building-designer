@@ -614,6 +614,9 @@ fn assumptions(b: &Building, load_area: Option<LoadArea>, storeys: &[Vec<ColumnC
     if matches!(b.loads.weights, Weights::Rectangle(_)) && seismic::sizes(b).iter().any(seismic::has_void) {
         v.push("吹抜けがあります。長方形と仮定する集計では、柱の小径に使う床面積あたりの荷重は、吹抜けの所にも、床、積載、屋根、外壁の重さがあるものとした値です。".into());
     }
+    if matches!(b.loads.weights, Weights::Rectangle(_)) && !b.lofts.is_empty() {
+        v.push("役割が小屋裏の面があります。長方形と仮定する集計では、柱の小径に使う床面積あたりの荷重に、小屋裏の床と積載の重さは入っていません。".into());
+    }
     v
 }
 

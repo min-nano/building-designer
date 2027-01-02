@@ -591,6 +591,19 @@ try {
   assert.ok(await page.isHidden('#labels span >> nth=0'));
   await layer('通り芯');
 
+  // 小屋裏の面を書くと、3D の種類と、荷重の選択、階ごとの表に出る
+  const loftButton = '#layers button:has-text("小屋裏")';
+  assert.ok(await page.isHidden(loftButton));
+  const withoutLoft = await page.inputValue('#text');
+  const loftRow = 'LO1 = { role = "小屋裏", dead_load = "合板24", live_load = "居室", average_ceiling_height = 500, outline = [["X3", "Y2", "RFL"], ["X5", "Y2", "RFL"], ["X5", "Y4", "RFL"], ["X3", "Y4", "RFL"]] }';
+  await page.fill('#text', withoutLoft.replace('[surfaces]\n', `[surfaces]\n${loftRow}\n`));
+  await page.waitForFunction((b) => !document.querySelector('#layers').querySelectorAll('button')[b].hidden, 10);
+  assert.match(await page.textContent('#result'), /小屋裏 \[m²\]/);
+  assert.match(await page.textContent('#result'), /小屋裏面積 a/);
+  assert.equal(await page.locator('[id="live_load-LO1"]').inputValue(), '居室');
+  await page.fill('#text', withoutLoft);
+  await page.waitForFunction((b) => document.querySelector('#layers').querySelectorAll('button')[b].hidden, 10);
+
   // 同じ所に重ねて書いた面は、行を示して警告するだけで、計算と書き出しは止めない。数値は式でも書ける
   const asWritten = await page.inputValue('#text');
   const doubled = asWritten.replace(/^A1 = (.*)$/m, '$&\nA9 = $1').replace(/^height = "auto"/m, 'height = "36/5"');

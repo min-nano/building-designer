@@ -1,11 +1,11 @@
 //! 四分割法の側端部分の床面積の図と表、地震力に対する必要壁量の表。値は [`bd_wood::BalanceSide`] のもので、ここでは計算しない。
 
-use super::area::{EDGE, beside, mark, plane, size_head, size_text, voids, widened};
+use super::area::{EDGE, beside, loft_text, lofts, mark, plane, rim, size_head, size_text, voids, widened};
 use super::balance::{of_storey, on_paper, quarters, side_floor, side_ink};
 use super::callout::{self, Callout, label, room};
 use super::*;
 use bd_model::Trapezoid;
-use bd_wood::{BalanceSide, FloorArea};
+use bd_wood::{BalanceSide, FloorArea, LoftPart};
 
 /// 床面積の表の1行の高さ mm
 const ROW: f64 = 5.2;
@@ -16,19 +16,51 @@ fn parts(
     w: &WallQuantity,
     storey: usize,
 ) -> impl Iterator<Item = (&Balance, &BalanceSide, &Trapezoid, String)> {
+    shapes(w, storey).filter_map(|(x, side, shape, mark)| match shape {
+        Shape::Floor(r) => Some((x, side, r, mark)),
+        Shape::Loft(_) => None,
+    })
+}
+
+/// 側端部分で符号を付ける形
+#[derive(Clone, Copy)]
+enum Shape<'w> {
+    Floor(&'w Trapezoid),
+    Loft(&'w LoftPart),
+}
+
+impl Shape<'_> {
+    /// 表の欄に書く式と面積
+    fn cells(self) -> [String; 2] {
+        let (text, area) = match self {
+            Self::Floor(r) => (size_text(r), r.area()),
+            Self::Loft(l) => (loft_text(l), l.area),
+        };
+        [text, format!("{:.4}", area.0)]
+    }
+}
+
+/// 側端部分を分けた形と、そこに入る小屋裏。側端部分ごとに、床の後に小屋裏が続く
+fn shapes(
+    w: &WallQuantity,
+    storey: usize,
+) -> impl Iterator<Item = (&Balance, &BalanceSide, Shape<'_>, String)> {
     let all = w.balances.iter().flat_map(|x| {
-        on_paper(x).into_iter().flat_map(move |side| side.parts.iter().map(move |r| (x, side, r)))
+        on_paper(x).into_iter().flat_map(move |side| {
+            let floors = side.parts.iter().map(Shape::Floor);
+            floors.chain(side.lofts.iter().map(Shape::Loft)).map(move |shape| (x, side, shape))
+        })
     });
     // 階全体の床を分けた長方形と、同じ番号にしない
-    let first: usize = w.floor_areas.iter().map(|a| a.parts.len()).sum();
-    let marked = all.enumerate().map(move |(i, (x, side, r))| (x, side, r, mark(first + i)));
+    let first: usize = w.floor_areas.iter().map(FloorArea::marks).sum();
+    let marked = all.enumerate().map(move |(i, (x, side, shape))| (x, side, shape, mark(first + i)));
     marked.filter(move |(x, ..)| x.storey == storey + 1)
 }
 
-/// 側端部分1つの長方形と符号
-fn own_parts<'w>(w: &'w WallQuantity, storey: usize, side: &BalanceSide) -> Vec<(&'w Trapezoid, String)> {
-    let here = parts(w, storey).filter(|(_, other, ..)| std::ptr::eq(*other, side));
-    here.map(|(_, _, r, mark)| (r, mark)).collect()
+/// 側端部分1つの形と符号
+fn own_shapes<'w>(w: &'w WallQuantity, storey: usize, side: &BalanceSide) -> Vec<(Shape<'w>, String)> {
+    let here = shapes(w, storey).filter(|(_, other, ..)| std::ptr::eq(*other, side));
+    here.map(|(_, _, shape, mark)| (shape, mark)).collect()
 }
 
 /// 縮尺 1/`scale` の側端部分の床面積の図と表。置き方と返すものは [`super::area_plan`] と同じ
@@ -36,7 +68,8 @@ pub fn side_area_plan(b: &Building, w: &WallQuantity, storey: usize, scale: u32)
     // 寸法は、床を分けた長方形の端と、端から 1/4 の線を押さえる
     let ends = |i: usize| {
         let mut ends = balance::held(of_storey(w, i));
-        for (r, all) in w.floor_areas[i].parts.iter().flat_map(|r| [(r, 0), (r, 1)]) {
+        let lofts = w.floor_areas[i].lofts.iter().map(|l| &l.part);
+        for (r, all) in w.floor_areas[i].parts.iter().chain(lofts).flat_map(|r| [(r, 0), (r, 1)]) {
             ends[all].extend(r.corners().map(|p| if all == 0 { p.x.0 } else { p.y.0 }));
         }
         ends.map(in_order)
@@ -83,11 +116,12 @@ fn draw(
     for [p, q] in &area.boundary {
         c.line(plane.at(*p), plane.at(*q), EDGE)?;
     }
+    lofts(&mut c, area, plane, &labels)?;
     quarters(&mut c, of_storey(w, storey), plane, &labels)?;
     for (center, size, t) in labels {
         c.cell(center, size, "center", false, &t)?;
     }
-    let directions: Vec<Direction> = parts(w, storey).map(|(x, ..)| x.direction).collect();
+    let directions: Vec<Direction> = shapes(w, storey).map(|(x, ..)| x.direction).collect();
     for x in &callouts {
         callout::draw(&mut c, plane, x, [side_ink(directions[x.index]); 2])?;
     }
@@ -147,12 +181,20 @@ fn marks(w: &WallQuantity, storey: usize, plane: &Plane) -> (Vec<Label>, Vec<Cal
     }
     let mut out: Vec<Label> = Vec::new();
     let mut rest = Vec::new();
-    for (index, (x, _, r, t)) in parts(w, storey).enumerate() {
+    for (index, (x, _, shape, t)) in shapes(w, storey).enumerate() {
         let others: Vec<Rect> = parts(w, storey)
             .filter(|(other, ..)| other.direction != x.direction)
             .map(|(_, _, r, _)| r.bounds())
             .map(|r| Rect::between(plane.at(r.low), plane.at(r.high)))
             .collect();
+        // 小屋裏は床と重なるので、床の符号と見分けられるように、いつも引き出す
+        let r = match shape {
+            Shape::Floor(r) => r,
+            Shape::Loft(l) => {
+                rest.push((index, &l.part, t, [others, rim(plane, l)].concat()));
+                continue;
+            }
+        };
         let Some((center, size, body)) = label(plane, r, &t) else {
             rest.push((index, r, t, others));
             continue;
@@ -208,11 +250,12 @@ fn area_table(w: &WallQuantity, storey: usize) -> (String, [f64; 2]) {
         fit(0, &format!("{}方向", direction(x.direction)));
         let mut rows = Vec::new();
         for side in on_paper(x) {
-            let own = own_parts(w, storey, side);
-            let mut lines: Vec<[String; 3]> = own
-                .iter()
-                .map(|(r, mark)| [mark.clone(), size_text(r), format!("{:.4}", r.area().0)])
-                .collect();
+            let own = own_shapes(w, storey, side);
+            let line = |(shape, mark): &(Shape, String)| {
+                let [text, area] = shape.cells();
+                [mark.clone(), text, area]
+            };
+            let mut lines: Vec<[String; 3]> = own.iter().map(line).collect();
             if own.len() != 1 {
                 let name = if own.is_empty() { "床なし" } else { "合計" };
                 lines.push([String::new(), name.into(), format!("{:.4}", side.area.0)]);
@@ -228,7 +271,10 @@ fn area_table(w: &WallQuantity, storey: usize) -> (String, [f64; 2]) {
             }
             count += lines.len();
         }
-        let lines = on_paper(x).map(|side| side.parts.len() + usize::from(side.parts.len() != 1));
+        let lines = on_paper(x).map(|side| {
+            let count = side.parts.len() + side.lofts.len();
+            count + usize::from(count != 1)
+        });
         cells.push(direction_cell(x.direction, lines.iter().sum()));
         cells.extend(rows);
     }
@@ -250,7 +296,14 @@ pub fn required(w: &WallQuantity) -> String {
         ["方向", ""],
         ["側端部分", ""],
         ["符号", ""],
-        [if w.floor_areas.iter().any(|a| a.counts_voids) { "掛ける床面積" } else { "床面積 Af" }, "[m²]"],
+        [
+            if w.floor_areas.iter().any(FloorArea::has_added) {
+                "掛ける床面積"
+            } else {
+                "床面積 Af"
+            },
+            "[m²]",
+        ],
         ["単位面積あたりの必要壁量 Lwi", "[cm/m²]"],
         ["必要壁量", "[cm]"],
     ];
@@ -282,8 +335,8 @@ pub fn required(w: &WallQuantity) -> String {
             let id = format!("{kind}-{}", i + 1);
             w.steps.iter().find(|x| x.id == id).map_or(0.0, |x| x.value)
         };
-        let first: usize = w.floor_areas[..i].iter().map(|a| a.parts.len()).sum();
-        let marks: Vec<String> = (first..first + floor.parts.len()).map(mark).collect();
+        let first: usize = w.floor_areas[..i].iter().map(FloorArea::marks).sum();
+        let marks: Vec<String> = (first..first + floor.marks()).map(mark).collect();
         let here = of_storey(w, i);
         let count = 1 + here.iter().map(|x| x.sides.len()).sum::<usize>();
         cells.push(format!("table.cell(rowspan: {count})[{}階]", i + 1));
@@ -297,7 +350,7 @@ pub fn required(w: &WallQuantity) -> String {
                 direction(x.direction)
             ));
             for side in on_paper(x) {
-                let marks: Vec<String> = own_parts(w, i, side).into_iter().map(|(_, mark)| mark).collect();
+                let marks: Vec<String> = own_shapes(w, i, side).into_iter().map(|(_, mark)| mark).collect();
                 cells.push(cell(&side.name));
                 cells.extend(row(&marks, side.area.0, side.per_area, side.required.0));
             }
