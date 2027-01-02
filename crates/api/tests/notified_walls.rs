@@ -84,18 +84,20 @@ fn listed_walls_are_added() {
     }
 }
 
+/// X2〜X3(910 mm)の H に加えて、X3〜X5(1820 mm)に `spec` の壁を置く。柱はどれも `columns`
+fn with_long_span(specs: &[&str], columns: &str, spec: &str) -> Files {
+    let mut f = with_walls(specs, columns, &[("H", "X3", "")]);
+    let t = f.get_mut("floor-1.toml").unwrap();
+    *t = t
+        .replace("[walls]", &format!("[walls]\nP9 = {{ spec = \"{spec}\", from = [\"X3\", \"Y3\"], to = [\"X5\", \"Y3\"], bottom = \"1F土台\", top = \"2F梁\" }}"))
+        .replace("[members]", &format!("[members]\nNX5 = {{ role = \"柱\", from = [\"X5\", \"Y3\", \"1F土台\"], to = [\"X5\", \"Y3\", \"2F梁\"], section = \"{columns}\" }}"));
+    f
+}
+
 /// 柱の細い軸組は、間隔が 1.5 m 以上になると告示の表の値が変わるので、仕様の表を条件ごとの行に分ける
 #[test]
 fn a_hanging_wall_is_listed_for_each_condition() {
-    let mut f = with_walls(&[HANGING], "120x120", &[("H", "X3", "")]);
-    let t = f.get_mut("floor-1.toml").unwrap();
-    *t = t.replace(
-        "[walls]",
-        "[walls]\nP9 = { spec = \"H\", from = [\"X3\", \"Y3\"], to = [\"X5\", \"Y3\"], bottom = \"1F土台\", top = \"2F梁\" }",
-    );
-    *t = t.replace("[members]", "[members]\nNX5 = { role = \"柱\", from = [\"X5\", \"Y3\", \"1F土台\"], to = [\"X5\", \"Y3\", \"2F梁\"], section = \"120x120\" }");
-    let a = analyze(&f);
-    let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?} {:?}", a.diagnostics, a.stops));
+    let w = analyze(&with_long_span(&[HANGING], "120x120", "H")).wall_quantity.unwrap();
     let spec = w.specs.iter().find(|s| s.symbol == "H").unwrap();
     let rows: Vec<_> = spec.variants.iter().map(|v| (v.condition, &*v.formula)).collect();
     assert_eq!(
@@ -105,6 +107,18 @@ fn a_hanging_wall_is_listed_for_each_condition() {
             ("柱の小径150mm未満、柱間長さ1500mm以上", "0.1÷柱間長さ"),
         ]
     );
+    let heading = spec.heading.as_ref().unwrap();
+    assert_eq!((&*heading.title, &*heading.mark), ("土塗りの垂れ壁", "※"));
+}
+
+/// 表の下に仕様を書くものが2つ以上あれば、印に番号を付ける
+#[test]
+fn marks_are_numbered_when_there_are_several() {
+    let waist = WAIST.replacen('H', "K", 1);
+    let w = analyze(&with_long_span(&[HANGING, &waist], "150x150", "K")).wall_quantity.unwrap();
+    let headings = w.specs.iter().filter_map(|s| s.heading.as_ref());
+    let found: Vec<_> = headings.map(|h| format!("{}{}", h.title, h.mark)).collect();
+    assert_eq!(found, ["土塗りの垂れ壁※1", "土塗りの垂れ壁と腰壁※2"]);
 }
 
 #[test]

@@ -103,11 +103,21 @@ pub struct SpecRow {
     pub symbol: String,
     /// 仕様の名前
     pub spec: String,
+    /// 条件ごとの行に分けるときに、条件の左に書く短い名前と印(例 "土塗りの垂れ壁※")。
+    /// 表の下に、同じ印を付けて `spec` を書く。分けないなら None
+    pub heading: Option<Heading>,
     /// 階高による低減の前の倍率。柱の間隔などで変わるなら None
     pub multiplier: Option<f64>,
     /// 倍率が None のとき、配置した壁の条件ごとの倍率の式(重複なし)
     pub variants: Vec<SpecVariant>,
     pub source: Source,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Heading {
+    pub title: String,
+    /// "※"。2つ以上あれば "※1" のように番号を付ける
+    pub mark: String,
 }
 
 /// 同じ仕様のうち、柱の太さや間隔の条件で倍率が分かれるもの
@@ -676,16 +686,23 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let mut assumptions = assumptions(b, &specs, &segments, &uncounted, &projections, columns.as_ref());
     assumptions.extend(slanted_note(&segments, &judgements, columns.is_some()));
     assumptions.extend(balance::assumptions(b, &balances, &floor_areas));
-    let specs = specs
+    let mut specs: Vec<SpecRow> = specs
         .into_iter()
         .map(|s| SpecRow {
             variants: variants(&walls, &s.id),
+            heading: None,
             symbol: s.id.clone(),
             spec: s.element.name(),
             multiplier: s.element.multiplier(),
             source: s.element.source(),
         })
         .collect();
+    let split: Vec<&mut SpecRow> = specs.iter_mut().filter(|x| !x.variants.is_empty()).collect();
+    let is_single = split.len() == 1;
+    for (i, x) in split.into_iter().enumerate() {
+        let mark = if is_single { "※".into() } else { format!("※{}", i + 1) };
+        x.heading = b.wall_spec(&x.symbol).map(|s| Heading { title: s.element.title(), mark });
+    }
     Ok(WallQuantity {
         steps,
         floor_areas,

@@ -762,15 +762,20 @@ const BODY_TEXT: f64 = 9.0;
 const CELL_PADDING: f64 = 10.0 * 25.4 / 72.0 + 0.2;
 
 fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt::Result {
-    // 倍率の欄の幅。auto のままでは、仕様と倍率の欄にまたがる行に合わせて広がってしまう
-    let formulas =
-        w.specs.iter().flat_map(|x| &x.variants).map(|v| typeset::width(BODY_TEXT, false, &v.formula));
-    let width = formulas.fold(typeset::width(BODY_TEXT, true, "倍率"), f64::max) + CELL_PADDING;
+    // 柱の条件で倍率が分かれる仕様があれば、仕様の欄を、短い名前と条件の2つに分ける。
+    // ほかの仕様は2つにまたがるので、auto ではその長さに合わせて広がってしまう
+    let titles = w.specs.iter().filter_map(|x| x.heading.as_ref());
+    let titles = titles.map(|h| typeset::width(BODY_TEXT, false, &format!("{}{}", h.title, h.mark)));
+    let title = titles.reduce(f64::max).map(|v| v + CELL_PADDING);
+    let (columns, aligned, span) = match title {
+        Some(v) => (format!("{v:.3}mm, 1fr, auto, 1fr"), "left + horizon, ", 2),
+        None => ("1.15fr, auto, 1fr".into(), "", 1),
+    };
     writeln!(
         s,
-        "#table(columns: (auto, auto, 1.15fr, {width:.3}mm, 1fr), align: (center + horizon, center + horizon, left + horizon, right + horizon, left + horizon),"
+        "#table(columns: (auto, auto, {columns}), align: (center + horizon, center + horizon, {aligned}left + horizon, right + horizon, left + horizon),"
     )?;
-    writeln!(s, "table.header([符号], [凡例], [仕様], [倍率], [根拠]),")?;
+    writeln!(s, "table.header([符号], [凡例], table.cell(colspan: {span})[仕様], [倍率], [根拠]),")?;
     // 行の高さをそろえるため、どの凡例にも一番高い形と同じ高さを取る。仕様が折り返す行だけは高くなる
     let samples =
         w.specs.iter().map(|x| b.wall_spec(&x.symbol).map(|s| plan::symbol_sample(&*s.element, scale)));
@@ -781,17 +786,25 @@ fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt
         let (symbol, spec, source) = (text(&x.symbol), text(&x.spec), text(x.source.title));
         if x.variants.is_empty() {
             let multiplier = x.multiplier.map_or("—".into(), |v| floor_text(v, 2));
-            writeln!(s, "[#{symbol}], [#{shape}], [#{spec}], [{multiplier}], [#{source}],")?;
+            writeln!(
+                s,
+                "[#{symbol}], [#{shape}], table.cell(colspan: {span})[#{spec}], [{multiplier}], [#{source}],"
+            )?;
             continue;
         }
-        // 共通の仕様の下に、柱の条件ごとの行を並べ、それぞれの倍率を示す
-        let cell = format!("table.cell.with(rowspan: {})", x.variants.len() + 1);
-        writeln!(
-            s,
-            "({cell})[#{symbol}], ({cell})[#{shape}], table.cell(colspan: 2)[#{spec}], ({cell})[#{source}],"
-        )?;
-        for v in &x.variants {
-            writeln!(s, "[#{}], [#{}],", text(v.condition), text(&v.formula))?;
+        let heading = x.heading.iter().map(|h| format!("{}{}", h.title, h.mark)).collect::<String>();
+        let cell = format!("table.cell.with(rowspan: {})", x.variants.len());
+        for (i, v) in x.variants.iter().enumerate() {
+            if i == 0 {
+                write!(s, "({cell})[#{symbol}], ({cell})[#{shape}], ({cell})[#{}], ", text(&heading))?;
+            }
+            // 柱の小径と柱間長さを、行を分けて書く
+            let condition: Vec<String> = v.condition.split('、').map(|t| format!("#{}", text(t))).collect();
+            write!(s, "[{}], [#{}], ", condition.join(" \\ "), text(&v.formula))?;
+            if i == 0 {
+                write!(s, "({cell})[#{source}],")?;
+            }
+            writeln!(s)?;
         }
     }
     writeln!(s, ")\n")?;
@@ -811,6 +824,10 @@ fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt
         unverified(used).into_iter().map(|(note, symbols)| format!("{}: {note}", symbols.join("、"))),
     );
     writeln!(s, "#text(size: 7.5pt)[")?;
+    for x in &w.specs {
+        let Some(h) = &x.heading else { continue };
+        writeln!(s, "#{}\n", text(&format!("{} {}", h.mark, x.spec)))?;
+    }
     for x in notes {
         writeln!(s, "- #{}", text(&x))?;
     }
@@ -980,10 +997,11 @@ mod tests {
         });
         *t = rows.collect::<Vec<_>>().join("\n");
         let s = body(&f);
-        assert!(words(&s).contains("柱の小径150mm未満、柱間長さ450mm以上1500mm未満 0.3÷柱間長さ"));
+        assert!(s.contains("\"土塗りの垂れ壁※\"") && s.contains("\"※ 土塗りの垂れ壁 塗り厚70mm("));
+        assert!(s.contains("柱間長さ450mm以上1500mm未満") && s.contains("0.3÷柱間長さ"));
         // 集計には数値を入れた式を書き、同じ式の壁は長さをまとめる
         assert!(s.contains("\"× 182.0\"") && s.contains("\"0.91\"") && !s.contains("0.32"));
-        // またがる行で倍率の欄が広がり、仕様の欄がつぶれると、ページが増える
+        // またがる欄の幅が崩れて仕様の欄がつぶれると、ページが増える
         let (doc, warnings) = typeset::typeset(s).unwrap();
         assert!(doc.pages().len() <= 18);
         assert!(warnings.is_empty(), "{warnings:?}");

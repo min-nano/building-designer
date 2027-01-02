@@ -1,6 +1,6 @@
 import { decodeBody, ENTRY, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Balance, Bar, Bearing, ColumnMethod, Columns, Connection, Files, FoundationCheck, FoundationType, Input, Joints, Place, Section, Segment, Step } from './types';
+import type { Aggregation, Analysis, Balance, Bar, Bearing, ColumnMethod, Columns, Connection, Files, FoundationCheck, FoundationType, Input, Joints, Place, Section, Segment, Step, WallSpec } from './types';
 import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -309,6 +309,21 @@ const table = (head: string[], rows: (string | Node)[][]) => el('div', { classNa
   el('thead', {}, el('tr', {}, ...head.map((h) => el('th', {}, h)))),
   el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => (c instanceof HTMLTableCellElement ? c : el('td', {}, c))))))));
 
+/** 壁の仕様と倍率。柱の条件で倍率が分かれる仕様は、短い名前の右に条件ごとの行を並べ、仕様の全体は表の下に書く */
+function specTable(specs: WallSpec[]): Node[] {
+  const isSplit = specs.some((s) => s.heading);
+  const wrap = (text: string, props = {}) => el('td', { className: 'wrap', ...props }, text);
+  const rows = specs.flatMap((s): (string | Node)[][] => {
+    const { heading } = s;
+    if (!heading) return [[s.symbol, wrap(s.spec, { colSpan: isSplit ? 2 : 1 }), s.multiplier?.toFixed(2) ?? '']];
+    const rowSpan = s.variants.length;
+    return s.variants.map((v, i) => [
+      ...(i ? [] : [el('td', { rowSpan }, s.symbol), wrap(heading.title + heading.mark, { rowSpan })]), wrap(v.condition), v.formula]);
+  });
+  return [table(['符号', '仕様', ...(isSplit ? [''] : []), '倍率'], rows),
+    ...specs.flatMap((s) => (s.heading ? [el('p', {}, `${s.heading.mark} ${s.spec}`)] : [])), el('br')];
+}
+
 /** 外皮から決めた屋内と屋外。外皮が書かれていなければ何も出さない */
 function enclosure(): Node[] {
   const e = analysis.building?.enclosure;
@@ -438,9 +453,7 @@ function drawResult() {
     ...w.steps.map((s) => stepDetails(s, `step-${s.id}`, open)),
     ...w.balance_steps.map((s) => stepDetails(s, `step-${s.id}`, open, `${s.as_storeys === 1 ? '平屋' : `${s.as_storeys}階`}建ての部分 `)),
     el('h3', {}, '存在壁量'),
-    table(['符号', '仕様', '倍率'], w.specs.flatMap((s) => [
-      [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier?.toFixed(2) ?? ''],
-      ...s.variants.map((v) => ['', el('td', { className: 'wrap' }, v.condition), v.formula])])), el('br'),
+    ...specTable(w.specs),
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
       r.line, r.ends.join('〜'), r.symbols.join('+'), el('span', {}, ...withFractions(r.formula ?? r.multiplier.toFixed(2)), r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), segmentQuantity(r)])), el('br')]),

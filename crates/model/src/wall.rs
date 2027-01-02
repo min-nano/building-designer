@@ -48,6 +48,11 @@ pub trait WallElement: Debug + Send + Sync {
     /// 計算書に書く名前
     fn name(&self) -> String;
 
+    /// 仕様の表を条件ごとの行に分けるときに、条件の左に書く短い名前。全部の名前は表の下に書く
+    fn title(&self) -> String {
+        self.name()
+    }
+
     /// 倍率。配置による低減の前の値。入力には書かせず、寸法や留め方から種類が決める。
     /// 柱の間隔などで変わるなら None とし、[`WallElement::placed`] で返す
     fn multiplier(&self) -> Option<f64>;
