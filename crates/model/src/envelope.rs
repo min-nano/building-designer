@@ -992,12 +992,21 @@ impl Model {
         for (s, storey) in b.storeys.iter().enumerate() {
             let faces = b.layer_region(storey.lower_layer);
             let mut counted = indoor[s].clone();
-            let at_level =
-                |i: &usize| rooms[s][*i] && self.spaces[*i].below == Some(level(storey.lower_layer));
+            let levels: Vec<f64> =
+                b.layers[storey.lower_layer].levels.iter().map(|&l| b.levels[l].z.0).collect();
+            // 張り出しの軒天が階の床と同じ高さにあれば、部屋の下の面は、層の高さでなく軒天になる
+            let at_level = |i: &usize| {
+                let Space { below: Some(below), cell, .. } = self.spaces[*i] else { return false };
+                let is_on_soffit = || {
+                    let z = self.sheets[below].at(self.cells[cell].center());
+                    self.sheets[below].face.is_some() && levels.iter().any(|l| (l - z).abs() <= gap)
+                };
+                rooms[s][*i] && (below == level(storey.lower_layer) || is_on_soffit())
+            };
             for i in (0..self.spaces.len()).filter(at_level) {
                 let cell = self.spaces[i].cell;
                 let [x, y] = self.cells[cell].center();
-                if !faces.contains_point(x, y) {
+                if !faces.contains_point(x, y) && !indoor[s].contains(&cell) {
                     storeys[s].void.0 += self.cells[cell].area();
                     indoor[s].push(cell);
                 }

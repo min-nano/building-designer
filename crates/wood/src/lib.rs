@@ -1320,6 +1320,17 @@ fn assumptions(
             n + 1,
             overhang.area().0
         ));
+        let floor = b.layer_region(b.storeys[n].lower_layer);
+        let bare = Area::of([&b.indoor(n), &b.indoor(n - 1), &floor], |[here, below, floor]| {
+            here && !below && !floor
+        });
+        if bare.area().0 > b.sliver().0 {
+            v.insert(0, format!(
+                "{}階の屋内のうち {:.2} m² は、{n}階より外へ張り出していて、床が書かれていません。吹抜けとして扱っています。床の書き忘れなら、必要壁量が小さく出ています。surfaces に、役割が床の面を書いてください。",
+                n + 1,
+                bare.area().0
+            ));
+        }
     }
     if b.standard_shear_coefficient < 0.3 {
         v.push(format!(

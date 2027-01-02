@@ -1949,3 +1949,67 @@ fn an_attic_over_the_outside_needs_a_soffit() {
     let s = stops(&plain().gable().face("I", INNER, &ceiling).files());
     assert!(s.len() == 1 && s[0].0 == "surfaces.I" && s[0].1.starts_with("内壁のうち 3.32 m²"), "{s:?}");
 }
+
+/// 2階の東の半分が張り出す建物。`soffit` は、2階の床の高さから測った軒天の高さ mm
+fn overhang(soffit: f64, has_floor: bool) -> Files {
+    let (west, east) = ([1., 1., 3., 5.], [3., 1., 5., 5.]);
+    let mut h = without(plain().gable(), &["A0", "A1", "A2", "A3"]).walls("A", west, FIRST, SECOND);
+    h.floors = vec![("F1", FIRST, west), ("F2", SECOND, west), ("RF", ROOF, FULL)];
+    if has_floor {
+        h.floors.push(("F3", SECOND, east));
+    }
+    let z = soffit;
+    h = h.face(
+        "U",
+        SOFFIT,
+        &[(3., 5., SECOND, z), (5., 5., SECOND, z), (5., 1., SECOND, z), (3., 1., SECOND, z)],
+    );
+    if z < 0.0 {
+        for (id, [a, b, c, d]) in
+            [("V0", [3., 1., 5., 1.]), ("V1", [5., 1., 5., 5.]), ("V2", [5., 5., 3., 5.])]
+        {
+            h = h.face(
+                id,
+                "外壁",
+                &[(a, b, SECOND, z), (c, d, SECOND, z), (c, d, SECOND, 0.), (a, b, SECOND, 0.)],
+            );
+        }
+    }
+    let mut f = h.files();
+    for name in ["floor-1.toml", "floor-2.toml"] {
+        let t = f.get_mut(name).unwrap();
+        *t = t.lines().filter(|l| !l.starts_with('W')).collect::<Vec<_>>().join("\n");
+    }
+    f
+}
+
+/// 張り出した所に床を書かなければ、軒天の高さによらず吹抜けになり、書き忘れでないかを前提の最初に書く
+#[test]
+fn an_overhang_without_a_floor_is_a_void() {
+    for soffit in [0., -300.] {
+        for (void_area, multiplied) in [("include", 16.), ("exclude", 8.)] {
+            let mut f = overhang(soffit, false);
+            let t = f.get_mut("project.toml").unwrap();
+            *t = t
+                .replace("aggregation = \"actual\"", "aggregation = \"rectangle\"")
+                .replace("void_area = \"include\"", &format!("void_area = \"{void_area}\""));
+            let a = analyze(&f);
+            check(a.building.as_ref().unwrap().enclosure.as_ref().unwrap(), [8., 8.], 8.);
+            let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?} {:?}", a.diagnostics, a.stops));
+            assert_near(&[w.floor_areas[1].area.0], &[squares(multiplied)]);
+            let first = &w.assumptions[0];
+            assert!(
+                first.contains("6.62 m² は、1階より外へ") && first.contains("床の書き忘れなら"),
+                "{first}"
+            );
+        }
+        let a = analyze(&overhang(soffit, true));
+        check(a.building.as_ref().unwrap().enclosure.as_ref().unwrap(), [8., 16.], 0.);
+        let w = a.wall_quantity.unwrap();
+        assert!(
+            !w.assumptions
+                .iter()
+                .any(|x| x.contains("書き忘れなら、必要壁量が小さく出ています。surfaces に、役割が床"))
+        );
+    }
+}
