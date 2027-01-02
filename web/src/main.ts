@@ -303,13 +303,13 @@ function enclosure(): Node[] {
   const e = analysis.building?.enclosure;
   if (!e) return [];
   const m2 = (v: number) => v.toFixed(2);
-  // 小屋裏の水平投影面積。属する階は計算の中で決まるので、計算が止まっているときは出せない
-  const lofts = analysis.building!.lofts.length ? analysis.wall_quantity?.lofts ?? [] : null;
-  const loft = (i: number) => m2(lofts?.find((l) => l.storey === i + 1)?.plan ?? 0);
+  // 小屋裏の水平投影面積。属する階は計算の中で決まるので、計算が止まっているときは列を出さない
+  const lofts = analysis.wall_quantity?.lofts ?? [], hasLoft = lofts.length > 0;
+  const loft = (i: number) => m2(lofts.find((l) => l.storey === i + 1)?.plan ?? 0);
   return [
     el('h3', {}, '外皮による屋内の判定'),
-    table(['階', '床面積 [m²]', '吹抜け [m²]', ...(lofts ? ['小屋裏 [m²]'] : []), '間仕切壁 [m²]'], e.storeys.map((s, i) => [
-      s.name, m2(s.floor), m2(s.void), ...(lofts ? [loft(i)] : []), m2(s.partition + s.attic_partition)])), el('br'),
+    table(['階', '床面積 [m²]', '吹抜け [m²]', ...(hasLoft ? ['小屋裏 [m²]'] : []), '間仕切壁 [m²]'], e.storeys.map((s, i) => [
+      s.name, m2(s.floor), m2(s.void), ...(hasLoft ? [loft(i)] : []), m2(s.partition + s.attic_partition)])), el('br'),
     // 上に屋根などがあるのに屋外とつながる面は、外皮のどこかが開いている
     table(['面', '使われ方と面積 [m²]', '外皮'], e.floors.map((f) => [f.id, f.parts.map(([use, area]) => `${use} ${m2(area)}`).join('、'),
       f.opening ? el('span', { className: 'ng' }, '開いている') : ''])),

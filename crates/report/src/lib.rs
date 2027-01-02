@@ -989,6 +989,18 @@ mod tests {
         let t = with("X4", "actual");
         assert!(t.contains("*小屋裏面積*") && !t.contains("2階の小屋裏)") && !t.contains("14.1960"));
         assert!(!body(&sample()).contains("*小屋裏面積*"));
+        // 2階の東半分を吹抜けにすると、両方の名前を並べる
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let floor = r#"live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"]"#;
+        assert_eq!(t.matches(floor).count(), 1);
+        let rows = r#"VF = { role = "吹抜け", outline = [["X3", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X3", "Y5", "2F梁"]] }
+LO = { role = "小屋裏", average_ceiling_height = 600, outline = [["X3", "Y2", "RFL"], ["X5", "Y2", "RFL"], ["X5", "Y4", "RFL"], ["X3", "Y4", "RFL"]] }"#;
+        *t = t
+            .replace(floor, &floor.replace("X5", "X3"))
+            .replace("[surfaces]\n", &format!("[surfaces]\n{rows}\n"))
+            .replace("aggregation = \"actual\"", "aggregation = \"rectangle\"");
+        assert!(body(&f).contains("吹抜けと小屋裏面積を含む"));
     }
 
     #[test]

@@ -1569,6 +1569,19 @@ fn a_loft_over_a_lean_to_is_added_to_the_first_storey() {
     assert_near(&[sides[1].required.0], &[107.89627694244119]);
 }
 
+/// 2階の部屋と下屋の小屋裏にまたがる小屋裏は、どちらの階に加えるか決まらないので止める
+#[test]
+fn a_loft_across_storeys_is_stopped() {
+    let mut f = lean_to().files();
+    let loft = r#"LO = { role = "小屋裏", dead_load = "合板24", live_load = "居室", average_ceiling_height = 600, offset = [0, 0, 200], outline = [["X2", "Y1", "2F梁"], ["X4", "Y1", "2F梁"], ["X4", "Y5", "2F梁"], ["X2", "Y5", "2F梁"]] }"#;
+    writeln!(f.get_mut("surfaces.toml").unwrap(), "{loft}").unwrap();
+    let stops = analyze(&f).stops;
+    assert!(
+        stops.len() == 1 && stops[0].message.contains("1F と 2F の小屋裏にまたがっています"),
+        "{stops:?}"
+    );
+}
+
 /// 平屋とみなす側端部分では、2階の床面積に入れた屋外床の重さも除く。期待値は scripts/hand_calc.py による
 #[test]
 fn an_inner_balcony_is_taken_off_with_its_storey() {

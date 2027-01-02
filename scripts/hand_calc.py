@@ -210,6 +210,8 @@ print("  東の側端部分", [v[k] / S * (Q + HALF_IN) for k in ("1階 cm", "2�
 print("床面積のちょうど 1/8 の小屋裏", S / 8, actual(**SAMPLE, extra=(0, S / 8 * (FLOOR + LIVE))))
 TALLER = (V + S / 8) * 0.9 / 2.1  # 高さの平均が 0.6 m と 0.9 m の2つ。高い方をどちらにも使う
 print("2つの小屋裏。小屋裏面積", TALLER, "長方形と仮定", v["2階 cm"] / S * (S + TALLER))
+v = rectangle(S, S / 2)  # 単位面積あたりの必要壁量は、吹抜けも小屋裏も除いた床面積で求める
+print("2階の東半分が吹抜けで、その上に同じ小屋裏。長方形と仮定", v["1階 cm"] / S * (S + ADDED), v["2階 cm"] / (S / 2) * (S + ADDED))
 v = actual(**LEAN_TO, extra=(Q * (FLOOR + LIVE), 0))
 ADDED = Q * 0.6 / 2.1
 print("下屋の建物で、下屋の小屋裏の東の端 0.91 m を使う", v, "西の側端部分", v["1階 cm"] / (S + ADDED) * Q)

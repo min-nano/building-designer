@@ -95,6 +95,27 @@ fn a_loft_is_added_to_its_storey_and_those_below() {
     }
 }
 
+/// 吹抜けと小屋裏が両方あれば、掛ける床面積に両方を加える。単位面積あたりの必要壁量は、どちらも除いて求める
+#[test]
+fn a_loft_and_a_void_are_both_added() {
+    let mut f = with(sample(), &row("LO", HIGH, EAST, 0.0));
+    let t = f.get_mut("floor-2.toml").unwrap();
+    let (x5, x3) =
+        (r#"["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"]"#, r#"["X3", "Y1", "2F梁"], ["X3", "Y5", "2F梁"]"#);
+    assert_eq!(t.matches(x5).count(), 1);
+    let void = format!(
+        r#"VF = {{ role = "吹抜け", outline = [["X3", "Y1", "2F梁"], {x5}, ["X3", "Y5", "2F梁"]] }}"#
+    );
+    *t = t.replace(x5, x3).replace("[surfaces]\n", &format!("[surfaces]\n{void}\n"));
+    let w = ok(&rectangle(f));
+    for (id, expected) in [("multiplied-2", 13.2496 + 0.9464), ("seismic-1", 397.488), ("seismic-2", 326.508)]
+    {
+        near(value(&w, id), expected);
+    }
+    let step = w.steps.iter().find(|s| s.id == "multiplied-2").unwrap();
+    assert_eq!(step.formula, "床面積 Afi + 吹抜けの面積 + 小屋裏面積 a");
+}
+
 /// 階の床面積の 1/8 までは面積に加えないが、重さは入れる
 #[test]
 fn a_small_loft_adds_only_its_weight() {
