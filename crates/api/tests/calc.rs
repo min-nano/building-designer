@@ -125,7 +125,7 @@ fn uses_the_symbols_of_the_input() {
     }
     let w = ok(&f);
     let specs: Vec<_> = w.specs.iter().map(|s| (s.symbol.as_str(), s.multiplier)).collect();
-    assert_eq!(specs, [("K1", 2.5), ("B", 2.0), ("C", 4.0)]);
+    assert_eq!(specs, [("K1", Some(2.5)), ("B", Some(2.0)), ("C", Some(4.0))]);
     assert!(w.walls[1].iter().all(|r| r.symbol == "K1"));
     near(w.judgements[0].existing.0, 1092.0);
 }
@@ -274,7 +274,7 @@ fn the_type_decides_the_multiplier() {
     let a =
         r#"A = { type = "plywood", mount = "outset", thickness = 9, nail = "N50", spacing = [150, 150] }"#;
     let w = ok(&edited("project.toml", a, &a.replace("N50", "CN50").replace("[150, 150]", "[75, 150]")));
-    assert_eq!(w.specs[0].multiplier, 3.7);
+    assert_eq!(w.specs[0].multiplier, Some(3.7));
     assert_eq!(w.specs[0].spec, "構造用合板 9mm(大壁、CN50@外周75・他150)");
     // 91 × 3.7 × 4 + 91 × 2.0
     near(w.judgements[0].existing.0, 1528.8);

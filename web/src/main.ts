@@ -1,6 +1,6 @@
 import { decodeBody, ENTRY, pack, unpack } from './archive';
 import * as engine from './engine';
-import type { Aggregation, Analysis, Balance, Bar, Bearing, ColumnMethod, Columns, Connection, Files, FoundationCheck, FoundationType, Input, Joints, Place, Section, Segment, Step } from './types';
+import type { Aggregation, Analysis, Balance, Bar, Bearing, ColumnMethod, Columns, Connection, Files, FoundationCheck, FoundationType, Input, Joints, Place, Section, Segment, Step, WallSpec } from './types';
 import { BACK, LAYERS, PANEL, Viewer } from './viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -14,6 +14,17 @@ function el(tag: string, props: Record<string, unknown> = {}, ...children: (Node
   const e: HTMLElement = Object.assign(document.createElement(tag), props);
   e.append(...children);
   return e;
+}
+
+/** 式の中の「数/数」を、横線の分数にする */
+function withFractions(text: string): (Node | string)[] {
+  const of = (tag: string, ...children: (Node | string)[]) => {
+    const e = document.createElementNS('http://www.w3.org/1998/Math/MathML', tag);
+    e.append(...children);
+    return e;
+  };
+  return text.split(/([\d.]+\/[\d.]+)/).filter((t) => t)
+    .map((t) => t.includes('/') ? of('math', of('mfrac', ...t.split('/').map((n) => of('mn', n)))) : t);
 }
 
 let files: Files = {};
@@ -118,7 +129,7 @@ function drawMember() {
   if (!bar) { selected = null; return; }
   const id = bar.id;
   const row = bar.table === 'walls' ? analysis.wall_quantity?.walls.flat().find((w) => w.id === id) : undefined;
-  const parts: Node[] = [el('h2', {}, `${bar.kind in KIND ? KIND[bar.kind as keyof typeof KIND] : bar.name} ${id}`)];
+  const parts: Node[] = [el('h2', {}, `${bar.kind === 'panel' && bar.name ? `耐力壁(${bar.name})` : bar.kind in KIND ? KIND[bar.kind as keyof typeof KIND] : bar.name} ${id}`)];
   if (row) {
     const spec = analysis.wall_quantity?.specs.find((x) => x.symbol === row.symbol)?.spec ?? '';
     parts.push(el('p', {}, `${spec}(倍率 ${row.multiplier.toFixed(2)}、長さ ${Math.round(row.length_mm)} mm)`));
@@ -132,11 +143,11 @@ function drawMember() {
     const specs = analysis.building.wall_specs;
     const mine = specs.find((x) => x.id === now);
     const select = el('select', { id: 'spec' }, ...specs.filter((x) => x.layer === mine?.layer && x.needs_foot === mine.needs_foot).map((x) =>
-      el('option', { value: x.id, selected: x.id === now }, `${x.id} ${x.name}(倍率 ${x.multiplier})`))) as HTMLSelectElement;
+      el('option', { value: x.id, selected: x.id === now }, `${x.id} ${x.name}(倍率 ${x.multiplier ?? '配置による'})`))) as HTMLSelectElement;
     select.onchange = () => change({ ...files, [bar.file]: engine.setValue(files[bar.file]!, [...bar.path, 'spec'], JSON.stringify(select.value)) });
     parts.push(el('div', { className: 'size' }, el('label', {}, '仕様', select)));
   }
-  if (bar.section) {
+  if (bar.table === 'members' && bar.section) {
     const now = bar.section.id, names = bar.start[0] === bar.end[0] && bar.start[1] === bar.end[1] ? ['X', 'Y'] : ['幅', 'せい'];
     const text = (s: Section) => s.shape === 'circle' ? `直径 ${s.diameter}` : `${names[0]} ${s.width} × ${names[1]} ${s.depth}`;
     const select = el('select', { id: 'section' }, ...analysis.building.sections.map((s) =>
@@ -298,6 +309,21 @@ const table = (head: string[], rows: (string | Node)[][]) => el('div', { classNa
   el('thead', {}, el('tr', {}, ...head.map((h) => el('th', {}, h)))),
   el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => (c instanceof HTMLTableCellElement ? c : el('td', {}, c))))))));
 
+/** 壁の仕様と倍率。柱の条件で倍率が分かれる仕様は、短い名前の右に条件ごとの行を並べ、仕様の全体は表の下に書く */
+function specTable(specs: WallSpec[]): Node[] {
+  const isSplit = specs.some((s) => s.heading);
+  const wrap = (text: string, props = {}) => el('td', { className: 'wrap', ...props }, text);
+  const rows = specs.flatMap((s): (string | Node)[][] => {
+    const { heading } = s;
+    if (!heading) return [[s.symbol, wrap(s.spec, { colSpan: isSplit ? 2 : 1 }), s.multiplier!.toFixed(2)]];
+    const rowSpan = s.variants.length;
+    return s.variants.map((v, i) => [
+      ...(i ? [] : [el('td', { rowSpan }, s.symbol), wrap(heading.title + heading.mark, { rowSpan })]), wrap(v.condition), v.formula]);
+  });
+  return [table(['符号', '仕様', ...(isSplit ? [''] : []), '倍率'], rows),
+    ...specs.flatMap((s) => (s.heading ? [el('p', {}, `${s.heading.mark} ${s.spec}`)] : [])), el('br')];
+}
+
 /** 外皮から決めた屋内と屋外。外皮が書かれていなければ何も出さない */
 function enclosure(): Node[] {
   const e = analysis.building?.enclosure;
@@ -427,9 +453,9 @@ function drawResult() {
     ...w.steps.map((s) => stepDetails(s, `step-${s.id}`, open)),
     ...w.balance_steps.map((s) => stepDetails(s, `step-${s.id}`, open, `${s.as_storeys === 1 ? '平屋' : `${s.as_storeys}階`}建ての部分 `)),
     el('h3', {}, '存在壁量'),
-    table(['符号', '仕様', '倍率'], w.specs.map((s) => [s.symbol, el('td', { className: 'wrap' }, s.spec), s.multiplier.toFixed(2)])), el('br'),
+    ...specTable(w.specs),
     ...w.segments.flatMap((rows, i) => [table([`${i + 1}階`, '区間', '符号', '倍率', '長さ [mm]', '壁量 [cm]'], rows.map((r) => [
-      r.line, r.ends.join('〜'), r.symbols.join('+'), r.multiplier.toFixed(2) + (r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
+      r.line, r.ends.join('〜'), r.symbols.join('+'), el('span', {}, ...withFractions(r.formula ?? r.multiplier.toFixed(2)), r.sum - r.multiplier > 1e-9 ? '(上限)' : ''),
       down(r.span[1] - r.span[0]), segmentQuantity(r)])), el('br')]),
     ...jointTables(w.joints),
     ...(w.columns ? columnTables(w.columns, open) : []),

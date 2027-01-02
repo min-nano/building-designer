@@ -486,40 +486,51 @@ fn member(w: &mut Writer, b: &Building, bar: &Bar, double: bool) {
             e.class = "IFCWALL";
             e.predefined = "NOTDEFINED";
             e.object_type = Some("STANDARD");
-            e.name = format!("面材:{no}_{}", if outside { 1 } else { 2 });
-            e.type_name =
-                format!("面材:{}", b.wall_spec(&wall.spec).map_or(String::new(), |s| s.element.name()));
+            let spec = b.wall_spec(&wall.spec).map_or(String::new(), |s| s.element.name());
+            (e.name, e.type_name) = if bar.name.is_empty() {
+                (format!("面材:{no}_{}", if outside { 1 } else { 2 }), format!("面材:{spec}"))
+            } else {
+                // 軸組の中の壁は、どちらの面でもない
+                (format!("{}:{no}", bar.name), format!("{}:{spec}", bar.name))
+            };
         }
         Kind::Brace => {
             let Some(wall) = wall() else { return };
             let f = wall_frame(b, wall);
-            let origin = [wall.from.x.0, wall.from.y.0, 0.0];
-            let flat = |p: Vec3| [dot(sub(p, origin), f.along), p[2]];
-            // 端を柱と横架材の内面で切り落とす
-            let (s, t) = (add(bar.start, axis, -bar.depth), add(bar.end, axis, bar.depth));
-            let h = bar.depth / 2.0;
-            let strip =
-                [add(s, bar.up, -h), add(t, bar.up, -h), add(t, bar.up, h), add(s, bar.up, h)].map(flat);
-            let mut shape = strip.to_vec();
-            for (n, c) in [
-                ([-1.0, 0.0], -f.inner[0]),
-                ([1.0, 0.0], f.inner[1]),
-                ([0.0, -1.0], -f.z[0]),
-                ([0.0, 1.0], f.z[1]),
-            ] {
-                shape = clip(&shape, n, c);
+            if bar.section.is_some() {
+                // 鉄筋は、角から角までの丸い棒のままにする
+                let profile = w.circle(bar.width);
+                e.shape = w.stick(profile, len, [bar.width, bar.depth], &bar.cuts);
+                e.placement = w.in_storey(bar.storey, bar.start, axis, cross(bar.up, axis));
+            } else {
+                let origin = [wall.from.x.0, wall.from.y.0, 0.0];
+                let flat = |p: Vec3| [dot(sub(p, origin), f.along), p[2]];
+                // 端を柱と横架材の内面で切り落とす
+                let (s, t) = (add(bar.start, axis, -bar.depth), add(bar.end, axis, bar.depth));
+                let h = bar.depth / 2.0;
+                let strip =
+                    [add(s, bar.up, -h), add(t, bar.up, -h), add(t, bar.up, h), add(s, bar.up, h)].map(flat);
+                let mut shape = strip.to_vec();
+                for (n, c) in [
+                    ([-1.0, 0.0], -f.inner[0]),
+                    ([1.0, 0.0], f.inner[1]),
+                    ([0.0, -1.0], -f.z[0]),
+                    ([0.0, 1.0], f.z[1]),
+                ] {
+                    shape = clip(&shape, n, c);
+                }
+                let y = cross(f.outward, axis);
+                let local: Vec<[f64; 2]> = shape
+                    .iter()
+                    .map(|p| {
+                        let v = sub(add(add(origin, f.along, p[0]), Z, p[1]), bar.start);
+                        [dot(v, axis), dot(v, y)]
+                    })
+                    .collect();
+                let profile = w.polygon(&local);
+                e.shape = w.solid(profile, -bar.width / 2.0, bar.width);
+                e.placement = w.in_storey(bar.storey, bar.start, f.outward, axis);
             }
-            let y = cross(f.outward, axis);
-            let local: Vec<[f64; 2]> = shape
-                .iter()
-                .map(|p| {
-                    let v = sub(add(add(origin, f.along, p[0]), Z, p[1]), bar.start);
-                    [dot(v, axis), dot(v, y)]
-                })
-                .collect();
-            let profile = w.polygon(&local);
-            e.shape = w.solid(profile, -bar.width / 2.0, bar.width);
-            e.placement = w.in_storey(bar.storey, bar.start, f.outward, axis);
             let foot_at_from = dot(axis, f.along) > 0.0;
             e.key = format!("{}/brace-{}", e.key, if foot_at_from { "from" } else { "to" });
             e.class = "IFCMEMBER";

@@ -757,12 +757,25 @@ fn storey_table(s: &mut String, items: &[&Vec<&Step>], lower: &[&[Step]]) -> std
     writeln!(s, ")\n")
 }
 
+/// 本文の文字の大きさ pt と、表の欄の左右の余白の合計 mm(5 pt ずつ)に、幅の端数の余裕を足したもの
+const BODY_TEXT: f64 = 9.0;
+const CELL_PADDING: f64 = 10.0 * 25.4 / 72.0 + 0.2;
+
 fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt::Result {
+    // 柱の条件で倍率が分かれる仕様があれば、仕様の欄を、短い名前と条件の2つに分ける。
+    // ほかの仕様は2つにまたがるので、auto ではその長さに合わせて広がってしまう
+    let titles = w.specs.iter().filter_map(|x| x.heading.as_ref());
+    let titles = titles.map(|h| typeset::width(BODY_TEXT, false, &format!("{}{}", h.title, h.mark)));
+    let title = titles.reduce(f64::max).map(|v| v + CELL_PADDING);
+    let (columns, aligned, span) = match title {
+        Some(v) => (format!("{v:.3}mm, 1fr, auto, 1fr"), "left + horizon, ", 2),
+        None => ("1.15fr, auto, 1fr".into(), "", 1),
+    };
     writeln!(
         s,
-        "#table(columns: (auto, auto, 1.15fr, auto, 1fr), align: (center + horizon, center + horizon, left + horizon, right + horizon, left + horizon),"
+        "#table(columns: (auto, auto, {columns}), align: (center + horizon, center + horizon, {aligned}left + horizon, right + horizon, left + horizon),"
     )?;
-    writeln!(s, "table.header([符号], [凡例], [仕様], [倍率], [根拠]),")?;
+    writeln!(s, "table.header([符号], [凡例], table.cell(colspan: {span})[仕様], [倍率], [根拠]),")?;
     // 行の高さをそろえるため、どの凡例にも一番高い形と同じ高さを取る。仕様が折り返す行だけは高くなる
     let samples =
         w.specs.iter().map(|x| b.wall_spec(&x.symbol).map(|s| plan::symbol_sample(&*s.element, scale)));
@@ -770,14 +783,29 @@ fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt
     let tallest = samples.iter().map(|x| x.1).fold(0.0, f64::max);
     for (x, (shape, _)) in w.specs.iter().zip(samples) {
         let shape = format!("box(height: {tallest:.3}mm, align(horizon, {shape}))");
-        let multiplier = floor_text(x.multiplier, 2);
-        writeln!(
-            s,
-            "[#{}], [#{shape}], [#{}], [{multiplier}], [#{}],",
-            text(&x.symbol),
-            text(&x.spec),
-            text(x.source.title)
-        )?;
+        let (symbol, spec, source) = (text(&x.symbol), text(&x.spec), text(x.source.title));
+        if x.variants.is_empty() {
+            let multiplier = x.multiplier.map_or("—".into(), |v| floor_text(v, 2));
+            writeln!(
+                s,
+                "[#{symbol}], [#{shape}], table.cell(colspan: {span})[#{spec}], [{multiplier}], [#{source}],"
+            )?;
+            continue;
+        }
+        let heading = x.heading.iter().map(|h| format!("{}{}", h.title, h.mark)).collect::<String>();
+        let cell = format!("table.cell.with(rowspan: {})", x.variants.len());
+        for (i, v) in x.variants.iter().enumerate() {
+            if i == 0 {
+                write!(s, "({cell})[#{symbol}], ({cell})[#{shape}], ({cell})[#{}], ", text(&heading))?;
+            }
+            // 柱の小径と柱間長さを、行を分けて書く
+            let condition: Vec<String> = v.condition.split('、').map(|t| format!("#{}", text(t))).collect();
+            write!(s, "[{}], [#{}], ", condition.join(" \\ "), text(&v.formula))?;
+            if i == 0 {
+                write!(s, "({cell})[#{source}],")?;
+            }
+            writeln!(s)?;
+        }
     }
     writeln!(s, ")\n")?;
     let mut notes = vec![format!("壁量の求め方: {}", bd_wood::EXISTING.title)];
@@ -788,11 +816,18 @@ fn specs(s: &mut String, b: &Building, w: &WallQuantity, scale: u32) -> std::fmt
         notes.push(format!("斜めの壁に掛ける cos²θ: {}", bd_wood::SLANTED.title));
         notes.push(format!("斜めの壁: {}", bd_wood::SLANTED.unverified));
     }
+    if w.specs.iter().any(|x| !x.variants.is_empty()) {
+        notes.push("柱間長さ: 両端の柱の中心間距離 [m]。図の集計には、数値を入れた式を書く".into());
+    }
     let used = w.specs.iter().map(|x| (x.source, x.symbol.as_str()));
     notes.extend(
         unverified(used).into_iter().map(|(note, symbols)| format!("{}: {note}", symbols.join("、"))),
     );
     writeln!(s, "#text(size: 7.5pt)[")?;
+    for x in &w.specs {
+        let Some(h) = &x.heading else { continue };
+        writeln!(s, "#{}\n", text(&format!("{} {}", h.mark, x.spec)))?;
+    }
     for x in notes {
         writeln!(s, "- #{}", text(&x))?;
     }
@@ -945,6 +980,31 @@ mod tests {
         let (doc, warnings) = typeset::typeset(body(&sample())).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!((2..=18).contains(&doc.pages().len()));
+    }
+
+    #[test]
+    fn multipliers_that_depend_on_the_columns_are_shown_with_the_formula() {
+        assert!(!body(&sample()).contains("柱間長さ"));
+        let mut f = sample();
+        let t = f.get_mut("project.toml").unwrap();
+        let hanging = "H = { type = \"mud-hanging-wall\", coating = \"both-sides\", thickness = 70, hanging_height = 800 }";
+        let rows = t.lines().map(|l| match l {
+            _ if l.starts_with("A = ") => format!("{l}\n{hanging}"),
+            _ if l.starts_with("W1 = ") || l.starts_with("W2 = ") => {
+                l.replace("spec = \"A\"", "spec = \"H\"").replace(", side = \"-Y\"", "")
+            }
+            _ => l.to_string(),
+        });
+        *t = rows.collect::<Vec<_>>().join("\n");
+        let s = body(&f);
+        assert!(s.contains("\"土塗りの垂れ壁※\"") && s.contains("\"※ 土塗りの垂れ壁 塗り厚70mm("));
+        assert!(s.contains("柱間長さ450mm以上1500mm未満") && s.contains("0.3÷柱間長さ"));
+        // 集計には数値を入れた式を書き、同じ式の壁は長さをまとめる
+        assert!(s.contains("\"× 182.0\"") && s.contains("\"0.91\"") && !s.contains("0.32"));
+        // またがる欄の幅が崩れて仕様の欄がつぶれると、ページが増える
+        let (doc, warnings) = typeset::typeset(s).unwrap();
+        assert!(doc.pages().len() <= 18);
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]

@@ -37,7 +37,7 @@ pub use geometry::{Area, Half, Point, Rectangle, Region, Trapezoid, area, on_seg
 pub use line::LineWidth;
 pub use parse::parse;
 pub use section::{Section, SectionShape};
-pub use source::{LATER_AMENDMENT, Source};
+pub use source::Source;
 pub use storey::{STOREY_HEIGHTS, is_within};
 
 use serde::ser::SerializeStruct;
@@ -434,7 +434,7 @@ impl Serialize for WallSpec {
     }
 }
 
-/// 告示の併用の決まりによらない仕様を含む、重ねてよい組み合わせ
+/// 告示にない仕様を含む、重ねてよい組み合わせ
 #[derive(Debug, Clone, Serialize)]
 pub struct WallCombination {
     pub id: String,

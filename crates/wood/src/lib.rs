@@ -5,6 +5,7 @@
 
 mod balance;
 mod columns;
+mod combination;
 mod floor_area;
 mod foundation;
 mod joints;
@@ -25,12 +26,13 @@ use bd_model::envelope::{Blank, FloorSpace, FloorUse, SLIP, StoreySpace, narrow_
 use bd_model::seismic::Aggregation;
 use bd_model::shape::placement;
 use bd_model::units::{Mm, SquareMeter, WallCm};
-use bd_model::wall::Reduction;
+use bd_model::wall::{Clause, Condition, Formula, Reduction};
 use bd_model::{
-    Area, Bearing, Building, Direction, FloorRole, GridLine, LATER_AMENDMENT, Member, MemberRole, Point,
-    STOREY_HEIGHTS, STRAIGHT, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
+    Area, Bearing, Building, Direction, FloorRole, GridLine, Member, MemberRole, Point, STOREY_HEIGHTS,
+    STRAIGHT, SectionShape, Source, Wall, WallCombination, WallSpec, WindArea, on_segment,
 };
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 /// 判定と切り上げで使う、計算機の丸めに対する許容の割合
 const TOLERANCE: f64 = 1e-9;
@@ -42,9 +44,7 @@ const KN_PER_WALL_CM: f64 = 0.0196;
 const MAX_MULTIPLIER: f64 = 7.0;
 
 pub const LW: Source =
-    Source {
-        title: "昭56建告1100号 第三第一号", checked_on: "2026-12-22", unverified: LATER_AMENDMENT
-    };
+    Source { title: "昭56建告1100号 第三第一号", checked_on: "2027-01-01", unverified: "" };
 const WEIGHT: Source = Source {
     title: "国土交通省 必要な壁量等の基準に関する補足資料(令和6年7月8日)",
     checked_on: "2026-12-22",
@@ -56,22 +56,20 @@ const PERIOD: Source =
         title: "昭55建告1793号 第二(木造のため α=1)", checked_on: "2026-12-22", unverified: ""
     };
 const WIND: Source =
-    Source {
-        title: "昭56建告1100号 第三第二号", checked_on: "2026-12-22", unverified: LATER_AMENDMENT
-    };
+    Source { title: "昭56建告1100号 第三第二号", checked_on: "2027-01-01", unverified: "" };
 /// 面の形から求めた見付面積。告示には、どの面で測るかまでは書かれていない
 pub const PROJECTED: Source = Source {
-    unverified: "令和6年告示第447号までの条文で確認。令和7年告示第976号による改正の内容は未確認。また、見付面積を仕上げ面で測ることと、面の厚みの取り方は、告示に記載が見つからず、独自の解釈",
+    unverified: "見付面積を仕上げ面で測ることと、面の厚みの取り方は、告示に記載が見つからず、独自の解釈",
     ..WIND
 };
 /// 存在壁量の求め方の根拠
 pub const EXISTING: Source =
-    Source { title: "昭56建告1100号 第二", checked_on: "2026-12-22", unverified: LATER_AMENDMENT };
+    Source { title: "昭56建告1100号 第二", checked_on: "2027-01-01", unverified: "" };
 /// 要素を重ねたときの倍率の足し方と上限の根拠
 pub const COMBINATION: Source = Source {
-    title: "昭56建告1100号 第一第十三号、第十四号(別表第十一、第十二)、第二第十三号",
-    checked_on: "2026-12-23",
-    unverified: LATER_AMENDMENT,
+    title: "昭56建告1100号 第一第十三号〜第十五号(別表第十一〜第十三)、第二第十三号",
+    checked_on: "2027-01-01",
+    unverified: "",
 };
 /// 平面で斜めの耐力壁を、X方向と Y方向に分けて数える根拠
 pub const SLANTED: Source = Source {
@@ -105,9 +103,29 @@ pub struct SpecRow {
     pub symbol: String,
     /// 仕様の名前
     pub spec: String,
-    /// 階高による低減の前の倍率
-    pub multiplier: f64,
+    /// 条件ごとの行に分けるときに、条件の左に書く短い名前と印(例 "土塗りの垂れ壁※")。
+    /// 表の下に、同じ印を付けて `spec` を書く。分けないなら None
+    pub heading: Option<Heading>,
+    /// 階高による低減の前の倍率。柱の間隔などで変わるなら None
+    pub multiplier: Option<f64>,
+    /// 倍率が None のとき、配置した壁の条件ごとの倍率の式(重複なし)
+    pub variants: Vec<SpecVariant>,
     pub source: Source,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Heading {
+    pub title: String,
+    /// "※"。2つ以上あれば "※1" のように番号を付ける
+    pub mark: String,
+}
+
+/// 同じ仕様のうち、柱の太さや間隔の条件で倍率が分かれるもの
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SpecVariant {
+    pub condition: &'static str,
+    /// 言葉の式(例 "0.3÷柱間長さ")
+    pub formula: String,
 }
 
 /// 配置した壁の要素1つ
@@ -121,6 +139,8 @@ pub struct WallRow {
     pub length_mm: f64,
     /// 計算に使う倍率
     pub multiplier: f64,
+    /// 倍率を配置から求めたときの式。種類だけで決まるなら None
+    pub formula: Option<Formula>,
     /// 配置による低減。なければ None
     pub reduction: Option<Reduction>,
 }
@@ -147,6 +167,8 @@ pub struct Segment {
     pub sum: f64,
     /// 上限をかけた倍率
     pub multiplier: f64,
+    /// 倍率を配置から求めた壁があるときの、倍率の式(例 "0.3/0.91")。上限をかけたときは None
+    pub formula: Option<String>,
     /// 使った `wall_combinations` の id
     pub combination: Option<String>,
     /// 壁に沿う向きの壁量
@@ -176,6 +198,8 @@ pub struct Slant {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MultiplierGroup {
     pub multiplier: f64,
+    /// [`Segment::formula`] と同じ。式の違う壁はまとめない
+    pub formula: Option<String>,
     pub length_cm: f64,
 }
 
@@ -469,6 +493,9 @@ fn askew_walls(b: &Building) -> Vec<(String, String)> {
     out
 }
 
+/// 3階建てで、各階の壁量充足率比を確かめなければならなくなる高さ(これを超えるとき)m。昭56建告1100号 第五
+const STIFFNESS_CHECK_HEIGHT: f64 = 13.0;
+
 pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let mut stops = Vec::new();
     let stop = |item: String, message: String| {
@@ -496,6 +523,14 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     if count == 3 && b.loads.aggregation == Aggregation::Rectangle {
         let message = "3階建てです。長方形と仮定する集計は2階建てだけに対応しています。aggregation を actual にしてください";
         return Err(vec![stop("loads".into(), message.into())]);
+    }
+    // 形から求めた高さの端数は、超えたとみなさない
+    if count == 3 && b.height.0 > STIFFNESS_CHECK_HEIGHT + bd_model::round_off([STIFFNESS_CHECK_HEIGHT]) {
+        let message = format!(
+            "高さが {} の3階建てです。高さが {STIFFNESS_CHECK_HEIGHT} m を超える3階建てに要る、各階の壁量充足率比の確認(昭56建告1100号 第五)には、まだ対応していません",
+            height_text(b.height.0)
+        );
+        return Err(vec![stop("height".into(), message)]);
     }
     stops.extend(b.undecided.iter().map(|(item, message)| stop(item.clone(), message.clone())));
     stops.extend(check_floors(b).into_iter().map(|(item, message)| stop(item, message)));
@@ -651,15 +686,23 @@ pub fn wall_quantity(b: &Building) -> Result<WallQuantity, Vec<Stop>> {
     let mut assumptions = assumptions(b, &specs, &segments, &uncounted, &projections, columns.as_ref());
     assumptions.extend(slanted_note(&segments, &judgements, columns.is_some()));
     assumptions.extend(balance::assumptions(b, &balances, &floor_areas));
-    let specs = specs
+    let mut specs: Vec<SpecRow> = specs
         .into_iter()
         .map(|s| SpecRow {
+            variants: variants(&walls, &s.id),
+            heading: None,
             symbol: s.id.clone(),
             spec: s.element.name(),
             multiplier: s.element.multiplier(),
             source: s.element.source(),
         })
         .collect();
+    let split: Vec<&mut SpecRow> = specs.iter_mut().filter(|x| !x.variants.is_empty()).collect();
+    let is_single = split.len() == 1;
+    for (i, x) in split.into_iter().enumerate() {
+        let mark = if is_single { "※".into() } else { format!("※{}", i + 1) };
+        x.heading = b.wall_spec(&x.symbol).map(|s| Heading { title: s.element.title(), mark });
+    }
     Ok(WallQuantity {
         steps,
         floor_areas,
@@ -759,6 +802,8 @@ fn find_segments(
             let sum: f64 = here.iter().map(|(_, r)| r.multiplier).sum();
             let multiplier = max.map_or(sum, |max| sum.min(max));
             let quantity = Mm(end - start).wall_quantity(multiplier);
+            let rows: Vec<&WallRow> = here.iter().map(|(_, r)| *r).collect();
+            let formula = (sum - multiplier <= TOLERANCE).then(|| sum_formula(&rows)).flatten();
             out.push(Segment {
                 bearing,
                 line: match bearing.axis() {
@@ -774,6 +819,7 @@ fn find_segments(
                 symbols,
                 sum,
                 multiplier,
+                formula,
                 combination: combination.map(|c| c.id.clone()),
                 quantity,
                 counted: [Direction::X, Direction::Y].map(|d| WallCm(quantity.0 * bearing.share(d))),
@@ -784,7 +830,7 @@ fn find_segments(
 }
 
 fn by_notification(b: &Building, id: &str) -> bool {
-    b.wall_spec(id).is_some_and(|s| s.element.combines_by_notification())
+    b.wall_spec(id).is_some_and(|s| s.element.clause().is_some())
 }
 
 /// 重なりを許す根拠になる入力(告示の決まりによるなら None)と、倍率の和の上限(1つだけなら None)
@@ -792,16 +838,22 @@ fn limit<'a>(b: &'a Building, ids: &[String]) -> Result<(Option<&'a WallCombinat
     if ids.len() < 2 {
         return Ok((None, None));
     }
-    // 告示の面材と筋かいは、両面の面材と筋かい1組までが告示の別表第十一、第十二にある。
-    // それより多い重なりは、同じ面の面材か筋かいの重複として、入力の検査で誤りにしてある
-    if ids.iter().all(|id| by_notification(b, id)) {
-        return Ok((None, Some(MAX_MULTIPLIER)));
+    let name = ids.join(" + ");
+    // 同じ面の面材と、筋かいの重複は、入力の検査で誤りにしてある
+    let clauses: Option<Vec<Clause>> = ids.iter().map(|id| b.wall_spec(id)?.element.clause()).collect();
+    if let Some(clauses) = clauses {
+        return if combination::is_listed(&clauses) {
+            Ok((None, Some(MAX_MULTIPLIER)))
+        } else {
+            Err(format!(
+                "{name} は、告示の別表第十一〜第十三にない組み合わせなので、倍率を足せません。どちらかを壁から外してください"
+            ))
+        };
     }
     let mut found = b.wall_combinations.iter().filter(|c| matches(&c.specs, ids));
-    let name = ids.join(" + ");
     let Some(first) = found.next() else {
         return Err(format!(
-            "{name} は、告示の併用の決まりによらない仕様を含む重なりです。認めてよければ wall_combinations に書いてください"
+            "{name} は、告示にない仕様を含む重なりです。認めてよければ wall_combinations に書いてください"
         ));
     };
     if let Some(other) = found.find(|c| (c.max - first.max).abs() > TOLERANCE) {
@@ -814,7 +866,7 @@ fn limit<'a>(b: &'a Building, ids: &[String]) -> Result<(Option<&'a WallCombinat
 }
 
 /// `ids` の1つずつを、別々の枠に過不足なく入れられるか
-fn matches(slots: &[Vec<String>], ids: &[String]) -> bool {
+fn matches<T: Clone + PartialEq>(slots: &[Vec<T>], ids: &[T]) -> bool {
     let Some((id, rest)) = ids.split_first() else { return slots.is_empty() };
     slots.len() == ids.len()
         && slots.iter().enumerate().filter(|(_, slot)| slot.contains(id)).any(|(i, _)| {
@@ -833,6 +885,18 @@ pub fn direction_name(bearing: Bearing) -> String {
     }
 }
 
+/// 重なった壁の倍率の和を、配置から求めた倍率だけ式のままで書く。式のある壁がなければ None
+fn sum_formula(rows: &[&WallRow]) -> Option<String> {
+    let of = |r: &WallRow| Some((r.formula.as_ref()?.substitution.clone(), r.reduction.is_none()));
+    if !rows.iter().any(|r| of(r).is_some()) {
+        return None;
+    }
+    // 低減した倍率は、式だけでは値が合わない
+    let term = |r: &&WallRow| of(r).filter(|x| x.1).map_or_else(|| floor_text(r.multiplier, 2), |x| x.0);
+    let terms: Vec<String> = rows.iter().map(term).collect();
+    Some(if terms.len() > 1 { format!("({})", terms.join(" + ")) } else { terms.concat() })
+}
+
 /// 区間を通りごとに集計する。`segments` は位置の順。斜めの壁は区間ごとに分け、X方向と Y方向のそれぞれに1本ずつ、
 /// 区間の中央の位置で入れる
 fn wall_lines(b: &Building, segments: &[Segment]) -> Vec<WallLine> {
@@ -844,8 +908,11 @@ fn wall_lines(b: &Building, segments: &[Segment]) -> Vec<WallLine> {
                 continue;
             }
             let quantity = s.quantity_in(direction).0;
-            let group =
-                MultiplierGroup { multiplier: s.multiplier, length_cm: (s.span[1] - s.span[0]) / 10.0 };
+            let group = MultiplierGroup {
+                multiplier: s.multiplier,
+                formula: s.formula.clone(),
+                length_cm: (s.span[1] - s.span[0]) / 10.0,
+            };
             if share < 1.0 {
                 let (grid, [from, to]) = match direction {
                     Direction::X => (&b.grid_y, s.points.map(|p| p.y)),
@@ -877,7 +944,11 @@ fn wall_lines(b: &Building, segments: &[Segment]) -> Vec<WallLine> {
                 continue;
             };
             line.quantity = WallCm(line.quantity.0 + quantity);
-            match line.groups.iter_mut().find(|g| (g.multiplier - s.multiplier).abs() < TOLERANCE) {
+            match line
+                .groups
+                .iter_mut()
+                .find(|g| g.formula == s.formula && (g.multiplier - s.multiplier).abs() < TOLERANCE)
+            {
                 Some(g) => g.length_cm += group.length_cm,
                 None => line.groups.push(group),
             }
@@ -934,15 +1005,30 @@ fn judge(storey: usize, direction: Direction, seismic: WallCm, wind: WallCm, exi
     }
 }
 
+/// その仕様の壁が当たる条件と、言葉の式。重複を除き、告示の表の順に並べる
+fn variants(walls: &[Vec<WallRow>], spec: &str) -> Vec<SpecVariant> {
+    let rows = walls.iter().flatten().filter(|w| w.symbol == spec);
+    let found: BTreeMap<Condition, &str> =
+        rows.filter_map(|w| w.formula.as_ref()).map(|f| (f.condition, &*f.general)).collect();
+    let variant = |(condition, formula): (Condition, &str)| SpecVariant {
+        condition: condition.text,
+        formula: formula.into(),
+    };
+    found.into_iter().map(variant).collect()
+}
+
 fn wall_row(b: &Building, w: &Wall) -> Option<WallRow> {
     let element = &b.wall_spec(&w.spec)?.element;
-    let reduction = element.reduction(&placement(b, w));
+    let at = placement(b, w);
+    let placed = element.placed(&at).ok()?;
+    let reduction = element.reduction(&at);
     Some(WallRow {
         id: w.id.clone(),
         symbol: w.spec.clone(),
         bearing: w.bearing,
         length_mm: w.length().0,
-        multiplier: element.multiplier() * reduction.as_ref().map_or(1.0, |r| r.factor),
+        multiplier: placed.value * reduction.as_ref().map_or(1.0, |r| r.factor),
+        formula: placed.formula,
         reduction,
     })
 }
@@ -1459,7 +1545,7 @@ fn assumptions(
         ));
     }
     let as_is: Vec<&str> =
-        specs.iter().filter(|s| !s.element.combines_by_notification()).map(|s| s.id.as_str()).collect();
+        specs.iter().filter(|s| s.element.clause().is_none()).map(|s| s.id.as_str()).collect();
     if !as_is.is_empty() {
         v.push(format!(
             "壁の仕様 {} には、告示の併用と階高による低減の決まりを当てはめていません。",
@@ -1537,6 +1623,31 @@ fn is_round(m: &Member) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 配置から求めた倍率だけ式のままにし、低減があれば値で書く
+    #[test]
+    fn sums_keep_the_formula_of_placed_walls() {
+        let row = |multiplier, formula: Option<&str>, reduction| WallRow {
+            id: String::new(),
+            symbol: String::new(),
+            bearing: Direction::X.into(),
+            length_mm: 910.0,
+            multiplier,
+            formula: formula.map(|x| Formula {
+                condition: Condition { order: 0, text: "" },
+                general: String::new(),
+                substitution: x.into(),
+            }),
+            reduction,
+        };
+        let (plain, placed) = (row(2.5, None, None), row(0.3 / 0.91, Some("0.3/0.91"), None));
+        let reduction = Reduction { factor: 0.5, symbol: "α", reason: "", source: EXISTING };
+        let reduced = row(0.15, Some("0.3/1"), Some(reduction));
+        assert_eq!(sum_formula(&[&plain]), None);
+        assert_eq!(sum_formula(&[&placed]).unwrap(), "0.3/0.91");
+        assert_eq!(sum_formula(&[&plain, &placed]).unwrap(), "(2.50 + 0.3/0.91)");
+        assert_eq!(sum_formula(&[&reduced]).unwrap(), "0.15");
+    }
     use crate::seismic::ai;
 
     #[test]

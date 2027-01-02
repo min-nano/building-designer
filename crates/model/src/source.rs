@@ -10,7 +10,3 @@ pub struct Source {
     /// 確かめられていない点。空でも、確かめた資料の範囲は docs/sources.md による
     pub unverified: &'static str,
 }
-
-/// 昭56建告1100号の、令和6年国土交通省告示第447号より後の改正について
-pub const LATER_AMENDMENT: &str =
-    "令和6年告示第447号までの条文で確認。令和7年告示第976号による改正の内容は未確認";

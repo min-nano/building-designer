@@ -66,6 +66,7 @@ th,td{text-align:right;padding:6px 10px;border-bottom:1px solid var(--line);whit
 th{font-weight:400;color:var(--sub)}
 th:first-child,td:first-child,.left{text-align:left}
 td.wrap{white-space:normal;text-align:left}
+math{font-family:inherit;math-style:normal}
 details{border-bottom:1px solid var(--line)}
 summary{cursor:pointer;padding:8px 0;display:flex;gap:12px;justify-content:space-between}
 summary b{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}

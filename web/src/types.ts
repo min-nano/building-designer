@@ -14,7 +14,7 @@ export interface Bar {
   file: string; line: number; path: string[];
   table: 'members' | 'walls'; id: string; kind: Kind; name: string; storey: number;
   start: Vec3; end: Vec3; width: number; depth: number; up: Vec3;
-  /** 線材の断面。width と depth は、これを囲む長方形。壁の部品では null */
+  /** 線材と鉄筋の筋かいの断面。width と depth は、これを囲む長方形。壁のほかの部品では null */
   section: Section | null;
   /** start と end の端を斜めに切る面。断面の中心から side、up へ (x, y) 離れた所で、材が offset + slope・(x, y) だけ外へ延びる */
   cuts: [EndCut[], EndCut[]];
@@ -31,7 +31,7 @@ export interface Step {
   id: string; title: string; formula: string; substitution: string; value: number; result: string; source: Source;
 }
 /** 使った壁の仕様 */
-export interface WallSpec { symbol: string; spec: string; multiplier: number; source: Source }
+export interface WallSpec { symbol: string; spec: string; multiplier: number | null; /** 柱の条件ごとの行に分けるときの、短い名前と印 */ heading: { title: string; mark: string } | null; /** multiplier が null のときの、柱の条件ごとの式 */ variants: { condition: string; formula: string }[]; source: Source }
 /** 役割と荷重が同じ面の集まり。weight は固定荷重と地震用の積載を合わせた kN/m² */
 export interface SurfaceLoad { role: string; dead: string[]; live: string | null; weight: number; ids: string[] }
 /** 壁の向き。斜めなら、X軸からの角度(左回りが正、度) */
@@ -42,13 +42,13 @@ export interface WallRow {
 /** 同じ要素が重なっている区間。quantity は壁に沿う向きの壁量で、斜めの壁では集計する前の値 */
 export interface Segment {
   direction: Bearing; line: string; ends: [string, string]; span: [number, number]; position: number;
-  walls: string[]; symbols: string[]; sum: number; multiplier: number; combination: string | null; quantity: number;
+  walls: string[]; symbols: string[]; sum: number; multiplier: number; /** 倍率を配置から求めた壁があるときの式 */ formula: string | null; combination: string | null; quantity: number;
   /** X方向と Y方向に数える壁量 */
   counted: [number, number];
 }
 export interface WallLine {
   direction: 'x' | 'y'; label: string; position: number; slant: { angle: number; share: number } | null;
-  groups: { multiplier: number; length_cm: number }[]; quantity: number;
+  groups: { multiplier: number; formula: string | null; length_cm: number }[]; quantity: number;
 }
 export interface Judgement {
   storey: number; direction: 'x' | 'y'; seismic: number; wind: number; required: number; existing: number; slanted: number;
@@ -120,7 +120,7 @@ export interface GridLine { label: string; position: number }
 export interface Building {
   name: string; grid_x: GridLine[]; grid_y: GridLine[];
   /** 入力した壁の仕様。壁の spec はこの id を指す */
-  wall_specs: { id: string; multiplier: number; name: string; type: string; layer: 'face' | 'brace' | 'frame'; needs_foot: boolean }[];
+  wall_specs: { id: string; multiplier: number | null; name: string; type: string; layer: 'face' | 'brace' | 'frame'; needs_foot: boolean }[];
   walls: { id: string; spec: string }[];
   sections: Section[];
   /** 床と小屋梁面、屋外床 */

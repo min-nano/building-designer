@@ -27,9 +27,9 @@ const BASE_HEIGHT: f64 = 0.5;
 /// 長方形と仮定するときに、壁の重さを切り上げる単位 kN/m²
 const WALL_UNIT: f64 = 0.01;
 
-/// 床面積。告示の後の改正([`bd_model::LATER_AMENDMENT`] と同じ文)と、天井の低い部分の扱いを確かめていない
+/// 床面積。天井の低い部分の扱いを確かめていない
 const FLOOR_AREA: Source = Source {
-    unverified: "令和6年告示第447号までの条文で確認。令和7年告示第976号による改正の内容は未確認。また、傾いた外壁の下など、天井の低い部分を床面積に入れる扱いは、法令や取扱基準で確かめていない",
+    unverified: "傾いた外壁の下など、天井の低い部分を床面積に入れる扱いは、法令や取扱基準で確かめていない",
     ..LW
 };
 
@@ -1111,7 +1111,6 @@ mod tests {
 
     #[test]
     fn the_floor_area_says_what_is_not_confirmed() {
-        assert!(FLOOR_AREA.unverified.starts_with(bd_model::LATER_AMENDMENT));
         assert!(FLOOR_AREA.unverified.contains("天井の低い部分"));
     }
 

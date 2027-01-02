@@ -36,7 +36,7 @@ pub struct Bar {
     pub kind: Kind,
     /// 同じ壁の要素の中での順番
     pub part: usize,
-    /// 線材の役割か、壁の部品の名前([`Role::Device`] だけ)
+    /// 線材の役割か、壁の部品の名前([`Role::Device`] と [`Role::Infill`] だけ)
     pub name: &'static str,
     /// 属する階([`Building::storey_levels`] の番号)。低い方の端で決める
     pub storey: usize,
@@ -45,7 +45,7 @@ pub struct Bar {
     pub width: f64,
     pub depth: f64,
     pub up: Vec3,
-    /// 線材の断面。`width` と `depth` は、これを囲む長方形になる。壁の部品は長方形だけなので None
+    /// 線材と丸い棒の断面。`width` と `depth` は、これを囲む長方形になる。壁のほかの部品は長方形だけなので None
     pub section: Option<Section>,
     /// start と end の端を切る面。どちらも材軸に直交する面で終わる端は空
     pub cuts: [Vec<EndCut>; 2],
@@ -138,6 +138,8 @@ pub struct WallFrame {
     pub outward: Vec3,
     /// 両端の柱の、壁に直交する方向の寸法の大きい方
     pub column_width: f64,
+    /// 両端の柱の小径の、小さい方
+    pub least_column: f64,
 }
 
 pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
@@ -149,6 +151,10 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
             .fold([0.0f64; 2], |s, c| [s[0].max(c[0]), s[1].max(c[1])])
     };
     let (c0, c1) = (column(w.from), column(w.to));
+    let least = |p: Point| {
+        let at = b.columns_between([w.bottom.z, w.top.z]).filter(|c| c.from.at.same(p, b.eps));
+        at.flat_map(Member::size).map(|v| v.0).fold(f64::INFINITY, f64::min)
+    };
     // 壁の中点から法線方向に少し動いた点が床の内側なら、反対側が屋外
     let normal = cross(along, Z);
     let mid = [(w.from.x.0 + w.to.x.0) / 2.0, (w.from.y.0 + w.to.y.0) / 2.0];
@@ -167,6 +173,7 @@ pub fn wall_frame(b: &Building, w: &Wall) -> WallFrame {
         along,
         outward,
         column_width: c0[1].max(c1[1]),
+        least_column: least(w.from).min(least(w.to)),
     }
 }
 
@@ -197,6 +204,7 @@ pub fn placement(b: &Building, w: &Wall) -> Placement {
         bays,
         clear: f.z,
         column_width: f.column_width,
+        least_column: f.least_column,
         foot: w.foot,
     }
 }
@@ -211,7 +219,7 @@ pub(crate) fn is_too_low(spec: &WallSpec, at: &Placement) -> bool {
         s.depth <= eps
             || along.hypot(rise) <= eps
             // 筋かいは傾くので、少なくとも断面のせいだけの高さが要る
-            || (s.role == Role::Brace && rise < s.depth)
+            || (matches!(s.role, Role::Brace | Role::Rod) && rise < s.depth)
             || !(inside(s.from[1]) && inside(s.to[1]))
     })
 }
@@ -261,7 +269,8 @@ pub fn bars(b: &Building) -> Vec<Bar> {
             let (start, end) = (at(solid.from), at(solid.to));
             let (kind, name, up) = match solid.role {
                 Role::Panel => (Kind::Panel, "", Z),
-                Role::Brace => (Kind::Brace, "", cross(unit(sub(end, start)), f.outward)),
+                Role::Infill(name) => (Kind::Panel, name, Z),
+                Role::Brace | Role::Rod => (Kind::Brace, "", cross(unit(sub(end, start)), f.outward)),
                 Role::Device(name) => (Kind::Device, name, cross(unit(sub(end, start)), f.outward)),
             };
             out.push(Bar {
@@ -278,7 +287,10 @@ pub fn bars(b: &Building) -> Vec<Bar> {
                 width: solid.thickness,
                 depth: solid.depth,
                 up,
-                section: None,
+                section: (solid.role == Role::Rod).then(|| {
+                    let shape = SectionShape::Circle { diameter: Mm(solid.depth) };
+                    Section { id: shape.label(), shape }
+                }),
                 cuts: [Vec::new(), Vec::new()],
             });
         }

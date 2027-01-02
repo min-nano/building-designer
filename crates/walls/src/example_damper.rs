@@ -19,8 +19,8 @@ impl WallElement for ExampleDamper {
     fn name(&self) -> String {
         "制振ダンパー(架空の例。設計には使えません)".into()
     }
-    fn multiplier(&self) -> f64 {
-        3.5
+    fn multiplier(&self) -> Option<f64> {
+        Some(3.5)
     }
     fn source(&self) -> Source {
         Source {
