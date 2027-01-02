@@ -2004,6 +2004,8 @@ fn an_overhang_needs_a_floor_or_a_void() {
         check(a.building.as_ref().unwrap().enclosure.as_ref().unwrap(), [8., 8.], 8.);
         let w = a.wall_quantity.unwrap_or_else(|| panic!("{:?} {:?}", a.diagnostics, a.stops));
         assert_near(&[w.floor_areas[1].area.0], &[squares(16.)]);
+        // 屋根は1階と2階の床の大きい方に載るとするので、張り出した吹抜けの上の屋根は入らない
+        assert!(w.assumptions.iter().any(|x| x.contains("大きい方の床面積を超える分の屋根の重さが入らず")));
 
         let a = analyze(&overhang(soffit, true));
         check(a.building.as_ref().unwrap().enclosure.as_ref().unwrap(), [8., 16.], 0.);
@@ -2106,6 +2108,30 @@ fn an_attic_open_to_the_second_storey_is_a_void_only_if_written() {
         check(a.building.as_ref().unwrap().enclosure.as_ref().unwrap(), [16., 8.], 8.);
         assert!(!a.warnings.iter().any(|w| w.item == "storeys.2F"));
         assert!(!a.wall_quantity.unwrap().assumptions[0].contains("床も吹抜けも"));
+    }
+}
+
+/// 床も吹抜けも書かれていない所の屋根の軒の出も、その所の外壁から測る
+#[test]
+fn the_eaves_of_an_open_lean_to_are_measured_from_its_outer_wall() {
+    for is_void in [false, true] {
+        let mut f = open_lean_to(100., 1000., is_void);
+        // 下屋の東の柱は、2階の床の高さで止まる
+        let t = f.get_mut("floor-2.toml").unwrap();
+        *t = t
+            .lines()
+            .filter(|l| !(l.contains("role = \"柱\"") && l.contains("\"X5\"")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let t = f.get_mut("floor-1.toml").unwrap();
+        for y in ["Y1", "Y5"] {
+            let top = format!("to = [\"X5\", \"{y}\", \"RFL\"]");
+            assert_eq!(t.matches(&top).count(), 1);
+            *t = t.replace(&top, &top.replace("RFL", "2F梁"));
+        }
+        let b = analyze(&f).building.unwrap();
+        let eaves = b.roof_shape.eaves.as_ref().unwrap();
+        assert!(eaves.value.abs() < 1e-6, "{is_void}: {} {}", eaves.value, eaves.face);
     }
 }
 

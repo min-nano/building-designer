@@ -234,7 +234,7 @@ fn walls_under_an_overhang_are_counted() {
     let corner = r#"[["X1", "Y3"], ["X3", "Y3"], ["X3", "Y5"], ["X1", "Y5"]]"#;
     let w = ok(&void(f, corner));
     let noted = |text: &str| w.assumptions.iter().any(|a| a.contains(text));
-    assert!(noted("2階に 3.31 m²") && noted("外壁の重さが入らず"));
+    assert!(noted("2階に 3.31 m²") && noted("大きい方の床面積を超える分の屋根の重さが入らず"));
 }
 
 /// 床面積に入れた範囲と、屋内で床のない所を、長方形で示す。寸法は手計算による

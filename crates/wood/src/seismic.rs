@@ -918,6 +918,7 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
             if of.is_some() { v.insert(0, text) } else { v.push(text) }
         }
     }
+    let ground = sizes(b).first().map_or(0.0, |s| s.area);
     for (n, s) in (1..).zip(sizes(b)).skip(1).filter(|(_, s)| has_void(s)) {
         let area = s.void;
         let weights = match b.loads.aggregation {
@@ -925,8 +926,14 @@ pub(crate) fn assumptions(b: &Building) -> Vec<String> {
                 format!("{n}階の床面積に入れず、まわりの外壁と、上の屋根や小屋梁面の重さは加えています。")
             }
             Aggregation::Rectangle => {
+                // 屋根は、1階と2階の大きい方の床面積に載るとして集計する
+                let missing = if s.area + s.void > ground + 0.005 {
+                    "まわりの外壁の重さと、1階と2階の大きい方の床面積を超える分の屋根の重さ"
+                } else {
+                    "まわりの外壁の重さ"
+                };
                 format!(
-                    "重さの集計と単位面積あたりの必要壁量には、表計算ツールの入れ方と同じに、吹抜けを除いた床面積を使い、それに掛ける{n}階の床面積に、吹抜けを含めています(国の質疑応答集 81頁 No.34、No.35)。四分割法の側端部分の床面積も同じです。側端部分の扱いを直接定めた資料は見つからず、独自の解釈です。1階の必要壁量には、2階の吹抜けのまわりの外壁の重さが入らず、その分は小さく出ます。"
+                    "重さの集計と単位面積あたりの必要壁量には、表計算ツールの入れ方と同じに、吹抜けを除いた床面積を使い、それに掛ける{n}階の床面積に、吹抜けを含めています(国の質疑応答集 81頁 No.34、No.35)。四分割法の側端部分の床面積も同じです。側端部分の扱いを直接定めた資料は見つからず、独自の解釈です。1階の必要壁量には、2階の吹抜けの{missing}が入らず、その分は小さく出ます。"
                 )
             }
         };

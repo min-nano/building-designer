@@ -71,7 +71,7 @@ fn slope(f: &Face) -> f64 {
 /// 屋根の面1枚の軒の出。外皮が書きかけで、測る階の屋内が決まらなければ None。`index` は [`Building::surfaces`] の番号
 fn eaves(b: &Building, index: usize, f: &Face) -> Option<f64> {
     let plan: Vec<Point> = f.outline.iter().map(|e| e.at).collect();
-    let covers = |i: usize| covers(&plan, &b.indoor(i), b.sliver().0);
+    let covers = |i: usize| covers(&plan, &b.rooms(i), b.sliver().0);
     // 下屋の先にある2階の屋根を、1階の外壁から測らないように、屋根がかかる階だけを見る
     let tops = b.enclosure.iter().flat_map(|e| &e.faces[index].tops).enumerate();
     let mut storeys: Vec<usize> = tops.filter(|(_, a)| a.0 > b.sliver().0).map(|(i, _)| i).collect();
@@ -85,7 +85,7 @@ fn eaves(b: &Building, index: usize, f: &Face) -> Option<f64> {
             storeys = vec![here];
         }
     }
-    let indoor = storeys.iter().map(|&i| b.indoor(i)).fold(Region::default(), Region::joined);
+    let indoor = storeys.iter().map(|&i| b.rooms(i)).fold(Region::default(), Region::joined);
     if indoor.is_empty() {
         return None;
     }

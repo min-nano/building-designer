@@ -1129,6 +1129,20 @@ fn check_floors(b: &Building) -> Vec<(String, String)> {
             );
             stops.push((format!("storeys.{}", s.name), message));
         }
+        // 上に階があるので、下の階だけの部分とは考えられない
+        if let Some(upper) = b.storeys.get(n + 1) {
+            let here = s.blanks.iter().flat_map(|x| &x.outline).map(Vec::as_slice).collect();
+            let under = Area::of([&here, &b.indoor(n + 1)], |[here, above]| here && above).area();
+            if some(under) {
+                let message = format!(
+                    "{}階の屋内で、{} の下にある所のうち {} に、床も吹抜けも書かれていません。床の書き忘れなら役割を床として、床のない所なら役割を吹抜けとして、surfaces に書いてください",
+                    n + 1,
+                    upper.name,
+                    size(under)
+                );
+                stops.push((format!("storeys.{}", s.name), message));
+            }
+        }
         if some(s.open_void) {
             let layer = Some(b.storeys[n].lower_layer);
             let void = b.voids.iter().find(|v| b.layer_of(v.height) == layer);

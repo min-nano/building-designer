@@ -128,6 +128,20 @@ fn an_unwritten_place_over_the_first_storey_is_not_an_overhang() {
     assert!(!a.stops.iter().any(|s| s.message.contains("張り出した")), "{:?}", a.stops);
 }
 
+/// 2階に床も吹抜けも書いていない所の上に3階があれば、下の階だけの部分ではないので止める
+#[test]
+fn an_unwritten_place_under_the_third_storey_stops() {
+    let mut f = three();
+    let t = f.get_mut("project.toml").unwrap();
+    let line = t.lines().find(|l| l.starts_with("F2 = ")).unwrap().to_string();
+    *t = t.replace(&line, &line.replace("\"Y5\"", "\"Y4\""));
+    let a = analyze(&f);
+    assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+    let told =
+        |s: &bd_api::Stop| s.item == "storeys.2F" && s.message.contains("3F の下にある所のうち 1.66 m²");
+    assert!(a.stops.iter().any(told), "{:?}", a.stops);
+}
+
 /// 3階が下屋の上へ張り出していても、間が屋外なら下屋の天井にはならない。小屋梁面の書き忘れを知らせる
 #[test]
 fn a_third_storey_over_a_lean_to_does_not_hide_a_missing_ceiling() {

@@ -594,6 +594,11 @@ impl Building {
     pub fn indoor(&self, storey: usize) -> Region<'_> {
         self.covered(self.storeys[storey].lower_layer)
     }
+    /// 階の部屋の広がり。屋内の範囲に、床も吹抜けも書かれていない所を加えたもの。上の屋根がかかる範囲を見るときに使う
+    pub fn rooms(&self, storey: usize) -> Region<'_> {
+        let blanks = self.enclosure.iter().flat_map(|e| &e.storeys[storey].blanks);
+        self.indoor(storey).joined(blanks.flat_map(|x| &x.outline).map(Vec::as_slice).collect())
+    }
     /// 階の屋内と、床面積に入れる屋外床と、屋外の吹抜けの範囲
     pub fn with_outdoor(&self, storey: usize) -> Region<'_> {
         let outdoor = self.counted_outdoor(storey).map(|f| f.outline.as_slice()).collect();
