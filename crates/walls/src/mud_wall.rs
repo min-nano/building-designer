@@ -1,6 +1,6 @@
 //! 土塗壁。柱の間の全面に塗る壁と、垂れ壁だけの軸組、垂れ壁と腰壁のある軸組
 
-use crate::infill;
+use crate::infill::{self, Inside};
 use bd_model::wall::{
     Clause, Condition, Formula, Layer, Paper, Placed, Placement, Shape, Solid, SpecInput, WallElement,
     WallType,
@@ -109,9 +109,9 @@ impl WallElement for MudWall {
             _ => Clause::MudWall,
         })
     }
-    /// 輪郭の中を、広い間隔の線で区切る
+    /// 輪郭の中に斜めの線を引く
     fn symbol(&self, at: &Placement, paper: &Paper) -> Vec<Shape> {
-        infill::outline(self.0.thickness, Some(3.0), at, paper)
+        infill::outline(self.0.thickness, Inside::Hatch, at, paper)
     }
     fn solids(&self, at: &Placement) -> Vec<Solid> {
         infill::solids("土塗壁", self.0.thickness, at.clear, at).collect()

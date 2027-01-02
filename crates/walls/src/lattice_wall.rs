@@ -1,6 +1,6 @@
 //! 木材を相欠きで縦横に組んだ格子壁(面格子壁)
 
-use crate::infill;
+use crate::infill::{self, Inside};
 use bd_model::Source;
 use bd_model::wall::{Clause, Layer, Paper, Placement, Shape, Solid, SpecInput, WallElement, WallType};
 use std::sync::Arc;
@@ -66,7 +66,7 @@ impl WallElement for LatticeWall {
     }
     /// 輪郭の中を、等間隔の線で区切る
     fn symbol(&self, at: &Placement, paper: &Paper) -> Vec<Shape> {
-        infill::outline(self.size[0], Some(1.0), at, paper)
+        infill::outline(self.size[0], Inside::Bars(self.pitch), at, paper)
     }
     /// 格子の1本ずつは描かず、厚さだけの1枚にする
     fn solids(&self, at: &Placement) -> Vec<Solid> {

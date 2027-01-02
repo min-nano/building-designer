@@ -1,6 +1,6 @@
 //! 柱の溝に木材を落とし込んで積み上げた壁(落とし込み板壁)
 
-use crate::infill;
+use crate::infill::{self, Inside};
 use bd_model::wall::{
     Clause, Layer, Paper, Placed, Placement, Shape, Solid, SpecInput, WallElement, WallType,
 };
@@ -194,7 +194,7 @@ impl WallElement for DropInBoards {
     }
     /// 板の厚さの輪郭だけを描く
     fn symbol(&self, at: &Placement, paper: &Paper) -> Vec<Shape> {
-        infill::outline(self.size[0], None, at, paper)
+        infill::outline(self.size[0], Inside::Empty, at, paper)
     }
     fn solids(&self, at: &Placement) -> Vec<Solid> {
         infill::solids("落とし込み板", self.size[0], at.clear, at).collect()
