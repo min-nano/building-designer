@@ -37,7 +37,6 @@ aggregation = "actual"    # actual は実荷重(面と床の実際の面積か�
 
 # 長方形と仮定するときの重さ kN/m²。床と積載も、建物全体で1つずつ書く
 [loads.rectangle]
-void_area = "include"      # 必要壁量を求めるときに掛ける床面積に、吹抜けを含める。exclude なら含めない
 eaves = "auto"             # 軒の出 mm。"auto" は、屋根の面のいちばん大きい所とする。455 のように数でも書ける
 roof_slope = "auto"        # 屋根の勾配。"auto" は、屋根の面のいちばん急な所とする。"4/10" のようにも書ける
 opening_ratio = 0.09       # 外壁の面積に対する開口の比

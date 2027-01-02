@@ -44,6 +44,11 @@ fn move_walls(f: &mut Files, file: &str, from: &str, to: &str) {
     *text = text.lines().map(|l| if moved(l) { l.replace(from, to) } else { l.into() } + "\n").collect();
 }
 
+/// 床の行を、同じ範囲の吹抜けの行にする
+fn voided(floor: &str) -> String {
+    floor.replace(LOADS, "").replace("床", "吹抜け")
+}
+
 const LOWERED: &str = r#"{ base = "2F梁", offset = -300 }"#;
 
 /// 1階と2階の X3〜X5 を 1400 mm 上げる。小屋は1つの高さ
@@ -147,7 +152,7 @@ fn the_representative_levels_set_the_storey_height() {
     let lower = r#"F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
     let steps = r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#;
     for (layer, [first, second]) in [(steps, [2.8, 2.7]), (raised, [2.5, 3.0])] {
-        for floor in [lower, ""] {
+        for floor in [lower, &voided(lower)] {
             let mut f = split_second_floor(LOWERED, layer);
             replace(&mut f, "floor-2.toml", lower, floor);
             let w = ok(&f);
@@ -181,7 +186,8 @@ fn counts_a_wall_that_reaches_a_lower_level() {
     let lowered = |layer: &str| {
         let mut f = split_second_floor(LOWERED, layer);
         let lower = r#"F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
-        replace(&mut f, "floor-2.toml", lower, "");
+        // 吹抜けは、層に入れたレベルで書く
+        replace(&mut f, "floor-2.toml", lower, &voided(lower).replace("2F段差", "2F梁"));
         ok(&rectangle(f))
     };
     let w = lowered(r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
@@ -242,7 +248,7 @@ fn heights_between_overlapping_floors_are_checked() {
     // 上げた1階の床から、下屋の低い横架材までの壁
     let mut f = boundary(r#"Z1 = { spec = "B", bottom = "1F段差", top = "2F梁", foot = "to""#);
     let raised = r#"F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
-    replace(&mut f, "floor-2.toml", raised, "");
+    replace(&mut f, "floor-2.toml", raised, &voided(raised));
     let (item, message) = stop(&rectangle(f));
     assert_eq!(item, "walls.Z1");
     assert!(message.contains("壁の高さが 1400 mm"), "{message}");
@@ -385,7 +391,7 @@ fn walls_between_a_floor_and_a_lean_to_are_counted() {
             boundary(&format!(r#"Z1 = {{ spec = "A", side = "+X", bottom = "1F段差", top = "{top}""#));
         // 上げた側(X3〜X5)の2階の床をなくす
         let raised = r#"F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
-        replace(&mut f, "floor-2.toml", raised, "");
+        replace(&mut f, "floor-2.toml", raised, &voided(raised));
         ok(&rectangle(f))
     };
     let w = build("2F段差");
@@ -399,7 +405,8 @@ fn upper_walls_stand_on_their_floor_beside_a_lean_to() {
     let build = |bottom: &str| {
         let mut f = split_second_floor(LOWERED, r#"beam_level = "2F梁", other_beam_levels = ["2F段差"]"#);
         let floor = r#"F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X3", "Y1", "2F段差"], ["X5", "Y1", "2F段差"], ["X5", "Y5", "2F段差"], ["X3", "Y5", "2F段差"]] }"#;
-        replace(&mut f, "floor-2.toml", floor, &floor.replace("X5", "X4"));
+        let east = voided(floor).replace("F3", "VF").replace("X3", "X4");
+        replace(&mut f, "floor-2.toml", floor, &format!("{}\n{east}", floor.replace("X5", "X4")));
         let wall = format!(
             "[walls]\nZ1 = {{ spec = \"A\", side = \"+X\", bottom = \"{bottom}\", top = \"RFL\", from = [\"X4\", \"Y1\"], to = [\"X4\", \"Y5\"] }}\n"
         );

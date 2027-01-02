@@ -186,6 +186,8 @@ fn a_side_without_a_floor_is_ng_with_a_reason() {
         r#"[["X1", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]]"#,
         r#"[["X2", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X2", "Y5", "2F梁"]]"#,
     );
+    let open = r#"[["X1", "Y1", "2F梁"], ["X2", "Y1", "2F梁"], ["X2", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]]"#;
+    let f = common::with_void(f, "floor-2.toml", open);
     let w = ok(&f);
     let x = balance(&w, 2, Direction::Y);
     // 端は吹抜けを含む屋内の範囲から測る

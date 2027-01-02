@@ -113,9 +113,9 @@ print(
 )
 print("見本の2階の半分を 300 mm 下げる", actual((S, S), (E * 2.8 - E / 2 * 0.3, E * 2.7 + E / 2 * 0.3), (0, S), (0, S)))
 print("見本の2階に 1.82×1.82 の吹抜け", actual((S, S - V), (E * 2.8, E * 2.7), (0, S), (0, S)))
-print("同じ吹抜け、長方形と仮定し、掛ける床面積に含めない", rectangle(S, S - V))
+print("同じ吹抜け、長方形と仮定し、吹抜けの面を書かない", rectangle(S, S - V))
 per_area = rectangle(S, S - V)["2階 cm"] / (S - V)  # 単位面積あたりの必要壁量は、吹抜けを除いて求める
-print("同じ吹抜け、長方形と仮定し、掛ける床面積に含める", "2階 cm", per_area * S, "側端部分", per_area * 0.91 * 3.64)
+print("同じ吹抜け、長方形と仮定し、吹抜けの面を書く", "2階 cm", per_area * S, "側端部分", per_area * 0.91 * 3.64)
 print("見本の平面、長方形と仮定", rectangle(S, S))
 EAVES = (6 + 0.91) * (16.5 + 0.91) / 99 * STEEP
 print("同じ平面で、軒の出 455 mm、4寸勾配", EAVES, rectangle(S, S, slope=EAVES))

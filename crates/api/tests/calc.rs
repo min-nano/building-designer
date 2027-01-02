@@ -382,9 +382,10 @@ F3 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["
     for id in ["area-2", "walls-2", "seismic-1", "seismic-2"] {
         near(value(&w, id), value(&one, id));
     }
-    // 1枚を減らすと、その範囲は吹抜けになる
+    // 1枚を減らすと、その範囲は吹抜けと書ける
     let half = split_floor(
-        r#"F2 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X3", "Y1", "2F梁"], ["X3", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }"#,
+        r#"F2 = { role = "床", dead_load = "合板24", live_load = "居室", outline = [["X1", "Y1", "2F梁"], ["X3", "Y1", "2F梁"], ["X3", "Y5", "2F梁"], ["X1", "Y5", "2F梁"]] }
+VF = { role = "吹抜け", outline = [["X3", "Y1", "2F梁"], ["X5", "Y1", "2F梁"], ["X5", "Y5", "2F梁"], ["X3", "Y5", "2F梁"]] }"#,
     );
     let w = ok(&half);
     near(value(&w, "area-2"), 3.64 * 1.82);

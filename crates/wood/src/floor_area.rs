@@ -1,6 +1,6 @@
 //! 床面積に入れた範囲。長方形・台形・三角形に分けて、寸法と面積をたどれるようにする。
 
-use bd_model::seismic::{VoidArea, Weights};
+use bd_model::seismic::Aggregation;
 use bd_model::units::{Mm, SquareMeter};
 use bd_model::{Area, Building, Point, Region, Trapezoid};
 use serde::Serialize;
@@ -19,7 +19,7 @@ pub struct FloorArea {
     /// 範囲の縁の線分
     #[serde(skip)]
     pub boundary: Vec<[Point; 2]>,
-    /// 屋内のうち、階の床のない所(吹抜け)
+    /// 役割を吹抜けと書いた所
     pub voids: Vec<Trapezoid>,
     /// 床のない所の縁の線分
     #[serde(skip)]
@@ -44,11 +44,6 @@ pub fn meters(v: Mm) -> String {
     format!("{:.digits$}", v.0 / 1000.0)
 }
 
-/// 単位面積あたりの必要壁量に掛ける床面積に、吹抜けを含める入力か。実荷重を拾うときは、含めない
-pub(crate) fn includes_voids(b: &Building) -> bool {
-    matches!(&b.loads.weights, Weights::Rectangle(l) if l.void_area == VoidArea::Include)
-}
-
 /// 分けた形1つの面積の式。単位は m
 pub fn part_formula(part: &Trapezoid) -> String {
     let height = meters(part.height());
@@ -71,7 +66,7 @@ pub(crate) fn floor_areas(b: &Building) -> Vec<FloorArea> {
         let mut area = found.map(|s| s.floor).unwrap_or_default();
         let corners: Vec<[Point; 4]> = parts.iter().map(Trapezoid::corners).collect();
         let floor: Region = corners.iter().map(<[Point; 4]>::as_slice).collect();
-        let void = Area::of([&b.indoor(storey), &floor], |[inside, floor]| inside && !floor);
+        let void = Area::of([&b.void_region(storey)], |[void]| void);
         // 床の縁と外壁の、計算機の端数によるずれの分は、床のない所とみなさない
         let gap = b.gap();
         let is_wide = |r: &Trapezoid| {
@@ -80,11 +75,11 @@ pub(crate) fn floor_areas(b: &Building) -> Vec<FloorArea> {
         };
         let voids = Some(void.pieces()).filter(|v| v.iter().any(is_wide));
         let mut boundary = Area::of([&floor], |[here]| here).boundary();
-        let counts_voids = voids.is_some() && includes_voids(b);
+        let counts_voids = voids.is_some() && b.loads.aggregation == Aggregation::Rectangle;
         if let Some(voids) = voids.as_ref().filter(|_| counts_voids) {
             area.0 += void.area().0;
             parts.extend(voids);
-            boundary = Area::of([&b.indoor(storey), &floor], |[inside, floor]| inside || floor).boundary();
+            boundary = Area::of([&b.void_region(storey), &floor], |[void, floor]| void || floor).boundary();
         }
         FloorArea {
             area,

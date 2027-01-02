@@ -113,6 +113,8 @@ pub struct Building {
     /// 階。低い順。棟に分かれていれば、棟ごとにある
     pub storeys: Vec<Storey>,
     pub floors: Vec<Floor>,
+    /// 吹抜け。書かれた順。重さのない範囲なので、`floors` とは分けて持つ
+    pub voids: Vec<Floor>,
     /// 外壁、屋根、内壁、間仕切壁の面。書かれた順
     pub surfaces: Vec<envelope::Face>,
     /// 外皮から決めた屋内と屋外。外皮が書かれていなければ None
@@ -198,15 +200,18 @@ pub enum FloorRole {
     Floor,
     /// 屋外の床。屋上、張り出すバルコニーと、1階のポーチやデッキなど。下が屋内の所は、外皮として屋内を囲む
     Outdoor,
+    /// 階の床がなく、下の階とつながる所。掛ける床面積に足す範囲を示すだけで、形も重さも持たない
+    Void,
 }
 
 impl FloorRole {
-    pub const ALL: [Self; 2] = [Self::Floor, Self::Outdoor];
+    pub const ALL: [Self; 3] = [Self::Floor, Self::Outdoor, Self::Void];
     /// 入力に書く名前
     pub fn label(self) -> &'static str {
         match self {
             Self::Floor => "床",
             Self::Outdoor => "屋外床",
+            Self::Void => "吹抜け",
         }
     }
 }
@@ -217,7 +222,7 @@ impl Serialize for FloorRole {
     }
 }
 
-/// 床、小屋梁面、屋外床の面1枚
+/// 床、小屋梁面、屋外床、吹抜けの面1枚
 #[derive(Debug, Clone, Serialize)]
 pub struct Floor {
     pub id: String,
@@ -503,8 +508,8 @@ impl Building {
     fn coordinates(&self) -> impl Iterator<Item = f64> {
         let lines = self.grid_x.iter().chain(&self.grid_y).map(|l| l.position.0);
         let levels = self.levels.iter().map(|l| l.z.0);
-        let floors =
-            self.floors.iter().flat_map(|f| f.outline.iter().map(|at| End { at: *at, height: f.height }));
+        let floors = self.floors.iter().chain(&self.voids);
+        let floors = floors.flat_map(|f| f.outline.iter().map(|at| End { at: *at, height: f.height }));
         let faces = self.surfaces.iter().flat_map(|f| f.outline.iter().copied());
         let members = self.members.iter().flat_map(|m| [m.from, m.to]);
         let walls = self
@@ -573,7 +578,13 @@ impl Building {
         let above = (0..self.layers.len()).filter(|&l| l != layer && self.leads(layer, l));
         above.flat_map(|l| self.layer_floors(l)).map(|f| f.outline.as_slice()).collect()
     }
-    /// 層を下の層とする階の、層の高さでの屋内の範囲。床があってもなくても(吹抜け)入る。外皮がなければ空
+    /// 階の吹抜けの範囲
+    pub fn void_region(&self, storey: usize) -> Region<'_> {
+        let layer = self.storeys[storey].lower_layer;
+        let here = self.voids.iter().filter(|v| self.layer_of(v.height) == Some(layer));
+        here.map(|v| v.outline.as_slice()).collect()
+    }
+    /// 層を下の層とする階の、層の高さでの屋内の範囲。床と、`吹抜け` と書いた所。どちらも書いていない所は、下の階だけの部分とみなして除く。外皮がなければ空
     pub fn covered(&self, layer: usize) -> Region<'_> {
         let found = self.enclosure.iter().flat_map(|e| &e.storeys).zip(&self.storeys);
         let here = found.filter(|(_, s)| s.lower_layer == layer).flat_map(|(found, _)| &found.indoor);
@@ -583,9 +594,10 @@ impl Building {
     pub fn indoor(&self, storey: usize) -> Region<'_> {
         self.covered(self.storeys[storey].lower_layer)
     }
-    /// 階の屋内と、床面積に入れる屋外床の範囲
+    /// 階の屋内と、床面積に入れる屋外床と、屋外の吹抜けの範囲
     pub fn with_outdoor(&self, storey: usize) -> Region<'_> {
-        self.indoor(storey).joined(self.counted_outdoor(storey).map(|f| f.outline.as_slice()).collect())
+        let outdoor = self.counted_outdoor(storey).map(|f| f.outline.as_slice()).collect();
+        self.indoor(storey).joined(outdoor).joined(self.void_region(storey))
     }
     /// 階の床面積に入れる屋外床。ポーチやインナーバルコニーなど。外皮がなければない
     pub fn counted_outdoor(&self, storey: usize) -> impl Iterator<Item = &Floor> {

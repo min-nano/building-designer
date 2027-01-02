@@ -10,7 +10,7 @@ mod typeset;
 pub use typeset::Error;
 
 use bd_model::roof::Auto;
-use bd_model::seismic::{ActualLoads, RoofArea, VoidArea, Weights};
+use bd_model::seismic::{ActualLoads, RoofArea, Weights};
 use bd_model::units::KnPerM2;
 use bd_model::wall::Reduction;
 use bd_model::{Building, Direction, LineWidth, SectionShape, input_hash};
@@ -200,13 +200,13 @@ fn write_source(s: &mut String, b: &Building, w: &WallQuantity, scale: u32, meta
     // 各階の床面積の図を、なるべく同じページに並べる
     writeln!(s, "\n#pagebreak(weak: true)\n= 必要壁量\n")?;
     let void = if w.floor_areas.iter().any(|a| a.counts_voids) {
-        "単位面積あたりの必要壁量は除いて求め、それに掛ける床面積には、入力で選んだとおり含めています"
+        "単位面積あたりの必要壁量は除いて求め、それに掛ける床面積には含めています"
     } else {
         "床面積に入れていません"
     };
     s.push_str(&format!(
         "床面積は、下の図の薄い茶色の範囲です。階の床のうち外皮(外壁、屋根、屋外床)で囲まれた屋内の部分と、屋根か上の階の下の屋外床のうち外壁と柱の芯で囲まれた面で、壁の芯など、入力した面の位置で測ります。\
-         太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は屋内で床のない所(吹抜け)で、{void}。\n\n",
+         太い線が範囲の縁、丸囲みの数字が表の符号(各階を通した番号)、寸法の単位は [mm] です。×印は入力で役割を吹抜けとした所で、{void}。\n\n",
     ));
     for i in 0..b.storeys.len() {
         if let Some(x) = w.steps.iter().find(|x| x.id == format!("area-{}", i + 1)) {
@@ -266,11 +266,6 @@ fn load_rows(loads: &Weights, auto: Auto) -> Vec<(&'static str, String)> {
         Weights::Rectangle(l) => l,
     };
     let mut rows = vec![("重さの集計", "長方形と仮定".to_string())];
-    let counted = match l.void_area {
-        VoidArea::Include => "吹抜けを含む",
-        VoidArea::Exclude => "吹抜けを除く",
-    };
-    rows.push(("掛ける床面積", counted.into()));
     match l.roof_area {
         RoofArea::Ratio { roof_area_ratio } => rows.push(("屋根面の面積の比", roof_area_ratio.to_string())),
         RoofArea::Shape { eaves, roof_slope } => {
@@ -1227,7 +1222,15 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
                 at("Y5", low)
             )
         };
-        *t = t.replace(&line, &(0..count).map(strip).collect::<Vec<_>>().join("\n"));
+        let gap = |i: usize| {
+            let at =
+                |y: &str, x: usize| format!("{{ at = [\"X1\", \"{y}\", \"2F梁\"], offset = [{x}, 0, 0] }}");
+            let (low, high) = (i * 104 + 52, (i + 1) * 104);
+            let corners = [at("Y1", low), at("Y1", high), at("Y5", high), at("Y5", low)].join(", ");
+            format!("V{i} = {{ role = \"吹抜け\", outline = [{corners}] }}")
+        };
+        let rows: Vec<String> = (0..count).map(strip).chain((0..count - 1).map(gap)).collect();
+        *t = t.replace(&line, &rows.join("\n"));
         f
     }
 
@@ -1252,7 +1255,7 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         *t = t.replacen("aggregation = \"actual\"", "aggregation = \"rectangle\"", 1);
         let s = body(&f);
         assert_eq!(s.matches("\"0.052 × 3.640(吹抜け)\"").count(), 2, "{s}");
-        assert!(s.contains("それに掛ける床面積には、入力で選んだとおり含めています"));
+        assert!(s.contains("それに掛ける床面積には含めています"));
         // 単位面積あたりの必要壁量に使う面積は、溝を除いた小計
         assert!(s.contains("2階床面積 Af2") && s.contains("吹抜けを含む床面積を掛けます"));
         assert!(s.contains("対角線を引いた吹抜けを含めています") && s.contains("吹抜けを含む"));
@@ -1260,10 +1263,6 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
         assert!(s.contains("\"13.2496\"") && s.contains("\"0.910 × 3.640\""));
         let (_, warnings) = typeset::typeset(s).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
-        let t = f.get_mut("project.toml").unwrap();
-        *t = t.replace("void_area = \"include\"", "void_area = \"exclude\"");
-        let s = body(&f);
-        assert!(!s.contains("(吹抜け)\"") && s.contains("吹抜けを除く"));
     }
 
     /// 階ごとの計算は、階を行にした表に並べ、式は1度だけ書く
@@ -1744,7 +1743,12 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
             at("X1", "Y1", [0, 455]),
             at("X1", "Y1", [455, 455]),
         ];
-        let new = format!("{} outline = [{}] }}", old.split("outline").next().unwrap(), corners.join(", "));
+        let open = [[0, 0], [455, 0], [455, 455], [0, 455]].map(|d| at("X1", "Y1", d)).join(", ");
+        let new = format!(
+            "{} outline = [{}] }}\nVF = {{ role = \"吹抜け\", outline = [{open}] }}",
+            old.split("outline").next().unwrap(),
+            corners.join(", ")
+        );
         *t = t.replace(&old, &new);
         let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
         let w = bd_wood::wall_quantity(&b).unwrap();
@@ -1815,14 +1819,19 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
     /// 吹抜けで分かれた側端部分は、長方形ごとの面積を書き、合計に掛ける。床がなければ、そのことを書く
     #[test]
     fn a_divided_side_shows_the_sum_of_its_parts() {
-        let with_floor = |corners: &[[&str; 2]]| {
+        let with_floor = |corners: &[[&str; 2]], open: [[&str; 2]; 4]| {
             let mut f = sample();
             let t = f.get_mut("project.toml").unwrap();
             let old = t.lines().find(|l| l.starts_with("F2 = ")).unwrap().to_string();
-            let corners: Vec<String> =
-                corners.iter().map(|[x, y]| format!("[\"{x}\", \"{y}\", \"2F梁\"]")).collect();
+            let outline = |corners: &[[&str; 2]]| {
+                let at = |[x, y]: &[&str; 2]| format!("[\"{x}\", \"{y}\", \"2F梁\"]");
+                corners.iter().map(at).collect::<Vec<_>>().join(", ")
+            };
             let start = &old[..old.find("outline").unwrap()];
-            *t = t.replace(&old, &format!("{start}outline = [{}] }}", corners.join(", ")));
+            let (floor, open) = (outline(corners), outline(&open));
+            let rows =
+                format!("{start}outline = [{floor}] }}\nVF = {{ role = \"吹抜け\", outline = [{open}] }}");
+            *t = t.replace(&old, &rows);
             let b = bd_model::parse(&f, bd_walls::TYPES).unwrap();
             let w = bd_wood::wall_quantity(&b).unwrap();
             let body = body(&f);
@@ -1831,25 +1840,33 @@ P2 = { role = "柱", from = ["X4", "Y2", "2F梁"], to = ["X4", "Y2", "RFL"], sec
             (words(&plan::side_area_plan(&b, &w, 1, 100).concat()), words(&plan::required(&w)), body)
         };
         // 左下の 0.91 m × 1.82 m が吹抜け。左の側端部分は上の半分だけになる
-        let (areas, table, _) =
-            with_floor(&[["X2", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"], ["X1", "Y3"], ["X2", "Y3"]]);
+        let (areas, table, _) = with_floor(
+            &[["X2", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X1", "Y5"], ["X1", "Y3"], ["X2", "Y3"]],
+            [["X1", "Y1"], ["X2", "Y1"], ["X2", "Y3"], ["X1", "Y3"]],
+        );
         assert!(table.contains("X1側 ⑩ 1.6562 38.6083 64.0 X5側") && !areas.contains("合計"), "{table}");
         // 左の中ほどが吹抜けなら、X1側の側端部分は2つに分かれる
-        let (areas, table, _) = with_floor(&[
-            ["X1", "Y1"],
-            ["X5", "Y1"],
-            ["X5", "Y5"],
-            ["X1", "Y5"],
-            ["X1", "Y4"],
-            ["X2", "Y4"],
-            ["X2", "Y2"],
-            ["X1", "Y2"],
-        ]);
+        let (areas, table, _) = with_floor(
+            &[
+                ["X1", "Y1"],
+                ["X5", "Y1"],
+                ["X5", "Y5"],
+                ["X1", "Y5"],
+                ["X1", "Y4"],
+                ["X2", "Y4"],
+                ["X2", "Y2"],
+                ["X1", "Y2"],
+            ],
+            [["X1", "Y2"], ["X2", "Y2"], ["X2", "Y4"], ["X1", "Y4"]],
+        );
         let divided = "X1側 ⑪ 0.910 × 0.910 0.8281 ⑫ 0.910 × 0.910 0.8281  合計 1.6562 X5側 ⑬";
         assert!(areas.contains(divided), "{areas}");
         assert!(table.contains("X1側 ⑪+⑫ 1.6562 38.6083 64.0 X5側"), "{table}");
         // 左の側端部分がすべて吹抜け。掛ける床がないので、式にしない
-        let (areas, table, body) = with_floor(&[["X2", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X2", "Y5"]]);
+        let (areas, table, body) = with_floor(
+            &[["X2", "Y1"], ["X5", "Y1"], ["X5", "Y5"], ["X2", "Y5"]],
+            [["X1", "Y1"], ["X2", "Y1"], ["X2", "Y5"], ["X1", "Y5"]],
+        );
         assert!(areas.contains("X1側  床なし 0.0000 X5側 ⑨"), "{areas}");
         assert!(table.contains("X1側 床なし 0.0000 44.7568 0.0 X5側"), "{table}");
         assert!(
